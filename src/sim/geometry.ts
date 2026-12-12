@@ -33,8 +33,14 @@ export function lineOfSight(open: (x: number, y: number) => boolean, ax: number,
  * Returns -1 if there is no path or we are already there.
  */
 export function pathDir(passable: (x: number, y: number) => boolean, w: number, h: number, sx: number, sy: number, tx: number, ty: number): number {
-  if (sx === tx && sy === ty) return -1;
-  if (tx < 0 || ty < 0 || tx >= w || ty >= h) return -1;
+  return pathStep(passable, w, h, sx, sy, tx, ty).dir;
+}
+
+/** pathDir's step, with the length of the path it starts (0 when there is none). */
+export function pathStep(passable: (x: number, y: number) => boolean, w: number, h: number, sx: number, sy: number, tx: number, ty: number): { dir: number; dist: number } {
+  const none = { dir: -1, dist: 0 };
+  if (sx === tx && sy === ty) return none;
+  if (tx < 0 || ty < 0 || tx >= w || ty >= h) return none;
   const dist = new Int32Array(w * h).fill(-1);
   const queue = new Int32Array(w * h);
   let head = 0, tail = 0;
@@ -55,7 +61,7 @@ export function pathDir(passable: (x: number, y: number) => boolean, w: number, 
     }
   }
   const here = dist[sy * w + sx];
-  if (here <= 0) return -1;
+  if (here <= 0) return none;
   // Several first steps can be equally short. Take the one that points most nearly at the target, and of two that
   // point equally well, the one the target lies clockwise of. Both tests are the same whichever way the map is
   // turned, so no compass direction is favoured and no corner of a map gets more traffic than its mirror image.
@@ -68,5 +74,5 @@ export function pathDir(passable: (x: number, y: number) => boolean, w: number, 
     const along = DIRS[d][0] * dx + DIRS[d][1] * dy, side = DIRS[d][0] * dy - DIRS[d][1] * dx;
     if (best < 0 || along > bestAlong || (along === bestAlong && side > bestSide)) { best = d; bestAlong = along; bestSide = side; }
   }
-  return best;
+  return { dir: best, dist: here };
 }

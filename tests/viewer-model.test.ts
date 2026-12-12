@@ -47,7 +47,8 @@ describe('replay model', () => {
     expect(last[mined].initial).toBe(replay.header.map.deposits[mined].amount);
     // going back in time gives the earlier amount again
     expect(m.deposits(0)[mined].amount).toBe(first[mined].amount);
-    const total = (i: number) => m.deposits(i).reduce((a, d) => a + d.amount, 0);
+    // Ore only: fuel wells refill, so their total can rise between frames.
+    const total = (i: number) => m.deposits(i).filter((d) => d.kind === 'ore').reduce((a, d) => a + d.amount, 0);
     for (let i = 1; i < 400; i += 37) expect(total(i)).toBeLessThanOrEqual(total(i - 1));
   });
 

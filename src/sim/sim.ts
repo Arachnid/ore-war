@@ -1,7 +1,7 @@
 import { RULES, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls } from '../bot/runtime';
 import { Rng } from './rng';
-import { DIRS, dist2, lineOfSight, pathDir } from './geometry';
+import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, KIND, type Seen } from './vision';
 import type {
@@ -243,20 +243,7 @@ export class Match {
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
-    // Moves, in id order.
-    for (const u of acting) {
-      const d = act(u).move;
-      if (d === undefined || u.kind !== 'bot' || u.cooldown > 0 || u.fuel < R.fuelPerMove) continue;
-      const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
-      if (!this.free(nx, ny)) continue;
-      this.occ.delete(this.cell(u.x, u.y));
-      u.x = nx; u.y = ny; u.facing = d;
-      this.occ.set(this.cell(nx, ny), u.id);
-      u.fuel -= R.fuelPerMove;
-      u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
-      if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = nx; w.y = ny; } }
-      this.look(u);
-    }
+    this.resolveMoves(acting.filter((u) => act(u).move !== undefined));
     // Mining.
     for (const u of acting) {
       const d = act(u).mine;
@@ -547,6 +534,63 @@ export class Match {
     });
   }
 
+  /**
+   * Moves happen all at once. Every bot that asked to move and can (no cooldown, fuel for a step) aims at the
+   * next cell its way. It gets there if that cell is open land with no deposit, and is empty or being left by a
+   * bot that itself gets where it is going: so a queue moves up as one, and a ring of four bots turns round.
+   * Two bots of one faction meeting head-on pass each other; bots of different factions block each other.
+   * When two or more aim at the same cell, the match's random source picks which of them may have it, so that no
+   * compass side and no unit id is favoured. Only moves that happen cost fuel and start a cooldown.
+   */
+  private resolveMoves(movers: Unit[]): void {
+    const R = this.rules;
+    const target = new Map<number, number>(); // bot id -> cell it aims at
+    for (const u of movers) {
+      if (u.kind !== 'bot' || u.cooldown > 0 || u.fuel < R.fuelPerMove) continue;
+      const d = this.acts.get(u.id)!.move!;
+      const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
+      if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
+      target.set(u.id, this.cell(nx, ny));
+    }
+    // Contests. Decided in order of the lowest id among the bots in each one, and that order is the same whichever
+    // way the map is turned; within a contest, every bot is as likely as the others to win.
+    const byCell = new Map<number, Unit[]>();
+    for (const u of movers) { const c = target.get(u.id); if (c !== undefined) { const l = byCell.get(c); if (l) l.push(u); else byCell.set(c, [u]); } }
+    for (const l of [...byCell.values()].filter((l) => l.length > 1).sort((a, b) => a[0].id - b[0].id)) {
+      const keep = l[this.rng.below(l.length)];
+      for (const u of l) if (u !== keep) target.delete(u.id);
+    }
+    // Head-on meetings between factions, and moves into a cell that a unit staying put holds.
+    const into = (u: Unit): Unit | undefined => { const id = this.occ.get(target.get(u.id)!); return id === undefined ? undefined : this.byId.get(id); };
+    for (const u of movers) {
+      if (!target.has(u.id)) continue;
+      const v = into(u);
+      if (v && target.get(v.id) === this.cell(u.x, u.y) && v.faction !== u.faction) { target.delete(u.id); target.delete(v.id); }
+    }
+    // A bot whose way is held by a bot that is not moving is not moving either, and so on back down the queue.
+    for (let changed = true; changed;) {
+      changed = false;
+      for (const u of movers) {
+        if (!target.has(u.id)) continue;
+        const v = into(u);
+        if (v && !target.has(v.id)) { target.delete(u.id); changed = true; }
+      }
+    }
+    // What is left moves: queues ending at an empty cell, friendly pairs passing, and rings.
+    const going = movers.filter((u) => target.has(u.id));
+    for (const u of going) this.occ.delete(this.cell(u.x, u.y));
+    for (const u of going) {
+      const c = target.get(u.id)!;
+      u.facing = this.acts.get(u.id)!.move!;
+      u.x = c % this.map.width; u.y = (c - u.x) / this.map.width;
+      this.occ.set(c, u.id);
+      u.fuel -= R.fuelPerMove;
+      u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
+      if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
+    }
+    for (const u of going) this.look(u);
+  }
+
   private deliver(w: Wreck, base: Unit, rec: TickRecord): void {
     const s = this.state;
     const f = s.factions[base.faction];
@@ -666,7 +710,17 @@ export class Match {
         for (const d of s.deposits) blocked.add(this.cell(d.x, d.y));
         for (const b of s.units) if (b.kind === 'base') blocked.add(this.cell(b.x, b.y));
         // Ground it has not seen is taken to be open, so it finds out by going there.
-        return pathDir((px, py) => !knows(this.cell(px, py)) || (this.land(px, py) && !blocked.has(this.cell(px, py))), this.map.width, this.map.height, u.x, u.y, x | 0, y | 0);
+        const open = (px: number, py: number) => !knows(this.cell(px, py)) || (this.land(px, py) && !blocked.has(this.cell(px, py)));
+        const W = this.map.width, H = this.map.height, tx = x | 0, ty = y | 0;
+        const plain = pathStep(open, W, H, u.x, u.y, tx, ty);
+        // A unit in one of the four cells beside it is in the way, and the bot goes round it if that costs no more than
+        // R.pathDetour extra steps; otherwise it keeps to the plain way and waits for the cell to clear (or, if it is a
+        // friend coming the other way, passes it). Only the four cells: it plans around what touches it, not traffic.
+        const near = new Set<number>();
+        for (const [dx, dy] of DIRS) { const nx = u.x + dx, ny = u.y + dy; if (this.inside(nx, ny) && this.occ.has(this.cell(nx, ny))) near.add(this.cell(nx, ny)); }
+        if (plain.dir < 0 || !near.size) return plain.dir;
+        const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
+        return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
       },
       scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id); return seen.length; },
       seenKind: (i) => seen[i]?.kind ?? 0, seenId: (i) => seen[i]?.id ?? 0, seenFaction: (i) => seen[i]?.faction ?? -1,
