@@ -30,7 +30,8 @@ export interface MatchSetup {
   recordImages?: boolean;
   /** False: a faction with no prep file starts with an empty library, and prompts carry no example designs. */
   examples?: boolean;
-  onProgress?: (tick: number) => void;
+  /** Called at every wake-up. `snapshot` returns the replay so far, for saving a long match as it goes. */
+  onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
 }
 export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number }
 
@@ -96,7 +97,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         writer.push(scrub(line));
       }
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });
-      setup.onProgress?.(tick);
+      setup.onProgress?.(tick, () => writer.bytes());
     }
     rec.tick(match.tick());
     for (const side of sides) side.view.track(match);

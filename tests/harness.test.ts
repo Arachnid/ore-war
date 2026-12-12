@@ -474,6 +474,13 @@ describe('prep, match and series', () => {
     expect(tried).toEqual([true]);
   });
 
+  it('a match in progress can hand over the replay so far', async () => {
+    const parts: { tick: number; ticks: number; ended: boolean }[] = [];
+    await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 250 }, factions: [scripted('a'), scripted('b')],
+      onProgress: (tick, snapshot) => { const r = parseReplay(snapshot()); parts.push({ tick, ticks: r.ticks.length, ended: !!r.end }); } });
+    expect(parts).toEqual([{ tick: 0, ticks: 0, ended: false }, { tick: 100, ticks: 100, ended: false }, { tick: 200, ticks: 200, ended: false }]);
+  });
+
   it('prep writes a file that a match loads', async () => {
     const file = await runPrep(new ScriptedAgent(async (_o, tools) => {
       await tools.call('save_design', { name: 'digger', kind: 'bot', parts: BASIC, source: IDLE });

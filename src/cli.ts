@@ -1,6 +1,6 @@
 // arena prep | run | view | verify
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -113,7 +113,13 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), skippedWakeUps: r.skipped };
   };
   const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages, examples: cfg.examples };
-  const progress = (tick: number) => { if (tick && tick % 1000 === 0) log(`  tick ${tick}`); };
+  // A long match against live models is expensive to lose: keep the replay so far on disk.
+  const partial = join(out, 'in-progress.replay.gz');
+  const progress = (tick: number, snapshot: () => Uint8Array) => {
+    if (!tick || tick % 500) return;
+    writeFileSync(partial, snapshot());
+    log(`  tick ${tick}`);
+  };
   if (cfg.series) {
     const matches: ReturnType<typeof save>[] = [];
     const s = await runSeries({ ...common, onProgress: progress, onMatch: (k, r, sites) => matches.push(save(k, r, sites)) });
@@ -124,6 +130,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     const sites = factions.map((_f, i) => i);
     save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
   }
+  rmSync(partial, { force: true });
   return 0;
 }
 
