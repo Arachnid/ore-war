@@ -98,6 +98,13 @@ describe('replay model', () => {
     expect(m.eventText(patched)).toBe(`blue reflashed its ${blue.design} #${blue.id} in the field`);
   });
 
+  it('says in words when a dry bot is hauled in by another faction\'s base', () => {
+    const blue = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 1)!;
+    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [{ type: 'consumed', id: blue.id, faction: 0, from: 1, x: blue.x, y: blue.y }] }) };
+    const m = new ReplayModel(edited);
+    expect(m.eventText(m.events.find((e) => e.type === 'consumed')!)).toBe(`red hauled in blue's dry ${blue.design} #${blue.id}`);
+  });
+
   it('collects the most recent log and trap lines of a unit', () => {
     const m = new ReplayModel(replay);
     const withTrap = replay.ticks.find((t) => t.traps.length);

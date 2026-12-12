@@ -69,7 +69,7 @@ export interface FactionState {
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
-export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }
+export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed' and 'consumed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }
 export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[] }
 
 export interface TickRecord {

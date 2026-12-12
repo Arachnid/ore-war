@@ -212,7 +212,7 @@ export class Ui {
       h('dt', {}, isBase ? 'Ore' : 'Carrying'), h('dd', {}, isBase ? String(u.ore) : u.ore || u.cargoFuel ? [u.ore && `${u.ore} ore`, u.cargoFuel && `${u.cargoFuel} fuel`].filter(Boolean).join(', ') : 'nothing'),
       h('dt', {}, 'Position'), h('dd', {}, isBase ? `${u.x}, ${u.y}` : `${u.x}, ${u.y}, facing ${FACING[u.facing] ?? u.facing}`),
       !isBase && h('dt', {}, 'Contact'), !isBase && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `${this.model.unit(tick, u.towing) ? 'dry bot' : 'wreck'} #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),

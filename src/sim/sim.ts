@@ -243,7 +243,8 @@ export class Match {
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
-    this.resolveMoves(acting.filter((u) => act(u).move !== undefined));
+    // A bot under tow does not move itself: it follows its tug into the cell the tug left.
+    this.resolveMoves(acting.filter((u) => act(u).move !== undefined && !this.towerOf(u.id)));
     // Mining.
     for (const u of acting) {
       const d = act(u).mine;
@@ -295,18 +296,34 @@ export class Match {
         u.fuel -= a; v.fuel += a;
       }
     }
-    // Towing.
+    // Towing: a wreck, or a bot out of fuel in one of the 8 cells around. No chains: a bot under tow hitches
+    // nothing, and a bot that is towing something cannot itself be hitched.
     for (const u of acting) {
       const id = act(u).tow;
-      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch) continue;
+      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || this.towerOf(u.id)) continue;
+      const v = this.byId.get(id);
+      if (v) {
+        if (v === u || v.kind !== 'bot' || v.fuel > 0 || v.towing || this.towerOf(v.id) || !this.adjacent(u, v)) continue;
+        u.towing = v.id;
+        continue;
+      }
       const w = this.wreck(id);
       if (!w || w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
       w.carriedBy = u.id; w.x = u.x; w.y = u.y; u.towing = w.id;
     }
     for (const u of acting) {
-      if (!act(u).release || !u.towing) continue;
-      const w = this.wreck(u.towing);
+      if (!act(u).release || !u.towing || !this.here(u)) continue;
+      const id = u.towing, v = this.byId.get(id);
       u.towing = 0;
+      if (v) {
+        // A bot let go beside a base of another faction than its own is taken in by it (the tug's own base
+        // first). Anywhere else, its own base included, it is simply left where it is.
+        const near = s.units.filter((b) => b.kind === 'base' && b.faction !== v.faction && (this.adjacent(u, b) || this.adjacent(v, b)));
+        const base = near.find((b) => b.faction === u.faction) ?? near[0];
+        if (base) this.consume(v, base, rec);
+        continue;
+      }
+      const w = this.wreck(id);
       if (!w) continue;
       w.carriedBy = 0; w.x = u.x; w.y = u.y;
       const bases = s.units.filter((b) => b.kind === 'base' && this.adjacent(u, b));
@@ -317,7 +334,7 @@ export class Match {
     const damage = new Map<number, number>();
     for (const u of acting) {
       const id = act(u).fire;
-      if (id === undefined || u.kind !== 'bot') continue;
+      if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
       const st = this.statsOf(u);
       const v = this.byId.get(id);
       if (!v || v === u || st.weaponRange === 0 || u.fuel < st.weaponFuel) continue;
@@ -337,7 +354,7 @@ export class Match {
     this.injected = [];
     for (const u of acting) {
       const x = act(u).tx;
-      if (!x) continue;
+      if (!x || !this.here(u)) continue;
       const range = u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange;
       if (range <= 0) continue;
       const power = Math.max(1, Math.min(x[2], range));
@@ -349,7 +366,7 @@ export class Match {
     }
     for (const u of acting) {
       const p = act(u).touch;
-      if (!p) continue;
+      if (!p || !this.here(u)) continue;
       const v = this.byId.get(p[0]);
       if (!v || v === u || !this.adjacent(u, v)) continue;
       let box = this.touchIn.get(v.id);
@@ -363,9 +380,12 @@ export class Match {
       const f = s.factions[u.faction];
       if (u.kind === 'bot') {
         if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+        // A bot destroyed under tow stays hitched, as a wreck, unless its tug went too.
+        const tug = this.towerOf(u.id);
+        const held = tug && tug.hp > 0 ? tug : undefined;
         s.wrecks.push({
-          id: u.id, faction: u.faction, designId: u.programDesign, x: u.x, y: u.y, ore: u.ore, cargoFuel: u.cargoFuel,
-          cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: 0,
+          id: u.id, faction: u.faction, designId: u.programDesign, x: held ? held.x : u.x, y: held ? held.y : u.y, ore: u.ore, cargoFuel: u.cargoFuel,
+          cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: held ? held.id : 0,
           partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], initData: [...u.initData],
           firmware: u.firmware, firmwareData: [...u.firmwareData],
         });
@@ -552,6 +572,17 @@ export class Match {
       if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
       target.set(u.id, this.cell(nx, ny));
     }
+    // A dry bot under tow goes where its tug was, and nobody else may take that cell from it.
+    const hauled: Unit[] = [];
+    for (const u of movers) {
+      const v = target.has(u.id) && u.towing ? this.byId.get(u.towing) : undefined;
+      if (v) { hauled.push(v); target.set(v.id, this.cell(u.x, u.y)); }
+    }
+    if (hauled.length) {
+      const reserved = new Set(hauled.map((v) => target.get(v.id)!));
+      for (const u of movers) if (reserved.has(target.get(u.id)!)) target.delete(u.id);
+      movers = [...movers, ...hauled].sort((a, b) => a.id - b.id);
+    }
     // Contests. Decided in order of the lowest id among the bots in each one, and that order is the same whichever
     // way the map is turned; within a contest, every bot is as likely as the others to win.
     const byCell = new Map<number, Unit[]>();
@@ -581,9 +612,10 @@ export class Match {
     for (const u of going) this.occ.delete(this.cell(u.x, u.y));
     for (const u of going) {
       const c = target.get(u.id)!;
-      u.facing = this.acts.get(u.id)!.move!;
       u.x = c % this.map.width; u.y = (c - u.x) / this.map.width;
       this.occ.set(c, u.id);
+      if (hauled.includes(u)) continue; // pulled, not driven: no fuel, no cooldown, same facing
+      u.facing = this.acts.get(u.id)!.move!;
       u.fuel -= R.fuelPerMove;
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
@@ -601,6 +633,23 @@ export class Match {
     f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
     rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
     s.wrecks.splice(s.wrecks.indexOf(w), 1);
+  }
+
+  /** A dry bot towed to another faction's base is taken in as a wreck would be: scrap ore, its cargo and fuel, and
+   *  a capture of its program, memory and variables. Its owner is told just what a death would tell it. */
+  private consume(v: Unit, base: Unit, rec: TickRecord): void {
+    const s = this.state, inst = this.instances.get(v.id);
+    const f = s.factions[base.faction], owner = s.factions[v.faction];
+    base.ore += Math.floor((v.cost * this.rules.scrapPct) / 100) + v.ore;
+    base.fuel += v.fuel + v.cargoFuel;
+    f.captures.push({
+      id: v.id, fromFaction: v.faction, designId: v.programDesign, partsDesign: v.partsDesign, firmware: v.firmware, firmwareData: [...v.firmwareData],
+      memory: inst?.memory().slice() ?? new Uint8Array(MEM), globals: inst?.globals() ?? [], initData: [...v.initData], tick: s.tick,
+    });
+    f.events.push({ tick: s.tick, type: 'captured', id: v.id, designId: v.programDesign, fromFaction: v.faction });
+    if (v.linked && owner.alive) owner.events.push({ tick: s.tick, type: 'lost', id: v.id, x: v.x, y: v.y });
+    rec.ev.push({ type: 'consumed', id: v.id, faction: base.faction, from: v.faction, x: v.x, y: v.y });
+    this.removeUnit(v);
   }
 
   private start(d: Design, u: Unit): BotInstance {
@@ -623,7 +672,13 @@ export class Match {
     this.instances.delete(u.id);
     this.maps.delete(u.id); this.fresh.delete(u.id); this.taken.delete(u.id);
     if (this.occ.get(this.cell(u.x, u.y)) === u.id) this.occ.delete(this.cell(u.x, u.y));
+    // A tug whose bot is gone without leaving a wreck (taken in, scrapped) is towing nothing.
+    if (!this.wreck(u.id)) for (const t of this.state.units) if (t.towing === u.id) t.towing = 0;
   }
+  /** The bot towing this unit, if any. */
+  private towerOf(id: number): Unit | undefined { return this.state.units.find((t) => t.towing === id && t.kind === 'bot'); }
+  /** Still on the map: not taken in or destroyed earlier in this tick. */
+  private here(u: Unit): boolean { return this.byId.get(u.id) === u; }
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
   private cell(x: number, y: number): number { return y * this.map.width + x; }
   private inside(x: number, y: number): boolean { return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height; }

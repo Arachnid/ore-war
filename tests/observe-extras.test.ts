@@ -31,10 +31,10 @@ describe('observation report: events, radio and wrecks', () => {
     f.heard.push({ tick: t, ch: 3, word: 1, bearing: 0, strength: 1 }, { tick: t, ch: 1, word: 2, bearing: 0, strength: 1 }, { tick: t, ch: 3, word: 3, bearing: 0, strength: 1 });
     f.captures.push({ id: 77, fromFaction: 1, designId: 0, partsDesign: 0, firmware: 0, firmwareData: [], memory: new Uint8Array(4), globals: [], initData: [], tick: t });
     const text = see().text;
-    expect(text).toContain(`tick ${t}: wreck 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
+    expect(text).toContain(`tick ${t}: wreck or dry bot 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
     expect(text).toContain('your base took 12 damage');
     expect(text).toContain('Radio: 3 word(s) heard by your base since the last wake-up (channel 1: 1, channel 3: 2). See radio_log.');
-    expect(text).toContain('Delivered wrecks you can study: 77');
+    expect(text).toContain('Delivered wrecks and dry bots you can study: 77');
   });
 
   it('reports each event once: the next wake-up starts from where the last one ended', async () => {
