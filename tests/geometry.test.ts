@@ -26,6 +26,38 @@ describe('geometry', () => {
     const d = pathDir(grid(rows), 5, 3, 2, 2, 2, 0);
     expect([1, 3]).toContain(d);
   });
+  // Cells visited walking from one cell to another by following pathDir.
+  const walk = (rows: string[], from: [number, number], to: [number, number]): [number, number][] => {
+    const cells: [number, number][] = [from]; let [x, y] = from;
+    const step = [[0, -1], [1, 0], [0, 1], [-1, 0]];
+    for (let i = 0; i < 500; i++) {
+      const d = pathDir(grid(rows), rows[0].length, rows.length, x, y, to[0], to[1]);
+      if (d < 0) break;
+      x += step[d][0]; y += step[d][1]; cells.push([x, y]);
+    }
+    return cells;
+  };
+  const OPEN = Array.from({ length: 12 }, () => '.'.repeat(12));
+  it('pathDir covers the longer leg first, whichever way that is', () => {
+    expect(pathDir(grid(OPEN), 12, 12, 0, 3, 10, 0)).toBe(1);  // east 10, north 3
+    expect(pathDir(grid(OPEN), 12, 12, 3, 0, 0, 10)).toBe(2);  // south 10, west 3
+    expect(pathDir(grid(OPEN), 12, 12, 10, 8, 0, 11)).toBe(3); // west 10, south 3
+    expect(pathDir(grid(OPEN), 12, 12, 8, 10, 11, 0)).toBe(0); // north 10, east 3
+  });
+  it('pathDir crosses a diagonal in a staircase, not along two edges', () => {
+    for (const [x, y] of walk(OPEN, [1, 1], [9, 9])) expect(Math.abs(x - y)).toBeLessThanOrEqual(1);
+    for (const [x, y] of walk(OPEN, [10, 2], [2, 10])) expect(Math.abs(x + y - 12)).toBeLessThanOrEqual(1);
+  });
+  it('pathDir favours no compass direction: a route turned a quarter is the route between the turned ends', () => {
+    // Walls that look the same after a quarter turn, so only the route can differ.
+    const rows = OPEN.map((r) => r.split(''));
+    const turn = ([x, y]: [number, number]): [number, number] => [11 - y, x];
+    for (let p: [number, number] = [3, 4], i = 0; i < 4; i++, p = turn(p)) { rows[p[1]][p[0]] = '#'; }
+    for (let p: [number, number] = [5, 2], i = 0; i < 4; i++, p = turn(p)) { rows[p[1]][p[0]] = '#'; }
+    const walls = rows.map((r) => r.join(''));
+    const trips: [[number, number], [number, number]][] = [[[0, 0], [11, 11]], [[1, 9], [10, 2]], [[0, 5], [11, 6]], [[2, 2], [9, 4]], [[5, 0], [5, 11]], [[3, 3], [3, 6]]];
+    for (const [a, b] of trips) expect(walk(walls, turn(a), turn(b))).toEqual(walk(walls, a, b).map(turn));
+  });
   it('pathDir returns -1 when the target is sealed off, and when already there', () => {
     const rows = ['.#...', '##...', '.....'];
     expect(pathDir(grid(rows), 5, 3, 4, 2, 0, 0)).toBe(-1);

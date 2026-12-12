@@ -29,6 +29,7 @@ export function lineOfSight(open: (x: number, y: number) => boolean, ax: number,
 /**
  * First step (0..3 = N E S W) of a shortest path from (sx,sy) to (tx,ty) over passable cells.
  * The target cell itself counts as reachable even if impassable, so "go to that deposit" works.
+ * Of equally short routes it takes the one that heads most directly for the target.
  * Returns -1 if there is no path or we are already there.
  */
 export function pathDir(passable: (x: number, y: number) => boolean, w: number, h: number, sx: number, sy: number, tx: number, ty: number): number {
@@ -55,10 +56,17 @@ export function pathDir(passable: (x: number, y: number) => boolean, w: number, 
   }
   const here = dist[sy * w + sx];
   if (here <= 0) return -1;
+  // Several first steps can be equally short. Take the one that points most nearly at the target, and of two that
+  // point equally well, the one the target lies clockwise of. Both tests are the same whichever way the map is
+  // turned, so no compass direction is favoured and no corner of a map gets more traffic than its mirror image.
+  const dx = tx - sx, dy = ty - sy;
+  let best = -1, bestAlong = 0, bestSide = 0;
   for (let d = 0; d < 4; d++) {
     const nx = sx + DIRS[d][0], ny = sy + DIRS[d][1];
     if (nx < 0 || ny < 0 || nx >= w || ny >= h) continue;
-    if (dist[ny * w + nx] === here - 1) return d;
+    if (dist[ny * w + nx] !== here - 1) continue;
+    const along = DIRS[d][0] * dx + DIRS[d][1] * dy, side = DIRS[d][0] * dy - DIRS[d][1] * dx;
+    if (best < 0 || along > bestAlong || (along === bestAlong && side > bestSide)) { best = d; bestAlong = along; bestSide = side; }
   }
-  return -1;
+  return best;
 }

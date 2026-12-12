@@ -13,6 +13,20 @@ describe('loadMap', () => {
     expect(m.deposits.some((d) => d.kind === 'ore')).toBe(true);
     expect(m.deposits.some((d) => d.kind === 'fuel')).toBe(true);
   });
+  it('the shipped map gives every starting site the same surroundings', () => {
+    // A quarter turn about the centre takes site i to site i + 1 and leaves walls and deposits where they were.
+    const f = file(), n = f.width;
+    expect(f.height).toBe(n);
+    const turn = (p: { x: number; y: number }) => ({ x: n - 1 - p.y, y: p.x });
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) {
+      const t = turn({ x, y });
+      if (f.rows[t.y][t.x] !== f.rows[y][x]) throw new Error(`terrain at ${x},${y} differs from its quarter turn ${t.x},${t.y}`);
+    }
+    f.sites.forEach((s, i) => expect(turn(s)).toEqual(f.sites[(i + 1) % f.sites.length]));
+    const key = (d: { x: number; y: number; kind: string; amount: number }) => `${d.kind} ${d.amount} at ${d.x},${d.y}`;
+    const all = new Set(f.deposits.map(key));
+    for (const d of f.deposits) expect(all).toContain(key({ ...d, ...turn(d) }));
+  });
   it('a map file with no deposits list is a map with no deposits', () => {
     const f = file() as Partial<MapFile>; delete f.deposits;
     expect(loadMap(f as MapFile, 4).deposits).toEqual([]);
