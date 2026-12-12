@@ -274,7 +274,9 @@ export class ToolExecutor {
         run: (a) => {
           const { match, faction } = this.link!;
           const fs = match.state.factions;
-          const to = typeof a.to === 'number' ? a.to : fs.findIndex((f) => f.name === a.to);
+          // Models often write the number as text ("3"); a faction name wins if one matches.
+          const named = fs.findIndex((f) => f.name === a.to);
+          const to = typeof a.to === 'number' ? a.to : named >= 0 ? named : /^\d+$/.test(String(a.to)) ? Number(a.to) : -1;
           if (!Number.isInteger(to) || !fs[to]) return err(`no such faction. Factions: ${fs.map((f, i) => `${i} ${f.name}`).join(', ')}`);
           if (to === faction) return err('that is you');
           if (typeof a.text !== 'string' || !a.text) return err('text must be a non-empty string');

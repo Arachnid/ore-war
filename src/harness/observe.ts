@@ -67,6 +67,11 @@ export class FactionView {
     for (const row of this.own.values()) if (!linkedNow.has(row.id)) row.linked = false;
 
     const seen = this.sightings(m);
+    // An own bot with no radio link is still seen, like anyone else's, while it is in view.
+    for (const v of seen) {
+      const row = v.kind === KIND.BOT && v.faction === this.faction ? this.own.get(v.id) : undefined;
+      if (row && !row.linked) { row.x = v.x; row.y = v.y; row.tick = s.tick; }
+    }
     const inView = new Set<number>();
     for (const v of seen) {
       if (v.kind !== KIND.ORE && v.kind !== KIND.FUEL) continue;
@@ -125,10 +130,10 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     const u = row.linked ? m.unit(row.id) : undefined;
     data.own.push({ ...row });
     if (u && base) linked.push([u.id, row.design, u.x, u.y, u.hp, u.fuel, u.ore, u.cargoFuel, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
-    else lostContact.push([row.id, row.design, row.x, row.y, `tick ${row.tick}`]);
+    else lostContact.push([row.id, row.design, row.x, row.y, row.tick === s.tick ? 'in sight now' : `tick ${row.tick}`]);
   }
   out.push(linked.length > 1 ? `Your linked units (${linked.length - 1}):\n${table(linked)}` : 'Your linked units: none');
-  if (lostContact.length > 1) out.push(`Out of contact (${lostContact.length - 1}). Position and time are from the last contact; what has happened since is unknown:\n${table(lostContact)}`);
+  if (lostContact.length > 1) out.push(`Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
   const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
   const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y']];

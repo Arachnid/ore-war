@@ -281,6 +281,12 @@ describe('tools', () => {
     expect(tools.dms).toEqual([{ to: 1, text: 'truce?' }]);
   });
 
+  it('send_dm accepts a faction number written as text', async () => {
+    const { tools } = await linked();
+    expect((await tools.call('send_dm', { to: '1', text: 'peace?' })).isError).toBeUndefined();
+    expect(tools.dms).toEqual([{ to: 1, text: 'peace?' }]);
+  });
+
   it('run_test reports passes, failures and bot logs, and saves the test', async () => {
     const tools = new ToolExecutor(await Library.withExamples());
     const src = (limit: number) => `export function run(): void { world(16, 10); const b = base(0, 2, 2); deposit(6, 2, ORE, 100); spawn("miner", 0, 3, 2); step(200); check(unitCargoOre(b) > ${limit}, "ore should arrive"); }`;
@@ -326,6 +332,22 @@ describe('observation', () => {
     expect(o.text).toMatch(/10 +2 +ore +50 +now/);
   });
 
+  it('shows an own unit with no radio link where it is, while the base can see it', async () => {
+    const { m, lib, step, see } = await scene();
+    // No antenna, so it is never linked. It steps away from the factory and parks in plain view of the base.
+    await lib.save('mute', 'bot', { ...BASIC, antenna: 0 }, `let n = 0; export function tick(): void { if (n < 4) { n++; move(E); } }`);
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    await tools.call('queue_build', { design: 'mute' });
+    step(80);
+    const mute = m.state.units.find((u) => u.faction === 0 && u.kind === 'bot')!;
+    expect(mute.linked).toBe(false);
+    expect(mute.x).toBeGreaterThan(3);
+    expect((mute.x - 2) ** 2 + (mute.y - 2) ** 2).toBeLessThanOrEqual(m.rules.base.sight ** 2);
+    const o = see();
+    expect(o.data.own.find((u) => u.id === mute.id)).toMatchObject({ linked: false, x: mute.x, y: mute.y, tick: m.state.tick });
+    expect(o.text).toMatch(new RegExp(`^${mute.id} +mute +${mute.x} +${mute.y} +in sight now`, 'm'));
+  });
+
   it('shows an unlinked unit only at its last known position, even after it has died', async () => {
     const { m, lib, step, see } = await scene();
     await lib.save('walker', 'bot', ANT, WALK);
@@ -337,7 +359,10 @@ describe('observation', () => {
     expect(walker.x).toBeGreaterThan(7);
     const row = (o: Observation) => o.data.own.find((u) => u.id === walker.id)!;
     const before = row(see());
-    expect(before).toMatchObject({ linked: false, x: walker.lastLinked!.x, y: walker.lastLinked!.y, tick: walker.lastLinked!.tick + 1 });
+    // Last known is where it left the base's sight, which reaches further than the radio link did.
+    expect(before.linked).toBe(false);
+    expect(before.x).toBeGreaterThanOrEqual(walker.lastLinked!.x);
+    expect(before.tick).toBeLessThan(m.state.tick);
     expect(before.x).toBeLessThan(walker.x);
     expect(see().text).toMatch(/Out of contact/);
 
