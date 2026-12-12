@@ -51,6 +51,8 @@ export class Match {
   private factionMapVersion: number[] = [];
   /** The version of its faction's map each bot last took in at the base. */
   private taken = new Map<number, number>();
+  /** Per faction, the ids of other factions' units it has been told it has seen. */
+  private sighted: Set<number>[] = [];
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
@@ -59,7 +61,7 @@ export class Match {
     this.rng = new Rng(opts.seed);
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
-      this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0);
+      this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
       const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, queue: [], captures: [], heard: [], events: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
@@ -448,6 +450,7 @@ export class Match {
         if (u.linked) u.lastLinked = { tick: t, x: u.x, y: u.y };
       }
     }
+    this.firstSightings(t);
     // Maps. A bot in contact, or beside its base, passes on what it has learnt; a bot beside its base also takes
     // in what the faction knows. Nothing comes back down the radio link: a bot in the field knows what it has seen.
     const docked: Unit[] = [];
@@ -597,6 +600,28 @@ export class Match {
         own[c] = 1;
         if (news) news.push(c); else this.factionMapVersion[u.faction]++;
       }
+  }
+  /** A faction is told the first time its base or a bot in contact sees each unit of another faction, where it
+   *  was and which of its units saw it (the lowest id, if several did). Seen only by bots out of contact, it is not
+   *  told. Units already sighted are skipped before any line of sight is worked out, so this stays cheap. */
+  private firstSightings(t: number): void {
+    const s = this.state;
+    s.factions.forEach((f, fi) => {
+      if (!f.alive) return;
+      const known = this.sighted[fi];
+      let eyes: { u: Unit; r2: number }[] | null = null;
+      for (const v of s.units) {
+        if (v.faction === fi || known.has(v.id)) continue;
+        eyes ??= s.units.filter((u) => u.faction === fi && (u.kind === 'base' || u.linked)).map((u) => {
+          const r = u.kind === 'base' ? this.rules.base.sight : this.statsOf(u).sight;
+          return { u, r2: r * r };
+        });
+        const by = eyes.find(({ u, r2 }) => dist2(u.x, u.y, v.x, v.y) <= r2 && lineOfSight(this.notWall, u.x, u.y, v.x, v.y));
+        if (!by) continue;
+        known.add(v.id);
+        f.events.push({ tick: t, type: 'sighted', id: v.id, faction: v.faction, kind: v.kind, x: v.x, y: v.y, by: by.u.id });
+      }
+    });
   }
   private hasDeposit(x: number, y: number): boolean { return this.state.deposits.some((d) => d.x === x && d.y === y); }
   /** The cells a new bot may appear on, best first: the four beside the base and then the four

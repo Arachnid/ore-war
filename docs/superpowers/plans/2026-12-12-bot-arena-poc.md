@@ -27,7 +27,7 @@
 
 - Only wrecks can be towed, not dry bots.
 - Move conflicts resolve in unit-id order instead of all at once.
-- "Enemies first sighted" is left out of the agent's event log.
+- "Enemies first sighted" was left out of the agent's event log at first; it has since been added (a `sighted` faction event, shown in the wake-up report).
 - Bots get a host path-finding helper (`pathDir`) at a fixed step charge. Path-finding inside a 64 KB, few-thousand-step budget would otherwise dominate every design.
 - Step metering charges per function entry and per loop iteration, by the static instruction count of that region. Library code is charged but never interrupted mid-call; user code is cut off at the next function entry or loop iteration once the budget is spent.
 - Reflashing wipes the bot's memory.
