@@ -59,7 +59,7 @@ export class FactionView {
       const base = m.unit(f.baseId);
       if (e.type === 'built' && e.id !== undefined && base)
         this.own.set(e.id, { id: e.id, design: m.designs[e.designId!]?.name ?? '?', linked: false, x: base.x, y: base.y, tick: e.tick });
-      if (e.type === 'lost' && e.id !== undefined) this.own.delete(e.id);
+      if ((e.type === 'lost' || e.type === 'scrapped') && e.id !== undefined) this.own.delete(e.id);
       // A bot one of ours took over: known from that moment, at the place it happened.
       if (e.type === 'seized' && e.id !== undefined) { const u = m.unit(e.id); this.own.set(e.id, { id: e.id, design: u ? designName(m, u) : '?', linked: false, x: e.x!, y: e.y!, tick: e.tick }); }
     }

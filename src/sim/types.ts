@@ -82,5 +82,6 @@ export type Command =
   | { t: 'build'; faction: number; designId: number; initData: number[]; firmware?: number; firmwareData?: number[] }
   | { t: 'cancel'; faction: number; index: number }
   | { t: 'baseProgram'; faction: number; designId: number }
-  | { t: 'reflash'; faction: number; unitId: number; designId: number; firmware?: number; firmwareData?: number[] };
+  | { t: 'reflash'; faction: number; unitId: number; designId: number; firmware?: number; firmwareData?: number[] }
+  | { t: 'scrap'; faction: number; unitId: number };
 export interface CommandResult { ok: boolean; error?: string }

@@ -483,6 +483,45 @@ describe('flashing', () => {
   });
 });
 
+describe('scrapping', () => {
+  it('a base breaks up one of its own docked bots for half its cost, its cargo and its fuel, and leaves no wreck', async () => {
+    const m = world(open(12, 8));
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const bot = m.spawn(0, await addDesign(m, 0, IDLE), 2, 2);
+    bot.ore = 7; bot.cargoFuel = 5; bot.fuel = 31;
+    const ore = base.ore, fuel = base.fuel;
+    expect(m.apply([{ t: 'scrap', faction: 0, unitId: bot.id }])[0]).toEqual({ ok: true });
+    expect(m.unit(bot.id)).toBeUndefined();
+    expect(base.ore - ore).toBe(Math.floor((designCost(BASIC) * RULES.scrapPct) / 100) + 7);
+    expect(base.fuel - fuel).toBe(36);
+    const rec = run(m, 1)[0];
+    expect(m.state.wrecks).toEqual([]);
+    expect(rec.ev).toContainEqual({ type: 'scrapped', id: bot.id, faction: 0, x: 2, y: 2 });
+    expect(rec.units.some((u) => u[0] === bot.id)).toBe(false);
+    expect(m.state.factions[0].events.filter((e) => e.type === 'lost')).toEqual([]);
+  });
+  it('refuses a bot that is not docked, not its own, or not a bot', async () => {
+    const m = world(open(12, 8));
+    const idle = await addDesign(m, 0, IDLE);
+    const far = m.spawn(0, idle, 6, 4), theirs = m.spawn(1, await addDesign(m, 1, IDLE), 2, 2);
+    expect(m.apply([{ t: 'scrap', faction: 0, unitId: far.id }])[0]).toEqual({ ok: false, error: 'the bot is not docked at your base' });
+    expect(m.apply([{ t: 'scrap', faction: 0, unitId: theirs.id }])[0]).toEqual({ ok: false, error: 'no such bot of yours' });
+    expect(m.apply([{ t: 'scrap', faction: 0, unitId: m.state.factions[0].baseId }])[0].ok).toBe(false);
+    expect(m.state.units.length).toBe(4);
+  });
+  it('a bot scrapped while towing leaves the wreck it had where it stood', async () => {
+    const m = world(open(12, 8));
+    const tug = m.spawn(0, await addDesign(m, 0, FIND('WRECK', 'true', 'tow(seenId(i));'), { hitch: 1 }), 2, 2);
+    const dead = m.spawn(1, await addDesign(m, 1, IDLE), 3, 2);
+    dead.hp = 0;
+    run(m, 3);
+    expect(tug.towing).toBe(dead.id);
+    m.apply([{ t: 'scrap', faction: 0, unitId: tug.id }]);
+    run(m, 1);
+    expect(m.state.wrecks.map((w) => [w.id, w.carriedBy])).toEqual([[dead.id, 0]]);
+  });
+});
+
 describe('match rules', () => {
   it('a base at zero is eliminated and its bots keep running', async () => {
     const m = world(open(20, 10));

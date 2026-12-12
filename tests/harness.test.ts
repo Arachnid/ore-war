@@ -467,6 +467,24 @@ describe('observation', () => {
     expect(o.data.enemies.find((u) => u.id === prize.id)).toBeUndefined();
   });
 
+  it('scrap breaks up a docked bot of one\'s own, says what came back, and the bot leaves the report without being called lost', async () => {
+    const { m, lib, step, see } = await scene();
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    const id = await addDesign(m, 0, IDLE, ANT);
+    const near = m.spawn(0, id, 3, 3), far = m.spawn(0, id, 9, 5);
+    step(2);
+    expect(see().data.own.map((u) => u.id).sort()).toEqual([near.id, far.id].sort());
+    expect((await tools.call('scrap', { unit: far.id })).isError).toBe(true);
+    const r = await tools.call('scrap', { unit: near.id });
+    expect(r.text).toMatch(new RegExp(`unit ${near.id} scrapped: \\d+ ore and \\d+ fuel back to the base`));
+    step(1);
+    const o = see();
+    expect(o.data.own.map((u) => u.id)).toEqual([far.id]);
+    expect(o.text).not.toMatch(/lost/);
+    expect(tools.defs().some((d) => d.name === 'scrap')).toBe(true);
+    expect(systemPrompt({ mode: 'prep', budgets: BUDGETS })).toContain('Scrapping:');
+  });
+
   it('remembers a deposit at the amount last seen', async () => {
     const { m, step, see } = await scene();
     const scout = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 7, 2);

@@ -66,6 +66,13 @@ describe('replay model', () => {
     for (const e of built) expect(m.unit(e.frame, e.id!)).toBeDefined();
   });
 
+  it('says when a base scraps one of its own bots', () => {
+    const miner = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 0)!;
+    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [{ type: 'scrapped', id: miner.id, faction: 0, x: miner.x, y: miner.y }] }) };
+    const m = new ReplayModel(edited);
+    expect(m.eventText(m.events.find((e) => e.type === 'scrapped')!)).toBe(`red scrapped its ${miner.design} #${miner.id}`);
+  });
+
   it('names the firmware a bot carries, when the replay records it', () => {
     const m0 = new ReplayModel(replay);
     const miner = m0.units(399).find((u) => u.kind === 'bot' && u.design === 'miner')!;

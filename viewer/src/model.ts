@@ -120,6 +120,7 @@ export class ReplayModel {
       case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;
       case 'eliminated': return `${name(e.faction)} is eliminated`;
       case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
+      case 'scrapped': return `${name(e.faction)} scrapped its ${what}`;
       case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
       default: return null;
     }

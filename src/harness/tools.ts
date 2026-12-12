@@ -1,7 +1,7 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designStats } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designStats, RULES } from '../config';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
 import type { Command } from '../sim/types';
@@ -235,6 +235,18 @@ export class ToolExecutor {
           const fw = this.firmware(a);
           if ('text' in fw) return fw;
           return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d), ...fw.cmd }) ?? ok(`unit ${u.id} now runs "${d.name}"${fw.name ? ` and carries "${fw.name}" as firmware` : ''}`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'scrap', description: `Break up one of your bots that is next to your base. The base gets ${RULES.scrapPct}% of the bot's build cost back in ore, plus its cargo and the fuel in its tank. The bot is gone for good and leaves no wreck.`, schema: obj({ unit: INT }, ['unit']) },
+        run: (a) => {
+          if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
+          const { match, faction } = this.link!;
+          const u = match.unit(a.unit as number), base = match.unit(match.state.factions[faction].baseId);
+          if (!u || !base || u.faction !== faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
+          const ore = base.ore, fuel = base.fuel;
+          return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.fuel - fuel} fuel back to the base`);
         },
       },
       {

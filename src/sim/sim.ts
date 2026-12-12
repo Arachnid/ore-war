@@ -40,6 +40,8 @@ export class Match {
   private acts = new Map<number, Acts>();
   private logs: [number, string][] = [];
   private injected: Tx[] = [];
+  /** Things done between ticks, by command, that the next tick's record should carry. */
+  private pendingEv: SimEvent[] = [];
   // Terrain is learnt, not given. Each bot carries a map of the cells it has seen for itself or been handed at
   // its base; each faction has the map its base and its agent go by. 1 = known.
   private maps = new Map<number, Uint8Array>();
@@ -176,6 +178,16 @@ export class Match {
       const u = this.byId.get(c.unitId);
       if (!u || u.faction !== c.faction || u.kind !== 'bot') return { ok: false, error: 'no such bot of yours' };
       if (!this.adjacent(u, base)) return { ok: false, error: 'the bot is not docked at your base' };
+      if (c.t === 'scrap') {
+        // Broken up at the dock: part of its cost comes back as ore, with whatever it held. No wreck is left.
+        if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+        const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, fuel = u.fuel + u.cargoFuel;
+        base.ore += ore; base.fuel += fuel;
+        f.events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
+        this.pendingEv.push({ type: 'scrapped', id: u.id, faction: u.faction, x: u.x, y: u.y });
+        this.removeUnit(u);
+        return { ok: true };
+      }
       const d = own(c.designId, 'bot');
       if (typeof d === 'string') return { ok: false, error: d };
       const fw = firmwareOf(c);
@@ -194,7 +206,7 @@ export class Match {
 
   tick(): TickRecord {
     const s = this.state, R = this.rules, t = s.tick;
-    const rec: TickRecord = { t, units: [], wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots: [], ev: [], logs: [], traps: [], steps: [] };
+    const rec: TickRecord = { t, units: [], wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots: [], ev: this.pendingEv.splice(0), logs: [], traps: [], steps: [] };
     this.logs = rec.logs;
     this.acts.clear();
 
