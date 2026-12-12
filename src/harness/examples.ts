@@ -41,7 +41,8 @@ function nextTo(x: i32, y: i32): i32 {
 }
 // A cell known to be no place to go. Ground not yet seen is worth a look.
 function closed(x: i32, y: i32): bool { const t = terrain(x, y); return t != 0 && t != UNKNOWN; }
-// One step towards (x,y). pathDir ignores other bots, so sidestep at random when held up.
+// One step towards (x,y). pathDir goes round a bot right beside it when that is short and friends pass each other,
+// but an enemy, or a crowd, can still hold it up: then sidestep at random.
 function go(x: i32, y: i32): void {
   if (posX() == lastX && posY() == lastY) stuck++; else stuck = 0;
   lastX = posX(); lastY = posY();

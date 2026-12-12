@@ -18,6 +18,7 @@ export const RULES = {
   towSlowdown: 2,
   txCostDivisor: 48, // fuel = ceil(power^2 / divisor), minimum 1
   pathDirCost: 60,
+  pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
   flashFuel: 1,   // fuel per tick of flashing

@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { bearing16, lineOfSight, pathDir, dist2 } from '../src/sim/geometry';
+import { bearing16, lineOfSight, pathDir, pathStep, dist2 } from '../src/sim/geometry';
 import { Rng } from '../src/sim/rng';
 import { designCost, designStats, validateParts, RULES } from '../src/config';
 
@@ -66,6 +66,11 @@ describe('geometry', () => {
   it('pathDir treats an impassable target as reachable from its neighbours', () => {
     const rows = ['..#..'];
     expect(pathDir(grid(rows), 5, 1, 0, 0, 2, 0)).toBe(1);
+  });
+  it('pathStep gives pathDir\'s step and the length of the path', () => {
+    const rows = ['.....', '.###.', '.....'];
+    expect(pathStep(grid(rows), 5, 3, 2, 2, 2, 0)).toEqual({ dir: pathDir(grid(rows), 5, 3, 2, 2, 2, 0), dist: 6 });
+    expect(pathStep(grid(rows), 5, 3, 2, 2, 2, 2)).toEqual({ dir: -1, dist: 0 });
   });
   it('dist2 is squared distance', () => { expect(dist2(0, 0, 3, 4)).toBe(25); });
 });
