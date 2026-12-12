@@ -535,14 +535,15 @@ describe('match rules', () => {
     expect(m.finished()).toBe(true);
     expect(m.ranking()).toEqual([1, 0]);
   });
-  it('at the tick cap, survivors rank by base hit points and then by what they own', async () => {
+  it('at the tick cap, survivors rank by base hit points only: what they own does not count', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: [{ x: 1, y: 1 }, { x: 18, y: 8 }, { x: 18, y: 1 }] });
     m.unit(m.state.factions[0].baseId)!.hp = 100;
     m.unit(m.state.factions[2].baseId)!.ore += 50;
     expect(m.finished()).toBe(false);
     run(m, 3);
     expect(m.finished()).toBe(true);
-    expect(m.ranking()).toEqual([2, 1, 0]);
+    expect(m.placings()).toEqual([2, 0, 0]);
+    expect(m.ranking()).toEqual([1, 2, 0]);
   });
   it('unit ids are unique and not sequential', async () => {
     const m = world(open(30, 10));

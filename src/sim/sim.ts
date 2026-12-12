@@ -51,6 +51,8 @@ export class Match {
   private factionMapVersion: number[] = [];
   /** The version of its faction's map each bot last took in at the base. */
   private taken = new Map<number, number>();
+  /** Per faction, the ids of other factions' units it has been told it has seen. */
+  private sighted: Set<number>[] = [];
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
@@ -59,7 +61,7 @@ export class Match {
     this.rng = new Rng(opts.seed);
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
-      this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0);
+      this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
       const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, queue: [], captures: [], heard: [], events: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
@@ -448,6 +450,7 @@ export class Match {
         if (u.linked) u.lastLinked = { tick: t, x: u.x, y: u.y };
       }
     }
+    this.firstSightings(t);
     // Maps. A bot in contact, or beside its base, passes on what it has learnt; a bot beside its base also takes
     // in what the faction knows. Nothing comes back down the radio link: a bot in the field knows what it has seen.
     const docked: Unit[] = [];
@@ -482,22 +485,25 @@ export class Match {
     return this.state.tick >= this.rules.tickCap || (withBase.length > 1 && withBase.filter((f) => f.alive).length <= 1);
   }
 
-  /** Faction numbers, best first. Survivors by base hit points then assets; the eliminated by how long they lasted. */
-  ranking(): number[] {
-    const s = this.state;
-    const assets = (fi: number) => {
-      const base = this.byId.get(s.factions[fi].baseId);
-      let v = base ? base.ore : 0;
-      for (const u of s.units) if (u.faction === fi && u.kind === 'bot') v += u.cost + u.ore;
-      return v;
+  /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
+   *  Survivors come first, by base hit points alone; nothing they own counts, and equal hit points is a draw.
+   *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
+  placings(): number[] {
+    const fs = this.state.factions;
+    const hp = (i: number) => Math.max(0, this.byId.get(fs[i].baseId)?.hp ?? 0);
+    /** Above zero when faction a did strictly better than faction b. */
+    const better = (a: number, b: number): number => {
+      const fa = fs[a], fb = fs[b];
+      if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
+      return fa.alive ? hp(a) - hp(b) : fa.eliminatedAt - fb.eliminatedAt;
     };
-    return s.factions.map((_f, i) => i).sort((a, b) => {
-      const fa = s.factions[a], fb = s.factions[b];
-      if (fa.alive !== fb.alive) return fa.alive ? -1 : 1;
-      if (!fa.alive) return fb.eliminatedAt - fa.eliminatedAt || a - b;
-      const ha = this.byId.get(fa.baseId)?.hp ?? 0, hb = this.byId.get(fb.baseId)?.hp ?? 0;
-      return hb - ha || assets(b) - assets(a) || a - b;
-    });
+    return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
+  }
+
+  /** Faction numbers, best first, as placings() orders them; factions that draw are listed in faction order. */
+  ranking(): number[] {
+    const p = this.placings();
+    return p.map((_p, i) => i).sort((a, b) => p[a] - p[b] || a - b);
   }
 
   /** Everything that must match for two runs to count as the same. */
@@ -594,6 +600,28 @@ export class Match {
         own[c] = 1;
         if (news) news.push(c); else this.factionMapVersion[u.faction]++;
       }
+  }
+  /** A faction is told the first time its base or a bot in contact sees each unit of another faction, where it
+   *  was and which of its units saw it (the lowest id, if several did). Seen only by bots out of contact, it is not
+   *  told. Units already sighted are skipped before any line of sight is worked out, so this stays cheap. */
+  private firstSightings(t: number): void {
+    const s = this.state;
+    s.factions.forEach((f, fi) => {
+      if (!f.alive) return;
+      const known = this.sighted[fi];
+      let eyes: { u: Unit; r2: number }[] | null = null;
+      for (const v of s.units) {
+        if (v.faction === fi || known.has(v.id)) continue;
+        eyes ??= s.units.filter((u) => u.faction === fi && (u.kind === 'base' || u.linked)).map((u) => {
+          const r = u.kind === 'base' ? this.rules.base.sight : this.statsOf(u).sight;
+          return { u, r2: r * r };
+        });
+        const by = eyes.find(({ u, r2 }) => dist2(u.x, u.y, v.x, v.y) <= r2 && lineOfSight(this.notWall, u.x, u.y, v.x, v.y));
+        if (!by) continue;
+        known.add(v.id);
+        f.events.push({ tick: t, type: 'sighted', id: v.id, faction: v.faction, kind: v.kind, x: v.x, y: v.y, by: by.u.id });
+      }
+    });
   }
   private hasDeposit(x: number, y: number): boolean { return this.state.deposits.some((d) => d.x === x && d.y === y); }
   /** The cells a new bot may appear on, best first: the four beside the base and then the four

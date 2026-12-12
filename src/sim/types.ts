@@ -57,7 +57,13 @@ export interface QueueItem { designId: number; initData: number[]; progress: num
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; firmwareData: number[]; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
-export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number; /** the own unit that did it */ by?: number }
+export interface FactionEvent {
+  tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number;
+  /** the own unit that did it (for 'sighted': that saw it) */
+  by?: number;
+  /** 'sighted': the faction and kind of the unit seen */
+  faction?: number; kind?: 'bot' | 'base';
+}
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];

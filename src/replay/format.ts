@@ -23,7 +23,9 @@ export interface WakeLine {
 export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
-export interface EndLine { k: 'end'; tick: number; ranking: number[] }
+/** `ranking`: faction numbers, best first (drawn factions in faction order). `places`: each faction's place, 0 best,
+ *  shared by factions that drew; replays written before draws existed lack it. */
+export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[] }
 export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
 
 export interface Replay {
@@ -41,4 +43,22 @@ export function b64decode(text: string): Uint8Array {
   const out = new Uint8Array(s.length);
   for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
   return out;
+}
+
+/** Each faction's place, 0 best. A replay from before draws existed has only its ranking, which had no ties. */
+export function placesOf(end: EndLine): number[] {
+  if (end.places) return end.places;
+  const out: number[] = [];
+  end.ranking.forEach((f, i) => (out[f] = i));
+  return out;
+}
+export const ordinal = (n: number): string => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : Math.min(n % 10, 4) % 4]}`;
+/** A faction's place for people: "1st", "3rd", and "1st=" when it is shared with another faction. */
+export function placeLabel(places: number[], faction: number): string {
+  const p = places[faction];
+  return ordinal(p + 1) + (places.some((q, i) => i !== faction && q === p) ? '=' : '');
+}
+/** Every faction, best first (drawn ones in faction order), as "<place> <name>". */
+export function standingsText(places: number[], name: (faction: number) => string): string[] {
+  return places.map((_p, i) => i).sort((a, b) => places[a] - places[b] || a - b).map((f) => `${placeLabel(places, f)} ${name(f)}`);
 }
