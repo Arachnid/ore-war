@@ -2,6 +2,7 @@
 // Usage: npx tsx scripts/match-report.ts <replay.gz>
 import { readFileSync } from 'node:fs';
 import { parseReplay } from '../src/replay/reader';
+import { PRICES, addUsage, describeUsage, noUsage, usd } from '../src/harness/spend';
 
 const r = parseReplay(readFileSync(process.argv[2]));
 const F = r.header.factions;
@@ -20,6 +21,7 @@ for (const t of r.ticks) {
   for (const e of t.ev) { (evCount[e.type] ??= zero()); if (e.faction !== undefined) evCount[e.type][e.faction]++; }
 }
 console.log(`ticks ${last.t}; ranking ${r.end?.ranking.map((f) => F[f].name).join(' > ')}`);
+let total = 0;
 for (let f = 0; f < n; f++) {
   const base = last.units.find((u) => u[1] === 1 && u[2] === f);
   const bots = last.units.filter((u) => u[1] === 0 && u[2] === f);
@@ -33,8 +35,12 @@ for (let f = 0; f < n; f++) {
   console.log(`   built: ${Object.entries(built[f]).map(([k, v]) => `${k}×${v}`).join(', ')}`);
   console.log(`   damage dealt to: ${dealt[f].map((d, g) => `${F[g].name} ${d}`).join(', ')};  radio words sent ${tx[f]}`);
   console.log(`   wake-ups ${wakes.length}, skipped ${wakes.filter((w) => w.skipped).length}, tool calls ${calls}: ${Object.entries(tools).map(([k, v]) => `${k} ${v}`).join(', ')}`);
+  const used = noUsage();
+  for (const w of wakes) if (w.usage) addUsage(used, w.usage);
+  if (used.calls) { const cost = usd(used, PRICES[F[f].model ?? '']); if (cost !== null) total += cost; console.log(`   spend: ${describeUsage(used, cost)}`); }
   console.log(`   designs saved in match: ${r.designs.filter((d) => d.faction === f).map((d) => d.name).join(', ')}`);
   for (const w of wakes) for (const d of w.dms) console.log(`   DM @${w.tick} -> ${F[d.to].name}: ${d.text.slice(0, 300)}`);
   for (const w of wakes) if (w.skipped) console.log(`   skipped @${w.tick}: ${w.skipped.slice(0, 200)}`);
 }
+if (total) console.log(`\nspend on the match, at list prices: $${total.toFixed(2)}`);
 console.log('\nevents by type and faction:', JSON.stringify(evCount));

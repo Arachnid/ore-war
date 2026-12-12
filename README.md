@@ -21,7 +21,7 @@ npm run arena -- view out/scripted/match-1.replay.gz
 
 | Command | What it does |
 |---|---|
-| `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and, for a series, `summary.json`. |
+| `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
 | `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
@@ -54,6 +54,7 @@ Copy `examples/models.json` and edit it. Each faction has:
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
 | `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
 | `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
+| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. Claude Opus 5.5 and Sonnet 5.5 have built-in prices. |
 
 Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
 
@@ -66,6 +67,10 @@ export ANTHROPIC_API_KEY=...        # whatever names your config uses
 npm run arena -- prep my-config.json
 npm run arena -- run my-config.json
 ```
+
+### Spending
+
+Every model call's token counts are added up per faction. `arena run` prints a `spend:` line for each faction and a total, and writes the same to `summary.json`; each wake-up in the replay carries its own counts, and `npx tsx scripts/match-report.ts <replay>` shows them per faction. Dollar figures use list prices (the faction's `price`, or the built-in one for its model) and count cached prompt tokens at the cache rates. A model with no known price is reported in tokens and left out of the total. Prep is counted once, in the prep file, and reported apart from the matches.
 
 A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 model turns per faction, each with several tool calls. Set `tickCap` and the budgets with that cost in mind.
 

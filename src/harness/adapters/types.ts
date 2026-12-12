@@ -12,7 +12,7 @@ export interface Msg { role: 'user' | 'assistant'; content: Block[] }
 export interface ToolDef { name: string; description: string; schema: Record<string, unknown> }
 export type Stop = 'end' | 'tool_use' | 'max_tokens' | 'refusal';
 export interface CompleteRequest { system: string; messages: Msg[]; tools: ToolDef[]; maxTokens: number }
-export interface Completion { content: Block[]; stop: Stop; usage: { input: number; output: number } }
+export interface Completion { content: Block[]; stop: Stop; usage: { input: number; output: number; /** parts of `input` served from, and written to, the provider's prompt cache */ cacheRead?: number; cacheWrite?: number } }
 export interface ModelAdapter { complete(req: CompleteRequest): Promise<Completion> }
 
 /** One faction's model, as written in a config file. The key itself is never in the file. */

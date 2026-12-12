@@ -13,6 +13,7 @@ import { readPrep, writePrep, type PrepFile } from './harness/library';
 import { DEFAULT_BUDGETS, runMatch, runSeries, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
 import { systemPrompt } from './harness/prompt';
+import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent } from './harness/scripted';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
@@ -28,6 +29,8 @@ export interface FactionConfig extends EndpointConfig {
   prep?: string;
   /** Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants. */
   instructions?: string;
+  /** US dollars per million tokens, for the spend report. Known models have a built-in price. */
+  price?: Price;
 }
 export interface ArenaConfig {
   map: string; seed?: number; series?: boolean; out?: string;
@@ -110,7 +113,21 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     writeFileSync(path, r.replay);
     log(`match ${k + 1}: ${r.ticks} ticks, ${r.ranking.map((f, place) => `${ordinal(place + 1)} ${names[f]}`).join(', ')}` +
       (r.skipped ? `, ${r.skipped} wake-up(s) skipped` : '') + `  ->  ${path}`);
-    return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), skippedWakeUps: r.skipped };
+    r.usage.forEach((u, i) => addUsage(used[i], u));
+    return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), skippedWakeUps: r.skipped, usage: r.usage };
+  };
+  // What the games cost. A faction that called no model cost nothing; one with no known price is left out of the total.
+  const used = factions.map(() => noUsage());
+  const priceOf = (i: number) => cfg.factions[i].price ?? PRICES[cfg.factions[i].model ?? ''];
+  const costOf = (u: ReturnType<typeof noUsage>, i: number) => (u.calls ? usd(u, priceOf(i)) : 0);
+  const spend = () => {
+    const rows = factions.map((f, i) => ({ name: f.name, model: f.model, usage: used[i], usd: costOf(used[i], i) }));
+    const prep = factions.map((f, i) => ({ name: f.name, usage: f.prep?.usage ?? noUsage(), usd: costOf(f.prep?.usage ?? noUsage(), i) })).filter((p) => p.usage.calls);
+    for (const row of rows) if (row.usage.calls) log(`spend: ${row.name} (${row.model}) ${describeUsage(row.usage, row.usd)}`);
+    const total = rows.reduce((a, row) => a + (row.usd ?? 0), 0);
+    const unpriced = rows.filter((row) => row.usd === null).map((row) => row.name);
+    log(`spend: $${total.toFixed(2)} for ${cfg.series ? 'the series' : 'the match'}` + (prep.length ? `, plus $${prep.reduce((a, p) => a + (p.usd ?? 0), 0).toFixed(2)} spent once on prep` : '') + (unpriced.length ? ` (no price known for ${unpriced.join(', ')})` : ''));
+    return { factions: rows, usd: total, prep, unpriced };
   };
   const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages, examples: cfg.examples };
   // A long match against live models is expensive to lose: keep the replay so far on disk.
@@ -124,11 +141,12 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     const matches: ReturnType<typeof save>[] = [];
     const s = await runSeries({ ...common, onProgress: progress, onMatch: (k, r, sites) => matches.push(save(k, r, sites)) });
     const standings = names.map((name, i) => ({ name, points: s.points[i] })).sort((a, b) => b.points - a.points);
-    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, matches, standings }, null, 1));
     log(`series: ${standings.map((x) => `${x.name} ${x.points}`).join(', ')}  ->  ${join(out, 'summary.json')}`);
+    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, matches, standings, spend: spend() }, null, 1));
   } else {
     const sites = factions.map((_f, i) => i);
-    save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
+    const one = save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
+    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, matches: [one], spend: spend() }, null, 1));
   }
   rmSync(partial, { force: true });
   return 0;
@@ -153,6 +171,7 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     writePrep(path, file);
     if (file.skipped) { failed++; log(`${f.name}: prep did not finish: ${file.skipped}`); }
     log(`${f.name}: ${file.designs.length} design(s), ${file.tests.length} test(s), ${file.notes.length} characters of notes  ->  ${path}`);
+    if (file.usage) log(`${f.name}: prep used ${describeUsage(file.usage, usd(file.usage, f.price ?? PRICES[f.model ?? '']))}`);
   }
   return failed ? 1 : 0;
 }

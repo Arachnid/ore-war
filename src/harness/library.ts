@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from 'node:fs';
 import { HARNESS, designCost, validateParts, type Parts } from '../config';
 import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
+import type { Usage } from './spend';
 
 export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number }
 
@@ -10,6 +11,8 @@ export interface PrepFile {
   version: 1; model: string; notes: string; baseProgram: string | null;
   designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string }[];
   tests: { name: string; source: string }[];
+  /** Tokens the prep session used. */
+  usage?: Usage;
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,23}$/;

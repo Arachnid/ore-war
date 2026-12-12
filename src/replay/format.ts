@@ -17,6 +17,8 @@ export interface WakeLine {
   k: 'wake'; tick: number; faction: number;
   observation: { text: string; image?: string };
   transcript: unknown[]; commands: Command[]; dms: { to: number; text: string }[]; notes: string; skipped?: string;
+  /** Tokens this wake-up used, when a model was called. */
+  usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
 }
 export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }

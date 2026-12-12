@@ -38,7 +38,7 @@ const REQ = { system: 'You run a faction.', messages: HISTORY, tools: TOOLS, max
 
 const OPENAI_OK = {
   choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: 'ok then', tool_calls: [{ id: 'call_2', type: 'function', function: { name: 'queue_build', arguments: '{"design":"relay"}' } }] } }],
-  usage: { prompt_tokens: 120, completion_tokens: 30 },
+  usage: { prompt_tokens: 120, completion_tokens: 30, prompt_tokens_details: { cached_tokens: 80 } },
 };
 const ANTHROPIC_OK = {
   id: 'msg_1', type: 'message', role: 'assistant', model: 'm', stop_reason: 'tool_use', stop_sequence: null,
@@ -74,7 +74,7 @@ describe('OpenAI-compatible adapter', () => {
     const out = await make(url).complete(REQ);
     expect(out.content).toEqual([{ type: 'text', text: 'ok then' }, { type: 'tool_use', id: 'call_2', name: 'queue_build', input: { design: 'relay' } }]);
     expect(out.stop).toBe('tool_use');
-    expect(out.usage).toEqual({ input: 120, output: 30 });
+    expect(out.usage).toEqual({ input: 120, output: 30, cacheRead: 80, cacheWrite: 0 });
   });
 
   it('keeps unparseable tool arguments as a bad-arguments block instead of throwing', async () => {
@@ -147,7 +147,7 @@ describe('Anthropic adapter', () => {
       { type: 'tool_use', id: 'toolu_2', name: 'queue_build', input: { design: 'relay' } },
     ]);
     expect(out.stop).toBe('tool_use');
-    expect(out.usage).toEqual({ input: 125, output: 30 });
+    expect(out.usage).toEqual({ input: 125, output: 30, cacheRead: 100, cacheWrite: 5 });
   });
 
   it('sends its own opaque blocks back unchanged and drops other providers\'', async () => {

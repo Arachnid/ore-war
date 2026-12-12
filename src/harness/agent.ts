@@ -1,6 +1,7 @@
 import { HARNESS, type Budgets } from '../config';
 import type { Block, ModelAdapter, Msg } from './adapters/types';
 import type { Observation } from './observe';
+import { addUsage, noUsage, type Usage } from './spend';
 import type { ToolExecutor } from './tools';
 
 export interface WakeRecord {
@@ -10,6 +11,8 @@ export interface WakeRecord {
   skipped?: string;
   calls: number;
   tokens: { input: number; output: number };
+  /** Tokens of every model call this wake-up made. Absent for agents that call no model. */
+  usage?: Usage;
 }
 export interface Agent {
   readonly model: string;
@@ -36,6 +39,7 @@ export class LlmAgent implements Agent {
     const turn: Msg[] = [{ role: 'user', content: first }];
     const before = this.context;
     let calls = 0, out = 0, lastIn = 0, skipped: string | undefined;
+    const usage = noUsage();
 
     for (;;) {
       let res;
@@ -50,6 +54,7 @@ export class LlmAgent implements Agent {
         break;
       }
       out += res.usage.output; lastIn = res.usage.input;
+      addUsage(usage, { calls: 1, input: res.usage.input, cacheRead: res.usage.cacheRead ?? 0, cacheWrite: res.usage.cacheWrite ?? 0, output: res.usage.output });
       // A reply with nothing in it (a refusal can be one) must not go into the conversation:
       // an empty assistant message makes every later request invalid.
       if (!res.content.some((b) => b.type === 'text' || b.type === 'tool_use')) {
@@ -78,7 +83,7 @@ export class LlmAgent implements Agent {
     // Keep only a well-formed prefix: it must not end on an assistant message that is waiting for tool results.
     const kept = skipped ? turn.slice(0, lastToolResults(turn) + 1) : turn;
     if (kept.length > 1) this.turns.push({ messages: kept, tokens: Math.max(1, this.context - before) });
-    return { transcript: kept.map(forReplay), ...(skipped ? { skipped } : {}), calls, tokens: { input: lastIn, output: out } };
+    return { transcript: kept.map(forReplay), ...(skipped ? { skipped } : {}), calls, tokens: { input: lastIn, output: out }, usage };
   }
 
   /** Warn when the conversation is nearly full; once over the limit, drop the oldest turns. */

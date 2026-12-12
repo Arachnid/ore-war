@@ -28,7 +28,7 @@ export class OpenAiAdapter implements ModelAdapter {
     const stop: Stop = content.some((b) => b.type === 'tool_use') ? 'tool_use'
       : choice.finish_reason === 'length' ? 'max_tokens'
       : choice.finish_reason === 'content_filter' ? 'refusal' : 'end';
-    return { content, stop, usage: { input: json.usage?.prompt_tokens ?? 0, output: json.usage?.completion_tokens ?? 0 } };
+    return { content, stop, usage: { input: json.usage?.prompt_tokens ?? 0, output: json.usage?.completion_tokens ?? 0, cacheRead: json.usage?.prompt_tokens_details?.cached_tokens ?? 0, cacheWrite: 0 } };
   }
 
   private async post(body: unknown): Promise<any> {

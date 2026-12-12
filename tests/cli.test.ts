@@ -41,6 +41,9 @@ describe('command line', () => {
     for (const k of [1, 2, 3, 4]) expect(existsSync(join(out, `match-${k}.replay.gz`))).toBe(true);
     const summary = JSON.parse(readFileSync(join(out, 'summary.json'), 'utf8'));
     expect(summary.matches.length).toBe(4);
+    expect(summary.spend.factions.map((f: { name: string }) => f.name)).toEqual(['red', 'blue', 'amber', 'green']);
+    expect(summary.spend.factions[0].usage).toEqual({ calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
+    expect(summary.spend.usd).toBe(0);
     expect(summary.standings.map((s: { name: string }) => s.name).sort()).toEqual(['amber', 'blue', 'green', 'red']);
   });
 

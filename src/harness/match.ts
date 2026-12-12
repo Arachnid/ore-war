@@ -9,6 +9,7 @@ import type { Agent, WakeRecord } from './agent';
 import { Library, type PrepFile } from './library';
 import { FactionView, observe } from './observe';
 import { systemPrompt } from './prompt';
+import { addUsage, noUsage, type Usage } from './spend';
 import { ToolExecutor } from './tools';
 
 export interface FactionSetup {
@@ -33,7 +34,7 @@ export interface MatchSetup {
   /** Called at every wake-up. `snapshot` returns the replay so far, for saving a long match as it goes. */
   onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
 }
-export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number }
+export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[] }
 
 export const DEFAULT_BUDGETS: Budgets = {
   toolCallsPerWake: HARNESS.toolCallsPerWake, outputTokensPerWake: HARNESS.outputTokensPerWake,
@@ -68,6 +69,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   }));
 
   let skipped = 0, started = false;
+  const usage = setup.factions.map(() => noUsage());
   while (!match.finished()) {
     const tick = match.state.tick;
     if (tick % match.rules.wakeInterval === 0) {
@@ -93,7 +95,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
           transcript: record.transcript, commands: side.tools.commands, dms: side.tools.dms, notes: side.lib.notes,
           ...(record.skipped ? { skipped: record.skipped } : {}),
+          ...(record.usage?.calls ? { usage: record.usage } : {}),
         };
+        addUsage(usage[fi], record.usage);
         writer.push(scrub(line));
       }
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });
@@ -103,7 +107,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     for (const side of sides) side.view.track(match);
   }
   rec.end();
-  return { replay: writer.bytes(), ranking: match.ranking(), ticks: match.state.tick, skipped };
+  return { replay: writer.bytes(), ranking: match.ranking(), ticks: match.state.tick, skipped, usage };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
