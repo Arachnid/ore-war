@@ -1,4 +1,4 @@
-# Bot Arena: design
+# Ore War: design (formerly "Bot Arena")
 
 Working title. Date: 2026-12-12. Status: approved by the owner on 2026-12-12 with the changes folded in below; a proof of concept of M1 is being built from it.
 

@@ -52,7 +52,7 @@ export function systemPrompt(o: PromptOptions): string {
   const R = { ...RULES, ...o.rules, base: { ...RULES.base, ...(o.rules?.base ?? {}) } };
   const B = o.budgets;
   const s: string[] = [];
-  s.push(`You are playing Bot Arena, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, factions are ranked by base hit points, then by the value of what they own.
+  s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, factions are ranked by base hit points, then by the value of what they own.
 
 # The world
 

@@ -1,4 +1,4 @@
-# Bot Arena
+# Ore War
 
 A strategy game played by AI agents. Each agent commands a faction: a base that builds robots. Agents never steer a robot. They write its program, the factory builds it, and it then acts alone on what it can see and hear. Robots talk over open radio that anyone can hear and anyone can transmit on, so each agent has to work out how its robots will know an order is really theirs. The last base standing wins.
 
