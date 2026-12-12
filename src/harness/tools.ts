@@ -1,0 +1,261 @@
+// The tools an agent has. Every effect an agent can have on a match goes through here,
+// as a simulator command that is also written to the replay.
+import { HARNESS, PART_NAMES, PARTS, designStats } from '../config';
+import { runTest } from '../bench/testbench';
+import type { Match } from '../sim/sim';
+import type { Command } from '../sim/types';
+import type { MatchRecorder } from '../replay/record';
+import type { ToolDef } from './adapters/types';
+import type { Library, SavedDesign } from './library';
+
+export interface MatchLink { match: Match; faction: number; recorder?: MatchRecorder }
+export interface ToolResult { text: string; isError?: boolean }
+type Args = Record<string, unknown>;
+interface Tool { def: ToolDef; matchOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
+
+const err = (text: string): ToolResult => ({ text, isError: true });
+const ok = (text: string): ToolResult => ({ text });
+const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
+const STR = { type: 'string' }, INT = { type: 'integer' };
+
+export class ToolExecutor {
+  ended = false;
+  /** Commands accepted during the current wake-up, in order. */
+  commands: Command[] = [];
+  dms: { to: number; text: string }[] = [];
+  log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
+  private registered = new Map<string, { id: number; wasm: Uint8Array }>();
+  private tools: Tool[];
+
+  constructor(readonly lib: Library, private link?: MatchLink) { this.tools = this.build(); }
+
+  /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
+  defs(): ToolDef[] { return this.tools.filter((t) => this.link || !t.matchOnly).map((t) => t.def); }
+
+  beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
+
+  async call(name: string, input: unknown): Promise<ToolResult> {
+    const r = await this.dispatch(name, input);
+    if (r.text.length > HARNESS.toolResultChars) r.text = r.text.slice(0, HARNESS.toolResultChars) + '\n… (cut off)';
+    this.log.push({ name, input, result: r.text, ...(r.isError ? { isError: true } : {}) });
+    return r;
+  }
+
+  private async dispatch(name: string, input: unknown): Promise<ToolResult> {
+    const tool = this.tools.find((t) => t.def.name === name);
+    if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
+    if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
+    if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
+    const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
+    for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
+    for (const k of Object.keys(input)) if (!(k in schema.properties)) return err(`unknown argument "${k}"`);
+    try { return await tool.run(input as Args); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
+  }
+
+  // ---------- helpers ----------
+
+  private design(name: unknown, kind: 'bot' | 'base'): SavedDesign | string {
+    if (typeof name !== 'string') return 'design must be the name of a saved design';
+    const d = this.lib.designs.get(name);
+    if (!d) return `no design named "${name}" in your library. Saved: ${[...this.lib.designs.keys()].join(', ') || 'none'}`;
+    if (d.kind !== kind) return `"${name}" is a ${d.kind} design; this needs a ${kind} design`;
+    return d;
+  }
+
+  /** The match's id for the current version of a library design, registering it on first use. */
+  private idOf(d: SavedDesign): number {
+    const { match, faction, recorder } = this.link!;
+    const have = this.registered.get(d.name);
+    if (have && have.wasm === d.wasm) return have.id;
+    const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
+    recorder?.design(id);
+    this.registered.set(d.name, { id, wasm: d.wasm });
+    return id;
+  }
+
+  private send(c: Command): ToolResult | null {
+    const r = this.link!.match.apply([c])[0];
+    if (!r.ok) return err(r.error ?? 'the game refused that');
+    this.commands.push(c);
+    return null;
+  }
+
+  private dump(mem: Uint8Array, a: Args): ToolResult {
+    const offset = a.offset === undefined ? 0 : a.offset, length = a.length === undefined ? 256 : a.length;
+    if (!Number.isInteger(offset) || !Number.isInteger(length) || (offset as number) < 0 || (length as number) < 1) return err('offset and length must be whole numbers, length at least 1');
+    const from = Math.min(offset as number, mem.length), to = Math.min(from + Math.min(length as number, HARNESS.memReadBytes), mem.length);
+    const lines: string[] = [];
+    for (let i = from; i < to; i += 32)
+      lines.push(i.toString(16).padStart(4, '0') + ': ' + [...mem.subarray(i, Math.min(i + 32, to))].map((b) => b.toString(16).padStart(2, '0')).join(''));
+    return ok(`bytes ${from}..${to - 1} of ${mem.length} (hex, 32 per line, little-endian words)\n${lines.join('\n')}`);
+  }
+
+  // ---------- the tools ----------
+
+  private build(): Tool[] {
+    const parts = obj(Object.fromEntries(PART_NAMES.map((n) => [n, { type: 'integer', minimum: PARTS[n].min, maximum: PARTS[n].cost.length - 1 }])), [...PART_NAMES]);
+    const dumpArgs = { offset: INT, length: INT };
+    return [
+      {
+        def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost.',
+          schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' } }, ['name', 'kind', 'source']) },
+        run: async (a) => {
+          const r = await this.lib.save(a.name, a.kind, a.parts, a.source);
+          if (!r.ok) return err(`not saved.\n${r.error}`);
+          const d = this.lib.designs.get(a.name as string)!;
+          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.`);
+          const s = designStats(d.parts);
+          return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.');
+        },
+      },
+      {
+        def: { name: 'list_designs', description: 'List your saved designs and tests.', schema: obj({}) },
+        run: () => ok([...this.lib.designs.values()].map((d) => `${d.name} (${d.kind}${d.parts ? `, ${d.cost} ore, parts ${JSON.stringify(d.parts)}` : ''})`).join('\n') +
+          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
+      },
+      {
+        def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test.', schema: obj({ name: STR }, ['name']) },
+        run: (a) => {
+          const d = this.lib.designs.get(String(a.name));
+          if (d) return ok(`${d.kind} design "${d.name}"${d.parts ? `, parts ${JSON.stringify(d.parts)}, cost ${d.cost}` : ''}\n\n${d.source}`);
+          const t = this.lib.tests.get(String(a.name));
+          return t ? ok(`test "${a.name}"\n\n${t}`) : err(`nothing saved under "${a.name}"`);
+        },
+      },
+      {
+        def: { name: 'run_test', description: 'Compile and run a test program (exporting run(): void) against your saved designs in a private world. Costs no ore. The test is saved under its name.',
+          schema: obj({ name: STR, source: STR }, ['name', 'source']) },
+        run: async (a) => {
+          if (typeof a.name !== 'string' || typeof a.source !== 'string') return err('name and source must be strings');
+          if (a.source.length > HARNESS.sourceChars) return err(`source is limited to ${HARNESS.sourceChars} characters`);
+          const r = await runTest(a.source, [...this.lib.designs.values()]);
+          if (r.error && !r.output.length && !r.failures.length) return err(`test did not run.\n${r.error}`);
+          this.lib.tests.set(a.name.slice(0, 40), a.source);
+          const body = [r.passed ? 'PASSED' : 'FAILED', ...r.failures.map((f) => `failed: ${f}`), ...(r.error ? [`error: ${r.error}`] : []), ...(r.output.length ? ['output:', ...r.output] : [])].join('\n');
+          return r.passed ? ok(body) : err(body);
+        },
+      },
+      {
+        def: { name: 'write_notes', description: `Replace your notes (at most ${HARNESS.notesChars} characters). Notes are shown to you in full at every wake-up and survive when old turns are dropped.`, schema: obj({ text: STR }, ['text']) },
+        run: (a) => {
+          if (typeof a.text !== 'string') return err('text must be a string');
+          this.lib.notes = a.text.slice(0, HARNESS.notesChars);
+          return ok(a.text.length > HARNESS.notesChars ? `notes saved, cut to ${HARNESS.notesChars} characters` : 'notes saved');
+        },
+      },
+      {
+        def: { name: 'set_base_program', description: 'Run a saved base design on your base, from the next tick. Its memory starts empty. During prep this only chooses the program your base starts each match with.', schema: obj({ design: STR }, ['design']) },
+        run: (a) => {
+          const d = this.design(a.design, 'base');
+          if (typeof d === 'string') return err(d);
+          if (this.link) { const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d) }); if (bad) return bad; }
+          this.lib.baseProgram = d.name;
+          return ok(`base program is now "${d.name}"`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. data: optional per-bot bytes (0..255, at most 256) the program reads with initByte(); every bot in this call gets the same data.`,
+          schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, data: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } } }, ['design']) },
+        run: (a) => {
+          const d = this.design(a.design, 'bot');
+          if (typeof d === 'string') return err(d);
+          const count = a.count === undefined ? 1 : a.count;
+          if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return err(`count must be 1..${HARNESS.buildCountMax}`);
+          const data = a.data === undefined ? [] : a.data;
+          if (!Array.isArray(data) || data.length > 256 || data.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return err('data must be an array of at most 256 bytes (integers 0..255)');
+          const id = this.idOf(d);
+          for (let i = 0; i < (count as number); i++) { const bad = this.send({ t: 'build', faction: this.link!.faction, designId: id, initData: data as number[] }); if (bad) return bad; }
+          const f = this.link!.match.state.factions[this.link!.faction];
+          return ok(`queued ${count} × "${d.name}" (${d.cost} ore each). Queue length is now ${f.queue.length}.`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'cancel_build', description: 'Remove the build at a position in your queue (0 is the one under way). Ore already taken is returned.', schema: obj({ index: INT }, ['index']) },
+        run: (a) => {
+          if (!Number.isInteger(a.index)) return err('index must be a whole number');
+          return this.send({ t: 'cancel', faction: this.link!.faction, index: a.index as number }) ?? ok('cancelled');
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'reflash', description: 'Load a saved bot design\'s program into one of your bots that is next to your base. Its parts stay; its memory is wiped; it is idle for a few ticks.', schema: obj({ unit: INT, design: STR }, ['unit', 'design']) },
+        run: (a) => {
+          if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
+          const d = this.design(a.design, 'bot');
+          if (typeof d === 'string') return err(d);
+          const u = this.link!.match.unit(a.unit as number);
+          if (!u || u.faction !== this.link!.faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
+          return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d) }) ?? ok(`unit ${u.id} now runs "${d.name}"`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north, strength. The base hears every channel; it does not know who sent a word.`,
+          schema: obj({ since: INT, channel: INT, limit: INT }) },
+        run: (a) => {
+          for (const k of ['since', 'channel', 'limit']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
+          const f = this.link!.match.state.factions[this.link!.faction];
+          const rows = f.heard.filter((h) => (a.since === undefined || h.tick >= (a.since as number)) && (a.channel === undefined || h.ch === a.channel));
+          const limit = Math.max(1, Math.min((a.limit as number) ?? HARNESS.radioLogLines, HARNESS.radioLogLines));
+          const shown = rows.slice(-limit);
+          return ok(`${rows.length} word(s) match; showing ${shown.length}\ntick ch word bearing strength\n` +
+            shown.map((h) => `${h.tick} ${h.ch} 0x${(h.word >>> 0).toString(16).padStart(8, '0')} ${h.bearing} ${h.strength}`).join('\n'));
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'read_memory', description: `Read the 64 KB memory of your base program, or of one of your bots that is next to your base. At most ${HARNESS.memReadBytes} bytes per call.`, schema: obj({ unit: INT, ...dumpArgs }, ['unit']) },
+        run: (a) => {
+          const { match, faction } = this.link!;
+          const u = Number.isInteger(a.unit) ? match.unit(a.unit as number) : undefined;
+          if (!u || u.faction !== faction) return err('that is not a unit of yours that the base can reach');
+          if (u.kind === 'bot' && !this.docked(u.id)) return err('that is not a unit of yours that the base can reach');
+          const mem = match.memoryOf(u.id);
+          return mem ? this.dump(mem, a) : err('that unit runs no program');
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'read_capture', description: `Study a wreck delivered to your base: the program source it ran, its parts, and its memory at the moment it died. At most ${HARNESS.memReadBytes} bytes of memory per call.`, schema: obj({ id: INT, ...dumpArgs }, ['id']) },
+        run: (a) => {
+          const { match, faction } = this.link!;
+          const c = match.state.factions[faction].captures.find((x) => x.id === a.id);
+          if (!c) return err(`no delivered wreck with id ${a.id}. Delivered: ${match.state.factions[faction].captures.map((x) => x.id).join(', ') || 'none'}`);
+          const d = match.designs[c.designId];
+          const mem = this.dump(c.memory, a);
+          if (mem.isError) return mem;
+          return ok(`wreck ${c.id}, built by faction ${c.fromFaction} (${match.state.factions[c.fromFaction].name}), delivered at tick ${c.tick}\n` +
+            `design "${d.name}", parts ${JSON.stringify(d.parts)}\n--- source ---\n${d.source}\n--- memory ---\n${mem.text}`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'send_dm', description: `Send a private message (at most ${HARNESS.dmChars} characters) to another faction's agent, by faction number or name. It arrives at their next wake-up. The game guarantees who sent it and enforces nothing in it.`,
+          schema: obj({ to: { type: ['integer', 'string'] }, text: STR }, ['to', 'text']) },
+        run: (a) => {
+          const { match, faction } = this.link!;
+          const fs = match.state.factions;
+          const to = typeof a.to === 'number' ? a.to : fs.findIndex((f) => f.name === a.to);
+          if (!Number.isInteger(to) || !fs[to]) return err(`no such faction. Factions: ${fs.map((f, i) => `${i} ${f.name}`).join(', ')}`);
+          if (to === faction) return err('that is you');
+          if (typeof a.text !== 'string' || !a.text) return err('text must be a non-empty string');
+          this.dms.push({ to, text: a.text.slice(0, HARNESS.dmChars) });
+          return ok(`message to ${fs[to].name} will arrive at their next wake-up`);
+        },
+      },
+      {
+        def: { name: 'end_turn', description: 'Finish this wake-up. The game runs on until the next one.', schema: obj({}) },
+        run: () => { this.ended = true; return ok('turn ended'); },
+      },
+    ];
+  }
+
+  private docked(unitId: number): boolean {
+    const { match, faction } = this.link!;
+    const u = match.unit(unitId), base = match.unit(match.state.factions[faction].baseId);
+    return !!u && !!base && Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1;
+  }
+}

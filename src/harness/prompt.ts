@@ -1,0 +1,125 @@
+// The system prompt: the rules as the simulator implements them, with every number read from config.
+import { HARNESS, PARTS, PART_NAMES, RULES, type Budgets, type Rules } from '../config';
+import { apiReference } from '../bot/prelude';
+import { START_BUDGET } from '../bot/runtime';
+import { TEST_API } from '../bench/testbench';
+import type { MapFile } from '../sim/types';
+import { EXAMPLES } from './examples';
+import { IMAGE_LEGEND } from './observe';
+
+export interface PromptOptions {
+  mode: 'prep' | 'match'; budgets: Budgets; rules?: Partial<Rules>;
+  map?: MapFile; faction?: number; names?: string[]; site?: number; vision?: boolean;
+}
+
+const partsTable = (): string => PART_NAMES.map((n) => {
+  const p = PARTS[n] as Record<string, unknown>;
+  const cols = Object.entries(p).filter(([k]) => k !== 'min' && k !== 'cost').map(([k, v]) => `${k} ${(v as number[]).join('/')}`);
+  return `- ${n}: levels ${p.min}..${(p.cost as number[]).length - 1}; ore cost ${(p.cost as number[]).join('/')}${cols.length ? '; ' + cols.join('; ') : ''}`;
+}).join('\n');
+
+const EXAMPLE_TEST = `export function run(): void {
+  world(16, 10);
+  const b = base(0, 2, 2);
+  deposit(6, 2, ORE, 100);
+  const m = spawn("miner", 0, 3, 2);
+  step(200);
+  check(alive(m) == 1, "miner should survive");
+  check(unitCargoOre(b) > 400, "ore should reach the base");
+  printi(1, unitCargoOre(b));
+}`;
+
+export function systemPrompt(o: PromptOptions): string {
+  const R = { ...RULES, ...o.rules, base: { ...RULES.base, ...(o.rules?.base ?? {}) } };
+  const B = o.budgets;
+  const s: string[] = [];
+  s.push(`You are playing Bot Arena, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, factions are ranked by base hit points, then by the value of what they own.
+
+# The world
+
+- A grid map. Walls block movement, sight and shots. One unit per cell. Deposits and bases also block movement. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
+- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.
+- Ore builds things. Fuel runs things. Both are mined from deposits, which run out.
+- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick), for example to answer bots by radio.
+
+# Bots
+
+A design is a parts list plus a program. Parts, by level:
+${partsTable()}
+armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks per step. Solar gives 1 fuel every ${R.solarInterval} ticks.
+
+- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the ore when the build starts. A new bot appears next to the base with its tank filled from the base's fuel store.
+- Fuel: ${R.fuelPerMove} per step moved; 1 per ${R.stepsPerFuel} program steps; weapon fuel per shot; a transmission of power p costs ceil(p*p/${R.txCostDivisor}), at least 1. A bot with an empty tank cannot move, shoot or transmit and thinks at ${R.dryStepsPct}% speed.
+- Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
+- Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
+- A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source and memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
+
+# Sight and contact
+
+- A unit sees units, wrecks and deposits within its sensor radius, unless a wall is in the way. Sight tells you a unit's faction and its unique id, truthfully.
+- A bot is "linked" when there is a chain of your units from your base to it, each hop within the radio range of both ends. This is automatic and costs nothing. At a wake-up you see what your base and your linked bots see. Bots out of contact are listed at their last known position; you learn nothing of them until they are linked again.
+
+# Radio
+
+- ${R.channels} channels (0..${R.channels - 1}). A transmission is one 32-bit word at a chosen power; power is its range in cells, up to the antenna's range. One transmission per unit per tick. It is heard on the next tick.
+- A bot listens to one channel at a time. A base hears every channel and logs it (radio_log).
+- A receiver learns the word, the channel, the bearing (16 points) and the strength of the signal. It never learns who sent it. Anyone in range can listen and anyone can transmit, on any channel. If your bots obey words they hear, deciding which words are really yours is your problem to solve.
+- Strength at distance d is floor(1000*p*p/(1+d*d)). When several signals arrive on one channel in the same tick, every one at least ${R.mixThresholdPct}% as strong as the strongest is XORed into the word you receive, and bearing and strength are the strongest's. So a loud enough signal garbles another, and a much weaker one is not heard at all.
+- Touch is the private alternative: up to ${R.touchBytes} bytes to a unit in one of the 8 surrounding cells, delivered next tick with the sender's true id and faction.
+
+# Programs
+
+Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page, and a wreck's memory can be read by whoever captures it.
+
+- Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
+- Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.
+- Actions (move, fire, mine, transfer, refuel, tow, release, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
+- Per-bot data: queue_build can give each bot up to 256 bytes, read with initByte(). Use it for posts, roles or keys.
+- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
+
+Bot API:
+${apiReference()}
+
+# Tests
+
+run_test runs a test program in a private world with your saved designs. It costs no ore and does not touch the match. Export \`function run(): void\`. A test may simulate up to 2000 ticks. Bot log() and logi() lines appear in the test output (and in replays), never in a match report.
+
+Test API (constants ORE, FUEL, N, E, S, W; helper spawnWith(design, faction, x, y, data: StaticArray<u8>)):
+${apiReference(TEST_API)}
+
+Example test:
+${EXAMPLE_TEST}
+
+# Example designs
+
+These are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.
+
+${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}
+
+# Your turn
+
+- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, radio_log, read_memory, read_capture, send_dm, end_turn.
+- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.
+- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.
+- A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them.`);
+
+  if (o.mode === 'prep') {
+    s.push(`# This session: prep
+
+This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program (set_base_program chooses the one your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.`);
+  } else if (o.map) {
+    const names = o.names ?? [];
+    const site = o.map.sites[o.site ?? 0];
+    s.push(`# This match
+
+You are faction ${o.faction} (${names[o.faction ?? 0]}). Factions: ${names.map((n, i) => `${i} ${n}`).join(', ')}.
+Agents can send each other private direct messages with send_dm. Nothing said in them is enforced.
+Your library and notes are the ones you saved in prep.
+
+Map "${o.map.name}", ${o.map.width} by ${o.map.height}. Terrain is known to everyone; row 0 first, '.' open, '#' wall:
+${o.map.rows.join('\n')}
+Bases start at these sites: ${o.map.sites.slice(0, names.length).map((p) => `(${p.x},${p.y})`).join(' ')}. Yours is at (${site.x},${site.y}). You are not told which faction holds which other site.
+Deposits are not shown here: you learn of them when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
+  }
+  return s.join('\n\n');
+}

@@ -6,7 +6,7 @@ export const RULES = {
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   programBytes: 65536,
-  base: { hp: 300, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 400 },
+  base: { hp: 1000, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 400 },
   mineRate: 5,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
@@ -89,3 +89,27 @@ export function designStats(p: Parts): Stats {
 export function txFuelCost(power: number, rules: Rules = RULES): number {
   return Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
 }
+
+// Budgets and limits for the agent harness. A match config may override the per-wake and context numbers.
+export const HARNESS = {
+  attempts: 3,            // tries per model call before the wake-up is skipped
+  retryDelayMs: 1000,
+  timeoutMs: 300_000,
+  toolCallsPerWake: 12,
+  outputTokensPerWake: 12_000,
+  maxTokensPerCall: 6_000,
+  contextTokens: 150_000, // per-match context limit
+  contextWarnPct: 80,
+  notesChars: 8_000,
+  dmChars: 2_000,
+  buildCountMax: 10,
+  radioLogLines: 200,
+  memReadBytes: 1_024,
+  toolResultChars: 6_000,
+  sourceChars: 40_000,
+  maxDesigns: 24,
+  contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
+  prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
+  image: { cell: 10 },    // pixels per map cell in the agent's map image
+};
+export type Budgets = Pick<typeof HARNESS, 'toolCallsPerWake' | 'outputTokensPerWake' | 'maxTokensPerCall' | 'contextTokens'>;

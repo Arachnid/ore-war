@@ -1,0 +1,101 @@
+import { HARNESS, type Budgets } from '../config';
+import type { Block, ModelAdapter, Msg } from './adapters/types';
+import type { Observation } from './observe';
+import type { ToolExecutor } from './tools';
+
+export interface WakeRecord {
+  /** What was said and done this wake-up, for the replay. */
+  transcript: unknown[];
+  /** Set when the wake-up was lost to a failed model call or a broken agent. */
+  skipped?: string;
+  calls: number;
+  tokens: { input: number; output: number };
+}
+export interface Agent {
+  readonly model: string;
+  wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord>;
+}
+export interface LlmAgentOptions { system: string; model: string; vision: boolean; budgets: Budgets }
+
+interface Turn { messages: Msg[]; tokens: number }
+
+/** One model playing one faction for one match (or one prep session). The whole match is one conversation. */
+export class LlmAgent implements Agent {
+  readonly model: string;
+  private turns: Turn[] = [];
+  private context = 0; // tokens the conversation took at the last model call
+  private dropped = 0;
+
+  constructor(private adapter: ModelAdapter, private o: LlmAgentOptions) { this.model = o.model; }
+
+  async wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord> {
+    const B = this.o.budgets;
+    const notices = this.makeRoom();
+    const first: Block[] = [{ type: 'text', text: [obs.text, ...notices].join('\n\n') }];
+    if (this.o.vision && obs.png) first.push({ type: 'image', pngBase64: Buffer.from(obs.png).toString('base64') });
+    const turn: Msg[] = [{ role: 'user', content: first }];
+    const before = this.context;
+    let calls = 0, out = 0, lastIn = 0, skipped: string | undefined;
+
+    for (;;) {
+      let res;
+      try {
+        res = await this.adapter.complete({
+          system: this.o.system, tools: tools.defs(),
+          messages: [...this.turns.flatMap((t) => t.messages), ...turn],
+          maxTokens: Math.max(256, Math.min(B.maxTokensPerCall, B.outputTokensPerWake - out)),
+        });
+      } catch (e) {
+        skipped = `model call failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`;
+        break;
+      }
+      out += res.usage.output; lastIn = res.usage.input;
+      this.context = res.usage.input + res.usage.output;
+      turn.push({ role: 'assistant', content: res.content });
+      const uses = res.content.filter((b): b is Extract<Block, { type: 'tool_use' }> => b.type === 'tool_use');
+      if (!uses.length) break; // said its piece without calling a tool: the turn is over
+
+      const results: Block[] = [];
+      for (const u of uses) {
+        if (calls >= B.toolCallsPerWake) results.push({ type: 'tool_result', id: u.id, isError: true, text: 'not run: the tool-call budget for this wake-up is spent' });
+        else if (res.stop === 'max_tokens' && u === uses[uses.length - 1]) results.push({ type: 'tool_result', id: u.id, isError: true, text: 'not run: your reply hit the output limit, so this call may be cut short. Send it again, shorter.' });
+        else if (u.badJson !== undefined) { calls++; results.push({ type: 'tool_result', id: u.id, isError: true, text: 'the arguments were not valid JSON' }); }
+        else { calls++; const r = await tools.call(u.name, u.input); results.push({ type: 'tool_result', id: u.id, text: r.text, ...(r.isError ? { isError: true } : {}) }); }
+      }
+      const over = calls >= B.toolCallsPerWake ? 'The tool-call budget for this wake-up is spent. The turn is over.'
+        : out >= B.outputTokensPerWake ? 'The output budget for this wake-up is spent. The turn is over.' : '';
+      if (over) results.push({ type: 'text', text: over });
+      turn.push({ role: 'user', content: results });
+      if (tools.ended || over) break;
+    }
+
+    // Keep only a well-formed prefix: it must not end on an assistant message that is waiting for tool results.
+    const kept = skipped ? turn.slice(0, lastToolResults(turn) + 1) : turn;
+    if (kept.length > 1) this.turns.push({ messages: kept, tokens: Math.max(1, this.context - before) });
+    return { transcript: kept.map(forReplay), ...(skipped ? { skipped } : {}), calls, tokens: { input: lastIn, output: out } };
+  }
+
+  /** Warn when the conversation is nearly full; once over the limit, drop the oldest turns. */
+  private makeRoom(): string[] {
+    const limit = this.o.budgets.contextTokens;
+    const notes: string[] = [];
+    if (this.context > limit) {
+      let n = 0;
+      while (this.turns.length > 1 && this.context > (limit * HARNESS.contextKeepPct) / 100) { this.context -= this.turns.shift()!.tokens; n++; }
+      this.dropped += n;
+      // Provider reasoning blocks are only valid in the conversation that produced them, which has just changed.
+      for (const t of this.turns) for (const m of t.messages) m.content = m.content.filter((b) => b.type !== 'opaque');
+      if (n) notes.push(`[Your ${n} oldest turn(s) were dropped to make room (${this.dropped} so far). Your notes are unchanged.]`);
+    } else if (this.context > (limit * HARNESS.contextWarnPct) / 100) {
+      notes.push(`[Your context is ${Math.round((this.context * 100) / limit)}% full. When it is full your oldest turns are dropped. Put anything you must keep into your notes now, with write_notes.]`);
+    }
+    return notes;
+  }
+}
+
+function lastToolResults(turn: Msg[]): number {
+  for (let i = turn.length - 1; i > 0; i--) if (turn[i].role === 'user') return i;
+  return 0;
+}
+/** Images are stored once with the observation, and provider blocks mean nothing to a reader. */
+function forReplay(m: Msg): Msg { return { role: m.role, content: m.content.filter((b) => b.type !== 'image' && b.type !== 'opaque') }; }

@@ -1,0 +1,435 @@
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { gunzipSync, strFromU8 } from 'fflate';
+import { PNG } from 'pngjs';
+import { describe, expect, it } from 'vitest';
+import { HARNESS, type Budgets } from '../src/config';
+import type { Block, CompleteRequest, Completion, ModelAdapter, Msg } from '../src/harness/adapters/types';
+import { LlmAgent } from '../src/harness/agent';
+import { Library, readPrep, writePrep } from '../src/harness/library';
+import { runMatch, runSeries, type FactionSetup } from '../src/harness/match';
+import { FactionView, observe, type Observation } from '../src/harness/observe';
+import { runPrep } from '../src/harness/prep';
+import { systemPrompt } from '../src/harness/prompt';
+import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
+import { ToolExecutor } from '../src/harness/tools';
+import { parseReplay } from '../src/replay/reader';
+import { verifyReplay } from '../src/replay/verify';
+import type { MapFile } from '../src/sim/types';
+import type { Match } from '../src/sim/sim';
+import { BASIC, IDLE, addDesign, open, run, world } from './helpers';
+
+const BUDGETS: Budgets = { toolCallsPerWake: 6, outputTokensPerWake: 10_000, maxTokensPerCall: 2_000, contextTokens: 100_000 };
+const OBS = (text: string): Observation => ({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } });
+const use = (name: string, input: unknown, id = 'c' + Math.random()): Block => ({ type: 'tool_use', id, name, input });
+const SMALL: MapFile = { name: 'small', width: 30, height: 12, rows: open(30, 12), deposits: [{ x: 6, y: 4, kind: 'ore', amount: 300 }, { x: 23, y: 7, kind: 'ore', amount: 300 }], sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] };
+
+/** A model that answers from a script and remembers what it was sent. */
+class Fake implements ModelAdapter {
+  requests: CompleteRequest[] = [];
+  constructor(private reply: (req: CompleteRequest, n: number) => Block[] | Error, private inputTokens: (req: CompleteRequest) => number = () => 100) {}
+  async complete(req: CompleteRequest): Promise<Completion> {
+    this.requests.push(structuredClone(req));
+    const r = this.reply(req, this.requests.length - 1);
+    if (r instanceof Error) throw r;
+    return { content: r, stop: r.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end', usage: { input: this.inputTokens(req), output: 50 } };
+  }
+}
+const lastResults = (req: CompleteRequest) => req.messages[req.messages.length - 1].content.filter((b) => b.type === 'tool_result') as Extract<Block, { type: 'tool_result' }>[];
+const agentWith = (fake: Fake, budgets: Partial<Budgets> = {}) => new LlmAgent(fake, { system: 'sys', model: 'fake', vision: false, budgets: { ...BUDGETS, ...budgets } });
+
+describe('agent turn loop', () => {
+  it('answers an unknown tool and malformed arguments with errors and carries on', async () => {
+    const fake = new Fake((_r, n) => (<Block[][]>[
+      [use('launch_missiles', {})],
+      [{ type: 'tool_use', id: 'b', name: 'save_design', input: null, badJson: '{"name": ' }],
+      [use('queue_build', { design: 'miner' })],
+      [use('end_turn', {})],
+    ])[n]);
+    const tools = new ToolExecutor(await Library.withExamples());
+    const rec = await agentWith(fake).wake(OBS('wake'), tools);
+    expect(rec.skipped).toBeUndefined();
+    expect(fake.requests.length).toBe(4);
+    expect(lastResults(fake.requests[1])[0]).toMatchObject({ isError: true, text: expect.stringContaining('unknown tool') });
+    expect(lastResults(fake.requests[2])[0]).toMatchObject({ isError: true, text: expect.stringContaining('not valid JSON') });
+    expect(lastResults(fake.requests[3])[0]).toMatchObject({ isError: true, text: expect.stringContaining('not available during prep') });
+    expect(tools.ended).toBe(true);
+  });
+
+  it('ends the turn when the tool-call budget is spent', async () => {
+    const fake = new Fake(() => [use('list_designs', {})]);
+    const agent = agentWith(fake, { toolCallsPerWake: 3 });
+    const rec = await agent.wake(OBS('wake'), new ToolExecutor(await Library.withExamples()));
+    expect(fake.requests.length).toBe(3);
+    expect(rec.calls).toBe(3);
+    expect(JSON.stringify(rec.transcript[rec.transcript.length - 1])).toContain('budget');
+  });
+
+  it('refuses calls beyond the budget within one reply', async () => {
+    const fake = new Fake(() => [use('list_designs', {}), use('list_designs', {}), use('list_designs', {})]);
+    const rec = await agentWith(fake, { toolCallsPerWake: 2 }).wake(OBS('wake'), new ToolExecutor(await Library.withExamples()));
+    expect(rec.calls).toBe(2);
+    const last = rec.transcript[rec.transcript.length - 1] as Msg;
+    expect(last.content.filter((b) => b.type === 'tool_result').map((b) => !!(b as { isError?: boolean }).isError)).toEqual([false, false, true]);
+  });
+
+  it('ends the turn when the output-token budget is spent', async () => {
+    const fake = new Fake(() => [use('list_designs', {})]);
+    await agentWith(fake, { outputTokensPerWake: 120, toolCallsPerWake: 50 }).wake(OBS('wake'), new ToolExecutor(await Library.withExamples()));
+    expect(fake.requests.length).toBe(3); // 50 tokens a reply: the third passes 120
+  });
+
+  it('records a skipped wake-up when the model call fails, and recovers on the next', async () => {
+    let fail = true;
+    const fake = new Fake(() => (fail ? new Error('endpoint answered 503') : [{ type: 'text', text: 'ok' }]));
+    const agent = agentWith(fake);
+    const tools = new ToolExecutor(await Library.withExamples());
+    const first = await agent.wake(OBS('wake zero'), tools);
+    expect(first.skipped).toContain('503');
+    fail = false;
+    const second = await agent.wake(OBS('wake one'), tools);
+    expect(second.skipped).toBeUndefined();
+    const sent = fake.requests[1].messages;
+    expect(sent[0].role).toBe('user');
+    expect(JSON.stringify(sent)).not.toContain('wake zero'); // the failed turn left nothing half-finished behind
+  });
+
+  it('keeps the finished part of a turn when a later call in it fails', async () => {
+    const fake = new Fake((_r, n) => (n === 0 ? [use('write_notes', { text: 'hello' }, 'w1')] : n === 1 ? new Error('boom') : [{ type: 'text', text: 'ok' }]));
+    const agent = agentWith(fake);
+    const tools = new ToolExecutor(await Library.withExamples());
+    expect((await agent.wake(OBS('wake zero'), tools)).skipped).toContain('boom');
+    await agent.wake(OBS('wake one'), tools);
+    const roles = fake.requests[2].messages.map((m) => m.role);
+    expect(roles).toEqual(['user', 'assistant', 'user', 'user']);
+  });
+
+  it('warns near the context limit, then drops the oldest turns and provider-only blocks', async () => {
+    const think: Block = { type: 'opaque', provider: 'anthropic', data: { type: 'thinking' } };
+    const fake = new Fake(() => [think, { type: 'text', text: 'noted' }], (req) => req.messages.length * 1000);
+    const agent = agentWith(fake, { contextTokens: 8000 });
+    const tools = new ToolExecutor(await Library.withExamples());
+    for (let i = 0; i < 8; i++) await agent.wake(OBS(`wake number ${i}`), tools);
+    const texts = fake.requests.map((r) => JSON.stringify(r.messages));
+    expect(texts.some((t) => t.includes('Your context is'))).toBe(true);
+    const last = texts[texts.length - 1];
+    expect(last).not.toContain('wake number 0');
+    expect(last).toContain('wake number 7');
+    expect(fake.requests[fake.requests.length - 1].messages[0].role).toBe('user');
+    // Before anything was dropped the reasoning blocks went back unchanged; afterwards none of the kept ones do.
+    expect(texts[1]).toContain('"opaque"');
+    const dropAt = texts.findIndex((t) => !t.includes('wake number 0'));
+    expect(texts[dropAt]).not.toContain('"opaque"');
+  });
+
+  it('sends the map image only to models with vision', async () => {
+    const png = new Uint8Array([1, 2, 3]);
+    const seeing = new Fake(() => [{ type: 'text', text: 'ok' }]);
+    await new LlmAgent(seeing, { system: 's', model: 'm', vision: true, budgets: BUDGETS }).wake({ ...OBS('w'), png }, new ToolExecutor(new Library()));
+    expect(seeing.requests[0].messages[0].content.some((b) => b.type === 'image')).toBe(true);
+    const blind = new Fake(() => [{ type: 'text', text: 'ok' }]);
+    await agentWith(blind).wake({ ...OBS('w'), png }, new ToolExecutor(new Library()));
+    expect(blind.requests[0].messages[0].content.some((b) => b.type === 'image')).toBe(false);
+  });
+});
+
+async function linked(): Promise<{ m: Match; lib: Library; tools: ToolExecutor }> {
+  const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
+  const lib = await Library.withExamples();
+  return { m, lib, tools: new ToolExecutor(lib, { match: m, faction: 0 }) };
+}
+
+describe('tools', () => {
+  it('save_design returns compile errors, part errors, or the cost', async () => {
+    const tools = new ToolExecutor(new Library());
+    const bad = await tools.call('save_design', { name: 'x', kind: 'bot', parts: BASIC, source: 'export function tick(): void { nope(); }' });
+    expect(bad.isError).toBe(true);
+    expect(bad.text).toMatch(/nope/);
+    const parts = await tools.call('save_design', { name: 'x', kind: 'bot', parts: { ...BASIC, weapon: 9 }, source: IDLE });
+    expect(parts.text).toMatch(/parts\.weapon must be 0\.\.2/);
+    const good = await tools.call('save_design', { name: 'x', kind: 'bot', parts: BASIC, source: IDLE });
+    expect(good.isError).toBeUndefined();
+    expect(good.text).toMatch(/cost 60 ore/);
+  });
+
+  it('rejects arguments of the wrong shape', async () => {
+    const { tools } = await linked();
+    expect((await tools.call('queue_build', { design: 5 })).isError).toBe(true);
+    expect((await tools.call('queue_build', { design: 'miner', count: 99 })).text).toMatch(/count must be/);
+    expect((await tools.call('queue_build', { design: 'miner', data: [300] })).text).toMatch(/bytes/);
+    expect((await tools.call('queue_build', {})).text).toMatch(/missing argument "design"/);
+    expect((await tools.call('queue_build', { design: 'miner', extra: 1 })).text).toMatch(/unknown argument/);
+    expect((await tools.call('queue_build', 'miner')).text).toMatch(/JSON object/);
+    expect(tools.commands).toEqual([]);
+  });
+
+  it('queue_build rejects unknown designs and queues known ones with their data', async () => {
+    const { m, tools } = await linked();
+    const no = await tools.call('queue_build', { design: 'ghost' });
+    expect(no).toMatchObject({ isError: true, text: expect.stringContaining('no design named "ghost"') });
+    expect((await tools.call('queue_build', { design: 'base' })).text).toMatch(/base design/);
+    const yes = await tools.call('queue_build', { design: 'relay', count: 2, data: [9, 4] });
+    expect(yes.isError).toBeUndefined();
+    const q = m.state.factions[0].queue;
+    expect(q.length).toBe(2);
+    expect(q[0].initData).toEqual([9, 4]);
+    expect(m.designs[q[0].designId].name).toBe('relay');
+    expect(tools.commands.length).toBe(2);
+  });
+
+  it('registers a design again after it is re-saved, so new builds get the new version', async () => {
+    const { m, tools } = await linked();
+    await tools.call('queue_build', { design: 'miner' });
+    await tools.call('save_design', { name: 'miner', kind: 'bot', parts: BASIC, source: IDLE });
+    await tools.call('queue_build', { design: 'miner' });
+    const q = m.state.factions[0].queue;
+    expect(q[0].designId).not.toBe(q[1].designId);
+    expect(m.designs[q[1].designId].source).toBe(IDLE);
+  });
+
+  it('read_memory works for the base and docked own bots only', async () => {
+    const { m, tools } = await linked();
+    const mine = await addDesign(m, 0, `const mark = memory.data<u8>([0xAB, 0xCD]); export function tick(): void {}`);
+    const docked = m.spawn(0, mine, 3, 2), away = m.spawn(0, mine, 9, 2);
+    const theirs = m.spawn(1, await addDesign(m, 1, IDLE), 3, 3); // enemy bot right beside our base
+    const base = m.state.factions[0].baseId;
+    expect((await tools.call('read_memory', { unit: base })).text).toMatch(/runs no program/);
+    await tools.call('set_base_program', { design: 'base' });
+    expect((await tools.call('read_memory', { unit: base, length: 64 })).isError).toBeUndefined();
+    const ok = await tools.call('read_memory', { unit: docked.id, length: 65536 });
+    expect(ok.isError).toBeUndefined();
+    expect(ok.text).toMatch(/bytes 0\.\.1023 of 65536/);
+    const all = (await Promise.all([0, 1024, 2048].map((offset) => tools.call('read_memory', { unit: docked.id, offset, length: 1024 })))).map((r) => r.text).join('');
+    expect(all).toContain('abcd');
+    for (const unit of [away.id, theirs.id, m.state.factions[1].baseId, 9999])
+      expect(await tools.call('read_memory', { unit })).toMatchObject({ isError: true, text: 'that is not a unit of yours that the base can reach' });
+  });
+
+  it('read_capture returns the wreck\'s source and memory', async () => {
+    const { m, tools } = await linked();
+    const src = `// secret plan\nexport function tick(): void {}`;
+    const theirs = await addDesign(m, 1, src);
+    const memory = new Uint8Array(65536); memory[0] = 0xEE; memory[1] = 0xFF;
+    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, memory, tick: 5 });
+    const r = await tools.call('read_capture', { id: 77, length: 32 });
+    expect(r.text).toContain('// secret plan');
+    expect(r.text).toContain('0000: eeff00');
+    expect((await tools.call('read_capture', { id: 78 })).isError).toBe(true);
+  });
+
+  it('reflash needs a docked bot of one\'s own', async () => {
+    const { m, tools } = await linked();
+    const id = await addDesign(m, 0, IDLE);
+    const far = m.spawn(0, id, 9, 2), near = m.spawn(0, id, 3, 2);
+    expect((await tools.call('reflash', { unit: far.id, design: 'miner' })).isError).toBe(true);
+    expect((await tools.call('reflash', { unit: near.id, design: 'miner' })).isError).toBeUndefined();
+    expect(m.designs[m.unit(near.id)!.programDesign].name).toBe('miner');
+  });
+
+  it('send_dm queues a message and refuses self and strangers', async () => {
+    const { tools } = await linked();
+    expect((await tools.call('send_dm', { to: 0, text: 'hi me' })).isError).toBe(true);
+    expect((await tools.call('send_dm', { to: 'nobody', text: 'hi' })).isError).toBe(true);
+    expect((await tools.call('send_dm', { to: 'f1', text: 'truce?' })).isError).toBeUndefined();
+    expect(tools.dms).toEqual([{ to: 1, text: 'truce?' }]);
+  });
+
+  it('run_test reports passes, failures and bot logs, and saves the test', async () => {
+    const tools = new ToolExecutor(await Library.withExamples());
+    const src = (limit: number) => `export function run(): void { world(16, 10); const b = base(0, 2, 2); deposit(6, 2, ORE, 100); spawn("miner", 0, 3, 2); step(200); check(unitCargoOre(b) > ${limit}, "ore should arrive"); }`;
+    const pass = await tools.call('run_test', { name: 'hauls', source: src(400) });
+    expect(pass.text).toMatch(/^PASSED/);
+    const fail = await tools.call('run_test', { name: 'hauls', source: src(100000) });
+    expect(fail).toMatchObject({ isError: true, text: expect.stringContaining('failed: ore should arrive') });
+    expect(tools.lib.tests.has('hauls')).toBe(true);
+  });
+
+  it('offers no match tools during prep', async () => {
+    const prep = new ToolExecutor(new Library()).defs().map((d) => d.name);
+    expect(prep).toContain('save_design');
+    expect(prep).not.toContain('queue_build');
+    expect(prep).not.toContain('send_dm');
+  });
+});
+
+describe('observation', () => {
+  const WALK = `export function tick(): void { move(E); }`;
+  const ANT = { ...BASIC, antenna: 1, sensor: 1, drive: 3 };
+
+  async function scene() {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }], deposits: [{ x: 10, y: 2, kind: 'ore', amount: 50 }] });
+    const lib = await Library.withExamples();
+    const view = new FactionView(0);
+    const step = (n: number) => { for (let i = 0; i < n; i++) { m.tick(); view.track(m); } };
+    return { m, lib, view, step, see: (image = false) => observe(m, view, lib, { image }) };
+  }
+
+  it('lists the base, linked units and what they see; hides what nobody linked sees', async () => {
+    const { m, step, see } = await scene();
+    const idle = await addDesign(m, 0, IDLE, ANT);
+    const scout = m.spawn(0, idle, 7, 2);                  // 5 from the base: linked. Sees 3 cells.
+    const foe = await addDesign(m, 1, IDLE);
+    const seen = m.spawn(1, foe, 9, 3), hidden = m.spawn(1, foe, 20, 6);
+    step(1);
+    const o = see();
+    expect(o.text).toMatch(new RegExp(`^${scout.id} +\\S+ +7 +2 `, 'm'));
+    expect(o.data.own).toEqual([expect.objectContaining({ id: scout.id, linked: true, x: 7, y: 2 })]);
+    expect(o.data.enemies.map((e) => e.id)).toEqual([seen.id]);
+    expect(o.text).not.toMatch(new RegExp(`^${hidden.id} `, 'm'));
+    expect(o.text).toMatch(/10 +2 +ore +50 +now/);
+  });
+
+  it('shows an unlinked unit only at its last known position, even after it has died', async () => {
+    const { m, lib, step, see } = await scene();
+    await lib.save('walker', 'bot', ANT, WALK);
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    await tools.call('queue_build', { design: 'walker' });
+    step(60);
+    const walker = m.state.units.find((u) => u.faction === 0 && u.kind === 'bot')!;
+    expect(walker.linked).toBe(false);
+    expect(walker.x).toBeGreaterThan(7);
+    const row = (o: Observation) => o.data.own.find((u) => u.id === walker.id)!;
+    const before = row(see());
+    expect(before).toMatchObject({ linked: false, x: walker.lastLinked!.x, y: walker.lastLinked!.y, tick: walker.lastLinked!.tick + 1 });
+    expect(before.x).toBeLessThan(walker.x);
+    expect(see().text).toMatch(/Out of contact/);
+
+    walker.hp = 0;                                         // dies out of contact
+    step(2);
+    expect(m.unit(walker.id)).toBeUndefined();
+    const after = see();
+    expect(row(after)).toEqual(before);                    // the owner cannot tell
+    expect(after.text).not.toMatch(/lost/i);
+  });
+
+  it('reports a unit lost while linked and stops listing it', async () => {
+    const { m, step, see } = await scene();
+    const u = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 4, 2);
+    step(1);
+    u.hp = 0;
+    step(1);
+    const o = see();
+    expect(o.data.own).toEqual([]);
+    expect(o.text).toMatch(new RegExp(`unit ${u.id} lost at \\(4,2\\)`));
+  });
+
+  it('remembers a deposit at the amount last seen', async () => {
+    const { m, step, see } = await scene();
+    const scout = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 7, 2);
+    step(3);
+    scout.hp = 0;
+    step(1);
+    m.state.deposits[0].amount = 20;                       // mined by someone else, unseen
+    step(5);
+    expect(see().text).toMatch(/10 +2 +ore +50 +tick 3\b/);
+  });
+
+  it('shows notes, messages, the queue and the radio count', async () => {
+    const { m, lib, view, step, see } = await scene();
+    lib.notes = 'KEY IS 0xBEEF';
+    view.inbox.push({ from: 1, text: 'truce until tick 500?', tick: 0 });
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    await tools.call('queue_build', { design: 'miner' });
+    m.injectTx({ from: 0, x: 4, y: 2, ch: 3, word: 7, power: 5 });
+    step(2);
+    const o = see();
+    expect(o.text).toContain('KEY IS 0xBEEF');
+    expect(o.text).toContain('from f1 (faction 1): truce until tick 500?');
+    expect(o.text).toMatch(/miner/);
+    expect(o.text).toMatch(/1 word\(s\) heard/);
+    expect(see().text).not.toContain('truce until tick 500?'); // delivered once
+  });
+
+  it('draws a map image of the expected size only when asked', async () => {
+    const { step, see } = await scene();
+    step(1);
+    expect(see(false).png).toBeUndefined();
+    const img = PNG.sync.read(Buffer.from(see(true).png!));
+    expect([img.width, img.height]).toEqual([40 * HARNESS.image.cell, 12 * HARNESS.image.cell]);
+  });
+});
+
+describe('system prompt', () => {
+  it('carries the rules, the bot API, the test API and the examples', () => {
+    const p = systemPrompt({ mode: 'prep', budgets: BUDGETS });
+    for (const s of ['pathDir(', 'transmit(', 'spawnWith', 'export function tick(): void', 'XOR', 'queue_build']) expect(p).toContain(s);
+    const m = systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 1, names: ['red', 'blue'], site: 1 });
+    expect(m).toContain('You are faction 1 (blue)');
+    expect(m).toContain(SMALL.rows[0]);
+  });
+});
+
+const scripted = (name: string, policy: Policy = defaultPolicy, prep: FactionSetup['prep'] = null): FactionSetup =>
+  ({ name, model: 'scripted', prep, makeAgent: () => new ScriptedAgent(policy) });
+const text = (replay: Uint8Array) => strFromU8(gunzipSync(replay));
+
+describe('prep, match and series', () => {
+  it('prep writes a file that a match loads', async () => {
+    const file = await runPrep(new ScriptedAgent(async (_o, tools) => {
+      await tools.call('save_design', { name: 'digger', kind: 'bot', parts: BASIC, source: IDLE });
+      await tools.call('write_notes', { text: 'dig first' });
+    }), 'scripted');
+    const path = join(mkdtempSync(join(tmpdir(), 'arena-')), 'prep.json');
+    writePrep(path, file);
+    expect(readFileSync(path, 'utf8')).not.toContain('"wasm"');
+    const seenNotes: string[] = [];
+    const builder: Policy = async (o, tools, wake) => { seenNotes.push(o.text); if (wake === 0) await tools.call('queue_build', { design: 'digger' }); };
+    const r = await runMatch({ map: SMALL, seed: 3, sites: [0, 1], rules: { tickCap: 200 }, factions: [scripted('a', builder, readPrep(path)), scripted('b', async () => {})] });
+    const replay = parseReplay(r.replay);
+    expect(replay.designs.some((d) => d.name === 'digger' && d.faction === 0)).toBe(true);
+    expect(seenNotes[0]).toContain('dig first');
+    expect((await verifyReplay(replay)).ok).toBe(true);
+  });
+
+  it('delivers a direct message at the recipient\'s next wake-up and records it', async () => {
+    const heard: string[] = [];
+    const sender: Policy = async (_o, tools, wake) => { if (wake === 0) await tools.call('send_dm', { to: 'b', text: 'pact?' }); };
+    const listener: Policy = async (o) => { heard.push(o.text.includes('pact?') ? 'yes' : 'no'); };
+    const r = await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 250 }, factions: [scripted('a', sender), scripted('b', listener)] });
+    expect(heard).toEqual(['no', 'yes', 'no']);
+    expect(parseReplay(r.replay).wakes.find((w) => w.faction === 0 && w.tick === 0)!.dms).toEqual([{ to: 1, text: 'pact?' }]);
+  });
+
+  it('skips a wake-up when the model fails, records why, and never writes a key to the replay', async () => {
+    const dead = new Fake(() => new Error('401 bad key sk-live-SECRET'));
+    const leaky: Policy = async (_o, tools) => { await tools.call('write_notes', { text: 'my key is sk-live-SECRET' }); };
+    const r = await runMatch({
+      map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 150 }, secrets: ['sk-live-SECRET'],
+      factions: [{ name: 'a', model: 'fake', prep: null, makeAgent: (system) => new LlmAgent(dead, { system, model: 'fake', vision: false, budgets: BUDGETS }) }, scripted('b', leaky)],
+    });
+    const wakes = parseReplay(r.replay).wakes.filter((w) => w.faction === 0);
+    expect(wakes.length).toBe(2);
+    expect(wakes[0].skipped).toContain('401');
+    expect(r.skipped).toBe(2);
+    expect(text(r.replay)).not.toContain('sk-live-SECRET');
+    expect(r.ticks).toBe(150); // the match went on
+  });
+
+  it('survives an agent that throws', async () => {
+    const r = await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 120 }, factions: [scripted('a', async () => { throw new Error('agent bug'); }), scripted('b')] });
+    expect(r.ticks).toBe(120);
+    expect(parseReplay(r.replay).wakes.find((w) => w.faction === 0)!.skipped).toContain('agent bug');
+  });
+
+  it('the scripted agents play a match whose replay verifies', async () => {
+    const r = await runMatch({ map: SMALL, seed: 9, sites: [0, 1], rules: { tickCap: 600 }, factions: [scripted('a'), scripted('b')] });
+    const replay = parseReplay(r.replay);
+    expect(replay.ticks.some((t) => t.units.length > 2)).toBe(true);           // bots were built
+    expect(replay.ticks.some((t) => t.tx.length > 0)).toBe(true);               // somebody used the radio
+    expect(replay.cmds.length).toBeGreaterThan(0);
+    expect(await verifyReplay(replay)).toMatchObject({ ok: true });
+    expect(r.ranking.slice().sort()).toEqual([0, 1]);
+  });
+
+  it('a four-faction series gives each faction each site exactly once', async () => {
+    const map: MapFile = JSON.parse(readFileSync(join(__dirname, '../maps/ridge-four.json'), 'utf8'));
+    const s = await runSeries({ map, seed: 5, rules: { tickCap: 200 }, factions: ['a', 'b', 'c', 'd'].map((n) => scripted(n)) });
+    expect(s.matches.length).toBe(4);
+    for (let f = 0; f < 4; f++) expect(s.matches.map((m) => m.sites[f]).sort()).toEqual([0, 1, 2, 3]);
+    for (const m of s.matches) expect(m.sites.slice().sort()).toEqual([0, 1, 2, 3]);
+    expect(s.points.length).toBe(4);
+    expect(s.points.reduce((a, b) => a + b, 0)).toBe(4 * (3 + 2 + 1 + 0));
+    expect(parseReplay(s.matches[2].replay).header.factions.map((f) => f.site)).toEqual(s.matches[2].sites);
+  });
+});

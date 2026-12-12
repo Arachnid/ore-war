@@ -1,0 +1,119 @@
+import { HARNESS, RULES, type Budgets, type Rules } from '../config';
+import { loadMap } from '../sim/map';
+import { Match } from '../sim/sim';
+import type { Command, MapFile } from '../sim/types';
+import { b64encode, type WakeLine } from '../replay/format';
+import { MatchRecorder } from '../replay/record';
+import { ReplayWriter } from '../replay/writer';
+import type { Agent, WakeRecord } from './agent';
+import { Library, type PrepFile } from './library';
+import { FactionView, observe } from './observe';
+import { systemPrompt } from './prompt';
+import { ToolExecutor } from './tools';
+
+export interface FactionSetup {
+  name: string; model: string; prep: PrepFile | null; vision?: boolean;
+  /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
+  makeAgent: (system: string) => Agent;
+}
+export interface MatchSetup {
+  map: MapFile; seed: number; factions: FactionSetup[];
+  /** Starting site of each faction. */
+  sites: number[];
+  rules?: Partial<Rules>; budgets?: Partial<Budgets>;
+  /** Strings that must never reach the replay (API keys). */
+  secrets?: string[];
+  recordImages?: boolean;
+  onProgress?: (tick: number) => void;
+}
+export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number }
+
+export const DEFAULT_BUDGETS: Budgets = {
+  toolCallsPerWake: HARNESS.toolCallsPerWake, outputTokensPerWake: HARNESS.outputTokensPerWake,
+  maxTokensPerCall: HARNESS.maxTokensPerCall, contextTokens: HARNESS.contextTokens,
+};
+
+export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
+  const n = setup.factions.length;
+  const budgets = { ...DEFAULT_BUDGETS, ...setup.budgets };
+  const names = setup.factions.map((f) => f.name);
+  const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules: setup.rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
+  const writer = new ReplayWriter();
+  const rec = new MatchRecorder(writer, match);
+  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model })));
+
+  const secrets = (setup.secrets ?? []).filter((s) => s.length >= 4);
+  const scrub = <T>(v: T): T => {
+    if (!secrets.length) return v;
+    let text = JSON.stringify(v);
+    for (const s of secrets) text = text.split(JSON.stringify(s).slice(1, -1)).join('[key]');
+    return JSON.parse(text) as T;
+  };
+
+  const sides = await Promise.all(setup.factions.map(async (f, i) => {
+    const lib = f.prep ? await Library.fromFile(f.prep) : await Library.withExamples();
+    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision });
+    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec }), agent: f.makeAgent(system) };
+  }));
+
+  let skipped = 0, started = false;
+  while (!match.finished()) {
+    const tick = match.state.tick;
+    if (tick % match.rules.wakeInterval === 0) {
+      const awake = sides.filter((_s, i) => match.state.factions[i].alive);
+      const reports = await Promise.all(awake.map(async (side) => {
+        side.tools.beginWake();
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision });
+        // Each match starts with the base program chosen in prep.
+        if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram });
+        let record: WakeRecord;
+        try { record = await side.agent.wake(obs, side.tools); }
+        catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
+        return { side, obs, record };
+      }));
+      started = true;
+      const commands: Command[] = [];
+      for (const { side, obs, record } of reports) {
+        const fi = side.view.faction;
+        if (record.skipped) skipped++;
+        for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
+        commands.push(...side.tools.commands);
+        const line: WakeLine = {
+          k: 'wake', tick, faction: fi,
+          observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
+          transcript: record.transcript, commands: side.tools.commands, dms: side.tools.dms, notes: side.lib.notes,
+          ...(record.skipped ? { skipped: record.skipped } : {}),
+        };
+        writer.push(scrub(line));
+      }
+      // The tools applied these as they were called; this line is what lets a replay be re-run.
+      if (commands.length) writer.push({ k: 'cmd', tick, commands });
+      setup.onProgress?.(tick);
+    }
+    rec.tick(match.tick());
+    for (const side of sides) side.view.track(match);
+  }
+  rec.end();
+  return { replay: writer.bytes(), ranking: match.ranking(), ticks: match.state.tick, skipped };
+}
+
+export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
+export interface SeriesResult { matches: (MatchResult & { sites: number[] })[]; points: number[] }
+
+/** Site of each faction in match k: a cyclic shift, so over N matches every faction starts once at every site. */
+export const rotation = (n: number, k: number): number[] => Array.from({ length: n }, (_x, i) => (i + k) % n);
+
+/** N factions, N matches, starting sites rotated. Points per match: last place 0, each place above it one more. */
+export async function runSeries(setup: SeriesSetup): Promise<SeriesResult> {
+  const n = setup.factions.length;
+  const out: SeriesResult = { matches: [], points: new Array(n).fill(0) };
+  for (let k = 0; k < (setup.matches ?? n); k++) {
+    const sites = rotation(n, k);
+    const r = await runMatch({ ...setup, sites, seed: setup.seed + k });
+    r.ranking.forEach((faction, place) => (out.points[faction] += n - 1 - place));
+    out.matches.push({ ...r, sites });
+    setup.onMatch?.(k, r, sites);
+  }
+  return out;
+}
+export { RULES };
