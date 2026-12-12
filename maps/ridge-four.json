@@ -99,37 +99,37 @@
    "x": 12,
    "y": 4,
    "kind": "fuel",
-   "amount": 1500
+   "amount": 5000
   },
   {
    "x": 44,
    "y": 12,
    "kind": "fuel",
-   "amount": 1500
+   "amount": 5000
   },
   {
    "x": 3,
    "y": 33,
    "kind": "fuel",
-   "amount": 1500
+   "amount": 5000
   },
   {
    "x": 37,
    "y": 44,
    "kind": "fuel",
-   "amount": 1500
+   "amount": 5000
   },
   {
    "x": 27,
    "y": 14,
    "kind": "fuel",
-   "amount": 3600
+   "amount": 9000
   },
   {
    "x": 19,
    "y": 30,
    "kind": "fuel",
-   "amount": 2400
+   "amount": 7000
   }
  ],
  "sites": [

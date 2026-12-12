@@ -74,6 +74,35 @@ describe('movement', () => {
     expect(dry.fuel).toBe(0);
     expect(sun.fuel).toBe(3);
   });
+  it('a solar bot with an empty tank keeps walking at the slowest drive\'s full speed', async () => {
+    const m = world(open(120, 8));
+    const b = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1 }), 2, 4);
+    b.fuel = 0;
+    run(m, 300);
+    expect(b.x - 2).toBeGreaterThanOrEqual(90);        // drive 1 moves every 3 ticks: 100 cells at most
+  });
+  it('a base with no fuel at all can dig itself out with one solar fuel miner', async () => {
+    // Fuel 8 cells from the base. The miner starts empty, like anything a dry base builds.
+    const m = world(open(30, 10), { sites: [{ x: 3, y: 5 }, { x: 27, y: 5 }], deposits: [{ x: 12, y: 5, kind: 'fuel', amount: 5000 }] });
+    const base = m.unit(m.state.factions[0].baseId)!;
+    base.fuel = 0;
+    const src = `export function tick(): void {
+      const bx = baseX(), by = baseY();
+      let baseId = 0;
+      const n = scan();
+      for (let i = 0; i < n; i++) if (seenKind(i) == BASE && seenFaction(i) == faction()) baseId = seenId(i);
+      if (cargoFree() == 0) {
+        if (baseId != 0 && abs(bx - posX()) <= 1 && abs(by - posY()) <= 1) transfer(baseId, FUEL, cargoFuel());
+        else { const d = pathDir(bx, by); if (d >= 0) move(d); }
+      } else if (posX() == 11 && posY() == 5) mine(E);
+      else { const d = pathDir(11, 5); if (d >= 0) move(d); }
+    }`;
+    const d = await addDesign(m, 0, src, { solar: 1, cargo: 2, sensor: 2 });
+    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].ok).toBe(true);
+    run(m, 500);
+    // 480 at one unit of sunlight per 5 ticks; the panel now gives one per 3.
+    expect(base.fuel).toBeGreaterThanOrEqual(600);
+  });
   it('thinking burns fuel', async () => {
     const m = world(open(20, 12));
     const src = `export function tick(): void { let s = 0; for (let i = 0; i < 300; i++) s += i; listen(s & 7); }`;

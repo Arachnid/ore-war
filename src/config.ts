@@ -6,13 +6,13 @@ export const RULES = {
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   programBytes: 65536,
-  base: { hp: 1000, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 800 },
+  base: { hp: 1000, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 1200 },
   mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
   stepsPerFuel: 16000,
   dryStepsPct: 25,
-  solarInterval: 5, // ticks per unit of fuel from a solar panel
+  solarInterval: 3, // ticks per unit of fuel from a solar panel
   fuelPerMove: 1,
   towSlowdown: 2,
   txCostDivisor: 16, // fuel = ceil(power^2 / divisor), minimum 1
