@@ -36,7 +36,7 @@ export const BOT_API: ApiFn[] = [
   f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
   f('pathDir(x: i32, y: i32): i32', `First step (N/E/S/W) of a shortest path to (x,y) around the mountains, water, deposits and bases this bot knows of; cells it has no knowledge of count as open. Bots further off are ignored, but a unit in one of the four cells beside it is gone round if that adds at most ${RULES.pathDetour} steps; otherwise the step is the plain one, through that unit's cell, and the bot waits there (a friend coming the other way passes it). Of equally short routes, the most direct. -1 if none or already there. Costs ${RULES.pathDirCost} steps.`),
   // sight
-  f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first; read them with the seen* calls.'),
+  f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first (of things equally near, the one more nearly towards the middle of the map first); read them with the seen* calls.'),
   f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or FUEL.'),
   f('seenId(i: i32): i32', 'Unique id (0 for deposits).'),
   f('seenFaction(i: i32): i32', 'Faction number (-1 for deposits).'),

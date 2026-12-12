@@ -46,7 +46,7 @@ export class FactionView {
     for (const u of s.units) {
       if (u.faction !== this.faction || (u.kind === 'bot' && !u.linked)) continue;
       const radius = u.kind === 'base' ? m.rules.base.sight : m.statsOf(u).sight;
-      for (const v of visibleFrom(s, open, u.x, u.y, radius, u.id)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
+      for (const v of visibleFrom(s, open, u.x, u.y, radius, u.id, m.map)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
     }
     return [...out.values()];
   }

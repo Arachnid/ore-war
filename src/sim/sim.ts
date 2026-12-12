@@ -777,7 +777,7 @@ export class Match {
         const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
         return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
       },
-      scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id); return seen.length; },
+      scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return seen.length; },
       seenKind: (i) => seen[i]?.kind ?? 0, seenId: (i) => seen[i]?.id ?? 0, seenFaction: (i) => seen[i]?.faction ?? -1,
       seenX: (i) => seen[i]?.x ?? -1, seenY: (i) => seen[i]?.y ?? -1, seenHp: (i) => seen[i]?.hp ?? 0,
       listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
