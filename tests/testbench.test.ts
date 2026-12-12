@@ -94,6 +94,17 @@ describe('test bench', () => {
     expect(r.passed).toBe(false);
     expect(r.error).toMatch(/nosuch/);
   });
+  it('a test can put water in the world, and a bot cannot drive into it', async () => {
+    const r = await runTest(`export function run(): void {
+      world(20, 10);
+      water(4, 5);
+      const stuck = spawn("walker", 0, 3, 5);
+      step(6);
+      check(unitX(stuck) == 3, "water should block");
+    }`, await lib());
+    expect(r.failures).toEqual([]);
+    expect(r.passed).toBe(true);
+  });
   it('supports walls, deposits, bases and setup helpers', async () => {
     const r = await runTest(`export function run(): void {
       world(20, 10);

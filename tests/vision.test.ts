@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { world, open, addDesign, run, logsOf, IDLE } from './helpers';
+import { PARTS } from '../src/config';
 
 // One cheap numeric log line per field: "<index><field>: value", fields 0..5 = kind, id, faction, x, y, hp.
 const LOOK = `export function tick(): void { const n = scan(); logi(99, n); for (let i = 0; i < n; i++) { logi(i * 10, seenKind(i)); logi(i * 10 + 1, seenId(i)); logi(i * 10 + 2, seenFaction(i)); logi(i * 10 + 3, seenX(i)); logi(i * 10 + 4, seenY(i)); logi(i * 10 + 5, seenHp(i)); } }`;
@@ -28,18 +29,19 @@ describe('sight', () => {
 
 describe('links', () => {
   it('links through a chain when each hop is within both antennas, and remembers where a unit was last linked', async () => {
-    const m = world(open(40, 8), { sites: [{ x: 1, y: 4 }, { x: 38, y: 4 }] });
-    const d = await addDesign(m, 0, IDLE); // antenna level 1: range 5
-    const a = m.spawn(0, d, 6, 4);   // 5 from base
-    const b = m.spawn(0, d, 11, 4);  // 5 from a, 10 from base (within the base's range but beyond b's own)
-    const lone = m.spawn(0, d, 20, 4);
+    const R = PARTS.antenna.range[1];
+    const m = world(open(60, 8), { sites: [{ x: 1, y: 4 }, { x: 58, y: 4 }] });
+    const d = await addDesign(m, 0, IDLE); // antenna level 1
+    const a = m.spawn(0, d, 1 + R, 4);      // one hop from the base
+    const b = m.spawn(0, d, 1 + 2 * R, 4);  // one hop from a; within the base's range but beyond b's own
+    const lone = m.spawn(0, d, 3 + 3 * R, 4);
     run(m, 2);
     expect([a.linked, b.linked, lone.linked]).toEqual([true, true, false]);
     expect(lone.lastLinked).toBeNull();
     a.hp = 0;
     run(m, 1);
     expect(b.linked).toBe(false);
-    expect(b.lastLinked).toEqual({ tick: 1, x: 11, y: 4 });
+    expect(b.lastLinked).toEqual({ tick: 1, x: 1 + 2 * R, y: 4 });
     expect(m.state.factions[0].events.some((e) => e.type === 'lost' && e.id === a.id)).toBe(true);
   });
   it('does not tell the owner about the loss of a unit that was out of contact', async () => {

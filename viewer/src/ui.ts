@@ -248,6 +248,8 @@ export class Ui {
     const g = c.getContext('2d')!, s = this.scale;
     g.fillStyle = '#0e1013'; g.fillRect(0, 0, c.width, c.height);
     g.fillStyle = '#2b3038'; g.fillRect(0, 0, m.width * s, m.height * s);
+    g.fillStyle = '#28608f';
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '~') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
     g.fillStyle = '#6b7480';
     for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '#') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
     return c;

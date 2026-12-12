@@ -185,7 +185,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
 }
 
 export const IMAGE_LEGEND =
-  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are walls. ` +
+  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water. ` +
   'Lighter ground is in sight right now. Large squares are bases, small squares are bots, in faction colours ' +
   `(${FACTION_COLOUR_NAMES.map((c, i) => `${i} ${c}`).join(', ')}). A hollow square is one of your bots out of contact, at its last known position. ` +
   'Orange diamonds are ore, cyan diamonds are fuel (dimmer if remembered, not in sight). Grey crosses are wrecks. The table has the exact numbers.';
@@ -208,7 +208,7 @@ function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
     for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) if (Math.abs(x + 0.5 - h) + Math.abs(y + 0.5 - h) <= h - 1) px(cx * C + x, cy * C + y, rgb, a);
   };
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
-    rect(x, y, 0, m.map.walls[y * W + x] ? COLOURS.wall : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
+    rect(x, y, 0, m.map.walls[y * W + x] ? COLOURS.wall : m.map.water[y * W + x] ? COLOURS.water : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
   for (let x = 0; x < W * C; x += 8 * C) for (let y = 0; y < H * C; y++) px(x, y, 0xffffff, 0.08); // a faint line every 8 cells
   for (let y = 0; y < H * C; y += 8 * C) for (let x = 0; x < W * C; x++) px(x, y, 0xffffff, 0.08);
 

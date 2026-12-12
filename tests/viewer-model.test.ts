@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { RULES } from '../src/config';
+import { PARTS, RULES } from '../src/config';
 import { parseReplay } from '../src/replay/reader';
 import type { Replay } from '../src/replay/format';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
@@ -91,7 +91,7 @@ describe('replay model: radio', () => {
     const m = new ReplayModel(replay);
     const units = m.units(399);
     expect(m.radioRange(units.find((u) => u.kind === 'base')!)).toBe(RULES.base.radioRange);
-    expect(m.radioRange(units.find((u) => u.design === 'relay')!)).toBe(9);
+    expect(m.radioRange(units.find((u) => u.design === 'relay')!)).toBe(PARTS.antenna.range[2]);
   });
 });
 
@@ -104,6 +104,14 @@ describe('controller', () => {
     c.onChange((s) => seen.push(s.tick));
     c.goTo(200); c.goTo(-5); c.goTo(1e9);
     expect(seen).toEqual([200, 0, 399]);
+  });
+
+  it('can zoom out far enough to show the largest map whole in a small window', () => {
+    const c = make();
+    c.setCamera(64, 64, 0.12); // 128 cells in about 600 pixels
+    expect(c.state.camera.zoom).toBe(0.12);
+    c.setCamera(64, 64, 0.001);
+    expect(c.state.camera.zoom).toBe(0.1);
   });
 
   it('plays at ten ticks a second times the speed, and stops at the end', () => {
@@ -147,7 +155,7 @@ describe('controller', () => {
     c.setCamera(3, 4, 1000);
     expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8 });
     c.setCamera(3, 4, 0);
-    expect(c.state.camera.zoom).toBe(0.25);
+    expect(c.state.camera.zoom).toBe(0.1);
   });
 
   it('a listener can stop listening', () => {

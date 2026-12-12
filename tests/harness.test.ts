@@ -9,7 +9,8 @@ import type { Block, CompleteRequest, Completion, ModelAdapter, Msg } from '../s
 import { LlmAgent } from '../src/harness/agent';
 import { Library, readPrep, writePrep } from '../src/harness/library';
 import { runMatch, runSeries, type FactionSetup } from '../src/harness/match';
-import { FactionView, observe, type Observation } from '../src/harness/observe';
+import { FactionView, IMAGE_LEGEND, observe, type Observation } from '../src/harness/observe';
+import { COLOURS } from '../src/palette';
 import { runPrep } from '../src/harness/prep';
 import { compileProgram } from '../src/bot/compile';
 import { LANGUAGE_NOTES, systemPrompt } from '../src/harness/prompt';
@@ -307,7 +308,8 @@ describe('tools', () => {
 });
 
 describe('observation', () => {
-  const WALK = `export function tick(): void { move(E); }`;
+  // East along the row above the base's, clear of the deposit in the base's own row.
+  const WALK = `export function tick(): void { if (posY() == baseY()) move(N); else move(E); }`;
   const ANT = { ...BASIC, antenna: 1, sensor: 1, drive: 3 };
 
   async function scene() {
@@ -429,6 +431,18 @@ describe('observation', () => {
     expect(o.text).toMatch(/miner/);
     expect(o.text).toMatch(/1 word\(s\) heard/);
     expect(see().text).not.toContain('truce until tick 500?'); // delivered once
+  });
+
+  it('the map image shows water in its own colour', async () => {
+    const rows = open(30, 12); rows[6] = '....~~~~......................'; rows[8] = '....####......................';
+    const m = world(rows, { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
+    const view = new FactionView(0);
+    m.tick(); view.track(m);
+    const img = PNG.sync.read(Buffer.from(observe(m, view, await Library.withExamples(), { image: true }).png!));
+    const C = HARNESS.image.cell, at = (x: number, y: number) => { const i = ((y * C + (C >> 1)) * img.width + x * C + (C >> 1)) * 4; return (img.data[i] << 16) | (img.data[i + 1] << 8) | img.data[i + 2]; };
+    expect(at(5, 6)).toBe(COLOURS.water);
+    expect(at(5, 8)).toBe(COLOURS.wall);
+    expect(IMAGE_LEGEND).toMatch(/water/i);
   });
 
   it('draws a map image of the expected size only when asked', async () => {

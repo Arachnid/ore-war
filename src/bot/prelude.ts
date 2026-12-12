@@ -31,10 +31,10 @@ export const BOT_API: ApiFn[] = [
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
-  f('terrain(x: i32, y: i32): i32', '0 open, 1 wall, 2 outside the map.'),
+  f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water.'),
   f('baseX(): i32', 'Own base x, or -1 if it is gone.'),
   f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
-  f('pathDir(x: i32, y: i32): i32', 'First step (N/E/S/W) of a shortest path to (x,y) around walls, deposits and bases, ignoring bots; of equally short routes, the most direct. -1 if none or already there. Costs 60 steps.'),
+  f('pathDir(x: i32, y: i32): i32', 'First step (N/E/S/W) of a shortest path to (x,y) around mountains, water, deposits and bases, ignoring bots; of equally short routes, the most direct. -1 if none or already there. Costs 60 steps.'),
   // sight
   f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first; read them with the seen* calls.'),
   f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or FUEL.'),

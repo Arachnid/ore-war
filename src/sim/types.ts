@@ -2,12 +2,16 @@ import type { Parts } from '../config';
 
 export interface MapFile {
   name: string; width: number; height: number;
-  rows: string[]; // '.' open, '#' wall
+  rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only)
   deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
   sites: { x: number; y: number }[];
 }
 export interface GameMap {
-  name: string; width: number; height: number; walls: Uint8Array;
+  name: string; width: number; height: number;
+  /** Mountain: nothing passes and nothing sees through. */
+  walls: Uint8Array;
+  /** Water: nothing passes, but sight and shots cross it. */
+  water: Uint8Array;
   deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
   sites: { x: number; y: number }[];
 }

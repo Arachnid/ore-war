@@ -67,7 +67,7 @@ A design is a parts list plus a program. Parts, by level:
 ${partsTable()}
 armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks per step. Solar gives 1 fuel every ${R.solarInterval} ticks.
 
-- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the ore when the build starts. A new bot appears next to the base with its tank filled from the base's fuel store.
+- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the ore when the build starts. A new bot appears next to the base, on the side facing the middle of the map when that cell is free, with its tank filled from the base's fuel store.
 - Fuel: ${R.fuelPerMove} per step moved; 1 per ${R.stepsPerFuel} program steps; weapon fuel per shot; a transmission of power p costs ceil(p*p/${R.txCostDivisor}), at least 1. A bot with an empty tank cannot move, shoot or transmit and thinks at ${R.dryStepsPct}% speed.
 - Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
 - Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
@@ -76,8 +76,8 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 
 # Sight and contact
 
-- A unit sees units, wrecks and deposits within its sensor radius, unless a wall is in the way. Sight tells you a unit's faction and its unique id, truthfully.
-- A bot is "linked" when there is a chain of your units from your base to it, each hop within the radio range of both ends. This is automatic and costs nothing. At a wake-up you see what your base and your linked bots see. Bots out of contact are listed at their last known position; you learn nothing of them until they are linked again.
+- A unit sees units, wrecks and deposits within its sensor radius, unless a mountain is in the way. Water stops movement but not sight, shots or radio; mountains stop movement, sight and shots, but not radio. Sight tells you a unit's faction and its unique id, truthfully.
+- A bot is "linked" when there is a chain of your units from your base to it, each hop within the radio range of both ends (the base's range is ${R.base.radioRange}; a bot's is its antenna's). This is automatic and costs nothing. A bot with no antenna is never linked: you will not see it, or anything it sees, once it leaves your base's sight. Antennas are how you find out what is happening; a relay with a long antenna parked between your base and your bots keeps a whole group in view. At a wake-up you see what your base and your linked bots see. Bots out of contact are listed at their last known position; you learn nothing of them until they are linked again.
 
 # Radio
 
@@ -89,12 +89,13 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 
 # Programs
 
-Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page, and a wreck's variables and memory can be read by whoever captures it. A program that recurses without end, or whose start-up code fails, stops for good: test before you build.
+Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page. A program that recurses without end, or whose start-up code fails, stops for good: test before you build.
 
 - Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
 - Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.
 - Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
 - Per-bot data: queue_build can give each bot up to 256 bytes, read with initByte(). Use it for posts, roles or keys.
+- Assume your opponents will read every program you field. Any wreck can be towed to another base, and its new owner then reads the full source, every variable, the whole memory and the build data, and you are not told. So whatever a bot carries, they will have: a base position or rally point written into the code or the data, the list of targets, a radio key and the scheme that uses it. Give a bot only what its job needs, keep what matters most out of bots that travel far, prefer what cannot be read off a wreck (baseX() and baseY() are answered by the game, not stored in your source), and plan for a key to leak: be able to change it. Read their wrecks in turn.
 - Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
 
 Bot API:
@@ -134,7 +135,7 @@ You are faction ${o.faction} (${names[o.faction ?? 0]}). Factions: ${names.map((
 Agents can send each other private direct messages with send_dm. Nothing said in them is enforced.
 Your library and notes are the ones you saved in prep.
 
-Map "${o.map.name}", ${o.map.width} by ${o.map.height}. Terrain is known to everyone; row 0 first, '.' open, '#' wall:
+Map "${o.map.name}", ${o.map.width} by ${o.map.height}. Terrain is known to everyone; row 0 first, '.' open ground, '#' mountain, '~' water:
 ${o.map.rows.join('\n')}
 Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
 Deposits are not shown here: you learn of them when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);

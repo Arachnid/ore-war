@@ -1,5 +1,5 @@
 {
-  "map": "../maps/ridge-four.json",
+  "map": "../maps/highlands.json",
   "seed": 7,
   "series": false,
   "out": "../out/long",

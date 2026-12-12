@@ -1,7 +1,7 @@
 // Everything the viewer can be told to do. The on-screen controls call only this,
 // so a script (or later, a commentary agent) can drive the viewer the same way.
 export const TICKS_PER_SECOND = 10;
-export const ZOOM_MIN = 0.25, ZOOM_MAX = 8;
+export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
 
 export interface Camera { x: number; y: number; zoom: number } // x, y: the map cell at the centre of the view
 export interface ViewState { tick: number; playing: boolean; speed: number; camera: Camera; selected: number | null }

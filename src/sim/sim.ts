@@ -427,7 +427,7 @@ export class Match {
       }
       item.progress += R.buildRate;
       if (item.progress < item.cost) return;
-      const spot = SPAWN_CELLS.map(([dx, dy]) => [base.x + dx, base.y + dy]).find(([x, y]) => this.free(x, y));
+      const spot = this.spawnCells(base).find(([x, y]) => this.free(x, y));
       if (!spot) return;
       const tank = designStats(this.designs[item.designId].parts!).tank;
       const fuel = Math.min(tank, base.fuel);
@@ -474,9 +474,22 @@ export class Match {
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
   private cell(x: number, y: number): number { return y * this.map.width + x; }
   private inside(x: number, y: number): boolean { return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height; }
+  /** Sight and shots pass: anything but mountain. */
   private notWall = (x: number, y: number): boolean => this.inside(x, y) && !this.map.walls[this.cell(x, y)];
+  /** A bot could stand here: neither mountain nor water. */
+  private land = (x: number, y: number): boolean => this.notWall(x, y) && !this.map.water[this.cell(x, y)];
   private hasDeposit(x: number, y: number): boolean { return this.state.deposits.some((d) => d.x === x && d.y === y); }
-  private free(x: number, y: number): boolean { return this.notWall(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
+  /** The cells a new bot may appear on, best first: the four beside the base and then the four
+   *  corners, each group starting with the side that faces the middle of the map. No compass
+   *  direction is preferred, so a map turned a quarter turn plays the same game. */
+  private spawnCells(base: Unit): number[][] {
+    const cx = this.map.width - 1 - 2 * base.x, cy = this.map.height - 1 - 2 * base.y;
+    const rank = ([dx, dy]: readonly [number, number]) => [Math.abs(dx) + Math.abs(dy), -(dx * cx + dy * cy), -(dx * cy - dy * cx)];
+    return [...SPAWN_CELLS].sort((a, b) => { const p = rank(a), q = rank(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; })
+      .map(([dx, dy]) => [base.x + dx, base.y + dy]);
+  }
+
+  private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
   private adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; }
   private cargoFree(u: Unit): number { return u.kind === 'bot' ? this.statsOf(u).cargo - u.ore - u.cargoFuel : 0; }
 
@@ -498,7 +511,7 @@ export class Match {
       random: () => this.rng.next() >>> 1,
       initLen: () => u.initData.length, initByte: (i) => u.initData[i] ?? 0,
       mapW: () => this.map.width, mapH: () => this.map.height,
-      terrain: (x, y) => (!this.inside(x, y) ? 2 : this.map.walls[this.cell(x, y)] ? 1 : 0),
+      terrain: (x, y) => (!this.inside(x, y) ? 2 : this.map.walls[this.cell(x, y)] ? 1 : this.map.water[this.cell(x, y)] ? 3 : 0),
       baseX: () => this.byId.get(s.factions[u.faction].baseId)?.x ?? -1,
       baseY: () => this.byId.get(s.factions[u.faction].baseId)?.y ?? -1,
       pathDir: (x, y) => {
@@ -506,7 +519,7 @@ export class Match {
         const blocked = new Set<number>();
         for (const d of s.deposits) blocked.add(this.cell(d.x, d.y));
         for (const b of s.units) if (b.kind === 'base') blocked.add(this.cell(b.x, b.y));
-        return pathDir((px, py) => this.notWall(px, py) && !blocked.has(this.cell(px, py)), this.map.width, this.map.height, u.x, u.y, x | 0, y | 0);
+        return pathDir((px, py) => this.land(px, py) && !blocked.has(this.cell(px, py)), this.map.width, this.map.height, u.x, u.y, x | 0, y | 0);
       },
       scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id); return seen.length; },
       seenKind: (i) => seen[i]?.kind ?? 0, seenId: (i) => seen[i]?.id ?? 0, seenFaction: (i) => seen[i]?.faction ?? -1,

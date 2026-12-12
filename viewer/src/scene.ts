@@ -2,11 +2,12 @@
 // state of the match at the controller's playback position.
 import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import { COLOURS } from '../../src/palette';
-import type { Controller } from './controller';
+import { ZOOM_MAX, ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel, UnitView } from './model';
 import { CELL, Sprites, classOf } from './sprites';
 
 const GROUND = 0x2b3038, GRID = 0x242930, ROCK = 0x59616b, ROCK_TOP = 0x78828e, ROCK_SHADE = 0x16191d;
+const WATER = 0x1f4f7a, WATER_LIGHT = 0x3a78ad, SHORE = 0x4a6f8c;
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
 
 interface UnitSprite { box: Container; turn: Container; hull: Sprite; label: Text | null; view: UnitView }
@@ -84,6 +85,19 @@ export class Scene {
       g.rect(x * CELL, y * CELL, CELL, CELL).fill(shade(GROUND, Math.round((hash(x, y) - 0.5) * 10)));
     for (let x = 0; x <= m.width; x++) g.rect(x * CELL - 0.5, 0, 1, m.height * CELL).fill({ color: GRID, alpha: 0.6 });
     for (let y = 0; y <= m.height; y++) g.rect(0, y * CELL - 0.5, m.width * CELL, 1).fill({ color: GRID, alpha: 0.6 });
+    // Water: flat and darker than the ground, with a pale edge where it meets land and a few ripples.
+    const wet = (x: number, y: number) => x >= 0 && y >= 0 && x < m.width && y < m.height && m.rows[y][x] === '~';
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+      if (!wet(x, y)) continue;
+      const px = x * CELL, py = y * CELL;
+      g.rect(px, py, CELL, CELL).fill(shade(WATER, Math.round((hash(x + 7, y + 3) - 0.5) * 8)));
+      if (hash(x + 31, y + 17) > 0.55) g.rect(px + CELL * 0.2, py + CELL * (0.3 + 0.4 * hash(x, y + 5)), CELL * 0.35, 1.5).fill({ color: WATER_LIGHT, alpha: 0.5 });
+      const land = (cx: number, cy: number) => cx >= 0 && cy >= 0 && cx < m.width && cy < m.height && !wet(cx, cy);
+      if (land(x, y - 1)) g.rect(px, py, CELL, 2).fill({ color: SHORE, alpha: 0.8 });
+      if (land(x - 1, y)) g.rect(px, py, 2, CELL).fill({ color: SHORE, alpha: 0.8 });
+      if (land(x, y + 1)) g.rect(px, py + CELL - 2, CELL, 2).fill({ color: SHORE, alpha: 0.8 });
+      if (land(x + 1, y)) g.rect(px + CELL - 2, py, 2, CELL).fill({ color: SHORE, alpha: 0.8 });
+    }
     const wall = (x: number, y: number) => x >= 0 && y >= 0 && x < m.width && y < m.height && m.rows[y][x] === '#';
     for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
       if (!wall(x, y)) continue;
@@ -122,7 +136,7 @@ export class Scene {
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       const c = this.ctl.state.camera, at = this.cellAt(e.clientX, e.clientY);
-      const zoom = Math.max(0.25, Math.min(8, c.zoom * Math.exp(-e.deltaY * 0.0015)));
+      const zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, c.zoom * Math.exp(-e.deltaY * 0.0015)));
       // keep the cell under the pointer where it is
       this.ctl.setCamera(at.x - (at.x - c.x) * (c.zoom / zoom), at.y - (at.y - c.y) * (c.zoom / zoom), zoom);
     }, { passive: false });

@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { world, open, addDesign, run, logsOf, IDLE, BASIC } from './helpers';
 import { designCost, designStats, PARTS, RULES, txFuelCost } from '../src/config';
 
@@ -24,6 +25,19 @@ describe('factory', () => {
     expect(Math.max(Math.abs(bots[0].x - base.x), Math.abs(bots[0].y - base.y))).toBe(1);
     expect(bots[0].fuel).toBeGreaterThan(designStats(BASIC).tank - 3);
     expect(base.fuel).toBeLessThanOrEqual(fuel0 - designStats(BASIC).tank + 1);
+  });
+  it('delivers the bot on the same side of the base, relative to the middle of the map, whichever way the map is turned', async () => {
+    const sites = [{ x: 3, y: 3 }, { x: 9, y: 3 }, { x: 9, y: 9 }, { x: 3, y: 9 }]; // each a quarter turn on from the last
+    const m = world(open(13, 13), { sites });
+    for (let f = 0; f < 4; f++) m.apply([{ t: 'build', faction: f, designId: await addDesign(m, f, IDLE), initData: [] }]);
+    run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 2);
+    const offsets = sites.map((site, f) => {
+      const bot = m.state.units.find((u) => u.kind === 'bot' && u.faction === f)!;
+      let dx = bot.x - site.x, dy = bot.y - site.y;
+      for (let i = 0; i < f; i++) [dx, dy] = [dy, -dx];   // turn it back
+      return `${dx},${dy}`;
+    });
+    expect(offsets).toEqual(['1,0', '1,0', '1,0', '1,0']);
   });
   it('rejects building an unknown design or another faction\'s design', async () => {
     const m = world(open(12, 12));
@@ -112,6 +126,43 @@ describe('movement', () => {
     const steps = recs.reduce((a, r) => a + (r.steps.find((s) => s[0] === b.id)?.[1] ?? 0), 0);
     expect(steps).toBeGreaterThan(RULES.stepsPerFuel);
     expect(f0 - b.fuel).toBe(Math.floor(steps / RULES.stepsPerFuel));
+  });
+});
+
+describe('terrain', () => {
+  const SHOOT = FIND('BOT', 'seenFaction(i) != faction()', 'fire(seenId(i));');
+  it('water stops a bot but not its sight or its shots; a mountain stops all three', async () => {
+    const rows = open(24, 8);
+    rows[1] = '....~...................'; rows[5] = '....#...................';
+    const m = world(rows, { sites: [{ x: 0, y: 7 }, { x: 23, y: 7 }] });
+    const gun = await addDesign(m, 0, SHOOT, { weapon: 1, sensor: 3 });
+    const idle = await addDesign(m, 1, IDLE, { armour: 3 });
+    m.spawn(0, gun, 3, 1); const overWater = m.spawn(1, idle, 5, 1);
+    m.spawn(0, gun, 3, 5); const behindRock = m.spawn(1, idle, 5, 5);
+    const hp = overWater.hp;
+    run(m, 1);
+    expect(overWater.hp).toBe(hp - 3);
+    expect(behindRock.hp).toBe(hp);
+    const walker = m.spawn(0, await addDesign(m, 0, `export function tick(): void { move(E); }`), 3, 2);
+    rows[2] = '....~...................';
+    const m2 = world(rows, { sites: [{ x: 0, y: 7 }, { x: 23, y: 7 }] });
+    const stuck = m2.spawn(0, await addDesign(m2, 0, `export function tick(): void { move(E); }`), 3, 2);
+    run(m, 6); run(m2, 6);
+    expect(walker.x).toBe(5);
+    expect(stuck.x).toBe(3);
+  });
+  it('pathDir goes round water, and terrain() tells water from mountain', async () => {
+    const rows = open(12, 8);
+    rows[2] = '....~.......'; rows[3] = '....~.......'; rows[4] = '....~.......';
+    rows[6] = '.........#..';
+    const m = world(rows, { sites: [{ x: 0, y: 7 }, { x: 11, y: 7 }] });
+    const d = await addDesign(m, 0, `export function tick(): void {
+      if (now() == 0) { logi(1, terrain(4, 3)); logi(2, terrain(9, 6)); logi(3, terrain(0, 0)); logi(4, terrain(-1, 0)); }
+      const d = pathDir(8, 3); if (d >= 0) move(d); }`, { drive: 3 });
+    const b = m.spawn(0, d, 2, 3);
+    const recs = run(m, 30);
+    expect(logsOf(recs, b.id)).toEqual(['1: 3', '2: 1', '3: 0', '4: 2']);
+    expect([b.x, b.y]).toEqual([8, 3]);
   });
 });
 
@@ -374,5 +425,62 @@ describe('match rules', () => {
     const d = await addDesign(m, 0, `export function tick(): void { log(initLen().toString() + ":" + initByte(1).toString()); }`);
     const b = m.spawn(0, d, 5, 4, [9, 8, 7]);
     expect(logsOf(run(m, 1), b.id)).toEqual(['3:8']);
+  });
+});
+
+describe('fairness', () => {
+  // Miners and raiders with no random choices of their own, so that any difference is the game's doing.
+  const CREW = `
+function step(x: i32, y: i32): void { const d = pathDir(x, y); if (d >= 0) move(d); }
+export function tick(): void {
+  const n = scan();
+  const farX = mapW() - 1 - baseX(), farY = mapH() - 1 - baseY();
+  if (initByte(0) == 1) {
+    for (let i = 0; i < n; i++) {
+      if ((seenKind(i) == BOT || seenKind(i) == BASE) && seenFaction(i) != faction()) { fire(seenId(i)); break; }
+    }
+    step(farX, farY);
+    return;
+  }
+  if (cargoFree() == 0) {
+    for (let i = 0; i < n; i++) {
+      if (seenKind(i) == BASE && seenFaction(i) == faction() && abs(seenX(i) - posX()) <= 1 && abs(seenY(i) - posY()) <= 1) { transfer(seenId(i), ORE, cargoOre()); return; }
+    }
+    step(baseX(), baseY());
+    return;
+  }
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) != ORE) continue;
+    const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+    if (abs(dx) + abs(dy) == 1) mine(dx == 1 ? E : dx == -1 ? W : dy == 1 ? S : N); else step(seenX(i), seenY(i));
+    return;
+  }
+  step(farX, farY);
+}`;
+  it('plays the same match, turned, when every faction starts one site further round a symmetric map', async () => {
+    const file = JSON.parse(readFileSync('maps/ridge-four.json', 'utf8'));
+    const size: number = file.width;
+    const play = async (k: number) => {
+      // Thinking is free here: programs written with N before W in an if-chain take a few more steps facing west.
+      const m = world(file.rows, { deposits: file.deposits, sites: file.sites.map((_s: unknown, i: number) => file.sites[(i + k) % 4]), rules: { stepsPerFuel: 1e12 } });
+      for (let f = 0; f < 4; f++) {
+        const d = await addDesign(m, f, CREW, { weapon: 1, sensor: 2 });
+        for (const role of [0, 1, 1]) m.apply([{ t: 'build', faction: f, designId: d, initData: [role] }]);
+      }
+      return m;
+    };
+    const a = await play(0), b = await play(1);
+    const units = (m: typeof a, turned: boolean) => m.state.units.map((u) => {
+      const [x, y] = turned ? [size - 1 - u.y, u.x] : [u.x, u.y];
+      return `${u.id} f${u.faction} ${x},${y} hp${u.hp} fuel${u.fuel} ore${u.ore}`;
+    }).sort();
+    let shots = 0, mined = 0;
+    for (let t = 0; t < 700; t++) {
+      const ra = a.tick(); b.tick();
+      shots += ra.shots.length; mined += ra.deposits.length;
+      expect(units(b, false), `tick ${t}`).toEqual(units(a, true));
+    }
+    expect(shots).toBeGreaterThan(0);   // the match got as far as fighting
+    expect(mined).toBeGreaterThan(0);
   });
 });
