@@ -49,7 +49,7 @@ Other decided technology: the viewer draws the map with PixiJS **[call, owner as
 
 ## 4. The world
 
-- **Map.** A square grid, default 64×64 **[call]**. Cells are open or wall. Walls block movement, sight and weapons, not radio. All terrain is known to every agent and bot from the start.
+- **Map.** A square grid, default 64×64 **[call]**. Cells are open ground, mountain or water. Mountains block movement, sight and weapons; water blocks movement only; neither blocks radio. Terrain is not known in advance: a faction's map holds what its base has seen, what its bots saw while linked, and what bots bring back into contact, and each bot carries its own map (its faction's as of its last visit to the base, plus what it has seen since).
 - **Maps.** Maps need not be symmetric. A map defines terrain, deposits and a set of starting sites, at least as many as there are factions. Maps come from prewritten files only; there is no generator. Enemy bases are not marked for anyone; they must be found.
 - **Fairness through series.** Fairness comes from running several matches on the same map and rotating which faction gets which starting site. A series of N factions is N matches, each faction shifted one site along **[call: cyclic rotation, not every permutation]**. Agents carry nothing from one match to the next except their prep (section 6.0): each match starts a fresh conversation with the prep's design library and notes **[call]**.
 - **Factions.** 2 to 6 per match, default 4.
@@ -135,7 +135,7 @@ A unit is **linked** if there is a chain from the base to it in which each hop i
 At each wake-up the agent receives:
 
 - **A map image** and **a table** of the same objects with exact coordinates. The table alone is sent to models without vision (a per-faction config flag).
-- All terrain.
+- The terrain its faction has explored so far.
 - Its base and every linked unit, with hit points, fuel and cargo.
 - Everything currently within sight of the base or a linked unit: enemy units with faction and identifier, deposits with amounts, wrecks.
 - Unlinked own units, greyed, at their last known position with the tick they were last linked.

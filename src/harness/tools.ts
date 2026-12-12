@@ -1,5 +1,6 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
+import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designStats } from '../config';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
@@ -234,6 +235,26 @@ export class ToolExecutor {
           const shown = rows.slice(-limit);
           return ok(`${rows.length} word(s) match; showing ${shown.length}\ntick ch word bearing strength\n` +
             shown.map((h) => `${h.tick} ${h.ch} 0x${(h.word >>> 0).toString(16).padStart(8, '0')} ${h.bearing} ${h.strength}`).join('\n'));
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'read_map', description: `The map as your faction knows it: ${MAP_KEY}. With no arguments, everything known so far; x, y, width and height choose a part. A large map comes in parts, and the answer says where the next begins. It shows terrain only: units and deposits are in the report.`,
+          schema: obj({ x: INT, y: INT, width: INT, height: INT }) },
+        run: (a) => {
+          for (const k of ['x', 'y', 'width', 'height']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
+          const { match, faction } = this.link!;
+          const W = match.map.width, H = match.map.height, box = knownBox(match, faction);
+          if (!box) return ok('Nothing of the map is known yet.');
+          const x0 = (a.x as number) ?? box.x0, y0 = (a.y as number) ?? box.y0;
+          if (x0 < 0 || y0 < 0 || x0 >= W || y0 >= H) return err(`(${x0},${y0}) is outside the map, which is ${W} by ${H}`);
+          const x1 = Math.min(W - 1, a.width === undefined ? Math.max(box.x1, x0) : x0 + Math.max(1, a.width as number) - 1);
+          const y1 = Math.min(H - 1, a.height === undefined ? Math.max(box.y1, y0) : y0 + Math.max(1, a.height as number) - 1);
+          const fits = Math.max(1, Math.floor((HARNESS.toolResultChars - 400) / (x1 - x0 + 6)));
+          const last = Math.min(y1, y0 + fits - 1);
+          const more = last < y1 ? ` Rows ${last + 1}..${y1} did not fit: call read_map again with y: ${last + 1}.` : '';
+          return ok(`${box.cells} of ${W * H} cells known. Showing x ${x0}..${x1} left to right, y ${y0}..${last} on the left; ${MAP_KEY}.${more}\n` +
+            knownRows(match, faction, x0, y0, x1, last).join('\n'));
         },
       },
       {

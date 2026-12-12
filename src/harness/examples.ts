@@ -39,6 +39,8 @@ function nextTo(x: i32, y: i32): i32 {
   if (dx == -1 && dy == 0) return W;
   return -1;
 }
+// A cell known to be no place to go. Ground not yet seen is worth a look.
+function closed(x: i32, y: i32): bool { const t = terrain(x, y); return t != 0 && t != UNKNOWN; }
 // One step towards (x,y). pathDir ignores other bots, so sidestep at random when held up.
 function go(x: i32, y: i32): void {
   if (posX() == lastX && posY() == lastY) stuck++; else stuck = 0;
@@ -104,7 +106,7 @@ export function tick(): void {
     return;
   }
   // Nothing known: look around, not too far from home.
-  if (roamX < 0 || near(roamX, roamY) || terrain(roamX, roamY) != 0) {
+  if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
     roamX = bx + random() % 31 - 15; roamY = by + random() % 31 - 15;
   }
   go(roamX, roamY);
@@ -168,7 +170,7 @@ export function tick(): void {
   let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
   if (bx < 0 || (abs(tx - posX()) <= 3 && abs(ty - posY()) <= 3) || roamX >= 0) {
     // Nothing at the far corner: wander.
-    if (roamX < 0 || near(roamX, roamY) || terrain(roamX, roamY) != 0) { roamX = random() % mapW(); roamY = random() % mapH(); }
+    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) { roamX = random() % mapW(); roamY = random() % mapH(); }
     tx = roamX; ty = roamY;
   }
   go(tx, ty);

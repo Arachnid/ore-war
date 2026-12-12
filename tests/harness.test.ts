@@ -466,6 +466,69 @@ describe('observation', () => {
     expect(see().text).not.toContain('truce until tick 500?'); // delivered once
   });
 
+  it('reports how much of the map is known, shows it while it is small, and read_map shows any part of it', async () => {
+    const rows = open(40, 12); rows[4] = '........#...............................'; rows[9] = '..~.....................................';
+    const m = world(rows, { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
+    const lib = await Library.withExamples(), view = new FactionView(0);
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    m.tick(); view.track(m);
+    const known = m.knownTo(0).reduce((a, b) => a + b, 0);
+    const first = observe(m, view, lib, { image: false });
+    expect(first.text).toContain(`Map: ${known} of 480 cells known (${known} new since the last wake-up), within x 0..9, y 0..9.`);
+    // Shown in the report while it is small: row 4 has the mountain, row 9 the water, and nothing past x = 9.
+    expect(first.text).toMatch(/^ +4 \.{8}#\?$/m);
+    expect(first.text).toMatch(/^ +9 \?\?~\?\?\?\?\?\?\?$/m);
+    expect(first.text).toContain("'?' not yet seen");
+
+    const scout = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 12, 5);   // linked, sees 3 cells
+    m.tick(); view.track(m);
+    const second = observe(m, view, lib, { image: false });
+    expect(second.text).toMatch(/Map: \d+ of 480 cells known \((\d+) new since the last wake-up\), within x 0\.\.15, y 0\.\.9\./);
+    expect(Number(second.text.match(/\((\d+) new/)![1])).toBe(m.knownTo(0).reduce((a, b) => a + b, 0) - known);
+    expect(scout.linked).toBe(true);
+
+    const part = await tools.call('read_map', { x: 4, y: 2, width: 5, height: 3 });
+    expect(part.isError).toBeFalsy();
+    expect(part.text.split('\n').slice(-3)).toEqual(['  2 .....', '  3 .....', '  4 ....#']);
+    expect(part.text).toContain('x 4..8');
+    const all = await tools.call('read_map', {});
+    expect(all.text).toMatch(/^ +2 \.{10}\?/m);
+    expect((await tools.call('read_map', { x: 50, y: 0 })).isError).toBe(true);
+    expect(tools.defs().some((d) => d.name === 'read_map')).toBe(true);
+  });
+
+  it('a map too large for one answer comes in parts, each saying where the next begins', async () => {
+    const m = world(open(96, 96), { sites: [{ x: 2, y: 2 }, { x: 93, y: 93 }] });
+    m.knownTo(0).fill(1);
+    const tools = new ToolExecutor(await Library.withExamples(), { match: m, faction: 0 });
+    const top = await tools.call('read_map', {});
+    expect(top.text.length).toBeLessThanOrEqual(HARNESS.toolResultChars);
+    const next = Number(top.text.match(/call read_map again with y: (\d+)/)![1]);
+    expect(next).toBeGreaterThan(20);
+    const rest = await tools.call('read_map', { y: next });
+    expect(rest.text).toMatch(new RegExp(`^ *${next} \\.{96}$`, 'm'));
+    expect(rest.text).toMatch(/^ *95 \.{96}$/m);
+    // A report does not carry a map this size.
+    const view = new FactionView(0); m.tick(); view.track(m);
+    const report = observe(m, view, await Library.withExamples(), { image: false }).text;
+    expect(report).toContain('read_map shows it');
+    expect(report).not.toMatch(/\.{96}/);
+  });
+
+  it('the map image leaves ground nobody has reported dark', async () => {
+    const rows = open(40, 12); rows[6] = '....~~~~................####............';
+    const m = world(rows, { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
+    const view = new FactionView(0);
+    m.tick(); view.track(m);
+    const img = PNG.sync.read(Buffer.from(observe(m, view, await Library.withExamples(), { image: true }).png!));
+    const C = HARNESS.image.cell, at = (x: number, y: number) => { const i = ((y * C + (C >> 1)) * img.width + x * C + (C >> 1)) * 4; return (img.data[i] << 16) | (img.data[i + 1] << 8) | img.data[i + 2]; };
+    expect(at(5, 6)).toBe(COLOURS.water);
+    expect(at(25, 6)).toBe(COLOURS.unknown);                // a mountain the base cannot see
+    expect(at(30, 3)).toBe(COLOURS.unknown);                // open ground it cannot see
+    expect(COLOURS.unknown).not.toBe(COLOURS.ground);
+    expect(IMAGE_LEGEND).toMatch(/not yet seen/i);
+  });
+
   it('the map image shows water in its own colour', async () => {
     const rows = open(30, 12); rows[6] = '....~~~~......................'; rows[8] = '....####......................';
     const m = world(rows, { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
@@ -493,7 +556,16 @@ describe('system prompt', () => {
     for (const s of ['pathDir(', 'transmit(', 'spawnWith', 'export function tick(): void', 'XOR', 'queue_build']) expect(p).toContain(s);
     const m = systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 1, names: ['red', 'blue'], site: 1 });
     expect(m).toContain('You are faction 1 (blue)');
-    expect(m).toContain(SMALL.rows[0]);
+  });
+  it('does not hand over the map: an agent is told its size and its own base, and that the ground has to be explored', () => {
+    const rows = open(30, 12); rows[6] = '....~~~~......................'; rows[8] = '....####......................';
+    const m = systemPrompt({ mode: 'match', budgets: BUDGETS, map: { ...SMALL, name: 'secretname', rows }, faction: 0, names: ['red', 'blue'], site: 0 });
+    for (const s of [rows[0], rows[6], rows[8], 'secretname', 'Terrain is known to everyone']) expect(m).not.toContain(s);
+    expect(m).toContain('30 by 12');
+    expect(m).toContain('Your base is at (2,2)');
+    expect(m).toContain('read_map');
+    const rules = systemPrompt({ mode: 'prep', budgets: BUDGETS });
+    expect(rules).toMatch(/UNKNOWN=4/);
   });
   it('tells agents what radio, flashing and docking are each for, and what an opponent can take from them', () => {
     const p = systemPrompt({ mode: 'prep', budgets: BUDGETS });

@@ -19,6 +19,18 @@ describe('example designs', () => {
     expect(m.unit(m.state.factions[0].baseId)!.ore).toBeGreaterThan(before + 20);
   });
 
+  it('a miner with nothing in sight sets out for ground it has not seen, and keeps to that heading', async () => {
+    const m = world(open(60, 60), { sites: [{ x: 30, y: 30 }, { x: 57, y: 57 }], seed: 4 });
+    const miner = m.spawn(0, await addDesign(m, 0, ex('miner').source, ex('miner').parts!), 31, 30);
+    const target = () => { const g = new Map(m.globalsOf(miner.id)); return `${g.get('roamX')},${g.get('roamY')}`; };
+    run(m, 2);
+    const first = target();
+    const [x, y] = first.split(',').map(Number);
+    expect(m.knownBy(miner.id)![y * 60 + x]).toBe(0);       // somewhere it knows nothing about
+    run(m, 6);
+    expect(target()).toBe(first);
+  });
+
   it('the raider crosses the map and damages the enemy base', async () => {
     const m = world(open(20, 12), { sites: [{ x: 2, y: 2 }, { x: 17, y: 9 }] });
     const id = await addDesign(m, 0, ex('raider').source, ex('raider').parts!);

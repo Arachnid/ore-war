@@ -109,6 +109,7 @@ export const HARNESS = {
   radioLogLines: 200,
   memReadBytes: 1_024,
   toolResultChars: 6_000,
+  mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   sourceChars: 40_000,
   maxDesigns: 24,
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected

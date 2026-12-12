@@ -31,10 +31,10 @@ export const BOT_API: ApiFn[] = [
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
-  f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water.'),
+  f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water, 4 (UNKNOWN) a cell this bot has no knowledge of. A bot knows the cells it has seen itself and those its faction knew when it was last beside its base; a base knows what its faction knows.'),
   f('baseX(): i32', 'Own base x, or -1 if it is gone.'),
   f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
-  f('pathDir(x: i32, y: i32): i32', 'First step (N/E/S/W) of a shortest path to (x,y) around mountains, water, deposits and bases, ignoring bots; of equally short routes, the most direct. -1 if none or already there. Costs 60 steps.'),
+  f('pathDir(x: i32, y: i32): i32', 'First step (N/E/S/W) of a shortest path to (x,y) around the mountains, water, deposits and bases this bot knows of, ignoring bots; cells it has no knowledge of count as open. Of equally short routes, the most direct. -1 if none or already there. Costs 60 steps.'),
   // sight
   f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first; read them with the seen* calls.'),
   f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or FUEL.'),
@@ -76,7 +76,7 @@ export const BOT_IMPORTS = new Set([...BOT_API.map((a) => a.name), ...INTERNAL])
 
 export const BOT_CONSTANTS =
   'const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3; ' +
-  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const FUEL: i32 = 5; ' +
+  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const FUEL: i32 = 5; const UNKNOWN: i32 = 4; ' +
   'const TANK: i32 = 6; ';
 
 export function declarations(api: ApiFn[]): string {

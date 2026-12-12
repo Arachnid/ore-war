@@ -160,6 +160,7 @@ describe('terrain', () => {
       if (now() == 0) { logi(1, terrain(4, 3)); logi(2, terrain(9, 6)); logi(3, terrain(0, 0)); logi(4, terrain(-1, 0)); }
       const d = pathDir(8, 3); if (d >= 0) move(d); }`, { drive: 3 });
     const b = m.spawn(0, d, 2, 3);
+    m.teach(b.id);                                         // as if it had the whole map from its base
     const recs = run(m, 30);
     expect(logsOf(recs, b.id)).toEqual(['1: 3', '2: 1', '3: 0', '4: 2']);
     expect([b.x, b.y]).toEqual([8, 3]);
@@ -548,5 +549,88 @@ export function tick(): void {
     }
     expect(shots).toBeGreaterThan(0);   // the match got as far as fighting
     expect(mined).toBeGreaterThan(0);
+  });
+});
+
+describe('what is known of the ground', () => {
+  const rows = (w: number, h: number, mountains: [number, number][]): string[] => {
+    const g = Array.from({ length: h }, () => Array<string>(w).fill('.'));
+    for (const [x, y] of mountains) g[y][x] = '#';
+    return g.map((r) => r.join(''));
+  };
+  const WALK_HOME = `export function tick(): void { if (now() < 3) return; const d = pathDir(baseX(), baseY()); if (d >= 0) move(d); }`;
+  const BOARD = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+
+  it('a bot can name only the ground it has seen for itself', async () => {
+    const m = world(rows(30, 8, [[20, 4]]), { sites: [{ x: 1, y: 1 }, { x: 28, y: 6 }] });
+    const look = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(20, 4)); logi(2, terrain(6, 4)); logi(3, terrain(40, 4)); logi(4, UNKNOWN); move(E); }`, { drive: 3 });
+    const b = m.spawn(0, look, 5, 4);                       // sensor 1: it sees 3 cells
+    expect(logsOf(run(m, 1), b.id)).toEqual(['1: 4', '2: 0', '3: 2', '4: 4']);
+    const later = run(m, 14);
+    expect(b.x).toBeGreaterThanOrEqual(17);
+    expect(logsOf(later.slice(-1), b.id)[0]).toBe('1: 1');
+  });
+
+  it('pathDir plans over what the bot knows, takes unseen ground for open, and plans again when it sees otherwise', async () => {
+    // A pocket open only to the west. The way out to the east looks clear until the bot is close enough to see the end wall.
+    const pocket: [number, number][] = [];
+    for (let x = 3; x <= 14; x++) pocket.push([x, 1], [x, 7]);
+    for (let y = 1; y <= 7; y++) pocket.push([14, y]);
+    const m = world(rows(24, 9, pocket), { sites: [{ x: 22, y: 0 }, { x: 0, y: 8 }] });
+    const go = await addDesign(m, 0, `export function tick(): void { const d = pathDir(20, 4); logi(1, d); if (d >= 0) move(d); }`, { drive: 3 });
+    const b = m.spawn(0, go, 6, 4);
+    expect(logsOf(run(m, 1), b.id)).toEqual(['1: 1']);      // east, into the dead end
+    run(m, 250);
+    expect([b.x, b.y]).toEqual([20, 4]);                    // and out again the long way round
+  });
+
+  it('a faction knows what its base and its linked bots have seen', async () => {
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
+    const at = (x: number, y: number) => y * 40 + x;
+    expect(m.knownTo(0)[at(9, 2)]).toBe(1);                 // the base sees 7 cells
+    expect(m.knownTo(0)[at(12, 2)]).toBe(0);
+    const scout = m.spawn(0, await addDesign(m, 0, IDLE), 12, 4);   // in radio reach of the base
+    run(m, 1);
+    expect(scout.linked).toBe(true);
+    expect(m.knownTo(0)[at(15, 4)]).toBe(1);
+    expect(m.knownTo(0)[at(16, 4)]).toBe(0);
+    expect(m.knownTo(1)[at(15, 4)]).toBe(0);
+  });
+
+  it('a bot out of contact keeps what it has seen to itself until it is linked or home, and at home it learns what its faction knows', async () => {
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }], rules: { base: { ...RULES.base, radioRange: 3 } } });
+    const at = (x: number, y: number) => y * 40 + x;
+    const scout = m.spawn(0, await addDesign(m, 0, WALK_HOME, { drive: 3 }), 14, 4);
+    run(m, 2);
+    expect(scout.linked).toBe(false);
+    expect(m.knownBy(scout.id)![at(17, 4)]).toBe(1);
+    expect(m.knownTo(0)[at(17, 4)]).toBe(0);
+    expect(m.knownBy(scout.id)![at(0, 0)]).toBe(0);         // only the base has seen that corner
+    run(m, 40);
+    expect(Math.max(Math.abs(scout.x - 2), Math.abs(scout.y - 2))).toBe(1);
+    expect(m.knownTo(0)[at(17, 4)]).toBe(1);
+    expect(m.knownBy(scout.id)![at(0, 0)]).toBe(1);
+  });
+
+  it('a bot from the factory starts with what its faction knows', async () => {
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
+    const d = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(0, 0)); logi(2, terrain(20, 4)); }`);
+    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    const recs = run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 3);
+    const bot = m.state.units.find((u) => u.kind === 'bot')!;
+    expect(Math.hypot(bot.x, bot.y)).toBeGreaterThan(3);    // too far to see the corner for itself
+    expect(logsOf(recs.slice(-1), bot.id)).toEqual(['1: 0', '2: 4']);
+  });
+
+  it('a bot taken over brings what it has seen to its new faction', async () => {
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
+    const at = (x: number, y: number) => y * 40 + x;
+    m.spawn(0, await addDesign(m, 0, BOARD), 12, 4);                          // sees to x = 15
+    const prize = m.spawn(1, await addDesign(m, 1, IDLE, { sensor: 2 }), 13, 4); // sees to x = 18
+    run(m, RULES.flashTicks - 1);
+    expect(m.knownTo(0)[at(18, 4)]).toBe(0);
+    run(m, 2);
+    expect(prize.faction).toBe(0);
+    expect(m.knownTo(0)[at(18, 4)]).toBe(1);
   });
 });

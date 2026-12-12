@@ -29,6 +29,8 @@ export class FactionView {
   readonly own = new Map<number, OwnRow>();
   inbox: { from: number; text: string; tick: number }[] = [];
   lastWake = 0;
+  /** How many cells of the map were known at the last report. */
+  knownAtWake = 0;
   /** Take back the last report: its messages and events will be reported again. For a wake-up that was lost. */
   undeliver: () => void = () => {};
   private eventsRead = 0;
@@ -155,6 +157,15 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     ? 'Deposits known (amount as last seen):\n' + table([['x', 'y', 'kind', 'amount', 'seen'], ...deps.map((d) => [d.x, d.y, d.kind, d.amount, d.tick === s.tick ? 'now' : `tick ${d.tick}`])])
     : 'Deposits known: none yet');
 
+  const box = knownBox(m, fi);
+  if (box) {
+    const head = `Map: ${box.cells} of ${m.map.width * m.map.height} cells known (${box.cells - view.knownAtWake} new since the last wake-up), within x ${box.x0}..${box.x1}, y ${box.y0}..${box.y1}.`;
+    const rows = knownRows(m, fi, box.x0, box.y0, box.x1, box.y1);
+    out.push(rows.join('\n').length <= HARNESS.mapInReportChars
+      ? `${head} Columns x ${box.x0}..${box.x1} left to right, y on the left; ${MAP_KEY}:\n${rows.join('\n')}`
+      : `${head} It is too large to show here: read_map shows it, whole or in part.`);
+  }
+
   const events: string[] = [];
   let hits = 0;
   for (const e of f.events) {
@@ -180,15 +191,42 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
 
   const obs: Observation = { tick: s.tick, text: out.join('\n\n'), data };
   if (opts.image) obs.png = drawMap(m, view, seen);
-  const shown = view.inbox, since = view.lastWake;
+  const shown = view.inbox, since = view.lastWake, knownBefore = view.knownAtWake;
+  view.knownAtWake = box?.cells ?? 0;
   view.inbox = [];
   view.lastWake = s.tick;
-  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.undeliver = () => {}; };
+  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.undeliver = () => {}; };
   return obs;
 }
 
+export const MAP_KEY = "'.' open, '#' mountain, '~' water, '?' not yet seen";
+
+/** The smallest box holding every cell a faction knows, or null if it knows none. */
+export function knownBox(m: Match, faction: number): { x0: number; y0: number; x1: number; y1: number; cells: number } | null {
+  const k = m.knownTo(faction), W = m.map.width;
+  let x0 = W, y0 = m.map.height, x1 = -1, y1 = -1, cells = 0;
+  for (let c = 0; c < k.length; c++) {
+    if (!k[c]) continue;
+    const x = c % W, y = (c - x) / W;
+    cells++;
+    if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+  }
+  return cells ? { x0, y0, x1, y1, cells } : null;
+}
+
+/** Rows y0..y1 of the map as a faction knows it, columns x0..x1, each row led by its y. */
+export function knownRows(m: Match, faction: number, x0: number, y0: number, x1: number, y1: number): string[] {
+  const k = m.knownTo(faction), W = m.map.width, out: string[] = [];
+  for (let y = y0; y <= y1; y++) {
+    let row = '';
+    for (let x = x0; x <= x1; x++) { const c = y * W + x; row += !k[c] ? '?' : m.map.walls[c] ? '#' : m.map.water[c] ? '~' : '.'; }
+    out.push(`${String(y).padStart(3)} ${row}`);
+  }
+  return out;
+}
+
 export const IMAGE_LEGEND =
-  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water. ` +
+  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water; black is ground not yet seen. ` +
   'Lighter ground is in sight right now. Large squares are bases, small squares are bots, in faction colours ' +
   `(${FACTION_COLOUR_NAMES.map((c, i) => `${i} ${c}`).join(', ')}). A hollow square is one of your bots out of contact, at its last known position. ` +
   'Orange diamonds are ore, cyan diamonds are fuel (dimmer if remembered, not in sight). Grey crosses are wrecks. The table has the exact numbers.';
@@ -210,8 +248,9 @@ function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
     const h = C / 2;
     for (let y = 0; y < C; y++) for (let x = 0; x < C; x++) if (Math.abs(x + 0.5 - h) + Math.abs(y + 0.5 - h) <= h - 1) px(cx * C + x, cy * C + y, rgb, a);
   };
+  const known = m.knownTo(view.faction);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
-    rect(x, y, 0, m.map.walls[y * W + x] ? COLOURS.wall : m.map.water[y * W + x] ? COLOURS.water : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
+    rect(x, y, 0, !known[y * W + x] ? COLOURS.unknown : m.map.walls[y * W + x] ? COLOURS.wall : m.map.water[y * W + x] ? COLOURS.water : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
   for (let x = 0; x < W * C; x += 8 * C) for (let y = 0; y < H * C; y++) px(x, y, 0xffffff, 0.08); // a faint line every 8 cells
   for (let y = 0; y < H * C; y += 8 * C) for (let x = 0; x < W * C; x++) px(x, y, 0xffffff, 0.08);
 

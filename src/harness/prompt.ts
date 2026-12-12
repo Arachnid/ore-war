@@ -56,7 +56,7 @@ export function systemPrompt(o: PromptOptions): string {
 
 # The world
 
-- A grid map. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
+- A grid map, unexplored at the start. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
 - The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.
 - Ore builds things. Fuel runs things. Both are mined from deposits, which run out.
 - Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick), for example to answer bots by radio.
@@ -77,6 +77,8 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 # Sight and contact
 
 - A unit sees units, wrecks and deposits within its sensor radius, unless a mountain is in the way. Water stops movement but not sight, shots or radio; mountains stop movement, sight and shots, but not radio. Sight tells you a unit's faction and its unique id, truthfully.
+- The ground is learnt by seeing it. Your faction's map holds what your base has seen, what your bots saw while linked, and what a bot that explored out of contact brings back: its finds are added the moment it is linked again or reaches your base. That map is what you see (read_map) and what your base program's terrain() answers from.
+- A bot has a map of its own: what its faction knew when it was last beside its base, plus what it has seen since. Nothing reaches it over the radio link. Its terrain() answers UNKNOWN for a cell it has no knowledge of, and its pathDir() plans over the cells it knows and takes the rest for open ground, planning again as it sees more. So a bot sent across unexplored country finds its own way, by a longer road than one that knew the map; a scout with no antenna is worth something if it comes home; and a bot taken over from another faction brings its map with it.
 - A bot is "linked" when there is a chain of your units from your base to it, each hop within the radio range of both ends (the base's range is ${R.base.radioRange}; a bot's is its antenna's). This is automatic and costs nothing. A bot with no antenna is never linked: you will not see it, or anything it sees, once it leaves your base's sight. Antennas are how you find out what is happening; a relay with a long antenna parked between your base and your bots keeps a whole group in view. At a wake-up you see what your base and your linked bots see. Bots out of contact are listed at their last known position; you learn nothing of them until they are linked again.
 
 # Radio
@@ -109,7 +111,7 @@ Programs are written in AssemblyScript, a strict TypeScript subset compiled to W
 - Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
 - Per-bot data: queue_build can give each bot up to 256 bytes, read with initByte(). Use it for posts, roles or keys.
 - Assume your opponents will read every program you field. Any wreck can be towed to another base, and its new owner then reads the full source, every variable, the whole memory and the build data, and you are not told. So whatever a bot carries, they will have: a base position or rally point written into the code or the data, the list of targets, a radio key and the scheme that uses it. Give a bot only what its job needs, keep what matters most out of bots that travel far, prefer what cannot be read off a wreck (baseX() and baseY() are answered by the game, not stored in your source), and plan for a key to leak: be able to change it. Read their wrecks in turn.
-- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
+- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer); UNKNOWN=4 (from terrain). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
 
 Bot API:
 ${apiReference()}
@@ -130,7 +132,7 @@ ${o.examples === false
 
 # Your turn
 
-- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, radio_log, read_memory, read_capture, send_dm, end_turn.
+- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, read_map, radio_log, read_memory, read_capture, send_dm, end_turn.
 - Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.
 - The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.
 - A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them, or another bot flashes them in the field. You cannot reprogram a bot over the radio, and your program is the only thing a bot obeys. So give every program a way to be called home: listen for a word of yours that means "return to base" (signed, so that nobody else can send it), and have the base program able to send it. A fleet with no recall that jams or misbehaves stays that way until something reaches it.`);
@@ -148,10 +150,9 @@ You are faction ${o.faction} (${names[o.faction ?? 0]}). Factions: ${names.map((
 Agents can send each other private direct messages with send_dm. Nothing said in them is enforced.
 Your library and notes are the ones you saved in prep.
 
-Map "${o.map.name}", ${o.map.width} by ${o.map.height}. Terrain is known to everyone; row 0 first, '.' open ground, '#' mountain, '~' water:
-${o.map.rows.join('\n')}
+The map is ${o.map.width} by ${o.map.height}. You start knowing only the ground your base can see; the rest is unexplored. Each report says how much you know, and read_map shows it.
 Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
-Deposits are not shown here: you learn of them when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
+You learn of deposits, like everything else, when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
   }
   if (o.instructions?.trim()) s.push(`Instructions from the organiser, given to you alone:\n${o.instructions.trim()}`);
   return s.join('\n\n');

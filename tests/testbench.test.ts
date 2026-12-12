@@ -122,6 +122,20 @@ describe('test bench', () => {
     expect(r.error).toBeUndefined();
     expect(r.failures).toEqual([]);
   });
+  it('a bot in a test knows only the ground it has seen, unless the test hands it the map', async () => {
+    const look: BenchDesign = { name: 'look', kind: 'bot', parts: { ...BASIC }, source: `export function tick(): void { logi(1, terrain(15, 5)); }`, wasm: new Uint8Array() };
+    look.wasm = await wasmOf(look.source);
+    const r = await runTest(`export function run(): void {
+      world(20, 10);
+      wall(15, 5);
+      const a = spawn("look", 0, 2, 5);
+      const b = spawn("look", 0, 2, 7);
+      teach(b);
+      step(1);
+    }`, [...await lib(), look]);
+    expect(r.error).toBeUndefined();
+    expect(r.output.filter((l) => /1: /.test(l)).map((l) => l.replace(/^.*(1: \d)$/, '$1'))).toEqual(['1: 4', '1: 1']);
+  });
   it('supports walls, deposits, bases and setup helpers', async () => {
     const r = await runTest(`export function run(): void {
       world(20, 10);
