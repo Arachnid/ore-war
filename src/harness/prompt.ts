@@ -10,6 +10,8 @@ import { IMAGE_LEGEND } from './observe';
 export interface PromptOptions {
   mode: 'prep' | 'match'; budgets: Budgets; rules?: Partial<Rules>;
   map?: MapFile; faction?: number; names?: string[]; site?: number; vision?: boolean;
+  /** False: no example designs. The library starts empty and the prompt shows only language fragments. Default true. */
+  examples?: boolean;
   /** Extra text for this faction alone, from whoever set up the match. Used to compare prompt variants. */
   instructions?: string;
 }
@@ -20,15 +22,30 @@ const partsTable = (): string => PART_NAMES.map((n) => {
   return `- ${n}: levels ${p.min}..${(p.cost as number[]).length - 1}; ore cost ${(p.cost as number[]).join('/')}${cols.length ? '; ' + cols.join('; ') : ''}`;
 }).join('\n');
 
-const EXAMPLE_TEST = `export function run(): void {
+const exampleTest = (design: string) => `export function run(): void {
   world(16, 10);
   const b = base(0, 2, 2);
   deposit(6, 2, ORE, 100);
-  const m = spawn("miner", 0, 3, 2);
+  const m = spawn("${design}", 0, 3, 2);   // a design saved in your library
   step(200);
-  check(alive(m) == 1, "miner should survive");
+  check(alive(m) == 1, "${design} should survive");
   check(unitCargoOre(b) > 400, "ore should reach the base");
   printi(1, unitCargoOre(b));
+}`;
+
+/** Shown instead of the example designs: how the language looks, with no behaviour worth copying. It compiles. */
+export const LANGUAGE_NOTES = `let turns: i32 = 0;                          // module-level: keeps its value between ticks
+const recent = new StaticArray<i32>(8);       // fixed-size array: cheap
+function gap(ax: i32, ay: i32, bx: i32, by: i32): i32 { return max(abs(ax - bx), abs(ay - by)); }
+
+export function tick(): void {
+  turns++;
+  const n = scan();                           // then seenKind(i), seenX(i), ... for i < n
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) == ORE) recent[i & 7] = gap(posX(), posY(), seenX(i), seenY(i));
+  }
+  const word: u32 = (7 << 24) | ((turns as u32) & 0xFFFFFF);   // packing fields into one 32-bit word
+  if (initLen() > 0 && initByte(0) == 1) logi(1, word as i32);  // per-bot data from queue_build
 }`;
 
 export function systemPrompt(o: PromptOptions): string {
@@ -90,13 +107,11 @@ Test API (constants ORE, FUEL, N, E, S, W; helper spawnWith(design, faction, x, 
 ${apiReference(TEST_API)}
 
 Example test:
-${EXAMPLE_TEST}
+${exampleTest(o.examples === false ? 'hauler' : 'miner')}
 
-# Example designs
-
-These are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.
-
-${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}
+${o.examples === false
+  ? `# Starting point\n\nYour library is empty. No bot, no base program and no radio scheme is supplied: your faction has exactly the designs you write. A base with no program still builds what you queue.\n\nThese fragments show shapes the compiler accepts. They are notes on the language, not a bot:\n\`\`\`ts\n${LANGUAGE_NOTES}\n\`\`\``
+  : `# Example designs\n\nThese are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
 
 # Your turn
 

@@ -11,7 +11,8 @@ import { Library, readPrep, writePrep } from '../src/harness/library';
 import { runMatch, runSeries, type FactionSetup } from '../src/harness/match';
 import { FactionView, observe, type Observation } from '../src/harness/observe';
 import { runPrep } from '../src/harness/prep';
-import { systemPrompt } from '../src/harness/prompt';
+import { compileProgram } from '../src/bot/compile';
+import { LANGUAGE_NOTES, systemPrompt } from '../src/harness/prompt';
 import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
 import { ToolExecutor } from '../src/harness/tools';
 import { parseReplay } from '../src/replay/reader';
@@ -429,6 +430,15 @@ describe('system prompt', () => {
     expect(m).toContain('You are faction 1 (blue)');
     expect(m).toContain(SMALL.rows[0]);
   });
+  it('without examples, the prompt teaches the language but hands over no bot, base program or radio scheme', () => {
+    const p = systemPrompt({ mode: 'prep', budgets: BUDGETS, examples: false });
+    for (const s of ['pathDir(', 'transmit(', 'export function tick(): void', 'export function run(): void', 'Your library is empty']) expect(p).toContain(s);
+    for (const s of ['0x5EED1234', 'NEED_FUEL', '# Example designs', 'spawn("miner"']) expect(p).not.toContain(s);
+    expect(systemPrompt({ mode: 'prep', budgets: BUDGETS })).toContain('# Example designs');
+  });
+  it('the language notes shown in place of examples compile', async () => {
+    expect((await compileProgram(LANGUAGE_NOTES)).ok).toBe(true);
+  });
   it("adds a faction's own instructions, in prep and in a match, and only when there are some", () => {
     const extra = 'Hold your fire until tick 500.';
     expect(systemPrompt({ mode: 'prep', budgets: BUDGETS, instructions: extra })).toContain(extra);
@@ -450,6 +460,20 @@ const scripted = (name: string, policy: Policy = defaultPolicy, prep: FactionSet
 const text = (replay: Uint8Array) => strFromU8(gunzipSync(replay));
 
 describe('prep, match and series', () => {
+  it('without examples, prep and a match with no prep file both start from an empty library', async () => {
+    let told = '', listed = '';
+    const file = await runPrep(new ScriptedAgent(async (o, tools) => { told = o.text; listed = (await tools.call('list_designs', {})).text; }), 'scripted', { examples: false });
+    expect(file.designs).toEqual([]);
+    expect(file.baseProgram).toBeNull();
+    expect(told).toMatch(/library is empty/);
+    expect(listed).not.toContain('miner');
+
+    const tried: boolean[] = [];
+    const builder: Policy = async (_o, tools, wake) => { if (wake === 0) tried.push(!!(await tools.call('queue_build', { design: 'miner' })).isError); };
+    await runMatch({ map: SMALL, seed: 3, sites: [0, 1], rules: { tickCap: 100 }, examples: false, factions: [scripted('a', builder), scripted('b', async () => {})] });
+    expect(tried).toEqual([true]);
+  });
+
   it('prep writes a file that a match loads', async () => {
     const file = await runPrep(new ScriptedAgent(async (_o, tools) => {
       await tools.call('save_design', { name: 'digger', kind: 'bot', parts: BASIC, source: IDLE });

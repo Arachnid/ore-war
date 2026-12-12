@@ -53,6 +53,8 @@ Copy `examples/models.json` and edit it. Each faction has:
 | `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
 | `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
+
+Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
 | `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
 
 Top-level settings: `map`, `seed`, `series`, `out`, `rules` (overrides for `RULES` in `src/config.ts`, for example `{"tickCap": 3000}`), `budgets` (`toolCallsPerWake`, `outputTokensPerWake`, `maxTokensPerCall`, `contextTokens`), `prep` (`toolCalls`, `outputTokens`), `recordImages`.

@@ -33,6 +33,8 @@ export interface ArenaConfig {
   map: string; seed?: number; series?: boolean; out?: string;
   rules?: Partial<Rules>; budgets?: Partial<Budgets>; prep?: Partial<typeof HARNESS.prep>;
   recordImages?: boolean; factions: FactionConfig[];
+  /** False: models get no example designs and write every bot themselves. Default true. */
+  examples?: boolean;
 }
 
 const USAGE = `Usage:
@@ -89,13 +91,13 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
   const budgets = { ...DEFAULT_BUDGETS, ...cfg.budgets };
   const secrets: string[] = [];
   const factions: FactionSetup[] = cfg.factions.map((f) => {
-    if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent() };
+    if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     const key = keyOf(f);
     secrets.push(key);
     const p = prepPath(f, dir, out);
     let prep: PrepFile | null = null;
     if (existsSync(p)) prep = readPrep(p);
-    else log(`${f.name}: no prep file at ${p}; starting from the example designs. Run "arena prep" first to give it one.`);
+    else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
       name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
       makeAgent: (system) => new LlmAgent(adapterFor(f, key), { system, model: f.model!, vision: !!f.vision, budgets }),
@@ -110,7 +112,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
       (r.skipped ? `, ${r.skipped} wake-up(s) skipped` : '') + `  ->  ${path}`);
     return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), skippedWakeUps: r.skipped };
   };
-  const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages };
+  const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages, examples: cfg.examples };
   const progress = (tick: number) => { if (tick && tick % 1000 === 0) log(`  tick ${tick}`); };
   if (cfg.series) {
     const matches: ReturnType<typeof save>[] = [];
@@ -135,9 +137,9 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   let failed = 0;
   for (const f of todo) {
     const key = keyOf(f);
-    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions }), model: f.model!, vision: false, budgets });
+    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!);
+    const file = await runPrep(agent, f.model!, { examples: cfg.examples });
     if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });

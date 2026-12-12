@@ -15,6 +15,8 @@ export interface FactionSetup {
   name: string; model: string; prep: PrepFile | null; vision?: boolean;
   /** Extra system-prompt text for this faction alone. Recorded in the replay. */
   instructions?: string;
+  /** Overrides the match's `examples` setting for this faction (the scripted baseline always needs them). */
+  examples?: boolean;
   /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
   makeAgent: (system: string) => Agent;
 }
@@ -26,6 +28,8 @@ export interface MatchSetup {
   /** Strings that must never reach the replay (API keys). */
   secrets?: string[];
   recordImages?: boolean;
+  /** False: a faction with no prep file starts with an empty library, and prompts carry no example designs. */
+  examples?: boolean;
   onProgress?: (tick: number) => void;
 }
 export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number }
@@ -56,8 +60,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   // This is the order they were really applied in, which is the order a re-run must use.
   const applied: Command[] = [];
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
-    const lib = f.prep ? await Library.fromFile(f.prep) : await Library.withExamples();
-    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions });
+    const examples = f.examples ?? setup.examples ?? true;
+    const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
+    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples });
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied }), agent: f.makeAgent(system) };
   }));
 
