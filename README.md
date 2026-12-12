@@ -111,6 +111,18 @@ scripts/             screenshot helper
 tests/               npm test (the viewer tests drive a real browser through Playwright)
 ```
 
+## Development
+
+```sh
+npm test               # the vitest suite, viewer tests included (they need Playwright's Chromium)
+npx tsc --noEmit       # type check (also: npm run typecheck)
+npm run coverage       # the suite with v8 coverage of src/; fails below the thresholds
+```
+
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`.
+
+The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
+
 ## Status
 
 A proof of concept. Known cuts from the design: only wrecks can be towed (not stalled robots); move conflicts resolve in unit-id order; robots get a path-finding helper from the game; reflashing a robot wipes its memory; the viewer shows the true state only, with placeholder sprites. The numbers in `src/config.ts` have had one rough pass of balancing against the scripted baseline and no more. The Anthropic adapter has played full matches against a live endpoint; the OpenAI-compatible adapter is tested against a local stand-in server only. A replay verifies only with the compiler version that recorded it.
