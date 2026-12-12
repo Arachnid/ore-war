@@ -22,7 +22,13 @@ import type { MapFile } from './sim/types';
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 type Log = (line: string) => void;
 
-export interface FactionConfig extends EndpointConfig { name: string; /** Prep file path, relative to the config. Default: <out>/prep-<name>.json */ prep?: string }
+export interface FactionConfig extends EndpointConfig {
+  name: string;
+  /** Prep file path, relative to the config. Default: <out>/prep-<name>.json */
+  prep?: string;
+  /** Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants. */
+  instructions?: string;
+}
 export interface ArenaConfig {
   map: string; seed?: number; series?: boolean; out?: string;
   rules?: Partial<Rules>; budgets?: Partial<Budgets>; prep?: Partial<typeof HARNESS.prep>;
@@ -91,7 +97,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting from the example designs. Run "arena prep" first to give it one.`);
     return {
-      name: f.name, model: f.model!, prep, vision: !!f.vision,
+      name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
       makeAgent: (system) => new LlmAgent(adapterFor(f, key), { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });
@@ -122,14 +128,14 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
 async function prep(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, dir, out } = loaded(args[0], flags);
   const P = { ...HARNESS.prep, ...cfg.prep };
-  const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
+  const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
   const todo = cfg.factions.filter((f) => f.adapter !== 'scripted' && (!args[1] || f.name === args[1]));
   if (!todo.length) throw new UserError(args[1] ? `no model faction called "${args[1]}" in the config` : 'the config has no model factions to prepare (scripted factions need no prep)');
   mkdirSync(out, { recursive: true });
   let failed = 0;
   for (const f of todo) {
     const key = keyOf(f);
-    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules }), model: f.model!, vision: false, budgets });
+    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
     const file = await runPrep(agent, f.model!);
     if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error

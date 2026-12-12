@@ -7,7 +7,7 @@ export const REPLAY_VERSION = 1;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
-  factions: { name: string; site: number; model: string }[];
+  factions: { name: string; site: number; model: string; instructions?: string }[];
 }
 export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string }
 /** Commands applied to the simulator at the start of this tick, in order. These are the match's only inputs. */

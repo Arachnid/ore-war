@@ -404,6 +404,20 @@ describe('system prompt', () => {
     expect(m).toContain('You are faction 1 (blue)');
     expect(m).toContain(SMALL.rows[0]);
   });
+  it("adds a faction's own instructions, in prep and in a match, and only when there are some", () => {
+    const extra = 'Hold your fire until tick 500.';
+    expect(systemPrompt({ mode: 'prep', budgets: BUDGETS, instructions: extra })).toContain(extra);
+    expect(systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 0, names: ['a', 'b'], site: 0, instructions: extra })).toContain(extra);
+    expect(systemPrompt({ mode: 'prep', budgets: BUDGETS })).not.toContain('organiser');
+  });
+  it("a match gives each faction its own instructions and records them in the replay", async () => {
+    const seen: string[] = [];
+    const spy = (name: string, instructions?: string) => ({ name, model: 'scripted', prep: null, instructions, makeAgent: (system: string) => { seen.push(system); return new ScriptedAgent(async () => {}); } });
+    const r = await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 100 }, factions: [spy('a', 'Strike early.'), spy('b')] });
+    expect(seen[0]).toContain('Strike early.');
+    expect(seen[1]).not.toContain('Strike early.');
+    expect(parseReplay(r.replay).header.factions.map((f) => f.instructions)).toEqual(['Strike early.', undefined]);
+  });
 });
 
 const scripted = (name: string, policy: Policy = defaultPolicy, prep: FactionSetup['prep'] = null): FactionSetup =>

@@ -13,6 +13,8 @@ import { ToolExecutor } from './tools';
 
 export interface FactionSetup {
   name: string; model: string; prep: PrepFile | null; vision?: boolean;
+  /** Extra system-prompt text for this faction alone. Recorded in the replay. */
+  instructions?: string;
   /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
   makeAgent: (system: string) => Agent;
 }
@@ -40,7 +42,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules: setup.rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
   const writer = new ReplayWriter();
   const rec = new MatchRecorder(writer, match);
-  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model })));
+  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })));
 
   const secrets = (setup.secrets ?? []).filter((s) => s.length >= 4);
   const scrub = <T>(v: T): T => {
@@ -55,7 +57,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const applied: Command[] = [];
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const lib = f.prep ? await Library.fromFile(f.prep) : await Library.withExamples();
-    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision });
+    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions });
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied }), agent: f.makeAgent(system) };
   }));
 

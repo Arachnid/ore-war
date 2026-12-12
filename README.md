@@ -51,6 +51,7 @@ Copy `examples/models.json` and edit it. Each faction has:
 | `apiKeyEnv` | Name of the environment variable that holds the key. Keys are never read from the config file and never written to a replay. |
 | `vision` | `true` sends the map image as well as the table. |
 | `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
+| `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
 | `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
 | `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
 

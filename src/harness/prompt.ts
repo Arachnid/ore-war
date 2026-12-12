@@ -10,6 +10,8 @@ import { IMAGE_LEGEND } from './observe';
 export interface PromptOptions {
   mode: 'prep' | 'match'; budgets: Budgets; rules?: Partial<Rules>;
   map?: MapFile; faction?: number; names?: string[]; site?: number; vision?: boolean;
+  /** Extra text for this faction alone, from whoever set up the match. Used to compare prompt variants. */
+  instructions?: string;
 }
 
 const partsTable = (): string => PART_NAMES.map((n) => {
@@ -121,5 +123,6 @@ ${o.map.rows.join('\n')}
 Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
 Deposits are not shown here: you learn of them when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
   }
+  if (o.instructions?.trim()) s.push(`Instructions from the organiser, given to you alone:\n${o.instructions.trim()}`);
   return s.join('\n\n');
 }
