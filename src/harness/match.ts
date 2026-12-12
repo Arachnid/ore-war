@@ -78,7 +78,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
       started = true;
       for (const { side, obs, record } of reports) {
         const fi = side.view.faction;
-        if (record.skipped) skipped++;
+        if (record.skipped) { skipped++; side.view.undeliver(); } // what it was shown is shown again next time
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,

@@ -123,7 +123,7 @@ describe('Anthropic adapter', () => {
     expect(body.model).toBe('claude-opus-5-5');
     expect(body.max_tokens).toBe(500);
     expect(JSON.stringify(body.system)).toContain('You run a faction.');
-    expect(body.thinking).toEqual({ type: 'adaptive' });
+    expect(body.thinking).toEqual({ type: 'adaptive', display: 'summarized' }); // summaries are what the replay shows of the model's reasoning
     expect(body.output_config).toEqual({ effort: 'high' });
     expect(body.cache_control).toEqual({ type: 'ephemeral' });
     expect(body.tools).toEqual([{ name: 'queue_build', description: 'Queue a bot.', input_schema: TOOLS[0].schema }]);
@@ -160,6 +160,13 @@ describe('Anthropic adapter', () => {
     ];
     await make(url).complete({ ...REQ, messages });
     expect(seen[0].body.messages[1].content).toEqual([think, { type: 'text', text: 'hm' }]);
+  });
+
+  it('keeps the key out of error text', async () => {
+    const { url } = await mock([{ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: 'invalid x-api-key: sk-ant-test' } } }]);
+    const err: Error = await make(url).complete(REQ).then(() => new Error('did not throw'), (e) => e as Error);
+    expect(err.message).toMatch(/401/);
+    expect(err.message).not.toContain('sk-ant-test');
   });
 
   it('leaves thinking and effort out when the config turns them off', async () => {

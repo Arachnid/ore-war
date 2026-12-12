@@ -1,3 +1,4 @@
+import { HARNESS } from '../config';
 import { compileProgram, type CompileTarget } from '../bot/compile';
 import { BotInstance, type HostCalls } from '../bot/runtime';
 import { declarations, type ApiFn } from '../bot/prelude';
@@ -56,8 +57,7 @@ export const TEST_TARGET: CompileTarget = {
   entrySignature: 'export function run(): void',
 };
 
-const TEST_STEPS = 2_000_000;
-const TEST_TICKS = 2000;
+const TEST_STEPS = HARNESS.test.steps, TEST_TICKS = HARNESS.test.ticks, TEST_UNITS = HARNESS.test.units, TEST_BOT_STEPS = HARNESS.test.botSteps;
 const MAX_OUTPUT = 200;
 
 /** Run one agent-written test against a small private world. Nothing here touches a real match. */
@@ -70,7 +70,7 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   const say = (line: string) => { if (output.length < MAX_OUTPUT) output.push(line); };
   const fail = (msg: string) => { if (failures.length < 50) failures.push(msg); };
   let match: Match | undefined;
-  let ticks = 0;
+  let ticks = 0, placed = 0, botSteps = 0;
   const registered = new Map<string, number>();
   const sent = new Map<number, number[][]>();
 
@@ -99,6 +99,7 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
       if (faction < 0 || faction > 3) { fail(`faction must be 0..3, got ${faction}`); return 0; }
       const id = designId(m, str(namePtr), faction, 'bot');
       if (id < 0) return 0;
+      if (++placed > TEST_UNITS) { fail(`a test may place at most ${TEST_UNITS} units`); return 0; }
       try { return m.spawn(faction, id, x, y, init).id; } catch (e) { fail((e as Error).message); return 0; }
     };
     return {
@@ -134,7 +135,10 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         const m = need(); if (!m) return;
         for (let i = 0; i < n; i++) {
           if (++ticks > TEST_TICKS) throw new Error(`a test may simulate at most ${TEST_TICKS} ticks`);
-          record(m.tick());
+          const rec = m.tick();
+          record(rec);
+          for (const s of rec.steps) botSteps += s[1];
+          if (botSteps > TEST_BOT_STEPS) throw new Error(`the units in this test used more than ${TEST_BOT_STEPS} steps in total. Use fewer units, fewer ticks or lighter programs`);
         }
       },
       tickNow: () => match?.state.tick ?? 0,

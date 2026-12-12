@@ -13,6 +13,15 @@ describe('loadMap', () => {
     expect(m.deposits.some((d) => d.kind === 'ore')).toBe(true);
     expect(m.deposits.some((d) => d.kind === 'fuel')).toBe(true);
   });
+  it('a map file with no deposits list is a map with no deposits', () => {
+    const f = file() as Partial<MapFile>; delete f.deposits;
+    expect(loadMap(f as MapFile, 4).deposits).toEqual([]);
+  });
+  it('a map file that is not a map is refused with a reason', () => {
+    expect(() => loadMap({} as MapFile, 2)).toThrow(/map/i);
+    expect(() => loadMap(null as unknown as MapFile, 2)).toThrow(/map/i);
+    expect(() => loadMap({ name: 'x', width: 8, height: 8, rows: Array(8).fill('........'), deposits: [] } as unknown as MapFile, 2)).toThrow(/sites/);
+  });
   it('rejects a map with fewer starting sites than factions', () => {
     const f = file(); f.sites = f.sites.slice(0, 2);
     expect(() => loadMap(f, 4)).toThrow(/2 starting sites.*4 factions/);

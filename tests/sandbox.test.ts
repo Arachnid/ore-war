@@ -166,3 +166,14 @@ export function tick(): void { move(g<i32>(0)); }`);
     expect((await compileProgram(FINE + ' // after a timeout')).ok).toBe(true);
   }, 60_000);
 });
+
+describe('compile errors an agent can act on', () => {
+  it('a name the arena already uses is explained briefly', async () => {
+    const r = await compileProgram(`const W = mapW();\nexport function tick(): void { move(W); }`);
+    expect(r.ok).toBe(false);
+    if (r.ok) return;
+    expect(r.errors).toMatch(/Duplicate identifier 'W'/);
+    expect(r.errors).toMatch(/already defines/);
+    expect(r.errors.length).toBeLessThan(900);
+  });
+});

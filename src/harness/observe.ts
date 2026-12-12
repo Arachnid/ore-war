@@ -29,6 +29,8 @@ export class FactionView {
   readonly own = new Map<number, OwnRow>();
   inbox: { from: number; text: string; tick: number }[] = [];
   lastWake = 0;
+  /** Take back the last report: its messages and events will be reported again. For a wake-up that was lost. */
+  undeliver: () => void = () => {};
   private eventsRead = 0;
   constructor(readonly faction: number) {}
 
@@ -169,8 +171,10 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
 
   const obs: Observation = { tick: s.tick, text: out.join('\n\n'), data };
   if (opts.image) obs.png = drawMap(m, view, seen);
+  const shown = view.inbox, since = view.lastWake;
   view.inbox = [];
   view.lastWake = s.tick;
+  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.undeliver = () => {}; };
   return obs;
 }
 

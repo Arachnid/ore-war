@@ -2,6 +2,7 @@ import type { MapFile, GameMap } from './types';
 
 /** Validate a map file and turn it into the form the simulator uses. Throws with a message naming the problem. */
 export function loadMap(file: MapFile, factions: number): GameMap {
+  if (!file || typeof file !== 'object' || Array.isArray(file)) throw new Error('this is not a map file: expected an object with name, width, height, rows, sites and deposits');
   const { width, height } = file;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 8 || height < 8 || width > 128 || height > 128)
     throw new Error(`map "${file.name}": width and height must be integers between 8 and 128`);
@@ -38,7 +39,7 @@ export function loadMap(file: MapFile, factions: number): GameMap {
   });
   return {
     name: file.name, width, height, walls,
-    deposits: file.deposits.map((d) => ({ ...d })),
+    deposits: (file.deposits ?? []).map((d) => ({ ...d })),
     sites: sites.map((s) => ({ ...s })),
   };
 }

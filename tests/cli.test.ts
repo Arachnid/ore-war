@@ -1,5 +1,7 @@
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
@@ -50,6 +52,27 @@ describe('command line', () => {
     const r = await cli('run', cfg, '--out', dir);
     expect(r.code).toBe(1);
     expect(r.out).toContain('ARENA_TEST_NO_SUCH_KEY');
+  });
+
+  it('never writes the key into a prep file, even when the endpoint echoes it back', async () => {
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => { res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: `bad credentials ${req.headers.authorization} ${req.headers['x-api-key']}` } })); });
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const dir = tmp();
+    const cfg = join(dir, 'c.json');
+    process.env.ARENA_TEST_FAKE_KEY = 'sk-fake-0123456789abcdef';
+    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), out: dir, factions: [
+      { name: 'a', adapter: 'anthropic', model: 'm', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, apiKeyEnv: 'ARENA_TEST_FAKE_KEY' }, { name: 'b', adapter: 'scripted' }] }));
+    try {
+      const r = await cli('prep', cfg);
+      expect(r.code).toBe(1);
+      expect(r.out).not.toContain('sk-fake');
+      const file = readFileSync(join(dir, 'prep-a.json'), 'utf8');
+      expect(file).toContain('401');
+      expect(file).not.toContain('sk-fake');
+    } finally { server.close(); delete process.env.ARENA_TEST_FAKE_KEY; }
   });
 
   it('explains a bad config and unknown commands', async () => {

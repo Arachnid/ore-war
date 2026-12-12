@@ -82,7 +82,7 @@ ${apiReference()}
 
 # Tests
 
-run_test runs a test program in a private world with your saved designs. It costs no ore and does not touch the match. Export \`function run(): void\`. A test may simulate up to 2000 ticks. Bot log() and logi() lines appear in the test output (and in replays), never in a match report.
+run_test runs a test program in a private world with your saved designs. It costs no ore and does not touch the match. Export \`function run(): void\`. A test may simulate up to ${HARNESS.test.ticks} ticks and place up to ${HARNESS.test.units} units. Bot log() and logi() lines appear in the test output (and in replays), never in a match report.
 
 Test API (constants ORE, FUEL, N, E, S, W; helper spawnWith(design, faction, x, y, data: StaticArray<u8>)):
 ${apiReference(TEST_API)}
@@ -118,7 +118,7 @@ Your library and notes are the ones you saved in prep.
 
 Map "${o.map.name}", ${o.map.width} by ${o.map.height}. Terrain is known to everyone; row 0 first, '.' open, '#' wall:
 ${o.map.rows.join('\n')}
-Bases start at these sites: ${o.map.sites.slice(0, names.length).map((p) => `(${p.x},${p.y})`).join(' ')}. Yours is at (${site.x},${site.y}). You are not told which faction holds which other site.
+Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
 Deposits are not shown here: you learn of them when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
   }
   return s.join('\n\n');

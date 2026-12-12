@@ -29,12 +29,19 @@ export class AnthropicAdapter implements ModelAdapter {
       messages: req.messages.map(toWire),
       // The conversation only ever grows, so everything before the newest turn is read from cache.
       cache_control: { type: 'ephemeral' },
-      ...(this.o.thinking === false ? {} : { thinking: { type: 'adaptive' as const } }),
+      ...(this.o.thinking === false ? {} : { thinking: { type: 'adaptive' as const, display: 'summarized' as const } }),
       ...(effort === 'none' ? {} : { output_config: { effort: effort as Effort } }),
     };
-    const msg = this.o.refusalFallback
-      ? await this.client.beta.messages.create({ ...(params as object), betas: [FALLBACK_BETA], fallbacks: 'default' } as Anthropic.Beta.MessageCreateParamsNonStreaming)
-      : await this.client.messages.create(params);
+    let msg;
+    try {
+      msg = this.o.refusalFallback
+        ? await this.client.beta.messages.create({ ...(params as object), betas: [FALLBACK_BETA], fallbacks: 'default' } as Anthropic.Beta.MessageCreateParamsNonStreaming)
+        : await this.client.messages.create(params);
+    } catch (e) {
+      // An endpoint may echo the key back in its error. It must not travel on in the message.
+      const text = String((e as Error)?.message ?? e);
+      throw new Error(this.o.apiKey ? text.split(this.o.apiKey).join('[key]') : text);
+    }
 
     const content: Block[] = (msg.content as { type: string }[]).map((b): Block => {
       if (b.type === 'text') return { type: 'text', text: (b as Anthropic.TextBlock).text };

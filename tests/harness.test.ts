@@ -479,3 +479,56 @@ describe('prep, match and series', () => {
     expect(parseReplay(s.matches[2].replay).header.factions.map((f) => f.site)).toEqual(s.matches[2].sites);
   });
 });
+
+describe('review fixes: the agent loop', () => {
+  it('an empty reply is not kept in the conversation, and the wake-up is recorded as lost', async () => {
+    const fake = new Fake((_req, i) => (i === 0 ? [] : [{ type: 'text', text: 'ok' }]));
+    const agent = agentWith(fake);
+    const tools = new ToolExecutor(await Library.withExamples());
+    tools.beginWake();
+    const first = await agent.wake(OBS('one'), tools);
+    expect(first.skipped).toMatch(/empty reply/);
+    const second = await agent.wake(OBS('two'), tools);
+    expect(second.skipped).toBeUndefined();
+    for (const m of fake.requests[1].messages) expect(m.content.length).toBeGreaterThan(0);
+    expect(fake.requests[1].messages.filter((m) => m.role === 'assistant').length).toBe(0);
+  });
+
+  it('the model\'s reasoning summary goes into the replay transcript as text', async () => {
+    const thinking: Block = { type: 'opaque', provider: 'anthropic', data: { type: 'thinking', thinking: 'Two miners first, then a relay.', signature: 'sig' } };
+    const hidden: Block = { type: 'opaque', provider: 'anthropic', data: { type: 'thinking', thinking: '', signature: 'sig' } };
+    const fake = new Fake(() => [thinking, hidden, { type: 'text', text: 'done' }]);
+    const tools = new ToolExecutor(await Library.withExamples());
+    tools.beginWake();
+    const rec = await agentWith(fake).wake(OBS('one'), tools);
+    const said = (rec.transcript[1] as Msg).content;
+    expect(said).toEqual([{ type: 'reasoning', text: 'Two miners first, then a relay.' }, { type: 'text', text: 'done' }]);
+  });
+});
+
+describe('review fixes: a lost wake-up loses nothing', () => {
+  it('direct messages due at a skipped wake-up arrive at the next one', async () => {
+    const seen: string[] = [];
+    const sender: Policy = async (_obs, tools, wake) => { if (wake === 1) await tools.call('send_dm', { to: 1, text: 'truce until tick 500?' }); };
+    let wakes = 0;
+    const flaky = { model: 'flaky', wake: async (obs: Observation) => {
+      seen.push(obs.text);
+      return wakes++ === 2 ? { transcript: [], skipped: 'model call failed: 503', calls: 0, tokens: { input: 0, output: 0 } } : { transcript: [], calls: 0, tokens: { input: 0, output: 0 } };
+    } };
+    await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 400 }, factions: [
+      { name: 'a', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(sender) },
+      { name: 'b', model: 'flaky', prep: null, makeAgent: () => flaky },
+    ] });
+    expect(seen.length).toBe(4);
+    expect(seen[2]).toContain('truce until tick 500?'); // shown at the wake-up that was then lost
+    expect(seen[3]).toContain('truce until tick 500?'); // so shown again
+  });
+});
+
+describe('review fixes: the match prompt', () => {
+  it('tells an agent where its own base is and not where the others are', () => {
+    const p = systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 0, names: ['a', 'b'], site: 0, vision: false });
+    expect(p).toContain('(2,2)');
+    expect(p).not.toContain('(27,9)');
+  });
+});

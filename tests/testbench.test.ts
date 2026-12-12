@@ -110,4 +110,27 @@ describe('test bench', () => {
     expect(r.failures).toEqual([]);
     expect(r.passed).toBe(true);
   });
+  it('stops a test whose bots use too much computing in total', async () => {
+    const designs = await lib();
+    const src = `let n: i32 = 0; export function tick(): void { while (true) { n++; } }`;
+    designs.push({ name: 'burner', kind: 'bot', parts: { ...BASIC, cpu: 3 }, source: src, wasm: await wasmOf(src) });
+    const started = Date.now();
+    const r = await runTest(`export function run(): void {
+      world(30, 30);
+      for (let i = 0; i < 20; i++) spawn("burner", 0, 2 + i, 5);
+      step(2000);
+    }`, designs);
+    expect(r.passed).toBe(false);
+    expect(r.error).toMatch(/steps in total/);
+    expect(Date.now() - started).toBeLessThan(20_000);
+  }, 60_000);
+
+  it('limits how many units a test may place', async () => {
+    const r = await runTest(`export function run(): void {
+      world(64, 64);
+      for (let i = 0; i < 40; i++) spawn("walker", 0, 2 + i, 5);
+    }`, await lib());
+    expect(r.passed).toBe(false);
+    expect(r.failures.join(' ')).toMatch(/at most \d+ units/);
+  });
 });

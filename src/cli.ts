@@ -1,8 +1,8 @@
 // arena prep | run | view | verify
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import { dirname, extname, join, resolve } from 'node:path';
+import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { HARNESS, type Budgets, type Rules } from './config';
 import { AnthropicAdapter } from './harness/adapters/anthropic';
@@ -132,10 +132,11 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
     const file = await runPrep(agent, f.model!);
+    if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });
     writePrep(path, file);
-    if (file.skipped) { failed++; log(`${f.name}: prep did not finish: ${file.skipped.split(key).join('[key]')}`); }
+    if (file.skipped) { failed++; log(`${f.name}: prep did not finish: ${file.skipped}`); }
     log(`${f.name}: ${file.designs.length} design(s), ${file.tests.length} test(s), ${file.notes.length} characters of notes  ->  ${path}`);
   }
   return failed ? 1 : 0;
@@ -161,7 +162,7 @@ export function serveViewer(replayPath: string, port: number): Promise<http.Serv
     const url = (req.url ?? '/').split('?')[0];
     if (url === '/replay.gz') { res.writeHead(200, { 'content-type': 'application/octet-stream', 'cache-control': 'no-store' }); res.end(readFileSync(replayPath)); return; }
     const file = resolve(dist, '.' + (url === '/' ? '/index.html' : url));
-    if (!file.startsWith(dist) || !existsSync(file)) { res.writeHead(404); res.end('not found'); return; }
+    if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));
   });

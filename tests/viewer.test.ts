@@ -116,6 +116,12 @@ describe('viewer', () => {
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });
+
+  it('the server answers a request for a folder with "not found" and keeps running', async () => {
+    expect((await fetch(url + 'assets')).status).toBe(404);
+    expect((await fetch(url + 'assets/')).status).toBe(404);
+    expect((await fetch(url)).status).toBe(200);
+  });
 });
 
 describe('viewer without a usable replay', () => {

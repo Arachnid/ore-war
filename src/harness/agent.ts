@@ -50,6 +50,12 @@ export class LlmAgent implements Agent {
         break;
       }
       out += res.usage.output; lastIn = res.usage.input;
+      // A reply with nothing in it (a refusal can be one) must not go into the conversation:
+      // an empty assistant message makes every later request invalid.
+      if (!res.content.some((b) => b.type === 'text' || b.type === 'tool_use')) {
+        skipped = `the model sent an empty reply${res.stop === 'refusal' ? ' (it declined the request)' : res.stop === 'max_tokens' ? ' (it hit the output limit before saying anything)' : ''}`;
+        break;
+      }
       this.context = res.usage.input + res.usage.output;
       turn.push({ role: 'assistant', content: res.content });
       const uses = res.content.filter((b): b is Extract<Block, { type: 'tool_use' }> => b.type === 'tool_use');
@@ -97,5 +103,17 @@ function lastToolResults(turn: Msg[]): number {
   for (let i = turn.length - 1; i > 0; i--) if (turn[i].role === 'user') return i;
   return 0;
 }
-/** Images are stored once with the observation, and provider blocks mean nothing to a reader. */
-function forReplay(m: Msg): Msg { return { role: m.role, content: m.content.filter((b) => b.type !== 'image' && b.type !== 'opaque') }; }
+/**
+ * Images are stored once with the observation. Of provider blocks, only a model's reasoning
+ * summary means anything to a reader; it is kept as text.
+ */
+function forReplay(m: Msg): { role: Msg['role']; content: unknown[] } {
+  const content: unknown[] = [];
+  for (const b of m.content) {
+    if (b.type === 'image') continue;
+    if (b.type !== 'opaque') { content.push(b); continue; }
+    const d = b.data as { type?: string; thinking?: unknown } | null;
+    if (d?.type === 'thinking' && typeof d.thinking === 'string' && d.thinking) content.push({ type: 'reasoning', text: d.thinking });
+  }
+  return { role: m.role, content };
+}

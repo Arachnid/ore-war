@@ -82,8 +82,14 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
 
 /** The prelude occupies line 1, so shift reported line numbers back by one. */
 function fixLines(text: string): string {
-  return text
+  const fixed = text
     .replace(/\x1b\[[0-9;]*m/g, '')
     .replace(/in bot\.ts\((\d+),/g, (_m, l) => `in bot.ts(${Number(l) - 1},`)
-    .replace(/^(\s*)(\d+)( │)/gm, (_m, sp, l, bar) => `${sp}${Number(l) - 1}${bar}`);
+    .replace(/^(\s*)(\d+)( │)/gm, (_m, sp, l, bar) => `${sp}${Number(l) - 1}${bar}`)
+    // Line 0 is the arena's own definitions, all on one long line: no use to the reader.
+    .split('\n').map((line) => (line.length > 200 ? line.slice(0, 80).trimEnd() + ' …' : line)).join('\n')
+    .replace(/in bot\.ts\(0,\d+\)/g, "in the arena's own definitions");
+  return /Duplicate identifier/.test(fixed)
+    ? fixed + '\nThe arena already defines these names, so a program cannot reuse them: N, E, S, W, BOT, BASE, WRECK, ORE, FUEL, TANK, and every host function. Pick another name.'
+    : fixed;
 }
