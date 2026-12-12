@@ -39,6 +39,7 @@ export class Match {
   private touchIn = new Map<number, TouchPacket[]>();
   private acts = new Map<number, Acts>();
   private logs: [number, string][] = [];
+  private injected: Tx[] = [];
 
   constructor(opts: MatchOptions) {
     this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => ({ ...d })) };
@@ -51,16 +52,28 @@ export class Match {
       if (f.site === null) return;
       const s = this.map.sites[f.site];
       if (!s) throw new Error(`faction ${i} wants starting site ${f.site}, which the map does not have`);
-      const base: Unit = {
-        id: this.newId(), faction: i, kind: 'base', x: s.x, y: s.y, hp: this.rules.base.hp,
-        fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
-        facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: [],
-        partsDesign: -1, programDesign: -1, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
-      };
-      fs.baseId = base.id;
-      this.addUnit(base);
+      this.addBase(i, s.x, s.y);
     });
   }
+
+  /** Give a faction its base. The constructor does this from the map's sites; the test bench places them by hand. */
+  addBase(faction: number, x: number, y: number): Unit {
+    const fs = this.state.factions[faction];
+    if (fs.baseId) throw new Error(`faction ${faction} already has a base`);
+    if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
+    const base: Unit = {
+      id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
+      fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: [],
+      partsDesign: -1, programDesign: -1, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+    };
+    fs.baseId = base.id;
+    this.addUnit(base);
+    return base;
+  }
+
+  /** A transmission from no unit, heard next tick. Only the test bench uses this. */
+  injectTx(tx: Tx): void { this.injected.push(tx); }
 
   // ---------- setup ----------
 
@@ -257,7 +270,8 @@ export class Match {
       if (v.kind === 'base') s.factions[v.faction].events.push({ tick: t, type: 'base_hit', amount: dmg });
     }
     // Radio and touch, sent now, delivered next tick.
-    const txs: Tx[] = [];
+    const txs: Tx[] = this.injected;
+    this.injected = [];
     for (const u of acting) {
       const x = act(u).tx;
       if (!x) continue;
@@ -332,7 +346,7 @@ export class Match {
   }
 
   finished(): boolean {
-    const withBase = this.state.factions.filter((f) => f.site !== null);
+    const withBase = this.state.factions.filter((f) => f.baseId !== 0);
     return this.state.tick >= this.rules.tickCap || (withBase.length > 1 && withBase.filter((f) => f.alive).length <= 1);
   }
 
