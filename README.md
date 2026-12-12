@@ -26,6 +26,16 @@ npm run arena -- view out/scripted/match-1.replay.gz
 | `arena verify <replay>` | Re-runs the match from the replay's inputs and checks the state fingerprints match. Exits 1 if they do not. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 
+### The viewer
+
+`arena view` shows the true state of the match: every unit, whoever could see it. Play, pause, scrub and change speed along the bottom; drag to move the view, scroll to zoom, and use the minimap to jump. Click a unit to see its hull, fuel, cargo, parts, what it lately sent and heard on the radio, and what it logged; **Program source** shows the program it is running. Click an event or a faction to go there. Space plays and pauses; the arrow keys step one tick (fifty with Shift); `f` fits the map.
+
+A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
+
+Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
+
+### Series
+
 A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: last place 0, each place above it one more.
 
 ## Playing with models
@@ -80,7 +90,8 @@ src/cli.ts           the arena command
 viewer/              the replay viewer (Vite + PixiJS)
 maps/                map files
 examples/            example configs
-tests/               npm test
+scripts/             screenshot helper
+tests/               npm test (the viewer tests drive a real browser through Playwright)
 ```
 
 ## Status

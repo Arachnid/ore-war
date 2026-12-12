@@ -1,0 +1,160 @@
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { RULES } from '../src/config';
+import { parseReplay } from '../src/replay/reader';
+import type { Replay } from '../src/replay/format';
+import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
+import { ReplayModel } from '../viewer/src/model';
+
+let replay: Replay;
+beforeAll(async () => {
+  const out = mkdtempSync(join(tmpdir(), 'arena-viewer-'));
+  const code = await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '400'], () => {});
+  expect(code).toBe(0);
+  replay = parseReplay(readFileSync(join(out, 'match-1.replay.gz')));
+});
+
+describe('replay model', () => {
+  it('has one frame per recorded tick', () => {
+    const m = new ReplayModel(replay);
+    expect(m.length).toBe(400);
+    expect(m.tickOf(399)).toBe(399);
+  });
+
+  it('gives each unit its design name, faction and full hit points', () => {
+    const m = new ReplayModel(replay);
+    const units = m.units(399);
+    const base = units.find((u) => u.kind === 'base' && u.faction === 0)!;
+    expect(base.maxHp).toBe(RULES.base.hp);
+    expect(base.program).toBe('base');
+    const miner = units.find((u) => u.kind === 'bot' && u.design === 'miner')!;
+    expect(miner.maxHp).toBe(10);
+    expect(miner.tank).toBe(60);
+    expect(miner.parts!.cargo).toBe(2);
+    expect(m.unit(399, miner.id)).toEqual(miner);
+    expect(m.unit(0, 99999)).toBeUndefined();
+  });
+
+  it('tracks what is left in a deposit at any frame, forwards and backwards', () => {
+    const m = new ReplayModel(replay);
+    const first = m.deposits(0), last = m.deposits(399);
+    expect(first.length).toBe(replay.header.map.deposits.length);
+    const mined = last.findIndex((d, i) => d.amount < first[i].amount);
+    expect(mined).toBeGreaterThanOrEqual(0);
+    expect(last[mined].initial).toBe(replay.header.map.deposits[mined].amount);
+    // going back in time gives the earlier amount again
+    expect(m.deposits(0)[mined].amount).toBe(first[mined].amount);
+    const total = (i: number) => m.deposits(i).reduce((a, d) => a + d.amount, 0);
+    for (let i = 1; i < 400; i += 37) expect(total(i)).toBeLessThanOrEqual(total(i - 1));
+  });
+
+  it('summarises each faction at a frame', () => {
+    const m = new ReplayModel(replay);
+    const s = m.standing(399);
+    expect(s.length).toBe(4);
+    expect(s[0]).toMatchObject({ name: 'red', alive: true, baseHp: RULES.base.hp });
+    expect(s[0].bots).toBe(m.units(399).filter((u) => u.kind === 'bot' && u.faction === 0).length);
+  });
+
+  it('lists built and died events with the frame they happened in', () => {
+    const m = new ReplayModel(replay);
+    const built = m.events.filter((e) => e.type === 'built');
+    expect(built.length).toBeGreaterThan(4);
+    for (const e of built) expect(m.unit(e.frame, e.id!)).toBeDefined();
+  });
+
+  it('collects the most recent log and trap lines of a unit', () => {
+    const m = new ReplayModel(replay);
+    const withTrap = replay.ticks.find((t) => t.traps.length);
+    if (!withTrap) return; // nothing trapped in this short match
+    const [id, text] = withTrap.traps[0];
+    expect(m.recentLines(id, withTrap.t, 5).some((l) => l.text === text && l.kind === 'trap')).toBe(true);
+  });
+});
+
+describe('replay model: radio', () => {
+  it('lists what a unit recently sent and heard, newest first', () => {
+    const m = new ReplayModel(replay);
+    const sent = replay.ticks.find((t) => t.tx.length)!;
+    const [from, ch, word, power] = sent.tx[0];
+    expect(m.recentRadio(from, sent.t, 5)[0]).toEqual({ tick: sent.t, dir: 'tx', ch, word: word >>> 0, power });
+    const heard = replay.ticks.find((t) => t.rx.length)!;
+    const [to, rch, rword, bearing, strength] = heard.rx[0];
+    expect(m.recentRadio(to, heard.t, 50)).toContainEqual({ tick: heard.t, dir: 'rx', ch: rch, word: rword >>> 0, bearing, strength });
+    expect(m.recentRadio(from, sent.t - 1, 5).every((r) => r.tick < sent.t)).toBe(true);
+  });
+
+  it('knows how far a unit can transmit', () => {
+    const m = new ReplayModel(replay);
+    const units = m.units(399);
+    expect(m.radioRange(units.find((u) => u.kind === 'base')!)).toBe(RULES.base.radioRange);
+    expect(m.radioRange(units.find((u) => u.design === 'relay')!)).toBe(9);
+  });
+});
+
+describe('controller', () => {
+  const make = () => new Controller(400, { x: 24, y: 24, zoom: 1 });
+
+  it('goTo clamps to the replay and tells listeners', () => {
+    const c = make();
+    const seen: number[] = [];
+    c.onChange((s) => seen.push(s.tick));
+    c.goTo(200); c.goTo(-5); c.goTo(1e9);
+    expect(seen).toEqual([200, 0, 399]);
+  });
+
+  it('plays at ten ticks a second times the speed, and stops at the end', () => {
+    const c = make();
+    expect(TICKS_PER_SECOND).toBe(10);
+    c.advance(1000);
+    expect(c.state.tick).toBe(0); // paused
+    c.play();
+    c.advance(1000);
+    expect(c.state.tick).toBe(10);
+    c.setSpeed(4);
+    c.advance(500);
+    expect(c.state.tick).toBe(30);
+    c.advance(60_000);
+    expect(c.state.tick).toBe(399);
+    expect(c.state.playing).toBe(false);
+  });
+
+  it('play from the last frame starts again from the beginning', () => {
+    const c = make();
+    c.goTo(399); c.play();
+    expect(c.state.tick).toBe(0);
+    expect(c.state.playing).toBe(true);
+  });
+
+  it('reports the fraction of the way to the next tick while playing', () => {
+    const c = make();
+    c.play(); c.advance(150);
+    expect(c.state.tick).toBe(1);
+    expect(c.time).toBeCloseTo(1.5);
+    c.pause(); 
+    expect(c.time).toBe(1);
+  });
+
+  it('keeps selection and camera, with zoom held within limits', () => {
+    const c = make();
+    c.select(7);
+    expect(c.state.selected).toBe(7);
+    c.select(null);
+    expect(c.state.selected).toBeNull();
+    c.setCamera(3, 4, 1000);
+    expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8 });
+    c.setCamera(3, 4, 0);
+    expect(c.state.camera.zoom).toBe(0.25);
+  });
+
+  it('a listener can stop listening', () => {
+    const c = make();
+    let n = 0;
+    const off = c.onChange(() => n++);
+    c.goTo(5); off(); c.goTo(6);
+    expect(n).toBe(1);
+  });
+});
