@@ -38,6 +38,10 @@ Rings are radio transmissions in the sender's colour. A hollow dot on a robot me
 
 A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: last place 0, each place above it one more.
 
+### Maps
+
+Maps are prewritten files in `maps/`. `npx tsx scripts/site-balance.ts <map.json> [seeds] [ticks]` plays the scripted baseline from every site and prints how each site did, which is how to tell whether a map favours a corner. `ridge-four` is the same from every site: `scripts/make-ridge-four.py <out.json>` lays out one set of walls and deposits and repeats it at each quarter turn.
+
 ## Playing with models
 
 Copy `examples/models.json` and edit it. Each faction has:
