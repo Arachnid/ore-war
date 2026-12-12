@@ -1,0 +1,91 @@
+// Every tunable number in the game lives here.
+export const RULES = {
+  wakeInterval: 100,
+  tickCap: 9000,
+  channels: 8,
+  mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
+  touchBytes: 256,
+  programBytes: 65536,
+  base: { hp: 300, sight: 7, radioRange: 12, steps: 4000, startOre: 400, startFuel: 400 },
+  mineRate: 5,
+  scrapPct: 50,
+  buildRate: 4, // ore of cost built per tick
+  stepsPerFuel: 2000,
+  dryStepsPct: 25,
+  solarInterval: 5, // ticks per unit of fuel from a solar panel
+  fuelPerMove: 1,
+  towSlowdown: 2,
+  txCostDivisor: 16, // fuel = ceil(power^2 / divisor), minimum 1
+  pathDirCost: 60,
+  reflashTicks: 10,
+  memKeyframe: 500,
+  hashInterval: 100,
+};
+export type Rules = typeof RULES;
+
+export interface Parts {
+  drive: number; tank: number; solar: number; armour: number; weapon: number;
+  cargo: number; hitch: number; antenna: number; sensor: number; cpu: number;
+}
+
+// Index = level. `min` is the lowest level allowed.
+export const PARTS = {
+  drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
+  tank: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 60, 150, 300] },
+  solar: { min: 0, cost: [0, 40] },
+  armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
+  weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
+  cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 10, 25, 50] },
+  hitch: { min: 0, cost: [0, 15] },
+  antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 5, 9, 13] },
+  sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },
+  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 1000, 3000, 8000] },
+} as const;
+
+export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];
+
+export function validateParts(p: Parts): string | null {
+  if (!p || typeof p !== 'object') return 'parts must be an object';
+  for (const name of PART_NAMES) {
+    const v = (p as any)[name];
+    const def = PARTS[name];
+    const max = def.cost.length - 1;
+    if (!Number.isInteger(v)) return `parts.${name} is required and must be an integer ${def.min}..${max}`;
+    if (v < def.min || v > max) return `parts.${name} must be ${def.min}..${max}, got ${v}`;
+  }
+  for (const k of Object.keys(p)) if (!(k in PARTS)) return `unknown part "${k}"`;
+  return null;
+}
+
+export function designCost(p: Parts): number {
+  let c = 0;
+  for (const name of PART_NAMES) c += PARTS[name].cost[p[name]];
+  return c;
+}
+
+export interface Stats {
+  moveEvery: number; tank: number; solar: boolean; hp: number;
+  weaponRange: number; weaponDamage: number; weaponFuel: number;
+  cargo: number; hitch: boolean; txRange: number; sight: number; steps: number;
+}
+
+export function designStats(p: Parts): Stats {
+  return {
+    moveEvery: PARTS.drive.moveEvery[p.drive],
+    tank: PARTS.tank.capacity[p.tank],
+    solar: p.solar > 0,
+    hp: PARTS.armour.hp[p.armour],
+    weaponRange: PARTS.weapon.range[p.weapon],
+    weaponDamage: PARTS.weapon.damage[p.weapon],
+    weaponFuel: PARTS.weapon.fuel[p.weapon],
+    cargo: PARTS.cargo.capacity[p.cargo],
+    hitch: p.hitch > 0,
+    txRange: PARTS.antenna.range[p.antenna],
+    sight: PARTS.sensor.radius[p.sensor],
+    steps: PARTS.cpu.steps[p.cpu],
+  };
+}
+
+export function txFuelCost(power: number, rules: Rules = RULES): number {
+  return Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
+}
