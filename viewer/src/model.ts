@@ -15,7 +15,7 @@ export interface UnitView {
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
 export interface DepositView { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; initial: number }
 export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; fuel: number }
-export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
+export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed' and 'consumed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
 export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number }
@@ -120,6 +120,7 @@ export class ReplayModel {
       case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;
       case 'eliminated': return `${name(e.faction)} is eliminated`;
       case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
+      case 'consumed': return `${name(e.faction)} hauled in ${name(e.from)}'s dry ${what}`;
       case 'scrapped': return `${name(e.faction)} scrapped its ${what}`;
       case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
       default: return null;

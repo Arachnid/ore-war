@@ -321,7 +321,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, the data it was built with, its program's variables and memory at the moment it died, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck, or a dry bot, delivered to your base: its parts, the data it was built with, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);

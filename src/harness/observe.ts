@@ -173,7 +173,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
-    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
+    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck or dry bot ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }
   if (hits) events.push(`your base took ${hits} damage`);
@@ -184,7 +184,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   out.push(`Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
-  if (f.captures.length) out.push(`Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
+  if (f.captures.length) out.push(`Delivered wrecks and dry bots you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
   out.push(view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
   out.push(`Your notes:\n${lib.notes || '(empty)'}`);

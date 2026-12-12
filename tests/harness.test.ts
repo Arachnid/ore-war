@@ -647,7 +647,9 @@ describe('system prompt', () => {
     expect(p).toContain('the bot changes sides');
     expect(p).not.toMatch(/keeps its faction|still counts as theirs/);
     expect(p).toContain('It carries words, not code');
-    expect(p).toContain('From a wreck, what the bot knew');
+    expect(p).toContain('From a wreck, or a bot of yours that ran dry, what the bot knew');
+    expect(p).toContain('A hitch also tows a dry bot, of any faction');
+    expect(p).toContain('Its owner is told only what a death would tell them');
     expect(p).toContain('From a live bot, the bot itself');
     expect(p).toContain('Assume your opponents will read every program you field');
     expect(p).toMatch(/Mountains block movement, sight and shots; water blocks movement only/);
