@@ -1,7 +1,20 @@
 export type HostFn = (...args: number[]) => number | void;
 export type HostCalls = Record<string, HostFn>;
 
+import { DEPTH_SIGNAL } from './meter';
+import { RULES } from '../config';
+
 class BudgetExceeded extends Error {}
+class DepthExceeded extends Error {}
+class Runaway extends Error {}
+
+function why(e: unknown): string {
+  if (e instanceof BudgetExceeded) return 'ran past the step budget';
+  if (e instanceof DepthExceeded) return 'call depth';
+  if (e instanceof Runaway) return 'runaway library code (its memory is probably corrupted)';
+  if (e instanceof RangeError) return 'call stack exhausted';
+  return (e as Error)?.message || String(e);
+}
 
 const moduleCache = new WeakMap<Uint8Array, WebAssembly.Module>();
 export function moduleFor(wasm: Uint8Array): WebAssembly.Module {
@@ -12,37 +25,73 @@ export function moduleFor(wasm: Uint8Array): WebAssembly.Module {
 
 export const START_BUDGET = 1_000_000;
 
-/** One running program with its own 64 KB memory. */
+export interface InstanceOptions { /** Steps one call into the program may spend, counting library code, before it is stopped for good. */ runawaySteps?: number }
+
+/**
+ * One running program with its own 64 KB memory. Nothing the program does throws out of this
+ * class: a program that fails while starting, or that runs away inside library code (which
+ * cannot be interrupted safely), is marked dead and never runs again.
+ */
 export class BotInstance {
+  /** Why this program will never run again, if so. */
+  dead: string | null = null;
+  private reported = false;
   private steps = 0;
   private limit = 0;
   private debt = 0;
   private counting = true;
-  private exports: Record<string, any>;
+  private all = 0; // every step since the host last called in, library code included
+  private cap: number;
+  private exports: Record<string, any> = {};
 
-  constructor(wasm: Uint8Array, makeHost: (inst: BotInstance) => HostCalls, private entry = 'tick') {
+  constructor(wasm: Uint8Array, makeHost: (inst: BotInstance) => HostCalls, private entry = 'tick', opts: InstanceOptions = {}) {
+    this.cap = opts.runawaySteps ?? RULES.runawaySteps;
     const host = makeHost(this);
+    const count = (n: number): number => {
+      const k = n > 0 ? n : 1;
+      this.all += k;
+      if (this.all > this.cap) throw new Runaway();
+      return k;
+    };
     const env = new Proxy({} as Record<string, unknown>, {
       get: (_t, k: string) => {
         if (k === '__meter') return (n: number) => {
+          if (n === DEPTH_SIGNAL) throw new DepthExceeded();
+          const c = count(n);
           if (!this.counting) return;
-          this.steps += n > 0 ? n : 1;
+          this.steps += c;
           if (this.steps > this.limit) throw new BudgetExceeded();
         };
-        if (k === '__meterSoft') return (n: number) => { if (this.counting) this.steps += n > 0 ? n : 1; };
+        if (k === '__meterSoft') return (n: number) => { const c = count(n); if (this.counting) this.steps += c; };
         if (k === 'abort') return () => { throw new WebAssembly.RuntimeError('abort'); };
         return host[k];
       },
       has: () => true,
     });
     this.limit = START_BUDGET;
-    const instance = new WebAssembly.Instance(moduleFor(wasm), { env } as WebAssembly.Imports);
-    this.exports = instance.exports as Record<string, any>;
+    try {
+      const instance = new WebAssembly.Instance(moduleFor(wasm), { env } as WebAssembly.Imports);
+      this.exports = instance.exports as Record<string, any>;
+    } catch (e) {
+      this.dead = `start-up code failed: ${why(e)}`;
+      return;
+    }
     // Set the heap up now, so the first allocation in a tick is not charged for it.
-    this.counting = false;
-    try { this.exports.__new?.(1, 1); this.exports.__collect?.(); } catch { /* shows up as traps later */ }
-    this.counting = true;
+    this.uncharged(() => { this.exports.__new?.(1, 1); this.exports.__collect?.(); });
     this.steps = 0;
+  }
+
+  /** Run library housekeeping without charging for it. Only running away is fatal; other failures show up as traps later. */
+  private uncharged(fn: () => void): void {
+    this.counting = false;
+    this.enter();
+    try { fn(); } catch (e) { if (e instanceof Runaway || e instanceof DepthExceeded) this.dead = why(e); }
+    this.counting = true;
+  }
+  private enter(): void {
+    this.all = 0;
+    const sp = this.exports.__sp as WebAssembly.Global | undefined;
+    if (sp) sp.value = 0;
   }
 
   /** Charge extra steps from a host call (for example path-finding). */
@@ -50,27 +99,43 @@ export class BotInstance {
   stepsLeft(): number { return Math.max(0, this.limit - this.steps); }
 
   runTick(budget: number, ...args: number[]): { steps: number; trap?: string } {
+    if (this.dead) {
+      if (this.reported) return { steps: 0 };
+      this.reported = true;
+      return { steps: 0, trap: `stopped for good: ${this.dead}` };
+    }
     if (this.debt >= budget) { this.debt -= budget; return { steps: 0, trap: 'budget' }; }
     this.limit = budget - this.debt;
     this.steps = 0;
+    this.enter();
     let trap: string | undefined;
     try {
       this.exports[this.entry](...args);
     } catch (e) {
       if (e instanceof BudgetExceeded) trap = 'budget';
-      else if (e instanceof RangeError) trap = 'trap: call stack exhausted';
-      else trap = 'trap: ' + ((e as Error)?.message ?? String(e));
+      else if (e instanceof Runaway) this.dead = why(e);
+      else trap = 'trap: ' + why(e);
     }
     const used = this.steps;
     this.debt = Math.max(0, used - this.limit);
     // Free what the tick left unreachable. Not charged.
-    this.counting = false;
-    try { this.exports.__collect?.(); } catch { /* a broken heap shows up as traps on later ticks */ }
-    this.counting = true;
+    if (!this.dead) this.uncharged(() => { this.exports.__collect?.(); });
+    if (this.dead) { this.reported = true; return { steps: used, trap: `stopped for good: ${this.dead}` }; }
     return trap ? { steps: used, trap } : { steps: used };
   }
 
-  memory(): Uint8Array { return new Uint8Array((this.exports.memory as WebAssembly.Memory).buffer); }
+  /** The program's own module-level variables, by name, as decimal text. */
+  globals(): [string, string][] {
+    return this.allGlobals().filter(([name]) => name.startsWith('bot/')).map(([name, v]) => [name.slice(4), v]);
+  }
+  /** Every global in the program, the library's included. */
+  allGlobals(): [string, string][] {
+    const out: [string, string][] = [];
+    for (const [name, g] of Object.entries(this.exports)) if (name.startsWith('g:')) out.push([name.slice(2), String((g as WebAssembly.Global).value)]);
+    return out;
+  }
+
+  memory(): Uint8Array { return this.exports.memory ? new Uint8Array((this.exports.memory as WebAssembly.Memory).buffer) : new Uint8Array(65536); }
 
   readBytes(ptr: number, len: number): Uint8Array {
     const m = this.memory();

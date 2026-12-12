@@ -99,7 +99,8 @@ export class Match {
       partsDesign: designId, programDesign: designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
-    this.instances.set(u.id, new BotInstance(d.wasm, (inst) => this.hostFor(u, inst)));
+    // If its start-up code fails here, the bot is still built; it just never runs.
+    this.instances.set(u.id, this.start(d, u));
     return u;
   }
 
@@ -132,8 +133,10 @@ export class Match {
       if (c.t === 'baseProgram') {
         const d = own(c.designId, 'base');
         if (typeof d === 'string') return { ok: false, error: d };
+        const inst = this.start(d, base);
+        if (inst.dead) return { ok: false, error: `the program was not installed: its ${inst.dead}` };
         base.programDesign = c.designId;
-        this.instances.set(base.id, new BotInstance(d.wasm, (inst) => this.hostFor(base, inst)));
+        this.instances.set(base.id, inst);
         return { ok: true };
       }
       const u = this.byId.get(c.unitId);
@@ -141,9 +144,11 @@ export class Match {
       if (!this.adjacent(u, base)) return { ok: false, error: 'the bot is not docked at your base' };
       const d = own(c.designId, 'bot');
       if (typeof d === 'string') return { ok: false, error: d };
+      const inst = this.start(d, u);
+      if (inst.dead) return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` };
       u.programDesign = c.designId;
       u.reflashUntil = this.state.tick + this.rules.reflashTicks;
-      this.instances.set(u.id, new BotInstance(d.wasm, (inst) => this.hostFor(u, inst)));
+      this.instances.set(u.id, inst);
       return { ok: true };
     });
   }
@@ -417,6 +422,9 @@ export class Match {
     s.wrecks.splice(s.wrecks.indexOf(w), 1);
   }
 
+  private start(d: Design, u: Unit): BotInstance {
+    return new BotInstance(d.wasm, (inst) => this.hostFor(u, inst), 'tick', { runawaySteps: this.rules.runawaySteps });
+  }
   private newId(): number {
     for (;;) { const id = 1000 + this.rng.below(64000); if (!this.byId.has(id) && !this.state.wrecks.some((w) => w.id === id)) return id; }
   }

@@ -55,11 +55,8 @@ async function compileNow(source: string, target: CompileTarget): Promise<Compil
   if (!WebAssembly.Module.exports(module).some((e) => e.name === target.entry && e.kind === 'function'))
     return { ok: false, errors: `program must contain "${target.entrySignature}"` };
   // Start-up (top-level initialisers) must finish within the start-up budget.
-  try {
-    new BotInstance(metered, () => new Proxy({}, { get: () => () => 0 }) as any, target.entry);
-  } catch (e) {
-    return { ok: false, errors: `program fails during start-up (top-level code): ${(e as Error).message || 'ran past the start-up step budget'}` };
-  }
+  const probe = new BotInstance(metered, () => new Proxy({}, { get: () => () => 0 }) as any, target.entry);
+  if (probe.dead) return { ok: false, errors: `program fails during start-up (top-level code): ${probe.dead}` };
   return { ok: true, wasm: metered };
 }
 
