@@ -25,9 +25,10 @@ describe('placings at the tick cap', () => {
 
   it('survivors rank by base hit points alone', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: THREE });
-    m.unit(m.state.factions[0].baseId)!.hp = 100;
+    const full = m.rules.base.hp;
+    m.unit(m.state.factions[0].baseId)!.hp = Math.floor(full / 4);
     m.unit(m.state.factions[0].baseId)!.ore += 9999; // a rich base with less hp still places below
-    m.unit(m.state.factions[2].baseId)!.hp = 500;
+    m.unit(m.state.factions[2].baseId)!.hp = Math.floor(full / 2);
     run(m, 3);
     expect(m.placings()).toEqual([2, 0, 1]);
     expect(m.ranking()).toEqual([1, 2, 0]);
@@ -35,8 +36,8 @@ describe('placings at the tick cap', () => {
 
   it('places count the factions strictly ahead: two drawn for first leave the next third', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: FOUR });
-    m.unit(m.state.factions[2].baseId)!.hp = 400;
-    m.unit(m.state.factions[3].baseId)!.hp = 400;
+    m.unit(m.state.factions[2].baseId)!.hp = Math.floor(m.rules.base.hp / 2);
+    m.unit(m.state.factions[3].baseId)!.hp = Math.floor(m.rules.base.hp / 2);
     run(m, 3);
     expect(m.placings()).toEqual([0, 0, 2, 2]);
   });

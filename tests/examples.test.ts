@@ -52,7 +52,8 @@ describe('example designs', () => {
     const id = await addDesign(m, 0, ex('raider').source, ex('raider').parts!);
     m.spawn(0, id, 3, 2);
     run(m, 300);
-    expect(m.unit(m.state.factions[1].baseId)!.hp).toBeLessThan(m.rules.base.hp);
+    const target = m.unit(m.state.factions[1].baseId); // on this small open map one raider can bring the base down
+    expect(target ? target.hp : 0).toBeLessThan(m.rules.base.hp);
   });
 
   it('the relay repeats the base beacon and ignores a forged word', async () => {
