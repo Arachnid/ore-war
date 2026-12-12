@@ -482,22 +482,25 @@ export class Match {
     return this.state.tick >= this.rules.tickCap || (withBase.length > 1 && withBase.filter((f) => f.alive).length <= 1);
   }
 
-  /** Faction numbers, best first. Survivors by base hit points then assets; the eliminated by how long they lasted. */
-  ranking(): number[] {
-    const s = this.state;
-    const assets = (fi: number) => {
-      const base = this.byId.get(s.factions[fi].baseId);
-      let v = base ? base.ore : 0;
-      for (const u of s.units) if (u.faction === fi && u.kind === 'bot') v += u.cost + u.ore;
-      return v;
+  /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
+   *  Survivors come first, by base hit points alone; nothing they own counts, and equal hit points is a draw.
+   *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
+  placings(): number[] {
+    const fs = this.state.factions;
+    const hp = (i: number) => Math.max(0, this.byId.get(fs[i].baseId)?.hp ?? 0);
+    /** Above zero when faction a did strictly better than faction b. */
+    const better = (a: number, b: number): number => {
+      const fa = fs[a], fb = fs[b];
+      if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
+      return fa.alive ? hp(a) - hp(b) : fa.eliminatedAt - fb.eliminatedAt;
     };
-    return s.factions.map((_f, i) => i).sort((a, b) => {
-      const fa = s.factions[a], fb = s.factions[b];
-      if (fa.alive !== fb.alive) return fa.alive ? -1 : 1;
-      if (!fa.alive) return fb.eliminatedAt - fa.eliminatedAt || a - b;
-      const ha = this.byId.get(fa.baseId)?.hp ?? 0, hb = this.byId.get(fb.baseId)?.hp ?? 0;
-      return hb - ha || assets(b) - assets(a) || a - b;
-    });
+    return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
+  }
+
+  /** Faction numbers, best first, as placings() orders them; factions that draw are listed in faction order. */
+  ranking(): number[] {
+    const p = this.placings();
+    return p.map((_p, i) => i).sort((a, b) => p[a] - p[b] || a - b);
   }
 
   /** Everything that must match for two runs to count as the same. */

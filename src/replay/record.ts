@@ -38,6 +38,6 @@ export class MatchRecorder {
   end(): void {
     // A last checkpoint, so the final stretch of the match (or all of a short one) can be verified too.
     if (this.hashed !== this.m.state.tick) this.w.push({ k: 'hash', t: this.m.state.tick, h: stateHash(this.m) });
-    this.w.push({ k: 'end', tick: this.m.state.tick, ranking: this.m.ranking() });
+    this.w.push({ k: 'end', tick: this.m.state.tick, ranking: this.m.ranking(), places: this.m.placings() });
   }
 }

@@ -45,6 +45,13 @@ describe('command line', () => {
     expect(summary.spend.factions[0].usage).toEqual({ calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 });
     expect(summary.spend.usd).toBe(0);
     expect(summary.standings.map((s: { name: string }) => s.name).sort()).toEqual(['amber', 'blue', 'green', 'red']);
+    // Each match lists every faction with its place (from 1, shared in a draw) and the points it earned.
+    for (const m of summary.matches) {
+      expect(m.results.map((x: { name: string }) => x.name).sort()).toEqual(['amber', 'blue', 'green', 'red']);
+      for (const x of m.results) expect(x.points).toBe(m.results.filter((y: { place: number }) => y.place > x.place).length);
+    }
+    const total = (name: string) => summary.matches.reduce((a: number, m: { results: { name: string; points: number }[] }) => a + m.results.find((x) => x.name === name)!.points, 0);
+    for (const s of summary.standings) expect(s.points).toBe(total(s.name));
   });
 
   it('names the missing environment variable instead of starting a match without a key', async () => {

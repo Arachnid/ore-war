@@ -768,7 +768,9 @@ describe('prep, match and series', () => {
     for (let f = 0; f < 4; f++) expect(s.matches.map((m) => m.sites[f]).sort()).toEqual([0, 1, 2, 3]);
     for (const m of s.matches) expect(m.sites.slice().sort()).toEqual([0, 1, 2, 3]);
     expect(s.points.length).toBe(4);
-    expect(s.points.reduce((a, b) => a + b, 0)).toBe(4 * (3 + 2 + 1 + 0));
+    // Nobody is beaten in 200 ticks, so every match is a four-way draw and nobody scores.
+    for (const m of s.matches) expect(m.places).toEqual([0, 0, 0, 0]);
+    expect(s.points).toEqual([0, 0, 0, 0]);
     expect(parseReplay(s.matches[2].replay).header.factions.map((f) => f.site)).toEqual(s.matches[2].sites);
   });
 });

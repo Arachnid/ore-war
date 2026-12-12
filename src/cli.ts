@@ -10,11 +10,12 @@ import { OpenAiAdapter } from './harness/adapters/openai';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { readPrep, writePrep, type PrepFile } from './harness/library';
-import { DEFAULT_BUDGETS, runMatch, runSeries, type FactionSetup, type MatchResult } from './harness/match';
+import { DEFAULT_BUDGETS, runMatch, runSeries, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent } from './harness/scripted';
+import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
 import { loadMap } from './sim/map';
@@ -87,7 +88,6 @@ function adapterFor(f: FactionConfig, key: string): ModelAdapter {
     : new OpenAiAdapter({ model: f.model!, apiKey: key, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', maxTokensParam: f.maxTokensParam, timeoutMs: f.timeoutMs });
 }
 const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resolve(dir, f.prep) : join(out, `prep-${f.name}.json`));
-const ordinal = (n: number) => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : Math.min(n % 10, 4) % 4]}`;
 
 async function run(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, dir, map, rules, out, seed } = loaded(args[0], flags);
@@ -111,10 +111,13 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
   const save = (k: number, r: MatchResult, sites: number[]) => {
     const path = join(out, `match-${k + 1}.replay.gz`);
     writeFileSync(path, r.replay);
-    log(`match ${k + 1}: ${r.ticks} ticks, ${r.ranking.map((f, place) => `${ordinal(place + 1)} ${names[f]}`).join(', ')}` +
+    log(`match ${k + 1}: ${r.ticks} ticks, ${standingsText(r.places, (f) => names[f]).join(', ')}` +
       (r.skipped ? `, ${r.skipped} wake-up(s) skipped` : '') + `  ->  ${path}`);
     r.usage.forEach((u, i) => addUsage(used[i], u));
-    return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), skippedWakeUps: r.skipped, usage: r.usage };
+    // Places count from 1; factions that drew share one. Points are what this match adds to a series.
+    const points = seriesPoints(r.places);
+    const results = r.ranking.map((f) => ({ name: names[f], place: r.places[f] + 1, points: points[f] }));
+    return { replay: path, ticks: r.ticks, sites, ranking: r.ranking.map((f) => names[f]), results, skippedWakeUps: r.skipped, usage: r.usage };
   };
   // What the games cost. A faction that called no model cost nothing; one with no known price is left out of the total.
   const used = factions.map(() => noUsage());

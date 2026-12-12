@@ -1,6 +1,7 @@
 // Print a plain-text summary of a replay: what each faction built, lost, shot and said.
 // Usage: npx tsx scripts/match-report.ts <replay.gz>
 import { readFileSync } from 'node:fs';
+import { placesOf, standingsText } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
 import { PRICES, addUsage, describeUsage, noUsage, usd } from '../src/harness/spend';
 
@@ -20,7 +21,7 @@ for (const t of r.ticks) {
   for (const x of t.tx) tx[owner.get(x[0])!]++;
   for (const e of t.ev) { (evCount[e.type] ??= zero()); if (e.faction !== undefined) evCount[e.type][e.faction]++; }
 }
-console.log(`ticks ${last.t}; ranking ${r.end?.ranking.map((f) => F[f].name).join(' > ')}`);
+console.log(`ticks ${last.t}; ${r.end ? standingsText(placesOf(r.end), (f) => F[f].name).join(', ') : 'no result'}`);
 let total = 0;
 for (let f = 0; f < n; f++) {
   const base = last.units.find((u) => u[1] === 1 && u[2] === f);

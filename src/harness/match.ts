@@ -34,7 +34,13 @@ export interface MatchSetup {
   /** Called at every wake-up. `snapshot` returns the replay so far, for saving a long match as it goes. */
   onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
 }
-export interface MatchResult { replay: Uint8Array; ranking: number[]; ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[] }
+export interface MatchResult {
+  replay: Uint8Array;
+  /** Faction numbers, best first; factions that drew are in faction order. */
+  ranking: number[];
+  /** Each faction's place, 0 best; factions that drew share a place. See Match.placings. */
+  places: number[];
+  ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[] }
 
 export const DEFAULT_BUDGETS: Budgets = {
   toolCallsPerWake: HARNESS.toolCallsPerWake, outputTokensPerWake: HARNESS.outputTokensPerWake,
@@ -107,7 +113,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     for (const side of sides) side.view.track(match);
   }
   rec.end();
-  return { replay: writer.bytes(), ranking: match.ranking(), ticks: match.state.tick, skipped, usage };
+  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
@@ -116,14 +122,18 @@ export interface SeriesResult { matches: (MatchResult & { sites: number[] })[]; 
 /** Site of each faction in match k: a cyclic shift, so over N matches every faction starts once at every site. */
 export const rotation = (n: number, k: number): number[] => Array.from({ length: n }, (_x, i) => (i + k) % n);
 
-/** N factions, N matches, starting sites rotated. Points per match: last place 0, each place above it one more. */
+/** Points for one match: one for each faction placed strictly below. Untied, last place gets 0 and each place above
+ *  it one more; factions that draw score the same, so a two-faction draw is 0 each. */
+export const seriesPoints = (places: number[]): number[] => places.map((p) => places.filter((q) => q > p).length);
+
+/** N factions, N matches, starting sites rotated. Points per match from seriesPoints. */
 export async function runSeries(setup: SeriesSetup): Promise<SeriesResult> {
   const n = setup.factions.length;
   const out: SeriesResult = { matches: [], points: new Array(n).fill(0) };
   for (let k = 0; k < (setup.matches ?? n); k++) {
     const sites = rotation(n, k);
     const r = await runMatch({ ...setup, sites, seed: setup.seed + k });
-    r.ranking.forEach((faction, place) => (out.points[faction] += n - 1 - place));
+    seriesPoints(r.places).forEach((pts, faction) => (out.points[faction] += pts));
     out.matches.push({ ...r, sites });
     setup.onMatch?.(k, r, sites);
   }

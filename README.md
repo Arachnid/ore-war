@@ -36,7 +36,9 @@ Rings are radio transmissions in the sender's colour. A hollow dot on a robot me
 
 ### Series
 
-A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: last place 0, each place above it one more.
+A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
+
+A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: one for each faction placed below you. Without draws that is last place 0 and each place above it one more; a two-faction draw gives both 0. `summary.json` lists each match's `results` (place from 1, shared in a draw, and points) as well as the `ranking`, best first, with drawn factions in config order.
 
 ### Maps
 
