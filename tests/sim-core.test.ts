@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { world, open, addDesign, run, logsOf, IDLE, BASIC } from './helpers';
-import { designCost, designStats, RULES, txFuelCost } from '../src/config';
+import { designCost, designStats, PARTS, RULES, txFuelCost } from '../src/config';
 
 const FIND = (kind: string, cond: string, act: string) =>
   `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == ${kind} && ${cond}) { ${act} return; } } }`;
@@ -87,15 +87,16 @@ describe('movement', () => {
 });
 
 describe('mining and hauling', () => {
+  const HOLD = PARTS.cargo.capacity[1];
   it('mining fills cargo and drains the deposit; unloading next to the base credits it', async () => {
-    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: 12 }, { x: 8, y: 7, kind: 'fuel', amount: 100 }] });
+    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: HOLD + 2 }, { x: 8, y: 7, kind: 'fuel', amount: 100 }] });
     const miner = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 5);
     const fueler = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 7);
     run(m, 1);
     expect(miner.ore).toBe(RULES.mineRate);
     expect(fueler.cargoFuel).toBe(RULES.mineRate);
     run(m, 5);
-    expect(miner.ore).toBe(10); // cargo level 1 holds 10
+    expect(miner.ore).toBe(HOLD); // a full level-1 hold
     expect(m.state.deposits.find((d) => d.x === 8 && d.y === 5)!.amount).toBe(2);
     const base = m.unit(m.state.factions[0].baseId)!;
     const hauler = m.spawn(0, await addDesign(m, 0, FIND('BASE', 'seenFaction(i) == faction()', 'transfer(seenId(i), ORE, 100);')), base.x + 1, base.y);

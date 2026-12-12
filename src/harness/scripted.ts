@@ -15,7 +15,7 @@ export class ScriptedAgent implements Agent {
   }
 }
 
-/** Plays the example designs: miners first, a relay towards the middle, then raiders as ore allows. */
+/** Plays the example designs: miners first, a relay towards the middle, then raiders while ore and fuel allow. */
 export const defaultPolicy: Policy = async (obs, tools, wake) => {
   const d = obs.data;
   const count = (name: string) => d.own.filter((u) => u.design === name).length;
@@ -30,6 +30,6 @@ export const defaultPolicy: Policy = async (obs, tools, wake) => {
   }
   if (wake === 1 && d.others?.length) await tools.call('send_dm', { to: d.others[0], text: 'Good luck. I will leave your miners alone if you leave mine.' });
   if (d.queue > 0) return;
-  if (count('miner') < 3) await tools.call('queue_build', { design: 'miner' });
-  else if (d.ore >= 165) await tools.call('queue_build', { design: 'raider', count: Math.min(3, Math.floor(d.ore / 165)) });
+  if (count('miner') < 4) await tools.call('queue_build', { design: 'miner' });
+  else if (d.ore >= 165 && d.fuel >= 400) await tools.call('queue_build', { design: 'raider', count: Math.min(2, Math.floor(d.ore / 165)) });
 };

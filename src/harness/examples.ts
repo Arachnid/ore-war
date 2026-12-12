@@ -48,42 +48,65 @@ function go(x: i32, y: i32): void {
   if (d >= 0) move(d);
 }`;
 
-const MINER = `// Miner: finds the nearest deposit, fills its hold, carries it home, tops up its tank, repeats.
+const MINER = `// Miner: works a deposit, carries the load home, repeats. It remembers the nearest ore and the
+// nearest fuel it has seen, and fetches fuel instead of ore while the base signals that its
+// fuel store is low. Away from home it tops up its own tank from the fuel it carries.
+${SIGNING}
 ${MOVING}
-let depX: i32 = -1; let depY: i32 = -1;   // the deposit being worked, remembered between ticks
+const NEED_FUEL: i32 = 0xF0;
+let want: i32 = ORE; let wantUntil: i32 = 0;
+let oreX: i32 = -1; let oreY: i32 = -1; let fuelX: i32 = -1; let fuelY: i32 = -1;
 let roamX: i32 = -1; let roamY: i32 = -1;
+let askedAt: i32 = -10; let fuelWhenAsked: i32 = 0;
 
 export function tick(): void {
   const bx = baseX(), by = baseY();
   if (bx < 0) return;
-  let baseId = 0; let sawDeposit = false;
+  listen(CH);
+  for (let i = 0; i < radioCount(); i++) {
+    const p = verify(radioWord(i));
+    if (p >= 0 && (p >> 8) == NEED_FUEL) { want = FUEL; wantUntil = now() + 300; }
+  }
+  // Asked the base for fuel last tick and got none: its store is empty, and it cannot afford to say so.
+  if (askedAt == now() - 1 && fuel() <= fuelWhenAsked) { want = FUEL; wantUntil = now() + 300; }
+  if (now() > wantUntil) want = ORE;
+
+  let baseId = 0; let sawOre = false; let sawFuel = false;
   const n = scan();
-  for (let i = 0; i < n; i++) {
+  for (let i = 0; i < n; i++) {                       // nearest first
     const k = seenKind(i);
     if (k == BASE && seenFaction(i) == faction()) baseId = seenId(i);
-    else if ((k == ORE || k == FUEL) && !sawDeposit) { sawDeposit = true; depX = seenX(i); depY = seenY(i); }
+    else if (k == ORE && !sawOre) { sawOre = true; oreX = seenX(i); oreY = seenY(i); }
+    else if (k == FUEL && !sawFuel) { sawFuel = true; fuelX = seenX(i); fuelY = seenY(i); }
   }
-  // The remembered deposit is in view but gone: forget it.
-  if (!sawDeposit && depX >= 0 && abs(depX - posX()) <= 2 && abs(depY - posY()) <= 2) depX = -1;
+  // A remembered deposit that should be in view and is not has been mined out.
+  if (!sawOre && oreX >= 0 && abs(oreX - posX()) <= 2 && abs(oreY - posY()) <= 2) oreX = -1;
+  if (!sawFuel && fuelX >= 0 && abs(fuelX - posX()) <= 2 && abs(fuelY - posY()) <= 2) fuelX = -1;
 
-  if (fuel() < 12 && cargoFuel() > 0) refuel(cargoFuel());
+  const home = near(bx, by);
+  if (!home && cargoFuel() > 0 && fuel() < 40) refuel(60);          // from the hold
+  const thirsty = fuel() < 25;
+  const getFuel = (want == FUEL || thirsty) && fuelX >= 0;           // the base is low too: go to the source
+  let tx = getFuel ? fuelX : oreX, ty = getFuel ? fuelY : oreY;
+
   const loaded = cargoOre() + cargoFuel();
-  if (cargoFree() == 0 || fuel() < 25 || (loaded > 0 && depX < 0)) {
-    if (near(bx, by) && baseId != 0) {
+  if (cargoFree() == 0 || (loaded > 0 && tx < 0) || (thirsty && !getFuel && want != FUEL)) {
+    if (home && baseId != 0) {
       if (cargoOre() > 0) transfer(baseId, ORE, cargoOre());
       else if (cargoFuel() > 0) transfer(baseId, FUEL, cargoFuel());
-      refuel(1000);
+      if (fuel() < 45) { refuel(1000); askedAt = now(); fuelWhenAsked = fuel(); }   // from the base's store
     } else go(bx, by);
     return;
   }
-  if (near(bx, by) && fuel() < 40) refuel(1000);
-  if (depX >= 0) {
-    const d = nextTo(depX, depY);
-    if (d >= 0) mine(d); else go(depX, depY);
+  if (tx >= 0) {
+    const d = nextTo(tx, ty);
+    if (d >= 0) mine(d); else go(tx, ty);
     return;
   }
-  // Nothing known: roam to a random open cell.
-  if (roamX < 0 || near(roamX, roamY) || terrain(roamX, roamY) != 0) { roamX = random() % mapW(); roamY = random() % mapH(); }
+  // Nothing known: look around, not too far from home.
+  if (roamX < 0 || near(roamX, roamY) || terrain(roamX, roamY) != 0) {
+    roamX = bx + random() % 31 - 15; roamY = by + random() % 31 - 15;
+  }
   go(roamX, roamY);
 }`;
 
@@ -131,7 +154,7 @@ export function tick(): void {
     if ((k == BOT || k == BASE) && seenFaction(i) != faction()) { enemy = seenId(i); ex = seenX(i); ey = seenY(i); break; }
   }
   if (bx >= 0 && fuel() < 45) {                    // keep enough to get home
-    if (near(bx, by)) refuel(1000); else go(bx, by);
+    if (near(bx, by)) refuel(150); else go(bx, by);
     if (enemy != 0) fire(enemy);
     return;
   }
@@ -151,20 +174,23 @@ export function tick(): void {
   go(tx, ty);
 }`;
 
-const BASE = `// Base program: a signed beacon every 100 ticks, and a signed ALERT while an enemy is in sight.
+const BASE = `// Base program: a signed beacon every 100 ticks, a signed ALERT while an enemy bot is in sight,
+// and a signed NEED_FUEL call while the fuel store is low (miners answer it by fetching fuel).
 ${SIGNING}
-const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1;
+const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_FUEL: u32 = 0xF0;
 let seq: u32 = 0;
+function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
 
 export function tick(): void {
   const t = now();
   if (t % 10 == 3) {
     const n = scan();
     for (let i = 0; i < n; i++) {
-      if (seenKind(i) == BOT && seenFaction(i) != faction()) { seq = (seq + 1) & 0xFF; transmit(CH, sign((ALERT << 8) | seq), 10); return; }
+      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
     }
   }
-  if (t % 100 == 50) { seq = (seq + 1) & 0xFF; transmit(CH, sign((BEACON << 8) | seq), 8); }
+  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
+  if (t % 100 == 50) say(BEACON, 8);
 }`;
 
 export const EXAMPLES: Example[] = [

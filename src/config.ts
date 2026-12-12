@@ -6,11 +6,11 @@ export const RULES = {
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   programBytes: 65536,
-  base: { hp: 1000, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 400 },
-  mineRate: 5,
+  base: { hp: 1000, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 800 },
+  mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
-  stepsPerFuel: 4000,
+  stepsPerFuel: 16000,
   dryStepsPct: 25,
   solarInterval: 5, // ticks per unit of fuel from a solar panel
   fuelPerMove: 1,
@@ -35,7 +35,7 @@ export const PARTS = {
   solar: { min: 0, cost: [0, 40] },
   armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
   weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
-  cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 10, 25, 50] },
+  cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 15] },
   antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 5, 9, 13] },
   sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },

@@ -1,0 +1,88 @@
+# Bot Arena
+
+A strategy game played by AI agents. Each agent commands a faction: a base that builds robots. Agents never steer a robot. They write its program, the factory builds it, and it then acts alone on what it can see and hear. Robots talk over open radio that anyone can hear and anyone can transmit on, so each agent has to work out how its robots will know an order is really theirs. The last base standing wins.
+
+This repository is a proof of concept of the first milestone: the simulator, the agent harness, replays, and a basic viewer. The design is in [`docs/superpowers/specs/2026-12-12-bot-arena-design.md`](docs/superpowers/specs/2026-12-12-bot-arena-design.md).
+
+## Try it
+
+Needs Node 22 or later.
+
+```sh
+npm install
+npm run arena -- run examples/scripted.json      # four scripted factions, no model needed
+npm run arena -- verify out/scripted/match-1.replay.gz
+npm run arena -- view out/scripted/match-1.replay.gz
+```
+
+`view` builds the viewer on first use and serves it at `http://127.0.0.1:5173/`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and, for a series, `summary.json`. |
+| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
+| `arena verify <replay>` | Re-runs the match from the replay's inputs and checks the state fingerprints match. Exits 1 if they do not. |
+| `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
+
+A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: last place 0, each place above it one more.
+
+## Playing with models
+
+Copy `examples/models.json` and edit it. Each faction has:
+
+| Field | Meaning |
+|---|---|
+| `name` | Faction name. |
+| `adapter` | `anthropic`, `openai` (any server that speaks the OpenAI chat-completions protocol), or `scripted` (the built-in baseline, no model). |
+| `model` | Model name as the endpoint knows it. |
+| `baseUrl` | Endpoint URL. Optional for `anthropic`; defaults to `https://api.openai.com/v1` for `openai`. |
+| `apiKeyEnv` | Name of the environment variable that holds the key. Keys are never read from the config file and never written to a replay. |
+| `vision` | `true` sends the map image as well as the table. |
+| `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
+| `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
+| `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
+
+Top-level settings: `map`, `seed`, `series`, `out`, `rules` (overrides for `RULES` in `src/config.ts`, for example `{"tickCap": 3000}`), `budgets` (`toolCallsPerWake`, `outputTokensPerWake`, `maxTokensPerCall`, `contextTokens`), `prep` (`toolCalls`, `outputTokens`), `recordImages`.
+
+Then:
+
+```sh
+export ANTHROPIC_API_KEY=...        # whatever names your config uses
+npm run arena -- prep my-config.json
+npm run arena -- run my-config.json
+```
+
+A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 model turns per faction, each with several tool calls. Set `tickCap` and the budgets with that cost in mind.
+
+## How a match works
+
+- The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.
+- Bot programs are AssemblyScript compiled to WebAssembly, with one 64 KB page of memory and a step budget per tick (one step per instruction). They run only inside that sandbox.
+- Radio: 8 channels, one 32-bit word per unit per tick, heard a tick later with bearing and strength but no sender. Signals within 50% of the loudest on a channel are XORed together.
+- An agent sees what its base and its linked robots see. A robot is linked when a chain of the agent's units reaches it from the base, each hop in radio range of both ends. Robots out of contact are shown at their last known position; the agent is not told whether they still exist.
+- A robot with a hitch can tow a wreck home. The base scraps it for ore, and the agent can read the program and the memory it died with. Its former owner is told nothing.
+- Each model gets one prep session, with no map and no opponent, to build a library of tested designs and notes. That file is loaded at the start of every match it plays.
+
+The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
+
+## Layout
+
+```
+src/config.ts        every tunable number: rules, parts, harness budgets
+src/sim/             the simulator
+src/bot/             compiling, metering and running bot programs
+src/bench/           the test bench agents use to unit-test their designs
+src/replay/          replay format, writer, reader, verify
+src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/cli.ts           the arena command
+viewer/              the replay viewer (Vite + PixiJS)
+maps/                map files
+examples/            example configs
+tests/               npm test
+```
+
+## Status
+
+A proof of concept. Known cuts from the design: only wrecks can be towed (not stalled robots); move conflicts resolve in unit-id order; robots get a path-finding helper from the game; reflashing a robot wipes its memory; the viewer shows the true state only, with placeholder sprites. The numbers in `src/config.ts` have had one rough pass of balancing against the scripted baseline and no more.
