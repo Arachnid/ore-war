@@ -6,11 +6,11 @@ export const RULES = {
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   programBytes: 65536,
-  base: { hp: 300, sight: 7, radioRange: 12, steps: 4000, startOre: 400, startFuel: 400 },
+  base: { hp: 300, sight: 7, radioRange: 12, steps: 20000, startOre: 400, startFuel: 400 },
   mineRate: 5,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
-  stepsPerFuel: 2000,
+  stepsPerFuel: 4000,
   dryStepsPct: 25,
   solarInterval: 5, // ticks per unit of fuel from a solar panel
   fuelPerMove: 1,
@@ -39,7 +39,7 @@ export const PARTS = {
   hitch: { min: 0, cost: [0, 15] },
   antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 5, 9, 13] },
   sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },
-  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 1000, 3000, 8000] },
+  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 2000, 6000, 20000] },
 } as const;
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];

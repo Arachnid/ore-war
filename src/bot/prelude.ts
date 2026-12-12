@@ -64,7 +64,8 @@ export const BOT_API: ApiFn[] = [
   f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
   f('tow(wreck: i32): i32', 'Hitch a wreck in your cell or the next. Needs a hitch.'),
   f('release(): i32', 'Drop the wreck. Next to a base, the base takes it.'),
-  f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only.'),
+  f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
+  f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];
 
 const INTERNAL = ['__meter', '__meterSoft', 'abort'];

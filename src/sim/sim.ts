@@ -1,0 +1,491 @@
+import { RULES, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
+import { BotInstance, type HostCalls } from '../bot/runtime';
+import { Rng } from './rng';
+import { DIRS, dist2, lineOfSight, pathDir } from './geometry';
+import { receive, type Tx, type Rx } from './radio';
+import { visibleFrom, linkedIds, KIND, type Seen } from './vision';
+import type {
+  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent,
+} from './types';
+
+const ORE = 4, FUEL = 5, TANK = 6;
+const MEM = 65536;
+const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
+
+interface Acts {
+  move?: number; fire?: number; mine?: number; refuel?: number; tow?: number; release?: boolean;
+  transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
+}
+interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
+
+export interface MatchOptions {
+  map: GameMap; seed: number;
+  factions: { name: string; site: number | null }[];
+  rules?: Partial<Rules>;
+}
+
+/** One match. Deterministic: the same options, designs and commands always give the same ticks. */
+export class Match {
+  readonly state: State;
+  readonly rules: Rules;
+  readonly map: GameMap;
+  readonly designs: Design[] = [];
+  private rng: Rng;
+  private byId = new Map<number, Unit>();
+  private instances = new Map<number, BotInstance>();
+  private stats = new Map<number, Stats>();
+  private occ = new Map<number, number>(); // cell -> unit id
+  private radioIn = new Map<number, Rx[]>();
+  private touchIn = new Map<number, TouchPacket[]>();
+  private acts = new Map<number, Acts>();
+  private logs: [number, string][] = [];
+
+  constructor(opts: MatchOptions) {
+    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => ({ ...d })) };
+    this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
+    this.rng = new Rng(opts.seed);
+    this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
+    opts.factions.forEach((f, i) => {
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, queue: [], captures: [], heard: [], events: [] };
+      this.state.factions.push(fs);
+      if (f.site === null) return;
+      const s = this.map.sites[f.site];
+      if (!s) throw new Error(`faction ${i} wants starting site ${f.site}, which the map does not have`);
+      const base: Unit = {
+        id: this.newId(), faction: i, kind: 'base', x: s.x, y: s.y, hp: this.rules.base.hp,
+        fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
+        facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: [],
+        partsDesign: -1, programDesign: -1, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+      };
+      fs.baseId = base.id;
+      this.addUnit(base);
+    });
+  }
+
+  // ---------- setup ----------
+
+  registerDesign(d: Design): number {
+    this.designs.push(d);
+    return this.designs.length - 1;
+  }
+
+  unit(id: number): Unit | undefined { return this.byId.get(id); }
+  memoryOf(id: number): Uint8Array | undefined { return this.instances.get(id)?.memory().slice(); }
+  statsOf(u: Unit): Stats { return this.stats.get(u.partsDesign)!; }
+
+  /** Put a bot on the map directly. Used by the factory, the test bench and tests. */
+  spawn(faction: number, designId: number, x: number, y: number, initData: number[] = [], fuel?: number): Unit {
+    const d = this.designs[designId];
+    if (!d || d.kind !== 'bot' || !d.parts) throw new Error(`design ${designId} is not a bot design`);
+    if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
+    if (!this.stats.has(designId)) this.stats.set(designId, designStats(d.parts));
+    const st = this.stats.get(designId)!;
+    const u: Unit = {
+      id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: initData.map((b) => b & 255),
+      partsDesign: designId, programDesign: designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
+    };
+    this.addUnit(u);
+    this.instances.set(u.id, new BotInstance(d.wasm, (inst) => this.hostFor(u, inst)));
+    return u;
+  }
+
+  apply(commands: Command[]): CommandResult[] {
+    return commands.map((c) => {
+      const f = this.state.factions[c.faction];
+      if (!f || !f.alive) return { ok: false, error: 'faction is not in the match' };
+      const base = this.byId.get(f.baseId);
+      if (!base) return { ok: false, error: 'faction has no base' };
+      const own = (id: number, kind: 'bot' | 'base'): Design | string => {
+        const d = this.designs[id];
+        if (!d || d.faction !== c.faction) return `no such design`;
+        if (d.kind !== kind) return `design "${d.name}" is a ${d.kind} design, not a ${kind} design`;
+        return d;
+      };
+      if (c.t === 'build') {
+        const d = own(c.designId, 'bot');
+        if (typeof d === 'string') return { ok: false, error: d };
+        if (c.initData.length > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
+        f.queue.push({ designId: c.designId, initData: c.initData.map((b) => b & 255), progress: 0, cost: designCost(d.parts!), started: false });
+        return { ok: true };
+      }
+      if (c.t === 'cancel') {
+        const item = f.queue[c.index];
+        if (!item) return { ok: false, error: `no build at position ${c.index}` };
+        if (item.started) base.ore += item.cost;
+        f.queue.splice(c.index, 1);
+        return { ok: true };
+      }
+      if (c.t === 'baseProgram') {
+        const d = own(c.designId, 'base');
+        if (typeof d === 'string') return { ok: false, error: d };
+        base.programDesign = c.designId;
+        this.instances.set(base.id, new BotInstance(d.wasm, (inst) => this.hostFor(base, inst)));
+        return { ok: true };
+      }
+      const u = this.byId.get(c.unitId);
+      if (!u || u.faction !== c.faction || u.kind !== 'bot') return { ok: false, error: 'no such bot of yours' };
+      if (!this.adjacent(u, base)) return { ok: false, error: 'the bot is not docked at your base' };
+      const d = own(c.designId, 'bot');
+      if (typeof d === 'string') return { ok: false, error: d };
+      u.programDesign = c.designId;
+      u.reflashUntil = this.state.tick + this.rules.reflashTicks;
+      this.instances.set(u.id, new BotInstance(d.wasm, (inst) => this.hostFor(u, inst)));
+      return { ok: true };
+    });
+  }
+
+  // ---------- the tick ----------
+
+  tick(): TickRecord {
+    const s = this.state, R = this.rules, t = s.tick;
+    const rec: TickRecord = { t, units: [], wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots: [], ev: [], logs: [], traps: [], steps: [] };
+    this.logs = rec.logs;
+    this.acts.clear();
+
+    for (const u of s.units) if (u.cooldown > 0) u.cooldown--;
+    this.runFactories(rec);
+
+    // Programs. Actions are only queued here, so every program sees the same world.
+    for (const u of [...s.units]) {
+      const inst = this.instances.get(u.id);
+      if (!inst || u.reflashUntil > t) continue;
+      const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
+      const budget = u.kind === 'bot' && u.fuel <= 0 ? Math.floor((full * R.dryStepsPct) / 100) : full;
+      const r = inst.runTick(budget);
+      rec.steps.push([u.id, r.steps]);
+      if (r.trap) rec.traps.push([u.id, r.trap]);
+      u.stepAcc += r.steps;
+      const owed = Math.floor(u.stepAcc / R.stepsPerFuel);
+      if (owed > 0) { u.fuel -= Math.min(owed, u.fuel); u.stepAcc -= owed * R.stepsPerFuel; }
+    }
+    this.radioIn = new Map();
+    this.touchIn = new Map();
+
+    const acting = s.units.filter((u) => this.acts.has(u.id));
+    const act = (u: Unit) => this.acts.get(u.id)!;
+
+    // Moves, in id order.
+    for (const u of acting) {
+      const d = act(u).move;
+      if (d === undefined || u.kind !== 'bot' || u.cooldown > 0 || u.fuel < R.fuelPerMove) continue;
+      const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
+      if (!this.free(nx, ny)) continue;
+      this.occ.delete(this.cell(u.x, u.y));
+      u.x = nx; u.y = ny; u.facing = d;
+      this.occ.set(this.cell(nx, ny), u.id);
+      u.fuel -= R.fuelPerMove;
+      u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
+      if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = nx; w.y = ny; } }
+    }
+    // Mining.
+    for (const u of acting) {
+      const d = act(u).mine;
+      if (d === undefined || u.kind !== 'bot') continue;
+      const dep = s.deposits.find((p) => p.x === u.x + DIRS[d][0] && p.y === u.y + DIRS[d][1]);
+      if (!dep) continue;
+      const amt = Math.min(R.mineRate, dep.amount, this.cargoFree(u));
+      if (amt <= 0) continue;
+      dep.amount -= amt;
+      if (dep.kind === 'ore') u.ore += amt; else u.cargoFuel += amt;
+      rec.deposits.push([dep.x, dep.y, dep.amount]);
+      if (dep.amount <= 0) s.deposits.splice(s.deposits.indexOf(dep), 1);
+    }
+    // Refuelling and transfers.
+    for (const u of acting) {
+      const want = act(u).refuel;
+      if (want === undefined || u.kind !== 'bot' || want <= 0) continue;
+      const room = this.statsOf(u).tank - u.fuel;
+      const base = this.byId.get(s.factions[u.faction].baseId);
+      if (base && this.adjacent(u, base)) { const a = Math.min(want, room, base.fuel); base.fuel -= a; u.fuel += a; }
+      else { const a = Math.min(want, room, u.cargoFuel); u.cargoFuel -= a; u.fuel += a; }
+    }
+    for (const u of acting) {
+      const tr = act(u).transfer;
+      if (!tr) continue;
+      const [targetId, kind, want] = tr;
+      const v = this.byId.get(targetId);
+      if (!v || v === u || !this.adjacent(u, v) || want <= 0) continue;
+      if (kind === ORE) {
+        const a = Math.min(want, u.ore, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
+        u.ore -= a; v.ore += a;
+      } else if (kind === FUEL) {
+        const have = u.kind === 'base' ? u.fuel : u.cargoFuel;
+        const a = Math.min(want, have, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
+        if (u.kind === 'base') u.fuel -= a; else u.cargoFuel -= a;
+        if (v.kind === 'base') v.fuel += a; else v.cargoFuel += a;
+      } else if (kind === TANK) {
+        const a = Math.min(want, u.fuel, v.kind === 'bot' ? this.statsOf(v).tank - v.fuel : Infinity);
+        u.fuel -= a; v.fuel += a;
+      }
+    }
+    // Towing.
+    for (const u of acting) {
+      const id = act(u).tow;
+      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch) continue;
+      const w = this.wreck(id);
+      if (!w || w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
+      w.carriedBy = u.id; w.x = u.x; w.y = u.y; u.towing = w.id;
+    }
+    for (const u of acting) {
+      if (!act(u).release || !u.towing) continue;
+      const w = this.wreck(u.towing);
+      u.towing = 0;
+      if (!w) continue;
+      w.carriedBy = 0; w.x = u.x; w.y = u.y;
+      const bases = s.units.filter((b) => b.kind === 'base' && this.adjacent(u, b));
+      const base = bases.find((b) => b.faction === u.faction) ?? bases[0];
+      if (base) this.deliver(w, base, rec);
+    }
+    // Shooting: all shots land together.
+    const damage = new Map<number, number>();
+    for (const u of acting) {
+      const id = act(u).fire;
+      if (id === undefined || u.kind !== 'bot') continue;
+      const st = this.statsOf(u);
+      const v = this.byId.get(id);
+      if (!v || v === u || st.weaponRange === 0 || u.fuel < st.weaponFuel) continue;
+      if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) continue;
+      if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
+      u.fuel -= st.weaponFuel;
+      damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
+      rec.shots.push([u.id, v.id, st.weaponDamage]);
+    }
+    for (const [id, dmg] of damage) {
+      const v = this.byId.get(id)!;
+      v.hp -= dmg;
+      if (v.kind === 'base') s.factions[v.faction].events.push({ tick: t, type: 'base_hit', amount: dmg });
+    }
+    // Radio and touch, sent now, delivered next tick.
+    const txs: Tx[] = [];
+    for (const u of acting) {
+      const x = act(u).tx;
+      if (!x) continue;
+      const range = u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange;
+      if (range <= 0) continue;
+      const power = Math.max(1, Math.min(x[2], range));
+      const cost = txFuelCost(power, R);
+      if (u.fuel < cost) continue;
+      u.fuel -= cost;
+      txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
+      rec.tx.push([u.id, x[0], x[1], power]);
+    }
+    for (const u of acting) {
+      const p = act(u).touch;
+      if (!p) continue;
+      const v = this.byId.get(p[0]);
+      if (!v || v === u || !this.adjacent(u, v)) continue;
+      let box = this.touchIn.get(v.id);
+      if (!box) this.touchIn.set(v.id, (box = []));
+      box.push({ from: u.id, faction: u.faction, bytes: p[1] });
+      rec.touch.push([u.id, v.id, p[1].length]);
+    }
+    // Deaths.
+    for (const u of [...s.units]) {
+      if (u.hp > 0) continue;
+      const f = s.factions[u.faction];
+      if (u.kind === 'bot') {
+        if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+        s.wrecks.push({
+          id: u.id, faction: u.faction, designId: u.programDesign, x: u.x, y: u.y, ore: u.ore, cargoFuel: u.cargoFuel,
+          cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: 0,
+        });
+        rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
+        if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
+      } else {
+        f.alive = false; f.eliminatedAt = t; f.queue = [];
+        rec.ev.push({ type: 'eliminated', faction: u.faction, id: u.id });
+      }
+      this.removeUnit(u);
+    }
+    // Solar.
+    if (t % R.solarInterval === R.solarInterval - 1)
+      for (const u of s.units) if (u.kind === 'bot' && this.statsOf(u).solar && u.fuel < this.statsOf(u).tank) u.fuel++;
+    // Who hears what next tick.
+    if (txs.length) {
+      for (const u of s.units) {
+        const got = receive(txs, u, u.kind === 'base' ? null : [u.tuned], R.mixThresholdPct);
+        if (!got.length) continue;
+        this.radioIn.set(u.id, got);
+        for (const g of got) {
+          rec.rx.push([u.id, g.ch, g.word, g.bearing, g.strength]);
+          if (u.kind === 'base') s.factions[u.faction].heard.push({ tick: t + 1, ...g });
+        }
+      }
+    }
+    // Links.
+    for (let fi = 0; fi < s.factions.length; fi++) {
+      const base = this.byId.get(s.factions[fi].baseId);
+      const linked = base ? linkedIds(base, R.base.radioRange, s.units, (u) => (u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange)) : new Set<number>();
+      for (const u of s.units) {
+        if (u.faction !== fi || u.kind === 'base') continue;
+        u.linked = linked.has(u.id);
+        if (u.linked) u.lastLinked = { tick: t, x: u.x, y: u.y };
+      }
+    }
+
+    for (const u of s.units)
+      rec.units.push([u.id, u.kind === 'base' ? 1 : 0, u.faction, u.x, u.y, u.hp, u.fuel, u.ore, u.cargoFuel, u.facing, u.towing, u.linked ? 1 : 0, u.programDesign, u.partsDesign]);
+    for (const w of s.wrecks) rec.wrecks.push([w.id, w.x, w.y, w.faction, w.carriedBy]);
+    s.tick = t + 1;
+    return rec;
+  }
+
+  finished(): boolean {
+    const withBase = this.state.factions.filter((f) => f.site !== null);
+    return this.state.tick >= this.rules.tickCap || (withBase.length > 1 && withBase.filter((f) => f.alive).length <= 1);
+  }
+
+  /** Faction numbers, best first. Survivors by base hit points then assets; the eliminated by how long they lasted. */
+  ranking(): number[] {
+    const s = this.state;
+    const assets = (fi: number) => {
+      const base = this.byId.get(s.factions[fi].baseId);
+      let v = base ? base.ore : 0;
+      for (const u of s.units) if (u.faction === fi && u.kind === 'bot') v += u.cost + u.ore;
+      return v;
+    };
+    return s.factions.map((_f, i) => i).sort((a, b) => {
+      const fa = s.factions[a], fb = s.factions[b];
+      if (fa.alive !== fb.alive) return fa.alive ? -1 : 1;
+      if (!fa.alive) return fb.eliminatedAt - fa.eliminatedAt || a - b;
+      const ha = this.byId.get(fa.baseId)?.hp ?? 0, hb = this.byId.get(fb.baseId)?.hp ?? 0;
+      return hb - ha || assets(b) - assets(a) || a - b;
+    });
+  }
+
+  /** Everything that must match for two runs to count as the same. */
+  fingerprintParts(): unknown[] {
+    const s = this.state;
+    return [
+      s.tick, this.rng.state, s.units, s.deposits,
+      s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
+      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length })),
+      [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory())]),
+    ];
+  }
+
+  // ---------- internals ----------
+
+  private runFactories(rec: TickRecord): void {
+    const s = this.state, R = this.rules;
+    s.factions.forEach((f, fi) => {
+      const base = this.byId.get(f.baseId);
+      const item = f.queue[0];
+      if (!f.alive || !base || !item) return;
+      if (!item.started) {
+        if (base.ore < item.cost) return;
+        base.ore -= item.cost; item.started = true;
+      }
+      item.progress += R.buildRate;
+      if (item.progress < item.cost) return;
+      const spot = SPAWN_CELLS.map(([dx, dy]) => [base.x + dx, base.y + dy]).find(([x, y]) => this.free(x, y));
+      if (!spot) return;
+      const tank = designStats(this.designs[item.designId].parts!).tank;
+      const fuel = Math.min(tank, base.fuel);
+      base.fuel -= fuel;
+      const u = this.spawn(fi, item.designId, spot[0], spot[1], item.initData, fuel);
+      f.queue.shift();
+      f.events.push({ tick: s.tick, type: 'built', id: u.id, designId: item.designId });
+      rec.ev.push({ type: 'built', id: u.id, faction: fi, designId: item.designId });
+    });
+  }
+
+  private deliver(w: Wreck, base: Unit, rec: TickRecord): void {
+    const s = this.state;
+    const f = s.factions[base.faction];
+    base.ore += Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore;
+    base.fuel += w.cargoFuel;
+    f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, memory: w.memory, tick: s.tick });
+    // Only the receiving side hears about this. The wreck's original owner is told nothing.
+    f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
+    rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
+    s.wrecks.splice(s.wrecks.indexOf(w), 1);
+  }
+
+  private newId(): number {
+    for (;;) { const id = 1000 + this.rng.below(64000); if (!this.byId.has(id) && !this.state.wrecks.some((w) => w.id === id)) return id; }
+  }
+  private addUnit(u: Unit): void {
+    const us = this.state.units;
+    let i = us.length;
+    while (i > 0 && us[i - 1].id > u.id) i--;
+    us.splice(i, 0, u);
+    this.byId.set(u.id, u);
+    this.occ.set(this.cell(u.x, u.y), u.id);
+  }
+  private removeUnit(u: Unit): void {
+    this.state.units.splice(this.state.units.indexOf(u), 1);
+    this.byId.delete(u.id);
+    this.instances.delete(u.id);
+    if (this.occ.get(this.cell(u.x, u.y)) === u.id) this.occ.delete(this.cell(u.x, u.y));
+  }
+  private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
+  private cell(x: number, y: number): number { return y * this.map.width + x; }
+  private inside(x: number, y: number): boolean { return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height; }
+  private notWall = (x: number, y: number): boolean => this.inside(x, y) && !this.map.walls[this.cell(x, y)];
+  private hasDeposit(x: number, y: number): boolean { return this.state.deposits.some((d) => d.x === x && d.y === y); }
+  private free(x: number, y: number): boolean { return this.notWall(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
+  private adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; }
+  private cargoFree(u: Unit): number { return u.kind === 'bot' ? this.statsOf(u).cargo - u.ore - u.cargoFuel : 0; }
+
+  /** The host functions one unit's program can call. Reads see the live state; actions are queued. */
+  private hostFor(u: Unit, inst: BotInstance): HostCalls {
+    const R = this.rules, s = this.state;
+    let seen: Seen[] = [];
+    const a = (): Acts => { let x = this.acts.get(u.id); if (!x) this.acts.set(u.id, (x = {})); return x; };
+    const once = <K extends keyof Acts>(k: K, v: Acts[K]): number => { const x = a(); if (x[k] !== undefined) return 0; x[k] = v; return 1; };
+    const radio = (i: number): Rx | undefined => this.radioIn.get(u.id)?.[i];
+    const touch = (i: number): TouchPacket | undefined => this.touchIn.get(u.id)?.[i];
+    const isBot = u.kind === 'bot';
+    const dir = (d: number) => Number.isInteger(d) && d >= 0 && d < 4;
+    return {
+      selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
+      posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel,
+      cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
+      now: () => s.tick, stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
+      random: () => this.rng.next() >>> 1,
+      initLen: () => u.initData.length, initByte: (i) => u.initData[i] ?? 0,
+      mapW: () => this.map.width, mapH: () => this.map.height,
+      terrain: (x, y) => (!this.inside(x, y) ? 2 : this.map.walls[this.cell(x, y)] ? 1 : 0),
+      baseX: () => this.byId.get(s.factions[u.faction].baseId)?.x ?? -1,
+      baseY: () => this.byId.get(s.factions[u.faction].baseId)?.y ?? -1,
+      pathDir: (x, y) => {
+        inst.charge(R.pathDirCost);
+        const blocked = new Set<number>();
+        for (const d of s.deposits) blocked.add(this.cell(d.x, d.y));
+        for (const b of s.units) if (b.kind === 'base') blocked.add(this.cell(b.x, b.y));
+        return pathDir((px, py) => this.notWall(px, py) && !blocked.has(this.cell(px, py)), this.map.width, this.map.height, u.x, u.y, x | 0, y | 0);
+      },
+      scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id); return seen.length; },
+      seenKind: (i) => seen[i]?.kind ?? 0, seenId: (i) => seen[i]?.id ?? 0, seenFaction: (i) => seen[i]?.faction ?? -1,
+      seenX: (i) => seen[i]?.x ?? -1, seenY: (i) => seen[i]?.y ?? -1, seenHp: (i) => seen[i]?.hp ?? 0,
+      listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
+      radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
+      radioChannel: (i) => radio(i)?.ch ?? -1, radioWord: (i) => radio(i)?.word ?? 0,
+      radioBearing: (i) => radio(i)?.bearing ?? -1, radioStrength: (i) => radio(i)?.strength ?? 0,
+      transmit: (ch, word, power) => (Number.isInteger(ch) && ch >= 0 && ch < R.channels && power >= 1 ? once('tx', [ch, word | 0, power | 0]) : 0),
+      touchCount: () => this.touchIn.get(u.id)?.length ?? 0,
+      touchFrom: (i) => touch(i)?.from ?? 0, touchFaction: (i) => touch(i)?.faction ?? -1,
+      touchLen: (i) => touch(i)?.bytes.length ?? 0, touchByte: (i, j) => touch(i)?.bytes[j] ?? 0,
+      touchSend: (target, ptr, len) => (len < 0 || len > R.touchBytes ? 0 : once('touch', [target, inst.readBytes(ptr, len)])),
+      move: (d) => (isBot && dir(d) ? once('move', d) : 0),
+      fire: (id) => (isBot && this.statsOf(u).weaponRange > 0 ? once('fire', id) : 0),
+      mine: (d) => (isBot && dir(d) ? once('mine', d) : 0),
+      transfer: (id, kind, amount) => (kind === ORE || kind === FUEL || kind === TANK ? once('transfer', [id, kind, amount]) : 0),
+      refuel: (amount) => (isBot ? once('refuel', amount) : 0),
+      tow: (id) => (isBot && this.statsOf(u).hitch ? once('tow', id) : 0),
+      release: () => (isBot && u.towing ? once('release', true) : 0),
+      log: (ptr) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, inst.readString(ptr).slice(0, 200)]); },
+      logi: (tag, value) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, `${tag}: ${value}`]); },
+    };
+  }
+}
+
+function sum(bytes: Uint8Array): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < bytes.length; i++) { h ^= bytes[i]; h = Math.imul(h, 0x01000193); }
+  return h >>> 0;
+}
+
+export { KIND };

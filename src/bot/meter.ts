@@ -1,5 +1,5 @@
-// Step metering: rewrite a WASM binary so every function entry and every loop iteration
-// calls a host "meter" function with the number of instructions in that region.
+// Step metering: rewrite a WASM binary so every straight-line run of instructions
+// calls a host "meter" function with its length before it executes. One step = one instruction.
 // Library code (names starting with "~") calls the soft meter, which never interrupts.
 
 class Reader {
@@ -58,36 +58,28 @@ function instrumentBody(body: Uint8Array, meterIdx: number): Uint8Array {
   const localGroups = r.uleb();
   for (let i = 0; i < localGroups; i++) { r.skipLeb(); r.byte(); }
   const codeStart = r.pos;
-  // Pass 1: count instructions per region. Region 0 is the function; each loop opens a new one.
-  const counts: number[] = [0];
-  const blockStack: number[] = []; // region id owned by each open block, or -1
-  const regionStack: number[] = [0];
-  const loopRegionAt = new Map<number, number>(); // byte offset just after a loop's block type -> region
+  // Split the code into straight-line segments. A segment starts at the function entry and after
+  // every block/loop/if opener, else, end and br_if, so its instructions always run together.
+  // Each segment is charged once, at its start, for the instructions it holds.
+  const segments: { at: number; count: number }[] = [];
+  let seg = { at: codeStart, count: 0 };
   while (r.pos < body.length) {
     const op = r.byte();
-    counts[regionStack[regionStack.length - 1]]++;
     skipImmediates(r, op);
-    if (op === 0x03) {
-      const id = counts.length; counts.push(0);
-      loopRegionAt.set(r.pos, id);
-      blockStack.push(id); regionStack.push(id);
-    } else if (op === 0x02 || op === 0x04) {
-      blockStack.push(-1);
-    } else if (op === 0x0b) {
-      const b = blockStack.pop();
-      if (b !== undefined && b !== -1) regionStack.pop();
+    const structural = op === 0x02 || op === 0x03 || op === 0x05 || op === 0x0b || op === 0x01;
+    if (!structural) seg.count++;
+    if (op === 0x02 || op === 0x03 || op === 0x04 || op === 0x05 || op === 0x0b || op === 0x0d) {
+      if (seg.count > 0) segments.push(seg);
+      seg = { at: r.pos, count: 0 };
     }
   }
-  // Pass 2: copy, inserting meter calls.
-  const call = (n: number) => [0x41, ...sleb(n), 0x10, ...uleb(meterIdx)];
+  if (seg.count > 0) segments.push(seg);
   const out: number[] = [];
-  for (let i = 0; i < codeStart; i++) out.push(body[i]);
-  out.push(...call(counts[0]));
-  let last = codeStart;
-  for (const [off, id] of [...loopRegionAt].sort((a, b) => a[0] - b[0])) {
-    for (let i = last; i < off; i++) out.push(body[i]);
-    out.push(...call(counts[id]));
-    last = off;
+  let last = 0;
+  for (const sg of segments) {
+    for (let i = last; i < sg.at; i++) out.push(body[i]);
+    out.push(0x41, ...sleb(sg.count), 0x10, ...uleb(meterIdx));
+    last = sg.at;
   }
   for (let i = last; i < body.length; i++) out.push(body[i]);
   return Uint8Array.from(out);

@@ -68,17 +68,21 @@ describe('bot toolchain', () => {
     expect(bot.memory().length).toBe(65536);
   });
 
-  it('carries overspent steps into the next tick as debt', async () => {
-    // fill() is library code: charged, never interrupted. 20000 bytes of fill far exceeds a 300-step budget.
+  it('charges library work it cannot interrupt, cuts the program off after it, and carries the overspend as debt', async () => {
+    // fill() is library code: charged by length, never interrupted. 20000 bytes far exceeds a 300-step budget.
     const wasm = await build(`const a = new StaticArray<u8>(20000); let n: i32 = 0; export function tick(): void { n++; if (n == 1) a.fill(1); listen(n); }`);
     const seen: number[] = [];
     const bot = new BotInstance(wasm, stub({ listen: (c) => { seen.push(c); } }));
     const r1 = bot.runTick(300);
-    expect(r1.steps).toBeGreaterThan(300);
+    expect(r1.trap).toBe('budget');
+    expect(r1.steps).toBeGreaterThan(1000);
+    expect(bot.memory().filter((b) => b === 1).length).toBeGreaterThanOrEqual(20000); // the fill itself completed
     const r2 = bot.runTick(300);
-    expect(r2.trap).toBe('budget');
-    expect(r2.steps).toBe(0);
-    expect(seen).toEqual([1]);
+    expect(r2).toEqual({ steps: 0, trap: 'budget' }); // still paying off the debt
+    let ticks = 2;
+    while (seen.length === 0 && ticks < 200) { bot.runTick(300); ticks++; }
+    expect(seen).toEqual([2]);
+    expect(ticks).toBeGreaterThan(Math.floor(r1.steps / 300));
   });
 
   it('gives the same step count for the same program and inputs', async () => {

@@ -16,3 +16,59 @@ export interface Design {
   faction: number; name: string; kind: 'bot' | 'base';
   parts: Parts | null; source: string; wasm: Uint8Array;
 }
+
+export interface Unit {
+  id: number; faction: number; kind: 'bot' | 'base';
+  x: number; y: number; hp: number;
+  fuel: number;       // tank for a bot, fuel store for a base
+  ore: number;        // cargo ore for a bot, ore store for a base
+  cargoFuel: number;  // bots only
+  facing: number; cooldown: number; tuned: number; towing: number;
+  stepAcc: number;    // steps not yet paid for in fuel
+  initData: number[];
+  partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
+  programDesign: number; // design whose program it runs (-1 for none)
+  cost: number;
+  reflashUntil: number;
+  linked: boolean;
+  lastLinked: { tick: number; x: number; y: number } | null;
+}
+export interface Wreck {
+  id: number; faction: number; designId: number; x: number; y: number;
+  ore: number; cargoFuel: number; cost: number; memory: Uint8Array; carriedBy: number;
+}
+export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }
+export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean }
+export interface Capture { id: number; fromFaction: number; designId: number; memory: Uint8Array; tick: number }
+export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
+/** Something a faction's own side knows happened. Shown to its agent. */
+export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number }
+export interface FactionState {
+  name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
+  queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
+}
+/** Something that truly happened. Goes in the replay, never to an agent. */
+export interface SimEvent { type: string; id?: number; faction?: number; designId?: number; x?: number; y?: number }
+export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[] }
+
+export interface TickRecord {
+  t: number;
+  units: number[][];   // [id, kind(0 bot,1 base), faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign]
+  wrecks: number[][];  // [id, x, y, faction, carriedBy]
+  deposits: number[][]; // [x, y, amount] for deposits that changed this tick
+  tx: number[][];      // [fromId, channel, word, power]
+  rx: number[][];      // [toId, channel, wordReceived, bearing, strength] (arrives next tick)
+  touch: number[][];   // [fromId, toId, length]
+  shots: number[][];   // [fromId, toId, damage]
+  ev: SimEvent[];
+  logs: [number, string][];
+  traps: [number, string][];
+  steps: number[][];   // [id, steps]
+}
+
+export type Command =
+  | { t: 'build'; faction: number; designId: number; initData: number[] }
+  | { t: 'cancel'; faction: number; index: number }
+  | { t: 'baseProgram'; faction: number; designId: number }
+  | { t: 'reflash'; faction: number; unitId: number; designId: number };
+export interface CommandResult { ok: boolean; error?: string }

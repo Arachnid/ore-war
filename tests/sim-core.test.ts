@@ -1,0 +1,279 @@
+import { describe, it, expect } from 'vitest';
+import { world, open, addDesign, run, logsOf, IDLE, BASIC } from './helpers';
+import { designCost, designStats, RULES, txFuelCost } from '../src/config';
+
+const FIND = (kind: string, cond: string, act: string) =>
+  `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == ${kind} && ${cond}) { ${act} return; } } }`;
+
+describe('factory', () => {
+  it('spends ore, takes build time, and delivers a fuelled bot next to the base', async () => {
+    const m = world(open(12, 12));
+    const d = await addDesign(m, 0, IDLE);
+    const cost = designCost(BASIC);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const ore0 = base.ore, fuel0 = base.fuel;
+    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].ok).toBe(true);
+    run(m, 1);
+    expect(base.ore).toBe(ore0 - cost);
+    const ticks = Math.ceil(cost / RULES.buildRate);
+    run(m, ticks - 2);
+    expect(m.state.units.filter((u) => u.kind === 'bot').length).toBe(0);
+    run(m, 2);
+    const bots = m.state.units.filter((u) => u.kind === 'bot');
+    expect(bots.length).toBe(1);
+    expect(Math.max(Math.abs(bots[0].x - base.x), Math.abs(bots[0].y - base.y))).toBe(1);
+    expect(bots[0].fuel).toBeGreaterThan(designStats(BASIC).tank - 3);
+    expect(base.fuel).toBeLessThanOrEqual(fuel0 - designStats(BASIC).tank + 1);
+  });
+  it('rejects building an unknown design or another faction\'s design', async () => {
+    const m = world(open(12, 12));
+    const d = await addDesign(m, 1, IDLE);
+    expect(m.apply([{ t: 'build', faction: 0, designId: 99, initData: [] }])[0].ok).toBe(false);
+    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].error).toMatch(/design/);
+  });
+  it('waits when the base cannot afford the next build', async () => {
+    const m = world(open(12, 12));
+    const d = await addDesign(m, 0, IDLE);
+    m.unit(m.state.factions[0].baseId)!.ore = 3;
+    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    run(m, 60);
+    expect(m.state.units.filter((u) => u.kind === 'bot').length).toBe(0);
+    expect(m.state.factions[0].queue.length).toBe(1);
+  });
+});
+
+describe('movement', () => {
+  const EAST = `export function tick(): void { move(E); }`;
+  it('moves at the drive\'s speed and burns fuel', async () => {
+    const m = world(open(20, 12));
+    const d = await addDesign(m, 0, EAST);
+    const b = m.spawn(0, d, 3, 6);
+    const f0 = b.fuel;
+    run(m, 9);
+    expect(b.x).toBe(6); // drive 1 moves every 3rd tick
+    expect(f0 - b.fuel).toBe(3 * RULES.fuelPerMove);
+    const fast = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3 }), 3, 8);
+    run(m, 5);
+    expect(fast.x).toBe(8);
+  });
+  it('is blocked by walls, deposits, other units and the map edge', async () => {
+    const m = world(['..........', '..........', '....#.....', '..........', '..........', '..........', '..........', '..........'], {
+      deposits: [{ x: 4, y: 3, kind: 'ore', amount: 50 }], sites: [{ x: 0, y: 0 }, { x: 9, y: 7 }] });
+    const d = await addDesign(m, 0, EAST, { drive: 3 });
+    const a = m.spawn(0, d, 3, 2), b = m.spawn(0, d, 3, 3), c = m.spawn(0, d, 2, 5), blocker = m.spawn(0, await addDesign(m, 0, IDLE), 3, 5), e = m.spawn(0, d, 9, 6);
+    run(m, 4);
+    expect([a.x, b.x, c.x, blocker.x, e.x]).toEqual([3, 3, 2, 3, 9]);
+  });
+  it('a bot with no fuel cannot move, and a solar panel trickles fuel back', async () => {
+    const m = world(open(20, 12));
+    const dry = m.spawn(0, await addDesign(m, 0, EAST), 3, 6);
+    const sun = m.spawn(0, await addDesign(m, 0, IDLE, { solar: 1 }), 3, 8);
+    dry.fuel = 0; sun.fuel = 0;
+    run(m, RULES.solarInterval * 3);
+    expect(dry.x).toBe(3);
+    expect(dry.fuel).toBe(0);
+    expect(sun.fuel).toBe(3);
+  });
+  it('thinking burns fuel', async () => {
+    const m = world(open(20, 12));
+    const src = `export function tick(): void { let s = 0; for (let i = 0; i < 300; i++) s += i; listen(s & 7); }`;
+    const b = m.spawn(0, await addDesign(m, 0, src, { cpu: 3 }), 3, 6);
+    const f0 = b.fuel;
+    const recs = run(m, 20);
+    const steps = recs.reduce((a, r) => a + (r.steps.find((s) => s[0] === b.id)?.[1] ?? 0), 0);
+    expect(steps).toBeGreaterThan(RULES.stepsPerFuel);
+    expect(f0 - b.fuel).toBe(Math.floor(steps / RULES.stepsPerFuel));
+  });
+});
+
+describe('mining and hauling', () => {
+  it('mining fills cargo and drains the deposit; unloading next to the base credits it', async () => {
+    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: 12 }, { x: 8, y: 7, kind: 'fuel', amount: 100 }] });
+    const miner = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 5);
+    const fueler = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 7);
+    run(m, 1);
+    expect(miner.ore).toBe(RULES.mineRate);
+    expect(fueler.cargoFuel).toBe(RULES.mineRate);
+    run(m, 5);
+    expect(miner.ore).toBe(10); // cargo level 1 holds 10
+    expect(m.state.deposits.find((d) => d.x === 8 && d.y === 5)!.amount).toBe(2);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const hauler = m.spawn(0, await addDesign(m, 0, FIND('BASE', 'seenFaction(i) == faction()', 'transfer(seenId(i), ORE, 100);')), base.x + 1, base.y);
+    hauler.ore = 7;
+    const ore0 = base.ore;
+    run(m, 1);
+    expect(hauler.ore).toBe(0);
+    expect(base.ore).toBe(ore0 + 7);
+  });
+  it('a deposit that runs out disappears and stops blocking', async () => {
+    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: 5 }] });
+    m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 5);
+    run(m, 1);
+    expect(m.state.deposits.length).toBe(0);
+  });
+  it('refuels from the own base store when next to it', async () => {
+    const m = world(open(14, 10));
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const b = m.spawn(0, await addDesign(m, 0, `export function tick(): void { refuel(1000); }`), base.x + 1, base.y + 1);
+    b.fuel = 5;
+    const store = base.fuel;
+    run(m, 1);
+    expect(b.fuel).toBe(designStats(BASIC).tank);
+    expect(base.fuel).toBe(store - (designStats(BASIC).tank - 5));
+  });
+});
+
+describe('combat and wrecks', () => {
+  const SHOOT = FIND('BOT', 'seenFaction(i) != faction()', 'fire(seenId(i));');
+  it('weapons need range and a clear line', async () => {
+    const rows = open(24, 8); rows[3] = '.............#..........';
+    const m = world(rows, { sites: [{ x: 0, y: 0 }, { x: 23, y: 7 }] });
+    const gun = await addDesign(m, 0, SHOOT, { weapon: 1, sensor: 3 });
+    const idle = await addDesign(m, 1, IDLE, { armour: 3 });
+    m.spawn(0, gun, 3, 1); const near = m.spawn(1, idle, 5, 1);
+    m.spawn(0, gun, 12, 3); const hidden = m.spawn(1, idle, 14, 3);
+    m.spawn(0, gun, 19, 6); const far = m.spawn(1, idle, 22, 6);
+    const hp = near.hp;
+    const recs = run(m, 1);
+    expect(near.hp).toBe(hp - 3);
+    expect(hidden.hp).toBe(hp);
+    expect(far.hp).toBe(hp);
+    expect(recs[0].shots.length).toBe(1);
+  });
+  it('a bot at zero hit points becomes a wreck that tick and never runs again', async () => {
+    const m = world(open(12, 8));
+    const gun = await addDesign(m, 0, SHOOT, { weapon: 2, sensor: 3 });
+    const chatty = await addDesign(m, 1, `let n: i32 = 0; export function tick(): void { n++; log("alive " + n.toString()); }`, { armour: 0 });
+    m.spawn(0, gun, 3, 3); const v = m.spawn(1, chatty, 5, 3);
+    v.hp = 5; v.ore = 4;
+    const recs = run(m, 4);
+    expect(m.unit(v.id)).toBeUndefined();
+    expect(logsOf(recs, v.id)).toEqual(['alive 1']);
+    const w = m.state.wrecks.find((x) => x.id === v.id)!;
+    expect([w.x, w.y, w.faction, w.ore]).toEqual([5, 3, 1, 4]);
+    expect(w.memory.length).toBe(65536);
+    expect(m.memoryOf(v.id)).toBeUndefined();
+    expect(recs[0].ev.some((e) => e.type === 'died' && e.id === v.id)).toBe(true);
+  });
+  it('a towed wreck delivered to a base is consumed; the base\'s faction gets scrap and a capture; the owner learns nothing', async () => {
+    const m = world(open(14, 10));
+    const victimDesign = await addDesign(m, 0, `let secret: i32 = 0x5EC2E7; export function tick(): void { listen(secret & 7); }`);
+    const base1 = m.unit(m.state.factions[1].baseId)!;
+    const v = m.spawn(0, victimDesign, base1.x - 2, base1.y);
+    run(m, 1);
+    v.hp = 0; v.ore = 6;
+    const TOW = `export function tick(): void { if (towing() != 0) { release(); return; } const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == WRECK) { tow(seenId(i)); return; } } }`;
+    const tug = m.spawn(1, await addDesign(m, 1, TOW, { hitch: 1 }), base1.x - 1, base1.y);
+    const ore1 = base1.ore;
+    const recs = run(m, 3);
+    expect(m.state.wrecks.length).toBe(0);
+    expect(tug.towing).toBe(0);
+    expect(base1.ore).toBe(ore1 + Math.floor((designCost(BASIC) * RULES.scrapPct) / 100) + 6);
+    const cap = m.state.factions[1].captures[0];
+    expect(cap.fromFaction).toBe(0);
+    expect(cap.designId).toBe(victimDesign);
+    expect(cap.memory.length).toBe(65536);
+    // The owner's side of the state holds no trace of the delivery.
+    expect(m.state.factions[0].captures.length).toBe(0);
+    expect(m.state.factions[0].events.some((e) => e.type === 'delivered' || e.type === 'captured')).toBe(false);
+    expect(m.state.factions[1].events.some((e) => e.type === 'captured' && e.id === v.id)).toBe(true);
+    // The replay still records the truth.
+    expect(recs.some((r) => r.ev.some((e) => e.type === 'delivered' && e.id === v.id && e.faction === 1))).toBe(true);
+  });
+  it('towing needs a hitch and slows the bot', async () => {
+    const m = world(open(20, 10));
+    const v = m.spawn(1, await addDesign(m, 1, IDLE), 4, 5);
+    run(m, 1); v.hp = 0; run(m, 1);
+    const TOWGO = `export function tick(): void { if (towing() == 0) { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == WRECK) tow(seenId(i)); } move(E); }`;
+    const noHitch = m.spawn(0, await addDesign(m, 0, TOWGO, { drive: 3 }), 4, 4);
+    run(m, 2);
+    expect(noHitch.towing).toBe(0);
+    noHitch.hp = 0; run(m, 1); // clear it out of the way (becomes a second wreck at its cell)
+    const tug = m.spawn(0, await addDesign(m, 0, TOWGO, { drive: 3, hitch: 1 }), 3, 5);
+    run(m, 1);
+    expect(tug.towing).not.toBe(0);
+    const x0 = tug.x;
+    run(m, 8);
+    expect(tug.x - x0).toBe(4); // drive 3 moves every tick; towing halves that
+    const w = m.state.wrecks.find((x) => x.id === tug.towing)!;
+    expect([w.x, w.y]).toEqual([tug.x, tug.y]);
+  });
+});
+
+describe('touch link', () => {
+  const SEND = (n: number) => `const data = new StaticArray<u8>(${n}); export function tick(): void { data[0] = 1; data[1] = 2; data[2] = 3; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { touchSendBytes(seenId(i), data); return; } }`;
+  const RECV = `export function tick(): void { if (touchCount() > 0) log(touchFrom(0).toString() + " " + touchFaction(0).toString() + " " + touchLen(0).toString() + " " + touchByte(0, 2).toString()); }`;
+  it('delivers a private packet next tick with the sender\'s id and faction', async () => {
+    const m = world(open(12, 8));
+    const s = m.spawn(0, await addDesign(m, 0, SEND(3)), 5, 4);
+    const r = m.spawn(1, await addDesign(m, 1, RECV), 6, 4);
+    const recs = run(m, 2);
+    expect(logsOf([recs[0]], r.id)).toEqual([]);
+    expect(logsOf([recs[1]], r.id)).toEqual([`${s.id} 0 3 3`]);
+    expect(recs[0].touch).toEqual([[s.id, r.id, 3]]);
+  });
+  it('refuses packets over 256 bytes and targets that are not adjacent', async () => {
+    const m = world(open(12, 8));
+    m.spawn(0, await addDesign(m, 0, SEND(300)), 5, 4);
+    const r = m.spawn(1, await addDesign(m, 1, RECV), 6, 4);
+    m.spawn(0, await addDesign(m, 0, SEND(3)), 2, 6);
+    const recs = run(m, 3);
+    expect(logsOf(recs, r.id)).toEqual([]);
+  });
+  it('moves tank fuel between adjacent bots', async () => {
+    const m = world(open(12, 8));
+    const giver = m.spawn(0, await addDesign(m, 0, FIND('BOT', 'true', 'transfer(seenId(i), TANK, 20);')), 5, 4);
+    const taker = m.spawn(0, await addDesign(m, 0, IDLE), 6, 4);
+    taker.fuel = 0;
+    const g0 = giver.fuel;
+    run(m, 1);
+    expect(taker.fuel).toBe(20);
+    expect(giver.fuel).toBe(g0 - 20);
+  });
+});
+
+describe('match rules', () => {
+  it('a base at zero is eliminated and its bots keep running', async () => {
+    const m = world(open(20, 10));
+    const b = m.spawn(0, await addDesign(m, 0, `export function tick(): void { move(E); }`, { drive: 3 }), 5, 5);
+    m.unit(m.state.factions[0].baseId)!.hp = 0;
+    const recs = run(m, 3);
+    expect(m.state.factions[0].alive).toBe(false);
+    expect(m.unit(m.state.factions[0].baseId)).toBeUndefined();
+    expect(b.x).toBe(8);
+    expect(recs[0].ev.some((e) => e.type === 'eliminated' && e.faction === 0)).toBe(true);
+    expect(m.finished()).toBe(true);
+    expect(m.ranking()).toEqual([1, 0]);
+  });
+  it('at the tick cap, survivors rank by base hit points and then by what they own', async () => {
+    const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: [{ x: 1, y: 1 }, { x: 18, y: 8 }, { x: 18, y: 1 }] });
+    m.unit(m.state.factions[0].baseId)!.hp = 100;
+    m.unit(m.state.factions[2].baseId)!.ore += 50;
+    expect(m.finished()).toBe(false);
+    run(m, 3);
+    expect(m.finished()).toBe(true);
+    expect(m.ranking()).toEqual([2, 1, 0]);
+  });
+  it('unit ids are unique and not sequential', async () => {
+    const m = world(open(30, 10));
+    const d = await addDesign(m, 0, IDLE);
+    const ids = Array.from({ length: 20 }, (_v, i) => m.spawn(0, d, 3 + i, 5).id);
+    expect(new Set(ids).size).toBe(20);
+    const sorted = [...ids].sort((a, b) => a - b);
+    expect(sorted[19] - sorted[0]).toBeGreaterThan(19);
+  });
+  it('a program that traps every tick does not stop the match', async () => {
+    const m = world(open(12, 8));
+    const bad = m.spawn(0, await addDesign(m, 0, `export function tick(): void { const a = new StaticArray<i32>(2); a[now() + 5] = 1; }`), 5, 4);
+    const good = m.spawn(0, await addDesign(m, 0, `export function tick(): void { move(E); }`, { drive: 3 }), 5, 6);
+    const recs = run(m, 3);
+    expect(good.x).toBe(8);
+    expect(recs.every((r) => r.traps.some((t) => t[0] === bad.id))).toBe(true);
+  });
+  it('gives each bot its build-time data', async () => {
+    const m = world(open(12, 8));
+    const d = await addDesign(m, 0, `export function tick(): void { log(initLen().toString() + ":" + initByte(1).toString()); }`);
+    const b = m.spawn(0, d, 5, 4, [9, 8, 7]);
+    expect(logsOf(run(m, 1), b.id)).toEqual(['3:8']);
+  });
+});

@@ -27,7 +27,7 @@ async function compileNow(source: string, target: CompileTarget): Promise<Compil
     ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'],
     {
       readFile: (name: string) => (name === 'bot.ts' ? target.prelude + '\n' + source : null),
-      writeFile: (name: string, contents: Uint8Array) => { if (name === 'bot.wasm') wasm = contents; },
+      writeFile: (name: string, contents: string | Uint8Array) => { if (name === 'bot.wasm' && typeof contents !== 'string') wasm = contents; },
       listFiles: () => [],
       stdout: { write: () => true } as any,
       stderr: { write: (s: string | Uint8Array) => { stderr += typeof s === 'string' ? s : new TextDecoder().decode(s); return true; } } as any,
