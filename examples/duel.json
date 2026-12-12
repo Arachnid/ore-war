@@ -1,0 +1,10 @@
+{
+  "map": "../maps/faultline.json",
+  "seed": 7,
+  "out": "../out/duel",
+  "rules": { "tickCap": 4000 },
+  "factions": [
+    { "name": "red", "adapter": "scripted" },
+    { "name": "blue", "adapter": "scripted" }
+  ]
+}
