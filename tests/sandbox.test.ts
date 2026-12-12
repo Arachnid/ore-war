@@ -141,3 +141,28 @@ export function tick(): void { nonce += 1; big += 1; ratio += 0.25; logi(KEY, 0)
     expect([...g.keys()].some((k) => k.startsWith('~'))).toBe(false);
   });
 });
+
+describe('sandbox: the compiler', () => {
+  const FINE = `export function tick(): void { move(N); }`;
+
+  it('source that crashes the compiler is rejected, and the next compile works', async () => {
+    const r = await compileProgram(`class Box<T> { v: T; }
+function g<T>(d: i32): i32 { return d > 100000 ? 0 : g<Box<T>>(d + 1); }
+export function tick(): void { move(g<i32>(0)); }`);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors).toMatch(/compiler/i);
+    expect((await compileProgram(FINE + ' // after a crash')).ok).toBe(true);
+  }, 60_000);
+
+  it('source that keeps the compiler busy too long is rejected, and the next compile works', async () => {
+    let src = '@inline function a0(x: i32): i32 { return x + 1; }\n';
+    for (let i = 1; i <= 18; i++) src += `@inline function a${i}(x: i32): i32 { return a${i - 1}(a${i - 1}(x)); }\n`;
+    src += `export function tick(): void { move(a18(posX())); }`;
+    const started = Date.now();
+    const r = await compileProgram(src, undefined, { timeoutMs: 3000 });
+    expect(Date.now() - started).toBeLessThan(15_000);
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.errors).toMatch(/took longer than 3 s/);
+    expect((await compileProgram(FINE + ' // after a timeout')).ok).toBe(true);
+  }, 60_000);
+});

@@ -109,6 +109,8 @@ export const HARNESS = {
   toolResultChars: 6_000,
   sourceChars: 40_000,
   maxDesigns: 24,
+  compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
+  compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

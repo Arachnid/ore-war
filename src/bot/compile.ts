@@ -1,8 +1,8 @@
-import asc from 'assemblyscript/asc';
+import { Worker } from 'node:worker_threads';
 import { instrument } from './meter';
 import { BotInstance } from './runtime';
 import { BOT_PRELUDE, BOT_IMPORTS } from './prelude';
-import { RULES } from '../config';
+import { HARNESS, RULES } from '../config';
 
 export type CompileResult = { ok: true; wasm: Uint8Array } | { ok: false; errors: string };
 
@@ -11,12 +11,14 @@ export const BOT_TARGET: CompileTarget = { prelude: BOT_PRELUDE, imports: BOT_IM
 
 let queue: Promise<unknown> = Promise.resolve();
 
+export interface CompileOptions { /** How long the compiler may take before the source is rejected. */ timeoutMs?: number }
+
 /** Compile agent-written AssemblyScript to a metered WASM program, or explain why not. */
-export function compileProgram(source: string, target: CompileTarget = BOT_TARGET): Promise<CompileResult> {
+export function compileProgram(source: string, target: CompileTarget = BOT_TARGET, opts: CompileOptions = {}): Promise<CompileResult> {
   const key = target.entry + '\0' + source;
   const hit = cache.get(key);
   if (hit) return hit;
-  const job = queue.then(() => compileNow(source, target));
+  const job = queue.then(() => compileNow(source, target, opts.timeoutMs ?? HARNESS.compileTimeoutMs));
   queue = job.catch(() => undefined);
   // Compiling is deterministic, so the same text need only be compiled once per process.
   if (cache.size >= 256) cache.delete(cache.keys().next().value!);
@@ -25,22 +27,40 @@ export function compileProgram(source: string, target: CompileTarget = BOT_TARGE
 }
 const cache = new Map<string, Promise<CompileResult>>();
 
-async function compileNow(source: string, target: CompileTarget): Promise<CompileResult> {
+const FLAGS = ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'];
+
+interface AscReply { wasm?: Uint8Array; stderr: string; error: string | null; gaveUp?: string }
+let worker: Worker | null = null;
+let jobs = 0;
+
+/** Run the compiler in a worker thread that can be stopped. One job at a time (callers queue). */
+function runCompiler(text: string, timeoutMs: number): Promise<AscReply> {
+  return new Promise((done) => {
+    const w = worker ?? (worker = new Worker(new URL('./asc-worker.mjs', import.meta.url), { stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } }));
+    w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
+    w.ref();
+    const id = ++jobs;
+    const finish = (reply: AscReply, keep: boolean) => {
+      clearTimeout(timer);
+      w.off('message', onMessage); w.off('exit', onExit); w.off('error', onError);
+      if (keep) w.unref(); else { if (worker === w) worker = null; void w.terminate(); }
+      done(reply);
+    };
+    const onMessage = (m: AscReply & { id: number }) => { if (m.id === id) finish(m, true); };
+    const onExit = () => finish({ stderr: '', error: 'crashed', gaveUp: 'the compiler crashed on this source' }, false);
+    const onError = () => finish({ stderr: '', error: 'crashed', gaveUp: 'the compiler crashed or ran out of memory on this source' }, false);
+    const timer = setTimeout(() => finish({ stderr: '', error: 'timeout', gaveUp: `the compiler took longer than ${Math.round(timeoutMs / 1000)} s on this source` }, false), timeoutMs);
+    w.on('message', onMessage); w.once('exit', onExit); w.once('error', onError);
+    w.postMessage({ id, text, flags: FLAGS });
+  });
+}
+
+async function compileNow(source: string, target: CompileTarget, timeoutMs: number): Promise<CompileResult> {
   if (typeof source !== 'string' || !source.trim()) return { ok: false, errors: 'source is empty' };
   if (source.length > 200_000) return { ok: false, errors: 'source is too long' };
-  let wasm: Uint8Array | undefined;
-  let stderr = '';
-  const { error } = await asc.main(
-    ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'],
-    {
-      readFile: (name: string) => (name === 'bot.ts' ? target.prelude + '\n' + source : null),
-      writeFile: (name: string, contents: string | Uint8Array) => { if (name === 'bot.wasm' && typeof contents !== 'string') wasm = contents; },
-      listFiles: () => [],
-      stdout: { write: () => true } as any,
-      stderr: { write: (s: string | Uint8Array) => { stderr += typeof s === 'string' ? s : new TextDecoder().decode(s); return true; } } as any,
-    },
-  );
-  if (error || !wasm) return { ok: false, errors: fixLines(stderr || String(error?.message ?? 'compile failed')) };
+  const { wasm, stderr, error, gaveUp } = await runCompiler(target.prelude + '\n' + source, timeoutMs);
+  if (gaveUp) return { ok: false, errors: `${gaveUp}, so it was rejected. This usually means generics or @inline functions that expand without end. Simplify the program.` };
+  if (error || !wasm) return { ok: false, errors: fixLines(stderr || error || 'compile failed') };
 
   let metered: Uint8Array;
   try { metered = instrument(wasm); } catch (e) { return { ok: false, errors: `program uses something the arena does not allow: ${(e as Error).message}` }; }
