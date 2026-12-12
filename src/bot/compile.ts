@@ -13,10 +13,17 @@ let queue: Promise<unknown> = Promise.resolve();
 
 /** Compile agent-written AssemblyScript to a metered WASM program, or explain why not. */
 export function compileProgram(source: string, target: CompileTarget = BOT_TARGET): Promise<CompileResult> {
+  const key = target.entry + '\0' + source;
+  const hit = cache.get(key);
+  if (hit) return hit;
   const job = queue.then(() => compileNow(source, target));
   queue = job.catch(() => undefined);
+  // Compiling is deterministic, so the same text need only be compiled once per process.
+  if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+  cache.set(key, job);
   return job;
 }
+const cache = new Map<string, Promise<CompileResult>>();
 
 async function compileNow(source: string, target: CompileTarget): Promise<CompileResult> {
   if (typeof source !== 'string' || !source.trim()) return { ok: false, errors: 'source is empty' };

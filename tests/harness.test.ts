@@ -186,6 +186,10 @@ describe('tools', () => {
     const q = m.state.factions[0].queue;
     expect(q[0].designId).not.toBe(q[1].designId);
     expect(m.designs[q[1].designId].source).toBe(IDLE);
+    // Same program, different parts: still a new version.
+    await tools.call('save_design', { name: 'miner', kind: 'bot', parts: { ...BASIC, cargo: 3 }, source: IDLE });
+    await tools.call('queue_build', { design: 'miner' });
+    expect(m.designs[q[2].designId].parts!.cargo).toBe(3);
   });
 
   it('read_memory works for the base and docked own bots only', async () => {

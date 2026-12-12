@@ -24,7 +24,7 @@ export class ToolExecutor {
   commands: Command[] = [];
   dms: { to: number; text: string }[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
-  private registered = new Map<string, { id: number; wasm: Uint8Array }>();
+  private registered = new Map<string, { id: number; design: SavedDesign }>();
   private tools: Tool[];
 
   constructor(readonly lib: Library, private link?: MatchLink) { this.tools = this.build(); }
@@ -66,10 +66,10 @@ export class ToolExecutor {
   private idOf(d: SavedDesign): number {
     const { match, faction, recorder } = this.link!;
     const have = this.registered.get(d.name);
-    if (have && have.wasm === d.wasm) return have.id;
+    if (have && have.design === d) return have.id; // a re-saved design is a new object
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
     recorder?.design(id);
-    this.registered.set(d.name, { id, wasm: d.wasm });
+    this.registered.set(d.name, { id, design: d });
     return id;
   }
 
