@@ -1,0 +1,94 @@
+// The host API a bot program can call. One table drives the AssemblyScript declarations,
+// the import check at compile time, and the reference text shown to agents.
+
+export interface ApiFn { name: string; params: string[]; ret: 'i32' | 'void'; doc: string }
+
+const f = (sig: string, doc: string): ApiFn => {
+  const m = /^(\w+)\(([^)]*)\): (i32|void)$/.exec(sig)!;
+  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc };
+};
+
+export const BOT_API: ApiFn[] = [
+  // status
+  f('selfId(): i32', 'This unit\'s unique id.'),
+  f('faction(): i32', 'This unit\'s faction number.'),
+  f('isBase(): i32', '1 if this program is running a base, else 0.'),
+  f('posX(): i32', 'Own x.'),
+  f('posY(): i32', 'Own y.'),
+  f('hp(): i32', 'Own hit points.'),
+  f('fuel(): i32', 'Fuel in the tank (for a base: fuel in store).'),
+  f('cargoOre(): i32', 'Ore in the cargo hold (for a base: ore in store).'),
+  f('cargoFuel(): i32', 'Fuel in the cargo hold.'),
+  f('cargoFree(): i32', 'Free cargo space.'),
+  f('now(): i32', 'Current tick.'),
+  f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
+  f('towing(): i32', 'Id of the wreck being towed, or 0.'),
+  f('random(): i32', 'A random 31-bit number.'),
+  f('initLen(): i32', 'Length of the per-bot data given at build time.'),
+  f('initByte(i: i32): i32', 'Byte i of the per-bot data.'),
+  // map
+  f('mapW(): i32', 'Map width.'),
+  f('mapH(): i32', 'Map height.'),
+  f('terrain(x: i32, y: i32): i32', '0 open, 1 wall, 2 outside the map.'),
+  f('baseX(): i32', 'Own base x, or -1 if it is gone.'),
+  f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
+  f('pathDir(x: i32, y: i32): i32', 'First step (N/E/S/W) of a shortest path to (x,y) around walls, deposits and bases, ignoring bots; -1 if none or already there. Costs 60 steps.'),
+  // sight
+  f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first; read them with the seen* calls.'),
+  f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or FUEL.'),
+  f('seenId(i: i32): i32', 'Unique id (0 for deposits).'),
+  f('seenFaction(i: i32): i32', 'Faction number (-1 for deposits).'),
+  f('seenX(i: i32): i32', 'x.'),
+  f('seenY(i: i32): i32', 'y.'),
+  f('seenHp(i: i32): i32', 'Hit points of a unit, amount left in a deposit, 0 for a wreck.'),
+  // radio
+  f('listen(channel: i32): void', 'Tune to a channel 0..7. Stays until changed. A base hears every channel.'),
+  f('radioCount(): i32', 'Messages received this tick.'),
+  f('radioChannel(i: i32): i32', 'Channel of message i.'),
+  f('radioWord(i: i32): i32', 'The 32-bit word. If several senders overlapped, this is their XOR.'),
+  f('radioBearing(i: i32): i32', 'Direction of the loudest sender, 0..15 clockwise from north.'),
+  f('radioStrength(i: i32): i32', 'Strength of the loudest sender.'),
+  f('transmit(channel: i32, word: i32, power: i32): i32', 'Send one word; power is the range in cells, up to the antenna\'s. One per tick. Returns 1 if sent.'),
+  // touch
+  f('touchCount(): i32', 'Touch packets received this tick.'),
+  f('touchFrom(i: i32): i32', 'Sender id of packet i.'),
+  f('touchFaction(i: i32): i32', 'Sender faction of packet i.'),
+  f('touchLen(i: i32): i32', 'Length of packet i.'),
+  f('touchByte(i: i32, j: i32): i32', 'Byte j of packet i.'),
+  f('touchSend(target: i32, ptr: i32, len: i32): i32', 'Send up to 256 bytes privately to an adjacent unit. One per tick. Use touchSendBytes().'),
+  // actions
+  f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive.'),
+  f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line.'),
+  f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
+  f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or FUEL from cargo (into its cargo, or a base\'s store), or TANK fuel from your tank into its tank.'),
+  f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
+  f('tow(wreck: i32): i32', 'Hitch a wreck in your cell or the next. Needs a hitch.'),
+  f('release(): i32', 'Drop the wreck. Next to a base, the base takes it.'),
+  f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only.'),
+];
+
+const INTERNAL = ['__meter', '__meterSoft', 'abort'];
+export const BOT_IMPORTS = new Set([...BOT_API.map((a) => a.name), ...INTERNAL]);
+
+export const BOT_CONSTANTS =
+  'const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3; ' +
+  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const FUEL: i32 = 5; ' +
+  'const TANK: i32 = 6; ';
+
+export function declarations(api: ApiFn[]): string {
+  const decl = api.map((a) => `@external("env","${a.name}") declare function ${a.name}(${a.params.join(', ')}): ${a.ret};`).join(' ');
+  return (
+    '@external("env","__meter") declare function __meter(n: i32): void; ' +
+    '@external("env","__meterSoft") declare function __meterSoft(n: i32): void; ' +
+    'export function __touch(): void { __meter(0); __meterSoft(0); } ' + decl
+  );
+}
+
+/** One line, so the agent's source keeps its own line numbers (shifted by exactly one). */
+export const BOT_PRELUDE =
+  declarations(BOT_API) + ' ' + BOT_CONSTANTS +
+  'function touchSendBytes(target: i32, data: StaticArray<u8>): i32 { return touchSend(target, changetype<i32>(data), data.length); }';
+
+export function apiReference(api: ApiFn[] = BOT_API): string {
+  return api.map((a) => `${a.name}(${a.params.join(', ')}): ${a.ret}  // ${a.doc}`).join('\n');
+}
