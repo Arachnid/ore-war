@@ -322,8 +322,8 @@ export class Match {
       this.removeUnit(u);
     }
     // Flashing. A bot that has kept at it beside the same bot for long enough overwrites that bot's program and
-    // build data with its own. The bot keeps its faction, parts and cargo; neither side's base is told.
-    const flashed: { target: Unit; by: Unit; designId: number; data: number[] }[] = [];
+    // build data with its own, and a bot of another faction changes sides with it. Parts, fuel and cargo stay.
+    const flashed: { target: Unit; by: Unit; byLinked: boolean; faction: number; believed: number; designId: number; data: number[] }[] = [];
     for (const u of s.units) {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
@@ -333,15 +333,24 @@ export class Match {
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
       if (u.flashCount < R.flashTicks) continue;
-      flashed.push({ target: v, by: u, designId: u.programDesign, data: [...u.initData] });
+      // Taken as they stand now, so that two bots finishing on each other in the same tick change places.
+      flashed.push({ target: v, by: u, byLinked: u.linked, faction: u.faction, believed: u.programDesign, designId: u.programDesign, data: [...u.initData] });
       u.flashTarget = 0; u.flashCount = 0;
     }
     for (const x of flashed) {
-      const v = x.target;
+      const v = x.target, from = v.faction;
+      if (from !== x.faction) {
+        // To its old owner this is a death: said if the bot was in contact, and not otherwise. The new owner
+        // hears of it only through a bot of its own that was in contact, and sees the bot once it is linked.
+        const was = s.factions[from], now = s.factions[x.faction];
+        if (v.linked && was.alive) was.events.push({ tick: t, type: 'lost', id: v.id, x: v.x, y: v.y });
+        if (x.byLinked && now.alive) now.events.push({ tick: t, type: 'seized', id: v.id, x: v.x, y: v.y, fromFaction: from, by: x.by.id });
+        v.faction = x.faction; v.believed = x.believed; v.linked = false; v.lastLinked = null;
+      }
       v.programDesign = x.designId; v.initData = x.data; v.reflashUntil = t + 1 + R.reflashTicks;
       v.flashTarget = 0; v.flashCount = 0;
       this.instances.set(v.id, this.start(this.designs[x.designId], v));
-      rec.ev.push({ type: 'flashed', id: v.id, faction: x.by.faction, designId: x.designId, x: v.x, y: v.y });
+      rec.ev.push({ type: 'flashed', id: v.id, faction: x.faction, from, designId: x.designId, x: v.x, y: v.y });
     }
     // Solar.
     if (t % R.solarInterval === R.solarInterval - 1)

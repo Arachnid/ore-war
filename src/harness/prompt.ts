@@ -56,7 +56,7 @@ export function systemPrompt(o: PromptOptions): string {
 
 # The world
 
-- A grid map. Walls block movement, sight and shots. One unit per cell. Deposits and bases also block movement. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
+- A grid map. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
 - The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.
 - Ore builds things. Fuel runs things. Both are mined from deposits, which run out.
 - Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick), for example to answer bots by radio.
@@ -72,7 +72,7 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 - Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
 - Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
 - A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source, its module-level variables and its memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
-- Flashing: a bot can overwrite another bot's program with its own (flash). It must stay in one of the 8 cells around the same bot for ${R.flashTicks} ticks in a row, at ${R.flashFuel} fuel a tick; if either moves away the count starts again. The flashed bot gets the flasher's program and build data, loses its memory, sits idle for ${R.reflashTicks} ticks and then runs the new program. It keeps its faction, parts, fuel and cargo. This works on anyone's bots. Use it to carry a fixed program out to your own bots in the field, or to turn another faction's bot: a turned bot still counts as theirs, so their base still refuels it and still lists it under its old design. Nobody is told that a flash happened; read_memory on a bot docked at your base shows whether it still runs your program.
+- Flashing: a bot can overwrite another bot's program with its own (flash). It must stay in one of the 8 cells around the same bot for ${R.flashTicks} ticks in a row, at ${R.flashFuel} fuel a tick; if the two are ever not side by side the count starts again. The flashed bot gets the flasher's program and build data, loses its memory, sits idle for ${R.reflashTicks} ticks and then runs the new program. It keeps its parts, fuel and cargo. Done to one of your own bots, nothing else changes and nobody is told. Done to another faction's bot, the bot changes sides: from that tick it is a unit of the flasher's faction. It counts as theirs, its baseX() and baseY() are their base, and it can dock, refuel and be reflashed there. Its old owner is told exactly what a death would have told them: "lost" if the bot was linked at the time, and nothing at all if it was not. The new owner is told only if the bot that did it was linked; otherwise the prize appears in their report when it first comes into contact.
 
 # Sight and contact
 
@@ -86,6 +86,19 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 - A receiver learns the word, the channel, the bearing (16 points) and the strength of the signal. It never learns who sent it. Anyone in range can listen and anyone can transmit, on any channel. If your bots obey words they hear, deciding which words are really yours is your problem to solve.
 - Strength at distance d is floor(1000*p*p/(1+d*d)). When several signals arrive on one channel in the same tick, every one at least ${R.mixThresholdPct}% as strong as the strongest is XORed into the word you receive, and bearing and strength are the strongest's. So a loud enough signal garbles another, and a much weaker one is not heard at all.
 - Touch is the private alternative: up to ${R.touchBytes} bytes to a unit in one of the 8 surrounding cells, delivered next tick with the sender's true id and faction.
+
+# Reaching a bot in the field, and losing one
+
+Once a bot has left your base, three things can change what it does. They differ in speed, reach and risk, and a plan needs to know which it is relying on.
+
+- Radio is instant and reaches every bot in range at once, for a little fuel. It carries words, not code: a bot does on hearing a word only what its program was already written to do. So radio is for orders your programs know how to take (come home, regroup, change target, fetch fuel), for bots reporting to each other and to the base (the base logs every word it hears, so radio_log is how a bot out of contact can still tell you something), and for warnings. It is public: anyone hears it, anyone can send on it, and a louder signal garbles yours. A fleet that obeys unsigned words belongs to whoever works out the words.
+- Flashing changes the program itself, but only by touch and slowly: a bot carrying the new program has to reach the other and stay beside it for ${R.flashTicks} ticks. Use it to bring a fix out to bots that cannot or should not come home, and to take other factions' bots.
+- Docking is the third: a bot next to your base can be given any saved design with reflash, at once. A bot that will not come home cannot be reached this way, which is what the recall word is for.
+
+An opponent can take two different things from you.
+
+- From a wreck, what the bot knew. Whoever tows a wreck home reads its full source, every variable, its memory and its build data, and you are not told. See "Assume your opponents will read every program you field" below.
+- From a live bot, the bot itself. A bot flashed by another faction is theirs, with its fuel and cargo. They learn nothing of your program by it, because flashing overwrites the program and wipes the memory, and you hear of it only if the bot was linked. Slow, unarmed bots working alone are the natural victims. A stranger that stays in a neighbouring cell is boarding you: step out of its reach and its count starts again, or shoot it, or board it first.
 
 # Programs
 

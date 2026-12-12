@@ -13,7 +13,7 @@ export interface UnitView {
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
 export interface DepositView { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; initial: number }
 export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; fuel: number }
-export interface ReplayEvent { frame: number; type: string; faction?: number; id?: number; x?: number; y?: number }
+export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
 export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number }
@@ -47,7 +47,7 @@ export class ReplayModel {
         if (i !== undefined) this.depositSteps[i].push({ frame, amount });
       }
       for (const e of t.ev) {
-        const ev = { frame, type: e.type, faction: e.faction, id: e.id, x: e.x, y: e.y };
+        const ev: ReplayEvent = { frame, type: e.type, faction: e.faction, from: e.from, id: e.id, x: e.x, y: e.y };
         this.events.push(ev);
         const list = this.byFrame.get(frame);
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
@@ -106,6 +106,20 @@ export class ReplayModel {
     if (!last) return undefined;
     const v = this.view(last.row);
     return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame };
+  }
+  /** An event in words for the feed, or null for one that is not worth a line. */
+  eventText(e: ReplayEvent): string | null {
+    const name = (f: number | undefined) => this.factions[f ?? -1]?.name ?? 'unknown';
+    const k = e.id === undefined ? undefined : this.known(e.id);
+    const what = k ? `${k.design} #${k.id}` : `#${e.id}`;
+    switch (e.type) {
+      case 'built': return `${name(e.faction)} built ${what}`;
+      case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;
+      case 'eliminated': return `${name(e.faction)} is eliminated`;
+      case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
+      case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
+      default: return null;
+    }
   }
   design(id: number): DesignLine | undefined { return this.designs.get(id); }
   radioRange(u: UnitView): number {

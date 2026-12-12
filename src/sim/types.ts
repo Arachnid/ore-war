@@ -50,13 +50,13 @@ export interface QueueItem { designId: number; initData: number[]; progress: num
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
-export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number }
+export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number; /** the own unit that did it */ by?: number }
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
-export interface SimEvent { type: string; id?: number; faction?: number; designId?: number; x?: number; y?: number }
+export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }
 export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[] }
 
 export interface TickRecord {

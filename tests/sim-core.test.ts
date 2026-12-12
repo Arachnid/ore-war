@@ -332,7 +332,7 @@ describe('flashing', () => {
   // Flashes the nearest bot of another faction, logs what flash() answered, and logs the data it was built with.
   const VIRUS = `export function tick(): void { logi(1, initByte(0)); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { logi(2, flash(seenId(i))); return; } }`;
   const said = (recs: ReturnType<typeof run>, id: number) => logsOf(recs, id).filter((l) => l.startsWith('2:'));
-  it('a bot that stays beside another long enough gives it its own program and build data, and nothing else', async () => {
+  it('a bot that stays beside another faction\'s bot long enough takes it over: program, build data and side, and nothing else', async () => {
     const m = world(open(12, 8));
     const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE, { armour: 3 });
     const a = m.spawn(0, virus, 5, 4, [7]), b = m.spawn(1, idle, 6, 5, [9]); // diagonal neighbours
@@ -340,10 +340,10 @@ describe('flashing', () => {
     const recs = run(m, RULES.flashTicks - 1);
     expect(b.programDesign).toBe(idle);
     recs.push(...run(m, 1));
-    expect([b.programDesign, b.initData, b.faction, b.partsDesign, b.hp]).toEqual([virus, [7], 1, idle, hp]);
+    expect([b.programDesign, b.believed, b.initData, b.faction, b.partsDesign, b.hp]).toEqual([virus, virus, [7], 0, idle, hp]);
     expect(fuel - a.fuel).toBeGreaterThanOrEqual(RULES.flashTicks * RULES.flashFuel);
     expect(said(recs, a.id).slice(0, 2)).toEqual([`2: ${RULES.flashTicks - 1}`, `2: ${RULES.flashTicks - 2}`]);
-    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, designId: virus, x: b.x, y: b.y });
+    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 1, designId: virus, x: b.x, y: b.y });
     // It sits idle for a moment, then runs the new program from a clean start.
     expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('1: 7');
   });
@@ -379,6 +379,72 @@ describe('flashing', () => {
     const a = m.spawn(0, one, 5, 4), b = m.spawn(1, two, 6, 4);
     run(m, RULES.flashTicks);
     expect([a.programDesign, b.programDesign]).toEqual([two, one]);
+    expect([a.faction, b.faction]).toEqual([1, 0]);
+  });
+  it('a bot taken over answers to its new base, counts as its new owner\'s, and can be taken back', async () => {
+    const m = world(open(30, 8), { sites: [{ x: 1, y: 1 }, { x: 28, y: 6 }] });
+    const HOME = `export function tick(): void { logi(3, baseX()); }`;
+    // It boards only in the opening ticks, so that the bot it takes does not go on to board others.
+    const virus = await addDesign(m, 0, `export function tick(): void { logi(3, baseX()); if (now() >= ${RULES.flashTicks + 2}) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`);
+    const a = m.spawn(0, virus, 14, 4), b = m.spawn(1, await addDesign(m, 1, HOME), 15, 4);
+    const recs = run(m, RULES.flashTicks + RULES.reflashTicks + 4);
+    expect(logsOf(recs, b.id)).toContain('3: 28');
+    expect(b.faction).toBe(0);
+    expect(logsOf(recs, b.id)).toContain('3: 1');           // its base is now the flasher's
+    expect(m.state.units.filter((u) => u.faction === 1 && u.kind === 'bot').length).toBe(0);
+    // Its first owner's bots see it as a stranger now, and can do the same in return.
+    const back = m.spawn(1, await addDesign(m, 1, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction() && seenId(i) == ${b.id}) { flash(seenId(i)); return; } }`), 16, 4);
+    a.hp = 0;
+    run(m, RULES.flashTicks + 1);
+    expect(b.faction).toBe(1);
+    expect(back.faction).toBe(1);
+  });
+  it('tells the old owner what a death would have told it, and the new owner only if its own bot was in contact', async () => {
+    // Bases far apart with short radios: the bots in the middle are out of contact unless we say otherwise.
+    const setup = async () => {
+      const m = world(open(60, 8), { sites: [{ x: 1, y: 1 }, { x: 58, y: 6 }], rules: { base: { ...RULES.base, radioRange: 3 } } });
+      const virus = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`);
+      return { m, virus, idle: await addDesign(m, 1, IDLE) };
+    };
+    const of = (m: Awaited<ReturnType<typeof setup>>['m'], f: number, type: string) => m.state.factions[f].events.filter((e) => e.type === type);
+
+    // Neither in contact: nobody hears anything.
+    let { m, virus, idle } = await setup();
+    let b = m.spawn(1, idle, 31, 4);
+    m.spawn(0, virus, 30, 4);
+    run(m, RULES.flashTicks + 1);
+    expect(b.faction).toBe(0);
+    expect(of(m, 1, 'lost')).toEqual([]);
+    expect(of(m, 0, 'seized')).toEqual([]);
+
+    // The victim was in contact with its base: reported lost, exactly as if it had been destroyed.
+    ({ m, virus, idle } = await setup());
+    b = m.spawn(1, idle, 57, 5);
+    m.spawn(0, virus, 56, 4);
+    run(m, RULES.flashTicks + 1);
+    expect(b.faction).toBe(0);
+    expect(of(m, 1, 'lost')).toEqual([{ tick: RULES.flashTicks - 1, type: 'lost', id: b.id, x: 57, y: 5 }]);
+    expect(of(m, 0, 'seized')).toEqual([]);
+
+    // The flasher was in contact with its base: its owner hears of the prize.
+    ({ m, virus, idle } = await setup());
+    b = m.spawn(1, idle, 3, 3);
+    const a = m.spawn(0, virus, 2, 2);
+    run(m, RULES.flashTicks + 1);
+    expect(b.faction).toBe(0);
+    expect(of(m, 1, 'lost')).toEqual([]);
+    expect(of(m, 0, 'seized')).toEqual([{ tick: RULES.flashTicks - 1, type: 'seized', id: b.id, x: 3, y: 3, fromFaction: 1, by: a.id }]);
+  });
+  it('a bot flashed by its own side stays as it was in its owner\'s eyes, and nobody is told', async () => {
+    const m = world(open(12, 8));
+    const patch = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`);
+    const old = await addDesign(m, 0, IDLE);
+    m.spawn(0, patch, 2, 2);
+    const b = m.spawn(0, old, 3, 3);
+    const recs = run(m, RULES.flashTicks);
+    expect([b.programDesign, b.believed, b.faction]).toEqual([patch, old, 0]);
+    expect(m.state.factions[0].events).toEqual([]);
+    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 0, designId: patch, x: 3, y: 3 });
   });
 });
 

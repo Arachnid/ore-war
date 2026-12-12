@@ -388,22 +388,55 @@ describe('observation', () => {
     expect(o.text).toMatch(new RegExp(`unit ${u.id} lost at \\(4,2\\)`));
   });
 
-  it('a bot flashed in the field is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
+  it('a bot flashed in the field by its own side is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
-    const VIRUS = `let marker: i32 = 0; export function tick(): void { marker += 7; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+    const PATCH = `let marker: i32 = 0; export function tick(): void { marker += 7; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
     const hauler = await addDesign(m, 0, IDLE, ANT);
-    const virus = m.registerDesign({ ...m.designs[await addDesign(m, 1, VIRUS)], name: 'trojan' });
+    const patch = m.registerDesign({ ...m.designs[await addDesign(m, 0, PATCH, ANT)], name: 'patched' });
     const mine = m.spawn(0, hauler, 3, 3);                 // docked at our base, and in contact
-    m.spawn(1, virus, 4, 4);                               // an enemy beside it
+    const carrier = m.spawn(0, patch, 4, 4);               // one of ours beside it, carrying the new program
     step(RULES.flashTicks + RULES.reflashTicks + 2);
-    expect(m.unit(mine.id)!.programDesign).toBe(virus);
+    expect(m.unit(mine.id)!.programDesign).toBe(patch);
     const o = see();
     expect(o.text).toMatch(new RegExp(`^${mine.id} +${m.designs[hauler].name} `, 'm'));
-    expect(o.text).not.toContain('trojan');
+    expect(o.text).toMatch(new RegExp(`^${carrier.id} +patched `, 'm'));
+    expect(o.text).not.toMatch(/Since the last wake-up:\n.*(lost|took over)/);
     const read = await tools.call('read_memory', { unit: mine.id, length: 16 });
     expect(read.text).toContain('This is not the program your base gave it');
     expect(read.text).toMatch(/marker = (7|14|21)\b/);
+  });
+
+  it('a bot in contact that another faction takes over is reported lost and leaves the list; its tools stop answering for it', async () => {
+    const { m, lib, step, see } = await scene();
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+    const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3);
+    const thief = m.spawn(1, await addDesign(m, 1, VIRUS), 4, 4);
+    step(RULES.flashTicks + 1);
+    expect(m.unit(mine.id)!.faction).toBe(1);
+    const o = see();
+    expect(o.text).toMatch(new RegExp(`unit ${mine.id} lost at \\(3,3\\)`));
+    expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
+    // It is in plain view of the base, in its new colours, under the id it always had.
+    expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
+    expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
+    // Its new owner's base is out of contact with both bots, so its report says nothing yet.
+    const theirs = observe(m, new FactionView(1), lib, { image: false });
+    expect(theirs.text).not.toMatch(new RegExp(`\\b${mine.id}\\b`));
+    expect(thief.faction).toBe(1);
+  });
+
+  it('a faction whose bot in contact takes one over is told, and lists the prize at once', async () => {
+    const { m, lib, view, step } = await scene();
+    const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+    const ours = m.spawn(0, m.registerDesign({ ...m.designs[await addDesign(m, 0, VIRUS, ANT)], name: 'boarder' }), 3, 3);
+    const prize = m.spawn(1, m.registerDesign({ ...m.designs[await addDesign(m, 1, IDLE, { antenna: 0 })], name: 'theirminer' }), 4, 4);
+    step(RULES.flashTicks + 1);
+    const o = observe(m, view, lib, { image: false });
+    expect(o.text).toMatch(new RegExp(`unit ${ours.id} took over unit ${prize.id} of f1 \\(faction 1\\) at \\(4,4\\)`));
+    expect(o.data.own.find((u) => u.id === prize.id)).toMatchObject({ x: 4, y: 4, design: 'theirminer>boarder' });
+    expect(o.data.enemies.find((u) => u.id === prize.id)).toBeUndefined();
   });
 
   it('remembers a deposit at the amount last seen', async () => {
@@ -461,6 +494,17 @@ describe('system prompt', () => {
     const m = systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 1, names: ['red', 'blue'], site: 1 });
     expect(m).toContain('You are faction 1 (blue)');
     expect(m).toContain(SMALL.rows[0]);
+  });
+  it('tells agents what radio, flashing and docking are each for, and what an opponent can take from them', () => {
+    const p = systemPrompt({ mode: 'prep', budgets: BUDGETS });
+    expect(p).toContain('the bot changes sides');
+    expect(p).not.toMatch(/keeps its faction|still counts as theirs/);
+    expect(p).toContain('It carries words, not code');
+    expect(p).toContain('From a wreck, what the bot knew');
+    expect(p).toContain('From a live bot, the bot itself');
+    expect(p).toContain('Assume your opponents will read every program you field');
+    expect(p).toMatch(/Mountains block movement, sight and shots; water blocks movement only/);
+    expect(p).not.toMatch(/Walls block/);
   });
   it('without examples, the prompt teaches the language but hands over no bot, base program or radio scheme', () => {
     const p = systemPrompt({ mode: 'prep', budgets: BUDGETS, examples: false });

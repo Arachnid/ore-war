@@ -66,6 +66,18 @@ describe('replay model', () => {
     for (const e of built) expect(m.unit(e.frame, e.id!)).toBeDefined();
   });
 
+  it('says in words when a bot is taken over by another faction, and when one is flashed by its own side', () => {
+    const blue = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 1)!;
+    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [
+      { type: 'flashed', id: blue.id, faction: 0, from: 1, designId: 0, x: blue.x, y: blue.y },
+      { type: 'flashed', id: blue.id, faction: 1, from: 1, designId: 0, x: blue.x, y: blue.y },
+    ] }) };
+    const m = new ReplayModel(edited);
+    const [taken, patched] = m.events.filter((e) => e.type === 'flashed');
+    expect(m.eventText(taken)).toBe(`red took over blue's ${blue.design} #${blue.id}`);
+    expect(m.eventText(patched)).toBe(`blue reflashed its ${blue.design} #${blue.id} in the field`);
+  });
+
   it('collects the most recent log and trap lines of a unit', () => {
     const m = new ReplayModel(replay);
     const withTrap = replay.ticks.find((t) => t.traps.length);

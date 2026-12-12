@@ -105,6 +105,23 @@ describe('test bench', () => {
     expect(r.failures).toEqual([]);
     expect(r.passed).toBe(true);
   });
+  it('a test can watch a bot change sides when another faction flashes it', async () => {
+    const boarder: BenchDesign = { name: 'boarder', kind: 'bot', parts: { ...BASIC }, source: '', wasm: new Uint8Array() };
+    boarder.source = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+    boarder.wasm = await wasmOf(boarder.source);
+    const r = await runTest(`export function run(): void {
+      world(20, 10);
+      const a = spawn("boarder", 0, 5, 5);
+      const b = spawn("talker", 1, 6, 5);
+      check(unitFaction(b) == 1, "starts as faction 1's");
+      step(30);
+      check(unitFaction(b) == 0, "boarded: now faction 0's");
+      check(unitFaction(a) == 0, "the boarder is unchanged");
+      check(unitFaction(99999) == -1, "no such unit");
+    }`, [...await lib(), boarder]);
+    expect(r.error).toBeUndefined();
+    expect(r.failures).toEqual([]);
+  });
   it('supports walls, deposits, bases and setup helpers', async () => {
     const r = await runTest(`export function run(): void {
       world(20, 10);

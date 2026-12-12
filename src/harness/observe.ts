@@ -58,6 +58,8 @@ export class FactionView {
       if (e.type === 'built' && e.id !== undefined && base)
         this.own.set(e.id, { id: e.id, design: m.designs[e.designId!]?.name ?? '?', linked: false, x: base.x, y: base.y, tick: e.tick });
       if (e.type === 'lost' && e.id !== undefined) this.own.delete(e.id);
+      // A bot one of ours took over: known from that moment, at the place it happened.
+      if (e.type === 'seized' && e.id !== undefined) { const u = m.unit(e.id); this.own.set(e.id, { id: e.id, design: u ? designName(m, u) : '?', linked: false, x: e.x!, y: e.y!, tick: e.tick }); }
     }
     for (const u of s.units) {
       if (u.faction !== this.faction || u.kind !== 'bot' || !u.linked) continue;
@@ -95,7 +97,7 @@ export class FactionView {
 }
 
 const designName = (m: Match, u: Unit): string => {
-  // The program its own base last gave it. A bot flashed in the field looks no different from here.
+  // The program its owner last knew it to have. A bot flashed in the field by its own side looks no different from here.
   const parts = m.designs[u.partsDesign]?.name ?? '?', prog = m.designs[u.believed]?.name ?? '?';
   return parts === prog ? parts : `${parts}>${prog}`;
 };
@@ -159,6 +161,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     if (e.tick < view.lastWake) continue;
     if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
+    else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
     else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }

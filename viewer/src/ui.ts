@@ -135,17 +135,7 @@ export class Ui {
 
   private name(faction: number | undefined): string { return this.model.factions[faction ?? -1]?.name ?? 'unknown'; }
 
-  private describe(e: ReplayEvent): string | null {
-    const k = e.id === undefined ? undefined : this.model.known(e.id);
-    const what = k ? `${k.design} #${k.id}` : `#${e.id}`;
-    switch (e.type) {
-      case 'built': return `${this.name(e.faction)} built ${what}`;
-      case 'died': return k?.kind === 'base' ? `${this.name(e.faction)}'s base was destroyed` : `${this.name(e.faction)} lost ${what}`;
-      case 'eliminated': return `${this.name(e.faction)} is eliminated`;
-      case 'delivered': return `${this.name(e.faction)} hauled in the wreck of ${k ? this.name(k.faction) + ' ' : ''}${what}`;
-      default: return null;
-    }
-  }
+  private describe(e: ReplayEvent): string | null { return this.model.eventText(e); }
 
   private feed(): void {
     const tick = this.ctl.state.tick, ev = this.model.events;
