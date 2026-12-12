@@ -53,8 +53,9 @@ export class Match {
   private taken = new Map<number, number>();
 
   constructor(opts: MatchOptions) {
-    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => ({ ...d })) };
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
+    // Every fuel deposit is a well; a map says how fast each refills, or the rules do.
+    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => (d.kind === 'fuel' ? { ...d, regen: d.regen ?? this.rules.fuelRegen, cap: d.cap ?? Math.max(d.amount, 1) } : { ...d })) };
     this.rng = new Rng(opts.seed);
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
@@ -257,7 +258,17 @@ export class Match {
       dep.amount -= amt;
       if (dep.kind === 'ore') u.ore += amt; else u.cargoFuel += amt;
       rec.deposits.push([dep.x, dep.y, dep.amount]);
-      if (dep.amount <= 0) s.deposits.splice(s.deposits.indexOf(dep), 1);
+      if (dep.amount <= 0 && dep.kind === 'ore') s.deposits.splice(s.deposits.indexOf(dep), 1);
+    }
+    // Fuel wells refill, slowly, up to their cap. Worked out from the tick alone, so nothing is carried between ticks.
+    for (const dep of s.deposits) {
+      if (!dep.regen || dep.amount >= dep.cap!) continue;
+      const gain = Math.floor(((t + 1) * dep.regen) / 100) - Math.floor((t * dep.regen) / 100);
+      if (gain <= 0) continue;
+      dep.amount = Math.min(dep.cap!, dep.amount + gain);
+      const last = rec.deposits.findIndex((r) => r[0] === dep.x && r[1] === dep.y);
+      if (last >= 0) rec.deposits.splice(last, 1);
+      rec.deposits.push([dep.x, dep.y, dep.amount]);
     }
     // Refuelling and transfers.
     for (const u of acting) {

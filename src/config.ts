@@ -8,6 +8,7 @@ export const RULES = {
   programBytes: 65536,
   base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
   mineRate: 8,
+  fuelRegen: 25, // fuel a fuel well refills per 100 ticks, when its map does not say
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
   stepsPerFuel: 16000,

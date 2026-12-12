@@ -3,7 +3,9 @@ import type { Parts } from '../config';
 export interface MapFile {
   name: string; width: number; height: number;
   rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only)
-  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
+  /** A fuel deposit is a well: it refills by `regen` per 100 ticks up to `cap` and is never used up.
+   *  Left out, `regen` is the rules' `fuelRegen` and `cap` the starting amount. `regen: 0` makes a well that runs dry. Ore never refills. */
+  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }[];
   sites: { x: number; y: number }[];
 }
 export interface GameMap {
@@ -12,7 +14,7 @@ export interface GameMap {
   walls: Uint8Array;
   /** Water: nothing passes, but sight and shots cross it. */
   water: Uint8Array;
-  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
+  deposits: Deposit[];
   sites: { x: number; y: number }[];
 }
 
@@ -49,7 +51,8 @@ export interface Wreck {
   /** The firmware it carried to write to others. */
   firmware: number; firmwareData: number[];
 }
-export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }
+/** `regen` and `cap` are set on fuel wells only. */
+export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }
 export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean; firmware?: number; firmwareData?: number[] }
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; firmwareData: number[]; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }

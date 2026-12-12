@@ -21,7 +21,7 @@ export async function wasmOf(source: string): Promise<Uint8Array> {
 export const open = (w: number, h: number): string[] => Array.from({ length: h }, () => '.'.repeat(w));
 
 export function world(rows: string[], o: {
-  deposits?: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
+  deposits?: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }[];
   sites?: { x: number; y: number }[]; rules?: Partial<Rules>; seed?: number;
 } = {}): Match {
   const sites = o.sites ?? [{ x: 1, y: 1 }, { x: rows[0].length - 2, y: rows.length - 2 }];
