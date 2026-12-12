@@ -24,6 +24,7 @@ export const TEST_API: ApiFn[] = [
   f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, tank full. Returns its unit id, or 0.'),
   f('spawnInit(design: string, faction: i32, x: i32, y: i32, ptr: i32, len: i32): i32', 'As spawn, with per-bot data. Use spawnWith().'),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
+  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another (with no per-bot data). A bot placed by spawn carries its own program.'),
   f('setFuel(unit: i32, amount: i32): void', 'Set a unit\'s fuel.'),
   f('setHp(unit: i32, amount: i32): void', 'Set a unit\'s hit points. 0 kills it on the next tick.'),
   f('setCargo(unit: i32, ore: i32, fuel: i32): void', 'Set a bot\'s cargo.'),
@@ -132,6 +133,11 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
       spawn: (namePtr, faction, x, y) => place(namePtr, faction, x, y, []),
       spawnInit: (namePtr, faction, x, y, ptr, len) => place(namePtr, faction, x, y, [...inst.readBytes(ptr, Math.min(len, 256))]),
       teach: (id) => { need()?.teach(id); },
+      setFirmware: (id, namePtr) => {
+        const m = need(), u = unit(id); if (!m || !u || u.kind !== 'bot') return;
+        const d = designId(m, str(namePtr), u.faction, 'bot');
+        if (d >= 0) { u.firmware = d; u.firmwareData = []; }
+      },
       setFuel: (id, n) => { const u = unit(id); if (u) u.fuel = Math.max(0, n); },
       setHp: (id, n) => { const u = unit(id); if (u) u.hp = n; },
       setCargo: (id, ore, fuel) => { const u = unit(id); if (u && u.kind === 'bot') { u.ore = Math.max(0, ore); u.cargoFuel = Math.max(0, fuel); } },

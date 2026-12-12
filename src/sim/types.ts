@@ -30,6 +30,8 @@ export interface Unit {
   facing: number; cooldown: number; tuned: number; towing: number;
   stepAcc: number;    // steps not yet paid for in fuel
   initData: number[];
+  /** The program, and its build data, that this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
+  firmware: number; firmwareData: number[];
   partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
   programDesign: number; // design whose program it runs (-1 for none)
   believed: number;      // the program its own base last gave it; all that its owner is told
@@ -44,10 +46,12 @@ export interface Wreck {
   ore: number; cargoFuel: number; cost: number; memory: Uint8Array; carriedBy: number;
   /** The design it was built as, its program's module-level variables when it died, and the data it was built with. */
   partsDesign: number; globals: [string, string][]; initData: number[];
+  /** The firmware it carried to write to others. */
+  firmware: number; firmwareData: number[];
 }
 export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }
-export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean }
-export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
+export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean; firmware?: number; firmwareData?: number[] }
+export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; firmwareData: number[]; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
 export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number; /** the own unit that did it */ by?: number }
@@ -61,7 +65,7 @@ export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits:
 
 export interface TickRecord {
   t: number;
-  units: number[][];   // [id, kind(0 bot,1 base), faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign]
+  units: number[][];   // [id, kind(0 bot,1 base), faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign, firmware]
   wrecks: number[][];  // [id, x, y, faction, carriedBy]
   deposits: number[][]; // [x, y, amount] for deposits that changed this tick
   tx: number[][];      // [fromId, channel, word, power]
@@ -75,8 +79,8 @@ export interface TickRecord {
 }
 
 export type Command =
-  | { t: 'build'; faction: number; designId: number; initData: number[] }
+  | { t: 'build'; faction: number; designId: number; initData: number[]; firmware?: number; firmwareData?: number[] }
   | { t: 'cancel'; faction: number; index: number }
   | { t: 'baseProgram'; faction: number; designId: number }
-  | { t: 'reflash'; faction: number; unitId: number; designId: number };
+  | { t: 'reflash'; faction: number; unitId: number; designId: number; firmware?: number; firmwareData?: number[] };
 export interface CommandResult { ok: boolean; error?: string }

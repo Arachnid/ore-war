@@ -217,7 +217,7 @@ describe('tools', () => {
     const src = `// secret plan\nexport function tick(): void {}`;
     const theirs = await addDesign(m, 1, src);
     const memory = new Uint8Array(65536); memory[0] = 0xEE; memory[1] = 0xFF;
-    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, partsDesign: theirs, memory, globals: [['nonce', '12345']], initData: [4, 5], tick: 5 });
+    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, firmwareData: [4, 5], memory, globals: [['nonce', '12345']], initData: [4, 5], tick: 5 });
     const r = await tools.call('read_capture', { id: 77, length: 32 });
     expect(r.text).toContain('// secret plan');
     expect(r.text).toContain('0000: eeff00');
@@ -233,7 +233,7 @@ describe('tools', () => {
     expect(src.length).toBeGreaterThan(2 * HARNESS.toolResultChars);
     const theirs = await addDesign(m, 1, src);
     const memory = new Uint8Array(65536); memory[0] = 0xAB;
-    m.state.factions[0].captures.push({ id: 80, fromFaction: 1, designId: theirs, partsDesign: theirs, memory, globals: [], initData: [], tick: 5 });
+    m.state.factions[0].captures.push({ id: 80, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, firmwareData: [], memory, globals: [], initData: [], tick: 5 });
     const first = await tools.call('read_capture', { id: 80, length: 32 });
     expect(first.text).toContain('0000: ab00');
     expect(first.text).toContain('// line 1 of');
@@ -264,6 +264,34 @@ describe('tools', () => {
     run(m, 2);
     const r = await tools.call('read_memory', { unit: base.id, length: 32 });
     expect(r.text).toContain('count = 6');
+  });
+
+  it('queue_build and reflash can load a different design as the firmware a bot will write to others', async () => {
+    const { m, tools } = await linked();
+    expect((await tools.call('queue_build', { design: 'raider', firmware: 'nosuch' })).isError).toBe(true);
+    expect((await tools.call('queue_build', { design: 'raider', firmware: 'base' })).text).toMatch(/base design/);
+    const r = await tools.call('queue_build', { design: 'raider', data: [1], firmware: 'miner', firmware_data: [5, 6] });
+    expect(r.text).toMatch(/carrying "miner" as firmware/);
+    expect(m.state.factions[0].queue[0]).toMatchObject({ initData: [1], firmwareData: [5, 6] });
+    expect(m.designs[m.state.factions[0].queue[0].firmware!].name).toBe('miner');
+    const plain = m.spawn(0, await addDesign(m, 0, IDLE), 3, 2);
+    const ok = await tools.call('reflash', { unit: plain.id, design: 'raider', firmware: 'relay', firmware_data: [9, 9] });
+    expect(ok.text).toMatch(/now runs "raider" and carries "relay" as firmware/);
+    expect([m.designs[plain.programDesign].name, m.designs[plain.firmware].name, plain.firmwareData]).toEqual(['raider', 'relay', [9, 9]]);
+  });
+
+  it('read_capture says what firmware a wreck carried, and shows that source on request', async () => {
+    const { m, tools } = await linked();
+    const runs = await addDesign(m, 1, `// the boarder\nexport function tick(): void {}`);
+    const carried = m.registerDesign({ ...m.designs[await addDesign(m, 1, `// the cargo of code\nexport function tick(): void { move(N); }`)], name: 'sleeper' });
+    m.state.factions[0].captures.push({ id: 81, fromFaction: 1, designId: runs, partsDesign: runs, firmware: carried, firmwareData: [7], memory: new Uint8Array(65536), globals: [], initData: [], tick: 5 });
+    const r = await tools.call('read_capture', { id: 81, length: 16 });
+    expect(r.text).toContain('// the boarder');
+    expect(r.text).not.toContain('// the cargo of code');
+    expect(r.text).toMatch(/carried "sleeper" as firmware to write to other bots, with data: 7\. read_capture with firmware: true shows that source/);
+    const f = await tools.call('read_capture', { id: 81, firmware: true });
+    expect(f.text).toContain('// the cargo of code');
+    expect(f.text).not.toContain('// the boarder');
   });
 
   it('reflash needs a docked bot of one\'s own', async () => {
@@ -566,6 +594,8 @@ describe('system prompt', () => {
     expect(m).toContain('read_map');
     const rules = systemPrompt({ mode: 'prep', budgets: BUDGETS });
     expect(rules).toMatch(/UNKNOWN=4/);
+    expect(rules).toContain('A bot can write only what its base loaded into it');
+    expect(rules).toMatch(/queue_build[^\n]*firmware/);
   });
   it('tells agents what radio, flashing and docking are each for, and what an opponent can take from them', () => {
     const p = systemPrompt({ mode: 'prep', budgets: BUDGETS });

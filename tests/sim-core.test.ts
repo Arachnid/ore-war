@@ -348,6 +348,40 @@ describe('flashing', () => {
     // It sits idle for a moment, then runs the new program from a clean start.
     expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('1: 7');
   });
+  it('a bot writes the firmware it carries, which need not be the program it runs, and the flashed bot carries it on', async () => {
+    const m = world(open(12, 8));
+    const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, `export function tick(): void { logi(5, initByte(0)); }`);
+    const idle = await addDesign(m, 1, IDLE);
+    const a = m.spawn(0, boarder, 5, 4, [7], undefined, { designId: worker, data: [3] });
+    const b = m.spawn(1, idle, 6, 4, [9]);
+    expect([b.firmware, b.firmwareData]).toEqual([idle, [9]]);   // unless told otherwise, a bot carries its own program
+    const recs = run(m, RULES.flashTicks);
+    expect([b.faction, b.programDesign, b.believed, b.initData, b.firmware, b.firmwareData]).toEqual([0, worker, worker, [3], worker, [3]]);
+    expect([a.programDesign, a.initData, a.firmware, a.firmwareData]).toEqual([boarder, [7], worker, [3]]);
+    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 1, designId: worker, x: b.x, y: b.y });
+    expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('5: 3');
+    // What it carries goes into the replay and into its wreck.
+    expect(recs[0].units.find((u) => u[0] === a.id)![14]).toBe(worker);
+    a.hp = 0; run(m, 1);
+    expect(m.state.wrecks.find((w) => w.id === a.id)).toMatchObject({ designId: boarder, firmware: worker, firmwareData: [3] });
+  });
+  it('the base loads the firmware: at the factory, and again whenever it reflashes a docked bot', async () => {
+    const m = world(open(12, 8));
+    const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, IDLE), other = await addDesign(m, 0, `export function tick(): void { move(N); move(S); }`);
+    const theirs = await addDesign(m, 1, IDLE);
+    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: theirs }])[0]).toMatchObject({ ok: false, error: 'no such design' });
+    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: worker, firmwareData: Array(257).fill(0) }])[0].ok).toBe(false);
+    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: worker, firmwareData: [2, 300] }])[0].ok).toBe(true);
+    run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 2);
+    const bot = m.state.units.find((u) => u.kind === 'bot')!;
+    expect([bot.programDesign, bot.initData, bot.firmware, bot.firmwareData]).toEqual([boarder, [1], worker, [2, 44]]);
+    // Reflashing without naming firmware puts the new program in the slot, with the bot's own data.
+    expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: other }])[0].ok).toBe(true);
+    expect([bot.programDesign, bot.firmware, bot.firmwareData]).toEqual([other, other, [1]]);
+    expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: other, firmware: theirs }])[0].ok).toBe(false);
+    expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: boarder, firmware: worker, firmwareData: [8] }])[0].ok).toBe(true);
+    expect([bot.programDesign, bot.firmware, bot.firmwareData]).toEqual([boarder, worker, [8]]);
+  });
   it('a target that moves off before the count is up keeps its program, and the count starts again', async () => {
     const m = world(open(12, 8));
     const virus = await addDesign(m, 0, VIRUS, { sensor: 2 });

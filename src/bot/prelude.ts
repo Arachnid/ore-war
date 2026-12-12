@@ -66,7 +66,7 @@ export const BOT_API: ApiFn[] = [
   f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
   f('tow(wreck: i32): i32', 'Hitch a wreck in your cell or the next. Needs a hitch.'),
   f('release(): i32', 'Drop the wreck. Next to a base, the base takes it.'),
-  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with your own. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with the firmware you carry (your own program and data unless your base loaded something else). It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
   f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];

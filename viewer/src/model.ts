@@ -9,6 +9,8 @@ export interface UnitView {
   facing: number; towing: number; linked: boolean;
   /** Name of the program it runs, and of the design it was built as (they differ after a reflash). */
   program: string; design: string; programDesign: number; partsDesign: number; parts: Parts | null;
+  /** The program it would write to a bot it flashed. */
+  firmware: string;
 }
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
 export interface DepositView { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; initial: number }
@@ -61,7 +63,7 @@ export class ReplayModel {
   tickOf(i: number): number { return this.frame(i).t; }
 
   private view(row: number[]): UnitView {
-    const [id, kind, faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign] = row;
+    const [id, kind, faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign, firmware = programDesign] = row;
     const built = this.designs.get(partsDesign), parts = built?.parts ?? null;
     const table = this.replay.header.parts as PartTable, base = this.replay.header.rules.base;
     return {
@@ -70,6 +72,7 @@ export class ReplayModel {
       tank: parts ? table.tank.capacity[parts.tank] : 0,
       program: this.designs.get(programDesign)?.name ?? (kind ? 'none' : '?'),
       design: kind ? 'base' : built?.name ?? '?', programDesign, partsDesign, parts,
+      firmware: this.designs.get(firmware)?.name ?? (kind ? 'none' : '?'),
     };
   }
   units(i: number): UnitView[] { return this.frame(i).units.map((r) => this.view(r)); }

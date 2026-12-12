@@ -66,6 +66,18 @@ describe('replay model', () => {
     for (const e of built) expect(m.unit(e.frame, e.id!)).toBeDefined();
   });
 
+  it('names the firmware a bot carries, when the replay records it', () => {
+    const m0 = new ReplayModel(replay);
+    const miner = m0.units(399).find((u) => u.kind === 'bot' && u.design === 'miner')!;
+    expect(miner.firmware).toBe('miner');
+    const relay = replay.designs.find((d) => d.name === 'relay' && d.faction === miner.faction)!;
+    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, units: t.units.map((u) => u[0] === miner.id ? [...u.slice(0, 14), relay.id] : u) }) };
+    expect(new ReplayModel(edited).unit(399, miner.id)!.firmware).toBe('relay');
+    // A replay from before the slot existed has no such column: the bot is taken to carry what it runs.
+    const old = { ...replay, ticks: replay.ticks.map((t) => ({ ...t, units: t.units.map((u) => u.slice(0, 14)) })) };
+    expect(new ReplayModel(old).unit(399, miner.id)!.firmware).toBe('miner');
+  });
+
   it('says in words when a bot is taken over by another faction, and when one is flashed by its own side', () => {
     const blue = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 1)!;
     const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [

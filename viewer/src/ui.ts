@@ -223,7 +223,7 @@ export class Ui {
     $('panel').replaceChildren(
       h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}` }, h('span', { class: 'swatch' }),
         isBase ? `${this.name(u.faction)} base #${u.id}` : `${this.name(u.faction)} ${u.design} #${u.id}`,
-        h('small', {}, isBase ? `running “${u.program}”` : u.program !== u.design ? `reflashed, now running “${u.program}”` : ''),
+        h('small', {}, isBase ? `running “${u.program}”` : [u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
         source),
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },

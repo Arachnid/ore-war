@@ -136,7 +136,24 @@ describe('test bench', () => {
     expect(r.error).toBeUndefined();
     expect(r.output.filter((l) => /1: /.test(l)).map((l) => l.replace(/^.*(1: \d)$/, '$1'))).toEqual(['1: 4', '1: 1']);
   });
+  it('a test can load firmware into a bot and watch it written to another', async () => {
+    const boarder: BenchDesign = { name: 'boarder', kind: 'bot', parts: { ...BASIC }, wasm: new Uint8Array(),
+      source: `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }` };
+    boarder.wasm = await wasmOf(boarder.source);
+    const r = await runTest(`export function run(): void {
+      world(20, 10);
+      const a = spawn("boarder", 0, 5, 5);
+      setFirmware(a, "walker");
+      const b = spawn("talker", 1, 6, 5);
+      step(40);
+      check(unitFaction(b) == 0, "boarded");
+      check(unitX(b) > 6, "and now it runs the walker it was given, not the boarder");
+      setFirmware(a, "nosuch");
+    }`, [...await lib(), boarder]);
+    expect(r.failures).toEqual(['no design named "nosuch" in your library']);
+  });
   it('supports walls, deposits, bases and setup helpers', async () => {
+
     const r = await runTest(`export function run(): void {
       world(20, 10);
       wall(4, 5);
