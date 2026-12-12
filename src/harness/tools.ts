@@ -22,6 +22,13 @@ const err = (text: string): ToolResult => ({ text, isError: true });
 const ok = (text: string): ToolResult => ({ text });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const STR = { type: 'string' }, INT = { type: 'integer' };
+const BYTES = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } };
+/** An optional byte-array argument: undefined if left out, an error message if malformed. */
+function bytesArg(v: unknown): number[] | undefined | string {
+  if (v === undefined) return undefined;
+  if (!Array.isArray(v) || v.length > 256 || v.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return 'data must be an array of at most 256 bytes (integers 0..255)';
+  return v as number[];
+}
 
 /** A program's module-level variables as lines of text. */
 function variables(globals: [string, string][]): string {
@@ -225,16 +232,30 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'reflash', description: 'Load a saved bot design\'s program into one of your bots that is next to your base. Its parts stay; its memory is wiped; it is idle for a few ticks. firmware: optional, a saved bot design whose program the bot will write when it flashes another, with firmware_data as its per-bot data; left out, the bot writes the program it now runs.', schema: obj({ unit: INT, design: STR, firmware: STR, firmware_data: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } } }, ['unit', 'design']) },
+        def: { name: 'reflash', description: 'Load a saved bot design\'s program into one of your bots that is next to your base. Its parts stay; its memory is wiped; it is idle for a few ticks. data: optional new per-bot bytes (0..255, at most 256) for initByte(); left out, the bot keeps the data it has. Reflashing a bot with the design it already runs and new data restarts it with new instructions. firmware: optional, a saved bot design whose program the bot will write when it flashes another, with firmware_data as its per-bot data; left out, the bot writes the program it now runs, with its own data.', schema: obj({ unit: INT, design: STR, data: BYTES, firmware: STR, firmware_data: BYTES }, ['unit', 'design']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const d = this.design(a.design, 'bot');
           if (typeof d === 'string') return err(d);
           const u = this.link!.match.unit(a.unit as number);
           if (!u || u.faction !== this.link!.faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
+          const data = bytesArg(a.data);
+          if (typeof data === 'string') return err(data);
           const fw = this.firmware(a);
           if ('text' in fw) return fw;
-          return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d), ...fw.cmd }) ?? ok(`unit ${u.id} now runs "${d.name}"${fw.name ? ` and carries "${fw.name}" as firmware` : ''}`);
+          return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d), ...(data ? { initData: data } : {}), ...fw.cmd }) ?? ok(`unit ${u.id} now runs "${d.name}"${data ? ` with ${data.length} bytes of new data` : ''}${fw.name ? ` and carries "${fw.name}" as firmware` : ''}`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'set_data', description: 'Replace the per-bot data (what initByte() and initLen() return) of one of your bots that is next to your base. Its program keeps running with its memory as it is, and sees the new data from its next tick; a program that wants to notice new orders reads initByte() again rather than only at start-up. data: bytes 0..255, at most 256.', schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
+        run: (a) => {
+          if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
+          const u = this.link!.match.unit(a.unit as number);
+          if (!u || u.faction !== this.link!.faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
+          const data = bytesArg(a.data);
+          if (typeof data === 'string') return err(data);
+          return this.send({ t: 'setData', faction: this.link!.faction, unitId: u.id, initData: data ?? [] }) ?? ok(`unit ${u.id} has ${data?.length ?? 0} bytes of new data`);
         },
       },
       {

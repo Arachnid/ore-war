@@ -189,12 +189,20 @@ export class Match {
         this.removeUnit(u);
         return { ok: true };
       }
+      if (c.t === 'setData') {
+        if (c.initData.length > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
+        u.initData = c.initData.map((b) => b & 255);
+        return { ok: true };
+      }
       const d = own(c.designId, 'bot');
       if (typeof d === 'string') return { ok: false, error: d };
       const fw = firmwareOf(c);
       if (typeof fw === 'string') return { ok: false, error: fw };
+      if ((c.initData?.length ?? 0) > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
+      const before = u.initData;
+      if (c.initData) u.initData = c.initData.map((b) => b & 255);
       const inst = this.start(d, u);
-      if (inst.dead) return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` };
+      if (inst.dead) { u.initData = before; return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` }; }
       u.programDesign = u.believed = c.designId;
       u.firmware = fw.firmware ?? c.designId; u.firmwareData = fw.firmwareData ?? [...u.initData];
       u.reflashUntil = this.state.tick + this.rules.reflashTicks;

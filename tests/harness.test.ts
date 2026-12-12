@@ -303,6 +303,33 @@ describe('tools', () => {
     expect(m.designs[m.unit(near.id)!.programDesign].name).toBe('miner');
   });
 
+  it('reflash with data restarts a docked bot on new per-bot data; without, it keeps its data', async () => {
+    const { m, tools } = await linked();
+    const prog = await addDesign(m, 0, `export function tick(): void { logi(initLen(), initByte(0)); }`);
+    const near = m.spawn(0, prog, 3, 2, [4]);
+    const r = await tools.call('reflash', { unit: near.id, design: 'miner', data: [7, 8] });
+    expect(r.text).toMatch(/2 bytes of new data/);
+    expect(near.initData).toEqual([7, 8]);
+    expect(near.firmwareData).toEqual([7, 8]);
+    await tools.call('reflash', { unit: near.id, design: 'miner' });
+    expect(near.initData).toEqual([7, 8]);
+    expect((await tools.call('reflash', { unit: near.id, design: 'miner', data: [300] })).isError).toBe(true);
+    expect(near.initData).toEqual([7, 8]);
+  });
+
+  it('set_data swaps a docked bot\'s data and leaves its program and memory running', async () => {
+    const { m, tools } = await linked();
+    const prog = await addDesign(m, 0, `let n: i32 = 0; export function tick(): void { n++; logi(n, initByte(0)); }`);
+    const near = m.spawn(0, prog, 3, 2, [4]), far = m.spawn(0, prog, 9, 2, [4]);
+    run(m, 3);
+    expect((await tools.call('set_data', { unit: far.id, data: [1] })).isError).toBe(true);
+    expect((await tools.call('set_data', { unit: near.id, data: 'x' })).isError).toBe(true);
+    expect((await tools.call('set_data', { unit: near.id, data: [9] })).text).toMatch(/1 bytes of new data/);
+    const logs = run(m, 1).flatMap((t) => t.logs.filter((l) => l[0] === near.id).map((l) => l[1]));
+    expect(logs).toEqual(['4: 9']);
+    expect(near.reflashUntil).toBeLessThanOrEqual(m.state.tick);
+  });
+
   it('send_dm queues a message and refuses self and strangers', async () => {
     const { tools } = await linked();
     expect((await tools.call('send_dm', { to: 0, text: 'hi me' })).isError).toBe(true);
