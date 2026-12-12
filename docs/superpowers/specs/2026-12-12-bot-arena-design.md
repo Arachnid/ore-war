@@ -1,6 +1,6 @@
 # Bot Arena: design
 
-Working title. Date: 2026-12-12. Status: draft for approval.
+Working title. Date: 2026-12-12. Status: approved by the owner on 2026-12-12 with the changes folded in below; a proof of concept of M1 is being built from it.
 
 Items marked **[call]** were decided by the design author without the owner's explicit say; everything else was decided in conversation with the owner.
 
@@ -50,8 +50,8 @@ Other decided technology: the viewer draws the map with PixiJS **[call, owner as
 ## 4. The world
 
 - **Map.** A square grid, default 64×64 **[call]**. Cells are open or wall. Walls block movement, sight and weapons, not radio. All terrain is known to every agent and bot from the start.
-- **Maps.** Maps need not be symmetric. A map defines terrain, deposits and a set of starting sites, at least as many as there are factions. Maps come from a seeded generator or a map file **[call]**. Enemy bases are not marked for anyone; they must be found.
-- **Fairness through series.** Fairness comes from running several matches on the same map and rotating which faction gets which starting site. A series of N factions is N matches, each faction shifted one site along **[call: cyclic rotation, not every permutation]**. Agents carry nothing from one match to the next: each match starts a fresh conversation, empty notes and an empty design library **[call]**.
+- **Maps.** Maps need not be symmetric. A map defines terrain, deposits and a set of starting sites, at least as many as there are factions. Maps come from prewritten files only; there is no generator. Enemy bases are not marked for anyone; they must be found.
+- **Fairness through series.** Fairness comes from running several matches on the same map and rotating which faction gets which starting site. A series of N factions is N matches, each faction shifted one site along **[call: cyclic rotation, not every permutation]**. Agents carry nothing from one match to the next except their prep (section 6.0): each match starts a fresh conversation with the prep's design library and notes **[call]**.
 - **Factions.** 2 to 6 per match, default 4.
 - **Time.** The simulator advances in ticks. Agents wake every N ticks (default 100 **[call]**). A match ends when one base remains or at a tick cap (default 9000 **[call]**). At the cap, survivors are ranked by base hit points, then by the ore value of everything they own **[call]**.
 - **Ore.** Found in finite deposits. Pays for building bots.
@@ -87,7 +87,8 @@ A bot is a set of parts chosen by the agent, plus a program. Parts cost ore. The
 
 - A bot that runs out of fuel cannot move, shoot or transmit. It still listens, and still thinks at a reduced step budget **[call]**. It can be refuelled by another bot through the touch link, or towed away.
 - A bot at zero hit points becomes a **wreck** instantly. It gets no final instruction.
-- A wreck keeps its program source, its memory as it was at death, and its cargo. Any bot with a hitch can tow it. Delivered to a base, the owner of that base chooses to read it (source and memory go to the agent at its next wake-up) and it is then scrapped for a fraction of its ore cost. A towed dry bot is treated the same way.
+- A wreck keeps its program source, its memory as it was at death, and its cargo. Any bot with a hitch can tow it. Delivered to a base, it is consumed: that base's agent gets its source and memory at its next wake-up and a fraction of its ore cost. A towed dry bot is treated the same way.
+- **The original owner is never told what became of a wreck.** There is no signal, event or observable difference that lets a base tell whether a lost bot was scrapped or analysed. An agent must not automatically learn that it has been compromised.
 
 ## 5. Radio
 
@@ -95,14 +96,14 @@ A bot is a set of parts chosen by the agent, plus a program. Parts cost ore. The
 
 - There are 8 channels **[call]**.
 - Each tick, a transmitter (bot or base) may send one 32-bit word on one channel at a power level it chooses, up to its antenna's maximum range. Fuel cost rises with range.
-- Separately, a transmitter may **jam [call]**: emit noise on a chosen set of channels at a chosen power. Cost is the range cost times the number of channels. A transmitter either sends a word or jams in a tick, not both.
+- There is no separate jamming action. Jamming is transmitting, and follows from the mixing rule in 5.2.
 
 ### 5.2 Receiving
 
 - A message sent in tick t is delivered at the start of tick t+1 to every radio within range.
-- Receivers hear all channels at once **[call; a `listenChannels` limit is a tuning knob for later]**.
+- A bot listens on one channel per tick, which its program chooses. A base hears all channels **[call on the base]**.
 - For each message the receiver gets: channel, the word, a compass bearing to the transmitter (16 points **[call]**), and a signal strength derived from power and distance. It never gets a sender identity.
-- If two or more signals (words or jamming) reach the same receiver on the same channel in the same tick, it hears noise on that channel instead: no word, but still a strength and the bearing of the strongest source **[call]**.
+- **Mixing.** When several signals reach the same receiver on the same channel in the same tick, they are ranked by amplitude at that receiver. Every signal at least 50% as loud as the loudest is XORed together, and the receiver gets that one word. Quieter signals are dropped. The receiver is not told that mixing happened; it gets the bearing and strength of the loudest signal **[call on bearing and strength]**.
 
 ### 5.3 Touch link
 
@@ -110,9 +111,13 @@ Two adjacent bots, or a bot docked at a base, can exchange a small private data 
 
 ### 5.4 What the design relies on
 
-A careful agent can make guessing an authentication tag hopeless (send the order in one word and a 32-bit tag in the next). That is accepted. Impersonation stays possible through capture (a bot that can verify an order holds what is needed to forge one), replay (relay chains force bots to accept slightly old messages), physical positioning (a spoofer between a squad and its relay defeats a bearing check), and protocol mistakes. If playtests show the radio game is solved and boring, the knobs are word width, channel count, `listenChannels`, and delivery delay.
+A careful agent can make guessing an authentication tag hopeless (send the order in one word and a 32-bit tag in the next). That is accepted. Impersonation stays possible through capture (a bot that can verify an order holds what is needed to forge one), replay (relay chains force bots to accept slightly old messages), physical positioning (a spoofer between a squad and its relay defeats a bearing check), and protocol mistakes. If playtests show the radio game is solved and boring, the knobs are word width, channel count, the mixing threshold, and delivery delay.
 
 ## 6. Agents
+
+### 6.0 Prep
+
+Before any match, each model gets one prep session. It is given the rules, the bot API reference, the example designs and the test bench, but no map and no opponents **[call]**. It builds an initial library of designs with tests, a base program and notes. The result is saved to a file per model and loaded at the start of every match that model plays, so it is paid for once. Prep has its own budget, the same for every model.
 
 ### 6.1 The turn
 
@@ -125,7 +130,7 @@ A careful agent can make guessing an authentication tag hopeless (send the order
 
 ### 6.2 What the agent sees: linked view
 
-A unit is **linked** if there is a chain from the base to it in which each hop is within antenna range of both ends. This is computed by the game, costs no fuel, is not affected by jamming in M1 **[call]**, and cannot be forged.
+A unit is **linked** if there is a chain from the base to it in which each hop is within antenna range of both ends. This is computed by the game, costs no fuel, is not affected by radio interference in M1 **[call]**, and cannot be forged.
 
 At each wake-up the agent receives:
 
@@ -180,7 +185,7 @@ One file per match. It holds:
 - **Header:** config, seed, map, parts catalogue, factions and model names. Never API keys.
 - **Designs:** source and compiled program for every design, base programs included.
 - **Per wake-up, per agent:** the observation it was given (image and table), its full transcript (reasoning text, tool calls and results), its actions and its direct messages.
-- **Per tick:** every unit's state; every transmission with its true sender, channel, word, power and the list of receivers; jams and collisions; touch exchanges; and events (damage, deaths, builds finished, wrecks picked up, delivered and read, link changes, resource transfers); bot log lines.
+- **Per tick:** every unit's state; every transmission with its true sender, channel, word, power and, for each receiver, the word it actually got after mixing; touch exchanges; and events (damage, deaths, builds finished, wrecks picked up, delivered and read, link changes, resource transfers); bot log lines.
 - **Memory snapshots:** each bot's memory at regular keyframes and at death.
 - **State hashes** at regular intervals.
 
@@ -192,7 +197,7 @@ The format is versioned, and M2 and M3 will add an **annotation layer**: a separ
 
 A static web app that loads a replay file.
 
-- **Map** drawn with PixiJS: terrain tiles, unit sprites with facing and faction tint, health bars, bases, deposits, wrecks, radio pulses coloured by true sender, jammed areas. Camera pan and zoom.
+- **Map** drawn with PixiJS: terrain tiles, unit sprites with facing and faction tint, health bars, bases, deposits, wrecks, radio pulses coloured by true sender. Camera pan and zoom.
 - **Controls:** play, pause, scrub, speed.
 - **Click a unit:** a small panel with design name, hit points, fuel and cargo.
 - It shows the truth view only. Per-faction sight is M2.
@@ -203,7 +208,7 @@ A set of early mock-ups exists at https://claude.ai/artifact/UUTBL4mw3jBMm5C6oDS
 
 ## 11. Running it
 
-A command-line tool with three commands: run a match or a series from a config file, writing one replay per match and, for a series, a summary of placings; serve the viewer for a replay; verify a replay. The config lists, per faction, a name, adapter type, endpoint URL, model name, the name of the environment variable holding its key, and whether it has vision; plus match settings and budgets.
+A command-line tool with four commands: run prep for a model; run a match or a series from a config file, writing one replay per match and, for a series, a summary of placings; serve the viewer for a replay; verify a replay. The config lists, per faction, a name, adapter type, endpoint URL, model name, the name of the environment variable holding its key, and whether it has vision; plus match settings and budgets.
 
 ## 12. Later milestones (outline only; each gets its own design)
 
