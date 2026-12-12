@@ -181,6 +181,21 @@ describe('combat and wrecks', () => {
     // The replay still records the truth.
     expect(recs.some((r) => r.ev.some((e) => e.type === 'delivered' && e.id === v.id && e.faction === 1))).toBe(true);
   });
+  it('a capture carries the program\'s variables and the data the bot was built with', async () => {
+    const m = world(open(14, 10));
+    const victimDesign = await addDesign(m, 0, `let secret: i32 = 0; export function tick(): void { if (secret == 0) secret = 0x5EC2E7; listen(secret & 7); }`);
+    const base1 = m.unit(m.state.factions[1].baseId)!;
+    const v = m.spawn(0, victimDesign, base1.x - 2, base1.y, [9, 8, 7]);
+    run(m, 1);
+    v.hp = 0;
+    const TOW = `export function tick(): void { if (towing() != 0) { release(); return; } const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == WRECK) { tow(seenId(i)); return; } } }`;
+    m.spawn(1, await addDesign(m, 1, TOW, { hitch: 1 }), base1.x - 1, base1.y);
+    run(m, 3);
+    const cap = m.state.factions[1].captures[0];
+    expect(cap.globals).toContainEqual(['secret', String(0x5EC2E7)]);
+    expect(cap.initData).toEqual([9, 8, 7]);
+    expect(cap.partsDesign).toBe(victimDesign);
+  });
   it('towing needs a hitch and slows the bot', async () => {
     const m = world(open(20, 10));
     const v = m.spawn(1, await addDesign(m, 1, IDLE), 4, 5);

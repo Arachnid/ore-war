@@ -147,7 +147,7 @@ async function verify(args: string[], log: Log): Promise<number> {
   try { replay = parseReplay(new Uint8Array(readFileSync(args[0]))); } catch (e) { throw new UserError(`${args[0]} is not a replay: ${(e as Error).message}`); }
   const r = await verifyReplay(replay);
   if (r.ok) { log(`verified: re-running gave the same state at all ${r.checked} checkpoints over ${replay.end?.tick ?? replay.ticks.length} ticks`); return 0; }
-  log(`MISMATCH: re-running diverges from the replay by tick ${r.firstMismatchTick}`);
+  log(`NOT VERIFIED: ${r.reason ?? `re-running diverges from the replay by tick ${r.firstMismatchTick}`}`);
   return 1;
 }
 

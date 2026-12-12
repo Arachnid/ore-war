@@ -36,10 +36,12 @@ export interface Unit {
 export interface Wreck {
   id: number; faction: number; designId: number; x: number; y: number;
   ore: number; cargoFuel: number; cost: number; memory: Uint8Array; carriedBy: number;
+  /** The design it was built as, its program's module-level variables when it died, and the data it was built with. */
+  partsDesign: number; globals: [string, string][]; initData: number[];
 }
 export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }
 export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean }
-export interface Capture { id: number; fromFaction: number; designId: number; memory: Uint8Array; tick: number }
+export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
 export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number }

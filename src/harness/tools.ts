@@ -8,7 +8,11 @@ import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
 import type { Library, SavedDesign } from './library';
 
-export interface MatchLink { match: Match; faction: number; recorder?: MatchRecorder }
+export interface MatchLink {
+  match: Match; faction: number; recorder?: MatchRecorder;
+  /** Every command sent to the game this wake-up, by any faction, in the order it was applied. Shared between factions. */
+  applied?: Command[];
+}
 export interface ToolResult { text: string; isError?: boolean }
 type Args = Record<string, unknown>;
 interface Tool { def: ToolDef; matchOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
@@ -17,6 +21,29 @@ const err = (text: string): ToolResult => ({ text, isError: true });
 const ok = (text: string): ToolResult => ({ text });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const STR = { type: 'string' }, INT = { type: 'integer' };
+
+/** A program's module-level variables as lines of text. */
+function variables(globals: [string, string][]): string {
+  const shown = globals.slice(0, 60).map(([name, value]) => `${name} = ${value}`);
+  if (globals.length > shown.length) shown.push(`… and ${globals.length - shown.length} more`);
+  return `--- variables (module level) ---\n${shown.join('\n') || 'none'}`;
+}
+
+/** As much of a source as fits, from a line on, ending at a line end; says how to ask for the rest. */
+function page(source: string, fromLine: unknown, room: number): string | ToolResult {
+  const lines = source.split('\n');
+  const from = fromLine === undefined ? 1 : fromLine;
+  if (!Number.isInteger(from) || (from as number) < 1) return err('from_line must be a whole number, 1 or more');
+  const start = from as number;
+  if (start > lines.length) return err(`the source has only ${lines.length} lines`);
+  room = Math.max(400, room);
+  let end = start - 1, used = 0; // lines start..end are shown
+  while (end < lines.length && (end < start || used + lines[end].length + 1 <= room)) { used += lines[end].length + 1; end++; }
+  let text = lines.slice(start - 1, end).join('\n');
+  if (text.length > room) text = text.slice(0, room) + ` … (line ${start} is too long to show in full)`;
+  if (start === 1 && end === lines.length) return text;
+  return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
+}
 
 export class ToolExecutor {
   ended = false;
@@ -74,6 +101,8 @@ export class ToolExecutor {
   }
 
   private send(c: Command): ToolResult | null {
+    // Recorded even if refused: a refused command can still have run a program's start-up code.
+    this.link!.applied?.push(c);
     const r = this.link!.match.apply([c])[0];
     if (!r.ok) return err(r.error ?? 'the game refused that');
     this.commands.push(c);
@@ -115,12 +144,14 @@ export class ToolExecutor {
           `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
       },
       {
-        def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test.', schema: obj({ name: STR }, ['name']) },
+        def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test. A long source comes a page at a time: pass from_line for the next page.', schema: obj({ name: STR, from_line: INT }, ['name']) },
         run: (a) => {
           const d = this.lib.designs.get(String(a.name));
-          if (d) return ok(`${d.kind} design "${d.name}"${d.parts ? `, parts ${JSON.stringify(d.parts)}, cost ${d.cost}` : ''}\n\n${d.source}`);
-          const t = this.lib.tests.get(String(a.name));
-          return t ? ok(`test "${a.name}"\n\n${t}`) : err(`nothing saved under "${a.name}"`);
+          const t = d ? undefined : this.lib.tests.get(String(a.name));
+          if (!d && t === undefined) return err(`nothing saved under "${a.name}"`);
+          const head = d ? `${d.kind} design "${d.name}"${d.parts ? `, parts ${JSON.stringify(d.parts)}, cost ${d.cost}` : ''}` : `test "${a.name}"`;
+          const src = page(d ? d.source : t!, a.from_line, HARNESS.toolResultChars - head.length - 200);
+          return typeof src === 'string' ? ok(`${head}\n\n${src}`) : src;
         },
       },
       {
@@ -214,21 +245,26 @@ export class ToolExecutor {
           if (!u || u.faction !== faction) return err('that is not a unit of yours that the base can reach');
           if (u.kind === 'bot' && !this.docked(u.id)) return err('that is not a unit of yours that the base can reach');
           const mem = match.memoryOf(u.id);
-          return mem ? this.dump(mem, a) : err('that unit runs no program');
+          if (!mem) return err('that unit runs no program');
+          const dump = this.dump(mem, a);
+          return dump.isError ? dump : ok(`${variables(match.globalsOf(u.id))}\n--- memory ---\n${dump.text}`);
         },
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck delivered to your base: the program source it ran, its parts, and its memory at the moment it died. At most ${HARNESS.memReadBytes} bytes of memory per call.`, schema: obj({ id: INT, ...dumpArgs }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, the data it was built with, its program's variables and memory at the moment it died, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);
           if (!c) return err(`no delivered wreck with id ${a.id}. Delivered: ${match.state.factions[faction].captures.map((x) => x.id).join(', ') || 'none'}`);
-          const d = match.designs[c.designId];
+          const d = match.designs[c.designId], built = match.designs[c.partsDesign] ?? d;
           const mem = this.dump(c.memory, a);
           if (mem.isError) return mem;
-          return ok(`wreck ${c.id}, built by faction ${c.fromFaction} (${match.state.factions[c.fromFaction].name}), delivered at tick ${c.tick}\n` +
-            `design "${d.name}", parts ${JSON.stringify(d.parts)}\n--- source ---\n${d.source}\n--- memory ---\n${mem.text}`);
+          const head = `wreck ${c.id}, built by faction ${c.fromFaction} (${match.state.factions[c.fromFaction].name}), delivered at tick ${c.tick}\n` +
+            `running "${d.name}"${built !== d ? ` (built as "${built.name}", reflashed since)` : ''}, parts ${JSON.stringify(built.parts)}\n` +
+            `built with data: ${c.initData.length ? c.initData.join(', ') : 'none'}\n${variables(c.globals)}\n--- memory ---\n${mem.text}\n--- source ---\n`;
+          const src = page(d.source, a.from_line, HARNESS.toolResultChars - head.length - 200);
+          return typeof src === 'string' ? ok(head + src) : src;
         },
       },
       {

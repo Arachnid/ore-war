@@ -215,11 +215,53 @@ describe('tools', () => {
     const src = `// secret plan\nexport function tick(): void {}`;
     const theirs = await addDesign(m, 1, src);
     const memory = new Uint8Array(65536); memory[0] = 0xEE; memory[1] = 0xFF;
-    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, memory, tick: 5 });
+    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, partsDesign: theirs, memory, globals: [['nonce', '12345']], initData: [4, 5], tick: 5 });
     const r = await tools.call('read_capture', { id: 77, length: 32 });
     expect(r.text).toContain('// secret plan');
     expect(r.text).toContain('0000: eeff00');
+    expect(r.text).toContain('nonce = 12345');
+    expect(r.text).toMatch(/built with data: 4, 5/);
     expect((await tools.call('read_capture', { id: 78 })).isError).toBe(true);
+  });
+
+  it('long sources are read a page at a time, and a capture\'s memory is never crowded out', async () => {
+    const { m, tools } = await linked();
+    const lines = Array.from({ length: 400 }, (_x, i) => `// line ${i + 1} of a long program, padded to be long enough`);
+    const src = lines.join('\n') + '\nexport function tick(): void {}';
+    expect(src.length).toBeGreaterThan(2 * HARNESS.toolResultChars);
+    const theirs = await addDesign(m, 1, src);
+    const memory = new Uint8Array(65536); memory[0] = 0xAB;
+    m.state.factions[0].captures.push({ id: 80, fromFaction: 1, designId: theirs, partsDesign: theirs, memory, globals: [], initData: [], tick: 5 });
+    const first = await tools.call('read_capture', { id: 80, length: 32 });
+    expect(first.text).toContain('0000: ab00');
+    expect(first.text).toContain('// line 1 of');
+    expect(first.text).not.toContain('(cut off)');
+    const next = Number(/from_line[ =:]+(\d+)/.exec(first.text)![1]);
+    expect(next).toBeGreaterThan(1);
+    const second = await tools.call('read_capture', { id: 80, from_line: next });
+    expect(second.text).toContain(`// line ${next} of`);
+    expect(second.text).not.toContain(`// line ${next - 1} of`);
+
+    expect((await tools.call('save_design', { name: 'long', kind: 'base', source: src })).isError).toBeUndefined();
+    let seen = '', from = 1, calls = 0;
+    for (; from && calls < 20; calls++) {
+      const page = await tools.call('get_design', { name: 'long', from_line: from });
+      expect(page.text).not.toContain('(cut off)');
+      seen += page.text;
+      from = Number(/from_line[ =:]+(\d+)/.exec(page.text)?.[1] ?? 0);
+    }
+    for (const n of [1, 137, 400]) expect(seen).toContain(`// line ${n} of`);
+    expect(seen).toContain('export function tick(): void {}');
+  });
+
+  it('read_memory also lists the program\'s variables', async () => {
+    const { m, tools } = await linked();
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const id = await addDesign(m, 0, `let count: i32 = 0; export function tick(): void { count += 3; }`, {}, 'base');
+    m.apply([{ t: 'baseProgram', faction: 0, designId: id }]);
+    run(m, 2);
+    const r = await tools.call('read_memory', { unit: base.id, length: 32 });
+    expect(r.text).toContain('count = 6');
   });
 
   it('reflash needs a docked bot of one\'s own', async () => {

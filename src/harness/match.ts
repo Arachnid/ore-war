@@ -50,16 +50,20 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     return JSON.parse(text) as T;
   };
 
+  // Commands reach the game as the agents call their tools, and the agents run side by side.
+  // This is the order they were really applied in, which is the order a re-run must use.
+  const applied: Command[] = [];
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const lib = f.prep ? await Library.fromFile(f.prep) : await Library.withExamples();
     const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision });
-    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec }), agent: f.makeAgent(system) };
+    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied }), agent: f.makeAgent(system) };
   }));
 
   let skipped = 0, started = false;
   while (!match.finished()) {
     const tick = match.state.tick;
     if (tick % match.rules.wakeInterval === 0) {
+      applied.length = 0;
       const awake = sides.filter((_s, i) => match.state.factions[i].alive);
       const reports = await Promise.all(awake.map(async (side) => {
         side.tools.beginWake();
@@ -72,12 +76,10 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         return { side, obs, record };
       }));
       started = true;
-      const commands: Command[] = [];
       for (const { side, obs, record } of reports) {
         const fi = side.view.faction;
         if (record.skipped) skipped++;
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
-        commands.push(...side.tools.commands);
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
@@ -86,8 +88,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         };
         writer.push(scrub(line));
       }
-      // The tools applied these as they were called; this line is what lets a replay be re-run.
-      if (commands.length) writer.push({ k: 'cmd', tick, commands });
+      if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });
       setup.onProgress?.(tick);
     }
     rec.tick(match.tick());

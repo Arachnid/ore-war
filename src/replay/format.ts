@@ -19,7 +19,7 @@ export interface WakeLine {
   transcript: unknown[]; commands: Command[]; dms: { to: number; text: string }[]; notes: string; skipped?: string;
 }
 export type TickLine = { k: 'tick' } & TickRecord;
-export interface MemLine { k: 'mem'; t: number; id: number; data: string }
+export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
 export interface EndLine { k: 'end'; tick: number; ranking: number[] }
 export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;

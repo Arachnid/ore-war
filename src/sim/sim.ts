@@ -84,6 +84,8 @@ export class Match {
 
   unit(id: number): Unit | undefined { return this.byId.get(id); }
   memoryOf(id: number): Uint8Array | undefined { return this.instances.get(id)?.memory().slice(); }
+  /** A unit's program's module-level variables, by name. */
+  globalsOf(id: number): [string, string][] { return this.instances.get(id)?.globals() ?? []; }
   statsOf(u: Unit): Stats { return this.stats.get(u.partsDesign)!; }
 
   /** Put a bot on the map directly. Used by the factory, the test bench and tests. */
@@ -308,6 +310,7 @@ export class Match {
         s.wrecks.push({
           id: u.id, faction: u.faction, designId: u.programDesign, x: u.x, y: u.y, ore: u.ore, cargoFuel: u.cargoFuel,
           cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: 0,
+          partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], initData: [...u.initData],
         });
         rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
         if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
@@ -380,7 +383,10 @@ export class Match {
       s.tick, this.rng.state, s.units, s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
       s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length })),
-      [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory())]),
+      [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
+      // what each unit will hear and be handed next tick
+      [...this.radioIn].sort((a, b) => a[0] - b[0]),
+      [...this.touchIn].sort((a, b) => a[0] - b[0]).map(([id, ps]) => [id, ps.map((p) => [p.from, p.faction, sum(p.bytes)])]),
     ];
   }
 
@@ -415,7 +421,7 @@ export class Match {
     const f = s.factions[base.faction];
     base.ore += Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore;
     base.fuel += w.cargoFuel;
-    f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, memory: w.memory, tick: s.tick });
+    f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, memory: w.memory, globals: w.globals, initData: w.initData, tick: s.tick });
     // Only the receiving side hears about this. The wreck's original owner is told nothing.
     f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
     rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
