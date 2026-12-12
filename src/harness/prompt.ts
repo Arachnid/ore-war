@@ -52,7 +52,7 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 - Fuel: ${R.fuelPerMove} per step moved; 1 per ${R.stepsPerFuel} program steps; weapon fuel per shot; a transmission of power p costs ceil(p*p/${R.txCostDivisor}), at least 1. A bot with an empty tank cannot move, shoot or transmit and thinks at ${R.dryStepsPct}% speed.
 - Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
 - Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
-- A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source and memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
+- A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source, its module-level variables and its memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
 
 # Sight and contact
 
@@ -69,7 +69,7 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 
 # Programs
 
-Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page, and a wreck's memory can be read by whoever captures it.
+Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page, and a wreck's variables and memory can be read by whoever captures it. A program that recurses without end, or whose start-up code fails, stops for good: test before you build.
 
 - Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
 - Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.

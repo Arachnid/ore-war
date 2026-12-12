@@ -23,7 +23,7 @@ npm run arena -- view out/scripted/match-1.replay.gz
 |---|---|
 | `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and, for a series, `summary.json`. |
 | `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
-| `arena verify <replay>` | Re-runs the match from the replay's inputs and checks the state fingerprints match. Exits 1 if they do not. |
+| `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 
 ### The viewer
@@ -69,10 +69,10 @@ A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 m
 ## How a match works
 
 - The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.
-- Bot programs are AssemblyScript compiled to WebAssembly, with one 64 KB page of memory and a step budget per tick (one step per instruction). They run only inside that sandbox.
+- Bot programs are AssemblyScript compiled to WebAssembly, with one 64 KB page of memory and a step budget per tick (one step per instruction). They run only inside that sandbox, and they are compiled in a separate worker with a time and memory limit. A program that overruns its budget is paused until it has paid the steps back. One that corrupts its own memory into an endless loop, or recurses past the call-stack limit, is stopped for good; the match carries on.
 - Radio: 8 channels, one 32-bit word per unit per tick, heard a tick later with bearing and strength but no sender. Signals within 50% of the loudest on a channel are XORed together.
 - An agent sees what its base and its linked robots see. A robot is linked when a chain of the agent's units reaches it from the base, each hop in radio range of both ends. Robots out of contact are shown at their last known position; the agent is not told whether they still exist.
-- A robot with a hitch can tow a wreck home. The base scraps it for ore, and the agent can read the program and the memory it died with. Its former owner is told nothing.
+- A robot with a hitch can tow a wreck home. The base scraps it for ore, and the agent can read the program, its module-level variables and the memory it died with. Its former owner is told nothing.
 - Each model gets one prep session, with no map and no opponent, to build a library of tested designs and notes. That file is loaded at the start of every match it plays.
 
 The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
@@ -96,4 +96,4 @@ tests/               npm test (the viewer tests drive a real browser through Pla
 
 ## Status
 
-A proof of concept. Known cuts from the design: only wrecks can be towed (not stalled robots); move conflicts resolve in unit-id order; robots get a path-finding helper from the game; reflashing a robot wipes its memory; the viewer shows the true state only, with placeholder sprites. The numbers in `src/config.ts` have had one rough pass of balancing against the scripted baseline and no more.
+A proof of concept. Known cuts from the design: only wrecks can be towed (not stalled robots); move conflicts resolve in unit-id order; robots get a path-finding helper from the game; reflashing a robot wipes its memory; the viewer shows the true state only, with placeholder sprites. The numbers in `src/config.ts` have had one rough pass of balancing against the scripted baseline and no more. The model adapters are tested against local stand-in servers only; no match has yet been played against a live endpoint. A replay verifies only with the compiler version that recorded it.
