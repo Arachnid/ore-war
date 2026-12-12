@@ -95,7 +95,8 @@ export class FactionView {
 }
 
 const designName = (m: Match, u: Unit): string => {
-  const parts = m.designs[u.partsDesign]?.name ?? '?', prog = m.designs[u.programDesign]?.name ?? '?';
+  // The program its own base last gave it. A bot flashed in the field looks no different from here.
+  const parts = m.designs[u.partsDesign]?.name ?? '?', prog = m.designs[u.believed]?.name ?? '?';
   return parts === prog ? parts : `${parts}>${prog}`;
 };
 const table = (rows: (string | number)[][]): string => {

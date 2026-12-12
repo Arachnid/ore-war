@@ -277,6 +277,60 @@ describe('touch link', () => {
   });
 });
 
+describe('flashing', () => {
+  // Flashes the nearest bot of another faction, logs what flash() answered, and logs the data it was built with.
+  const VIRUS = `export function tick(): void { logi(1, initByte(0)); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { logi(2, flash(seenId(i))); return; } }`;
+  const said = (recs: ReturnType<typeof run>, id: number) => logsOf(recs, id).filter((l) => l.startsWith('2:'));
+  it('a bot that stays beside another long enough gives it its own program and build data, and nothing else', async () => {
+    const m = world(open(12, 8));
+    const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE, { armour: 3 });
+    const a = m.spawn(0, virus, 5, 4, [7]), b = m.spawn(1, idle, 6, 5, [9]); // diagonal neighbours
+    const fuel = a.fuel, hp = b.hp;
+    const recs = run(m, RULES.flashTicks - 1);
+    expect(b.programDesign).toBe(idle);
+    recs.push(...run(m, 1));
+    expect([b.programDesign, b.initData, b.faction, b.partsDesign, b.hp]).toEqual([virus, [7], 1, idle, hp]);
+    expect(fuel - a.fuel).toBeGreaterThanOrEqual(RULES.flashTicks * RULES.flashFuel);
+    expect(said(recs, a.id).slice(0, 2)).toEqual([`2: ${RULES.flashTicks - 1}`, `2: ${RULES.flashTicks - 2}`]);
+    expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, designId: virus, x: b.x, y: b.y });
+    // It sits idle for a moment, then runs the new program from a clean start.
+    expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('1: 7');
+  });
+  it('a target that moves off before the count is up keeps its program, and the count starts again', async () => {
+    const m = world(open(12, 8));
+    const virus = await addDesign(m, 0, VIRUS, { sensor: 2 });
+    const dodge = await addDesign(m, 1, `export function tick(): void { if (now() == 10) move(E); if (now() == 16) move(W); }`);
+    const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, dodge, 6, 4);
+    const recs = run(m, 17 + RULES.flashTicks - 1);
+    expect(b.programDesign).toBe(dodge);
+    expect(said(recs, a.id)).toContain('2: -1');
+    expect(said(recs, a.id).filter((l) => l === `2: ${RULES.flashTicks - 1}`).length).toBe(2);
+    run(m, 1);
+    expect(b.programDesign).toBe(virus);
+  });
+  it('flash refuses a base and a bot that is not adjacent, and a bot with no fuel cannot flash', async () => {
+    const m = world(open(12, 8));
+    const atBase = await addDesign(m, 0, FIND('BASE', 'true', 'logi(2, flash(seenId(i)));'));
+    const b = m.spawn(0, atBase, 2, 1);
+    const virus = await addDesign(m, 0, VIRUS, { sensor: 2 }), idle = await addDesign(m, 1, IDLE);
+    const far = m.spawn(0, virus, 5, 5), target = m.spawn(1, idle, 8, 5);
+    const dry = m.spawn(0, virus, 5, 1, [], 0), beside = m.spawn(1, idle, 6, 1);
+    const recs = run(m, RULES.flashTicks * 5);
+    expect(said(recs, b.id)[0]).toBe('2: -1');
+    expect(said(recs, far.id)[0]).toBe('2: -1');
+    expect([target.programDesign, beside.programDesign]).toEqual([idle, idle]);
+    expect(dry.fuel).toBe(0);
+  });
+  it('two bots flashing each other swap programs', async () => {
+    const m = world(open(12, 8));
+    const BOTH = (tag: number) => `export function tick(): void { logi(9, ${tag}); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
+    const one = await addDesign(m, 0, BOTH(1)), two = await addDesign(m, 1, BOTH(2));
+    const a = m.spawn(0, one, 5, 4), b = m.spawn(1, two, 6, 4);
+    run(m, RULES.flashTicks);
+    expect([a.programDesign, b.programDesign]).toEqual([two, one]);
+  });
+});
+
 describe('match rules', () => {
   it('a base at zero is eliminated and its bots keep running', async () => {
     const m = world(open(20, 10));

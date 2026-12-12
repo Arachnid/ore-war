@@ -247,7 +247,8 @@ export class ToolExecutor {
           const mem = match.memoryOf(u.id);
           if (!mem) return err('that unit runs no program');
           const dump = this.dump(mem, a);
-          return dump.isError ? dump : ok(`${variables(match.globalsOf(u.id))}\n--- memory ---\n${dump.text}`);
+          const foreign = u.programDesign !== u.believed ? 'This is not the program your base gave it: another bot has flashed it. Reflash it to put yours back.\n' : '';
+          return dump.isError ? dump : ok(`${foreign}${variables(match.globalsOf(u.id))}\n--- memory ---\n${dump.text}`);
         },
       },
       {

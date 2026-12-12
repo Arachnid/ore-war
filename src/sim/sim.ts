@@ -13,7 +13,7 @@ const MEM = 65536;
 const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
 interface Acts {
-  move?: number; fire?: number; mine?: number; refuel?: number; tow?: number; release?: boolean;
+  move?: number; fire?: number; mine?: number; refuel?: number; tow?: number; release?: boolean; flash?: number;
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
 }
 interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
@@ -65,7 +65,7 @@ export class Match {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
       fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: [],
-      partsDesign: -1, programDesign: -1, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+      partsDesign: -1, programDesign: -1, believed: -1, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
     fs.baseId = base.id;
     this.addUnit(base);
@@ -98,7 +98,8 @@ export class Match {
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: initData.map((b) => b & 255),
-      partsDesign: designId, programDesign: designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
+      partsDesign: designId, programDesign: designId, believed: designId, flashTarget: 0, flashCount: 0,
+      cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
     // If its start-up code fails here, the bot is still built; it just never runs.
@@ -137,7 +138,7 @@ export class Match {
         if (typeof d === 'string') return { ok: false, error: d };
         const inst = this.start(d, base);
         if (inst.dead) return { ok: false, error: `the program was not installed: its ${inst.dead}` };
-        base.programDesign = c.designId;
+        base.programDesign = base.believed = c.designId;
         this.instances.set(base.id, inst);
         return { ok: true };
       }
@@ -148,7 +149,7 @@ export class Match {
       if (typeof d === 'string') return { ok: false, error: d };
       const inst = this.start(d, u);
       if (inst.dead) return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` };
-      u.programDesign = c.designId;
+      u.programDesign = u.believed = c.designId;
       u.reflashUntil = this.state.tick + this.rules.reflashTicks;
       this.instances.set(u.id, inst);
       return { ok: true };
@@ -319,6 +320,28 @@ export class Match {
         rec.ev.push({ type: 'eliminated', faction: u.faction, id: u.id });
       }
       this.removeUnit(u);
+    }
+    // Flashing. A bot that has kept at it beside the same bot for long enough overwrites that bot's program and
+    // build data with its own. The bot keeps its faction, parts and cargo; neither side's base is told.
+    const flashed: { target: Unit; by: Unit; designId: number; data: number[] }[] = [];
+    for (const u of s.units) {
+      if (u.kind !== 'bot') continue;
+      const id = this.acts.get(u.id)?.flash;
+      const v = id === undefined ? undefined : this.byId.get(id);
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || u.fuel < R.flashFuel) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      u.fuel -= R.flashFuel;
+      u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
+      u.flashTarget = v.id;
+      if (u.flashCount < R.flashTicks) continue;
+      flashed.push({ target: v, by: u, designId: u.programDesign, data: [...u.initData] });
+      u.flashTarget = 0; u.flashCount = 0;
+    }
+    for (const x of flashed) {
+      const v = x.target;
+      v.programDesign = x.designId; v.initData = x.data; v.reflashUntil = t + 1 + R.reflashTicks;
+      v.flashTarget = 0; v.flashCount = 0;
+      this.instances.set(v.id, this.start(this.designs[x.designId], v));
+      rec.ev.push({ type: 'flashed', id: v.id, faction: x.by.faction, designId: x.designId, x: v.x, y: v.y });
     }
     // Solar.
     if (t % R.solarInterval === R.solarInterval - 1)
@@ -504,6 +527,11 @@ export class Match {
       refuel: (amount) => (isBot ? once('refuel', amount) : 0),
       tow: (id) => (isBot && this.statsOf(u).hitch ? once('tow', id) : 0),
       release: () => (isBot && u.towing ? once('release', true) : 0),
+      flash: (id) => {
+        const v = this.byId.get(id);
+        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || u.fuel < R.flashFuel || !once('flash', id)) return -1;
+        return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
+      },
       log: (ptr) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, inst.readString(ptr).slice(0, 200)]); },
       logi: (tag, value) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, `${tag}: ${value}`]); },
     };

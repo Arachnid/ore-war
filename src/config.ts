@@ -18,6 +18,8 @@ export const RULES = {
   txCostDivisor: 16, // fuel = ceil(power^2 / divisor), minimum 1
   pathDirCost: 60,
   reflashTicks: 10,
+  flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
+  flashFuel: 1,   // fuel per tick of flashing
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   memKeyframe: 500,
   hashInterval: 100,

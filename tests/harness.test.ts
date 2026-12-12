@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { gunzipSync, strFromU8 } from 'fflate';
 import { PNG } from 'pngjs';
 import { describe, expect, it } from 'vitest';
-import { HARNESS, type Budgets } from '../src/config';
+import { HARNESS, RULES, type Budgets } from '../src/config';
 import type { Block, CompleteRequest, Completion, ModelAdapter, Msg } from '../src/harness/adapters/types';
 import { LlmAgent } from '../src/harness/agent';
 import { Library, readPrep, writePrep } from '../src/harness/library';
@@ -384,6 +384,24 @@ describe('observation', () => {
     const o = see();
     expect(o.data.own).toEqual([]);
     expect(o.text).toMatch(new RegExp(`unit ${u.id} lost at \\(4,2\\)`));
+  });
+
+  it('a bot flashed in the field is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
+    const { m, lib, step, see } = await scene();
+    const tools = new ToolExecutor(lib, { match: m, faction: 0 });
+    const VIRUS = `let marker: i32 = 0; export function tick(): void { marker += 7; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
+    const hauler = await addDesign(m, 0, IDLE, ANT);
+    const virus = m.registerDesign({ ...m.designs[await addDesign(m, 1, VIRUS)], name: 'trojan' });
+    const mine = m.spawn(0, hauler, 3, 3);                 // docked at our base, and in contact
+    m.spawn(1, virus, 4, 4);                               // an enemy beside it
+    step(RULES.flashTicks + RULES.reflashTicks + 2);
+    expect(m.unit(mine.id)!.programDesign).toBe(virus);
+    const o = see();
+    expect(o.text).toMatch(new RegExp(`^${mine.id} +${m.designs[hauler].name} `, 'm'));
+    expect(o.text).not.toContain('trojan');
+    const read = await tools.call('read_memory', { unit: mine.id, length: 16 });
+    expect(read.text).toContain('This is not the program your base gave it');
+    expect(read.text).toMatch(/marker = (7|14|21)\b/);
   });
 
   it('remembers a deposit at the amount last seen', async () => {

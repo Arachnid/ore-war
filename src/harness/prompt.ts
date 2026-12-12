@@ -72,6 +72,7 @@ armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks pe
 - Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
 - Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
 - A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source, its module-level variables and its memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
+- Flashing: a bot can overwrite another bot's program with its own (flash). It must stay in one of the 8 cells around the same bot for ${R.flashTicks} ticks in a row, at ${R.flashFuel} fuel a tick; if either moves away the count starts again. The flashed bot gets the flasher's program and build data, loses its memory, sits idle for ${R.reflashTicks} ticks and then runs the new program. It keeps its faction, parts, fuel and cargo. This works on anyone's bots. Use it to carry a fixed program out to your own bots in the field, or to turn another faction's bot: a turned bot still counts as theirs, so their base still refuels it and still lists it under its old design. Nobody is told that a flash happened; read_memory on a bot docked at your base shows whether it still runs your program.
 
 # Sight and contact
 
@@ -92,7 +93,7 @@ Programs are written in AssemblyScript, a strict TypeScript subset compiled to W
 
 - Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
 - Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.
-- Actions (move, fire, mine, transfer, refuel, tow, release, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
+- Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
 - Per-bot data: queue_build can give each bot up to 256 bytes, read with initByte(). Use it for posts, roles or keys.
 - Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
 
@@ -118,7 +119,7 @@ ${o.examples === false
 - Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, radio_log, read_memory, read_capture, send_dm, end_turn.
 - Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.
 - The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.
-- A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them.`);
+- A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them, or another bot flashes them in the field. You cannot reprogram a bot over the radio, and your program is the only thing a bot obeys. So give every program a way to be called home: listen for a word of yours that means "return to base" (signed, so that nobody else can send it), and have the base program able to send it. A fleet with no recall that jams or misbehaves stays that way until something reaches it.`);
 
   if (o.mode === 'prep') {
     s.push(`# This session: prep
