@@ -31,7 +31,9 @@ npm run arena -- view out/scripted/match-1.replay.gz
 
 `arena view` shows the true state of the match: every unit, whoever could see it. Play, pause, scrub and change speed along the bottom; drag to move the view, scroll to zoom, and use the minimap to jump. Click a unit to see its hull, fuel, cargo, parts, what it lately sent and heard on the radio, and what it logged; **Program source** shows the program it is running. Click an event or a faction to go there. Space plays and pauses; the arrow keys step one tick (fifty with Shift); `f` fits the map.
 
-A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
+**Inspect** (or `i`) opens the inspector on the selected robot, base or wreck. The viewer runs the match again in the browser, in a Web Worker, from what the replay recorded (map, seed, rules, every design's compiled program and every command; no compiler is needed), so it can show the exact state at any tick: the program's design name and source, the firmware the robot carries, its module-level variables by name, and a hex view of its 64 KB memory a 1 KB page at a time, with the bytes and variables changed since the tick before marked. The strip of 64 pages shows which hold anything (grey) and which changed (gold); **Auto** follows the changes. A wreck shows the memory and variables it died with. While it runs, the re-simulation checks the replay's state hashes; the note at the bottom left of the map says whether it matches the recording, and from which tick it does not. It keeps a snapshot every 100 ticks, so a jump backwards replays at most that many ticks (a 6,000-tick two-faction match runs in about 2.5 seconds; a seek anywhere takes about 15 ms, 40 ms at worst). The engine is `src/replay/resim.ts` (its API is documented at the top of the file); scripts reach it through the controller: `controller.inspect(unitId?, frame?)` resolves to the program, firmware, variables and memory, and `openInspector()` and `setMemoryPage()` drive the panel.
+
+A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
@@ -110,7 +112,7 @@ src/config.ts        every tunable number: rules, parts, harness budgets
 src/sim/             the simulator
 src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
-src/replay/          replay format, writer, reader, verify
+src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
 src/cli.ts           the arena command
 viewer/              the replay viewer (Vite + PixiJS)

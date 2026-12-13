@@ -107,6 +107,53 @@ describe('viewer', () => {
     expect(cam2.x).toBeGreaterThan(cam1.x);
   });
 
+  it('the inspector shows a unit\'s variables and memory, re-simulated, and a wreck\'s as it died', async () => {
+    const id = await page.evaluate(() => {
+      const a = (window as any).__arena;
+      a.controller.pause(); a.controller.goTo(300);
+      const u = a.model.units(300).find((x: any) => x.kind === 'bot' && a.model.unit(299, x.id));
+      a.controller.select(u.id);
+      return u.id as number;
+    });
+    await page.locator('#panel button.inspect').click();
+    expect(await page.evaluate(() => (window as any).__arena.controller.state.inspector)).toBe(true);
+    await page.waitForSelector('#inspector .vars tr');
+    await page.waitForSelector('#inspector .hex .row');
+    const text = await page.locator('#inspector').innerText();
+    expect(text).toContain(`#${id}`);
+    expect(text).toMatch(/Program source/);
+    expect(text).toMatch(/byte(s)? changed since the tick before/);
+    expect(await page.locator('#inspector .pages button').count()).toBe(64);
+    // the controller gives the same as the page shows, for a script to use
+    const ins = await page.evaluate(async () => {
+      const v = await (window as any).__arena.controller.inspect();
+      return { id: v.id, frame: v.frame, mem: v.memory.length, globals: v.globals.map((g: any) => g.name), changed: v.changedCount };
+    });
+    expect(ins).toMatchObject({ id, frame: 300, mem: 65536 });
+    for (const g of ins.globals) expect(await page.locator('#inspector .vars').innerText()).toContain(g);
+    if (ins.changed) expect(await page.locator('#inspector .hex b').count()).toBeGreaterThan(0);
+    // another page of memory, picked through the controller
+    await page.evaluate(() => (window as any).__arena.controller.setMemoryPage(63));
+    await page.waitForSelector('#inspector .hex[data-page="63"]');
+    await page.evaluate(() => (window as any).__arena.controller.setMemoryPage(null));
+    // stepping on follows the unit
+    await page.keyboard.press('ArrowRight');
+    await page.waitForFunction(() => document.getElementById('inspector')!.dataset.frame === '301');
+    // a wreck: the memory it died with
+    const wreck = await page.evaluate(() => {
+      const a = (window as any).__arena, e = a.model.events.find((x: any) => x.type === 'died' && a.model.wrecks(x.frame).some((w: any) => w.id === x.id));
+      a.controller.goTo(e.frame); a.controller.select(e.id);
+      return e.id as number;
+    });
+    await page.waitForFunction((w) => document.querySelector('#inspector h2')?.textContent?.includes(`Wreck of`) && document.querySelector('#inspector h2')!.textContent!.includes(`#${w}`), wreck);
+    await page.waitForSelector('#inspector .hex .row');
+    // the whole replay checks out against its hashes
+    await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
+    await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
+    await page.keyboard.press('i');
+    expect(await page.locator('#inspector').isHidden()).toBe(true);
+  });
+
   it('a link can open at a tick with a unit selected', async () => {
     const id = await page.evaluate(() => (window as any).__arena.model.units(450).find((u: any) => u.kind === 'bot').id);
     await page.goto(`${url}?t=450&select=${id}`);

@@ -143,6 +143,7 @@ export class Resim {
 
   /** The match at the start of tick `t` (before its commands), clamped to 0..length. */
   seekTick(t: number): Match {
+    if (Number.isNaN(t)) throw new Error('a tick must be a number');
     const target = Math.max(0, Math.min(this.length, Math.floor(t)));
     if (target !== this.tick) {
       let from: MatchSnapshot | undefined;

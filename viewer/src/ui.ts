@@ -4,6 +4,7 @@
 import { COLOURS } from '../../src/palette';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import type { Controller } from './controller';
+import { Inspector } from './inspector';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import type { Scene } from './scene';
 import { CELL } from './sprites';
@@ -26,9 +27,10 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 export class Ui {
   private dirty = true;
-  private last = { tick: -1, selected: undefined as number | null | undefined, cam: '' };
+  private last = { tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false };
   private terrain: HTMLCanvasElement;
   private scale: number;
+  private inspector: Inspector;
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene) {
     ctl.onChange(() => { this.dirty = true; });
@@ -59,6 +61,7 @@ export class Ui {
     mini.addEventListener('pointerdown', (e) => { mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', (e) => { if (e.buttons & 1) jump(e); });
     this.marks();
+    this.inspector = new Inspector(model, ctl);
   }
 
   fit(): void { this.ctl.setCamera(this.model.map.width / 2, this.model.map.height / 2, this.scene.fitZoom()); }
@@ -74,6 +77,7 @@ export class Ui {
     else if (e.key === 'Home') this.ctl.step(-this.model.length);
     else if (e.key === 'End') this.ctl.step(this.model.length);
     else if (e.key === 'f') this.fit();
+    else if (e.key === 'i') this.ctl.openInspector(!this.ctl.state.inspector);
     else if (e.key === 'Escape') this.ctl.select(null);
     else return;
     e.preventDefault();
@@ -94,9 +98,10 @@ export class Ui {
       this.feed();
       this.banner();
     }
-    if (tickChanged || selChanged) this.panel();
+    if (tickChanged || selChanged || s.inspector !== this.last.inspector) this.panel();
     if (tickChanged || selChanged || cam !== this.last.cam) this.minimap();
-    this.last = { tick: s.tick, selected: s.selected, cam };
+    this.inspector.update();
+    this.last = { tick: s.tick, selected: s.selected, cam, inspector: s.inspector };
   }
 
   private place(faction: number): string | null {
@@ -166,6 +171,14 @@ export class Ui {
     $<HTMLDialogElement>('source').showModal();
   }
 
+  /** Opens the memory and source inspector on the selected unit. */
+  private inspectButton(): HTMLElement | null {
+    if (!this.ctl.resimSource) return null;
+    const b = h('button', { class: 'inspect', title: 'Memory, variables and source, re-simulated (I)' }, this.ctl.state.inspector ? 'Inspecting' : 'Inspect');
+    b.addEventListener('click', () => this.ctl.openInspector(!this.ctl.state.inspector));
+    return b;
+  }
+
   private panel(): void {
     const { tick, selected } = this.ctl.state, panel = $('panel');
     if (selected === null) {
@@ -190,7 +203,8 @@ export class Ui {
         h('dt', {}, 'Position'), h('dd', {}, `${wreck.x}, ${wreck.y}`),
         h('dt', {}, 'Destroyed'), h('dd', {}, died ? `tick ${this.model.tickOf(died.frame)}` : 'unknown'),
         h('dt', {}, 'Now'), h('dd', {}, wreck.carriedBy ? `under tow by #${wreck.carriedBy}` : 'lying where it fell')),
-        h('div', { class: 'hint' }, 'A base that takes in a wreck scraps it for ore, and its agent can read the program and memory it died with. Its former owner is not told.'));
+        h('div', { class: 'hint' }, 'A base that takes in a wreck scraps it for ore, and its agent can read the program and memory it died with. Its former owner is not told.'),
+        this.inspectButton() ?? '');
       return;
     }
     const back = h('button', {}, k ? `Go to tick ${this.model.tickOf(k.lastFrame)}, when it was last on the map` : 'Clear');
@@ -224,7 +238,7 @@ export class Ui {
       h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}` }, h('span', { class: 'swatch' }),
         isBase ? `${this.name(u.faction)} base #${u.id}` : `${this.name(u.faction)} ${u.design} #${u.id}`,
         h('small', {}, isBase ? `running “${u.program}”` : [u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
-        source),
+        source, this.inspectButton()),
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },
         h('div', {}, stats),
