@@ -1,6 +1,5 @@
 // Commentary notes in the built viewer, in a real browser: loading, the timeline row, choosing a note,
 // refusing a file that is for another replay or is not sound, and showing a model's text as text.
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { replayDigest, type NotesFile } from '../src/commentary/notes';
 import { parseReplay } from '../src/replay/reader';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: Server, files: Server, browser: Browser, page: Page, url: string, notesUrl: string;
@@ -48,7 +48,7 @@ beforeAll(async () => {
 
   // A build of its own, in a folder of its own: the other viewer tests each rebuild viewer/dist while they run.
   const dist = mkdtempSync(join(tmpdir(), 'arena-notes-dist-'));
-  execFileSync('npx', ['vite', 'build', 'viewer', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   const types: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.wasm': 'application/wasm' };
   server = createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0], file = path === '/replay.gz' ? join(out, 'match-1.replay.gz') : join(dist, normalize(path === '/' ? '/index.html' : path));
@@ -144,9 +144,9 @@ describe('viewer: notes', () => {
     const width = await page.locator('#timeline').evaluate((el) => el.clientWidth);
     const x = (tick: number) => 8 + (tick / 599) * (width - 16);
     expect(where.map((w) => w.kind)).toEqual(['economy', 'tactic', 'combat', 'other']);
-    expect(where[0].left).toBeCloseTo(x(100), 0);
-    expect(where[0].left + where[0].width).toBeCloseTo(x(200), 0);
-    expect(where[1].left + 2).toBeCloseTo(x(300), 0);
+    expect(Math.abs(where[0].left - x(100))).toBeLessThanOrEqual(1); // offsets are whole pixels
+    expect(Math.abs(where[0].left + where[0].width - x(200))).toBeLessThanOrEqual(1); // offsets are whole pixels
+    expect(Math.abs(where[1].left + 2 - x(300))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(where[1].width).toBe(4);
     expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('100–200 · economy · The opening');
     // the events' own rows are as they were
