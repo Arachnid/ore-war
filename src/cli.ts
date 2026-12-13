@@ -1,16 +1,17 @@
-// arena prep | run | view | verify
+// arena prep | run | view | verify | commentate
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
-import { dirname, extname, join, resolve, sep } from 'node:path';
+import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { HARNESS, type Budgets, type Rules } from './config';
+import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
+import { HARNESS, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { AnthropicAdapter } from './harness/adapters/anthropic';
 import { OpenAiAdapter } from './harness/adapters/openai';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { readPrep, writePrep, type PrepFile } from './harness/library';
-import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
+import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
@@ -44,6 +45,13 @@ export interface ArenaConfig {
   /** A map file for simulate_match in prep, relative to the config. Default: the built-in practice map, so that prep learns nothing of the match map. */
   practiceMap?: string;
 }
+/** What `arena commentate` reads: the commentator's model, named as a match config names a faction's. */
+export interface CommentatorConfig {
+  commentator: EndpointConfig & { price?: Price };
+  budgets?: Partial<CommentaryBudgets>;
+  /** Extra text for the commentator's prompt. --instructions adds to it. */
+  instructions?: string;
+}
 
 const USAGE = `Usage:
   arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>] [--one-shot true|false]
@@ -51,7 +59,10 @@ const USAGE = `Usage:
                                                                      one-shot wakes each agent once, at tick 0
   arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
   arena verify <replay.gz>                                           re-run a replay and check it matches
-  arena view <replay.gz> [--port <n>]                                 open the viewer on a replay`;
+  arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
+  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
+                                                                     have a model study a replay and write its notes
+                                                                     and shots files beside it`;
 
 class UserError extends Error {}
 
@@ -82,13 +93,13 @@ function loaded(path: string, flags: Record<string, string>) {
 const int = (s: string, what: string): number => { const n = Number(s); if (!Number.isInteger(n) || n < 0) throw new UserError(`${what} must be a whole number`); return n; };
 
 /** The key is read from the environment here and goes nowhere but the adapter and the scrub list. */
-function keyOf(f: FactionConfig): string {
+function keyOf(f: EndpointConfig, who: string): string {
   const env = f.apiKeyEnv ?? (f.adapter === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY');
   const key = process.env[env];
-  if (!key) throw new UserError(`faction "${f.name}": environment variable ${env} is not set. It should hold the API key for ${f.model}.`);
+  if (!key) throw new UserError(`${who}: environment variable ${env} is not set. It should hold the API key for ${f.model}.`);
   return key;
 }
-function adapterFor(f: FactionConfig, key: string): ModelAdapter {
+function adapterFor(f: EndpointConfig, key: string): ModelAdapter {
   return f.adapter === 'anthropic'
     ? new AnthropicAdapter({ model: f.model!, apiKey: key, baseUrl: f.baseUrl, effort: f.effort, thinking: f.thinking, refusalFallback: f.refusalFallback, timeoutMs: f.timeoutMs })
     : new OpenAiAdapter({ model: f.model!, apiKey: key, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', maxTokensParam: f.maxTokensParam, timeoutMs: f.timeoutMs });
@@ -102,7 +113,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
   const secrets: string[] = [];
   const factions: FactionSetup[] = cfg.factions.map((f) => {
     if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent(oneShot ? oneShotPolicy : undefined) };
-    const key = keyOf(f);
+    const key = keyOf(f, `faction "${f.name}"`);
     secrets.push(key);
     const p = prepPath(f, dir, out);
     let prep: PrepFile | null = null;
@@ -177,7 +188,7 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   mkdirSync(out, { recursive: true });
   let failed = 0;
   for (const f of todo) {
-    const key = keyOf(f);
+    const key = keyOf(f, `faction "${f.name}"`);
     const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
     const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
@@ -200,6 +211,58 @@ async function verify(args: string[], log: Log): Promise<number> {
   if (r.ok) { log(`verified: re-running gave the same state at all ${r.checked} checkpoints over ${replay.end?.tick ?? replay.ticks.length} ticks`); return 0; }
   log(`NOT VERIFIED: ${r.reason ?? `re-running diverges from the replay by tick ${r.firstMismatchTick}`}`);
   return 1;
+}
+
+/** Have a model study one replay and write `<name>.notes.json`, `<name>.shots.json` and `<name>.commentary.json`. */
+async function commentate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const [path] = args;
+  if (!path || !flags.config) throw new UserError(USAGE);
+  if (!existsSync(path)) throw new UserError(`no such replay file: ${path}`);
+  if (!existsSync(flags.config)) throw new UserError(`no such config file: ${flags.config}`);
+  let cfg: CommentatorConfig;
+  try { cfg = JSON.parse(readFileSync(flags.config, 'utf8')); } catch (e) { throw new UserError(`${flags.config} is not valid JSON: ${(e as Error).message}`); }
+  const c = cfg?.commentator;
+  if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "anthropic", "model": "...", "apiKeyEnv": "..." }');
+  if (c.adapter !== 'openai' && c.adapter !== 'anthropic') throw new UserError('config: commentator: adapter must be "openai" or "anthropic"');
+  if (!c.model || typeof c.model !== 'string') throw new UserError('config: the commentator needs a model');
+  if (c.vision) throw new UserError('config: commentator: vision must be false (the commentator works from text alone)');
+  const budgets: Partial<CommentaryBudgets> = {};
+  for (const [k, v] of Object.entries(cfg.budgets ?? {})) {
+    if (!(k in COMMENTARY_BUDGETS)) throw new UserError(`config: budgets: unknown budget "${k}". Budgets: ${Object.keys(COMMENTARY_BUDGETS).join(', ')}`);
+    if (typeof v !== 'number' || !(v > 0)) throw new UserError(`config: budgets: ${k} must be a number above 0`);
+    budgets[k as keyof CommentaryBudgets] = v;
+  }
+  const bytes = new Uint8Array(readFileSync(path));
+  try { parseReplay(bytes); } catch (e) { throw new UserError(`${path} is not a replay: ${(e as Error).message}`); }
+  const key = keyOf(c, 'commentator');
+  // The key goes to the adapter and to the scrubber. Everything written or logged from here on passes the scrubber.
+  const scrub = scrubber([key]);
+  const say: Log = (line) => log(scrub(line));
+  const B = { ...COMMENTARY_BUDGETS, ...budgets }, price = c.price ?? PRICES[c.model];
+  const instructions = [cfg.instructions, flags.instructions].filter((t) => typeof t === 'string' && t.trim()).join('\n\n');
+  say(`commentary by ${c.model}: up to ${B.toolCalls} tool calls, ${B.outputTokens} output tokens` + (price ? `, $${B.maxUsd}` : ' (no price is known for this model, so there is no spending limit)') + '…');
+  const r = await runCommentary({
+    replay: bytes, adapter: adapterFor(c, key), model: c.model, price, budgets, instructions, secrets: [key],
+    onProgress: (p) => say(`  round ${p.round}: ${p.toolCalls} tool calls, ${p.notes} note(s), ${p.shots} shot(s)` + (p.usd === null ? '' : `, $${p.usd.toFixed(2)}`)),
+  });
+  const out = resolve(flags.out ?? dirname(path));
+  mkdirSync(out, { recursive: true });
+  // match-1.replay.gz -> match-1.notes.json, beside it or in --out
+  const name = basename(path).replace(/\.gz$/, '').replace(/\.(replay|jsonl|json)$/, '') || 'match';
+  const files: Record<string, string> = {};
+  for (const kind of ['notes', 'shots'] as const) {
+    if (!r[kind]) continue;
+    files[kind] = `${name}.${kind}.json`;
+    writeFileSync(join(out, files[kind]), JSON.stringify(r[kind], null, 1));
+  }
+  const { notes, shots, transcript, ...rest } = r;
+  const report = join(out, `${name}.commentary.json`);
+  writeFileSync(report, JSON.stringify(scrub({ replay: basename(path), ...rest, files, transcript }), null, 1));
+  say(`commentary: ${describeUsage(r.usage, r.usd)}`);
+  if (r.error) { say(`commentary: ${r.error}  ->  ${report}`); return 1; }
+  say(`commentary: ${notes ? `${notes.notes.length} note(s)` : 'no notes'}, ${shots ? `${shots.shots.length} shot(s)` : 'no shots'}` + (r.finished ? '' : `, UNFINISHED (stopped: ${r.stoppedBecause}${r.detail ? `, ${r.detail}` : ''})`)
+    + `  ->  ${[...Object.values(files), basename(report)].map((f) => join(out, f)).join(', ')}`);
+  return r.finished ? 0 : 1;
 }
 
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
@@ -240,6 +303,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'prep') return await prep(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
+    if (cmd === 'commentate') return await commentate(rest, flags, log);
     log(USAGE);
     return 1;
   } catch (e) {

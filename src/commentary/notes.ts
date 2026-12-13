@@ -4,8 +4,6 @@
 // A notes file is untrusted (a model wrote it): `validateNotes` checks every field against the bounds here and
 // gives back a fresh copy with nothing in it but the known fields. Works in Node and in a browser.
 // Format: docs/superpowers/specs/2026-12-13-m4-commentary.md, section 3.1.
-import { gunzipSync } from 'fflate';
-
 export const NOTE_KINDS = ['tactic', 'protocol', 'deception', 'diplomacy', 'economy', 'combat', 'bug', 'turning-point', 'other'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 /** seen: read straight from the record. inferred: follows from it. guess: the author's reading. */
@@ -161,20 +159,5 @@ export function parseNotes(text: string): NotesResult {
   return validateNotes(json);
 }
 
-/**
- * The name notes and shots files know a replay by: the SHA-256, in lower-case hex, of the replay's UNCOMPRESSED
- * bytes. A replay file may be gzipped or plain (the reader, src/replay/reader.ts, takes either, telling them
- * apart by gzip's two magic bytes); this tells them apart the same way and unpacks first, so a replay has one
- * digest however it is stored or served. Uses WebCrypto, which Node and browsers both have (a browser only on
- * https or localhost).
- */
-export async function replayDigest(bytes: Uint8Array): Promise<string> {
-  let raw = bytes;
-  if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
-    try { raw = gunzipSync(bytes); } catch { throw new Error('this file is not a replay (it could not be unpacked)'); }
-  }
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) throw new Error('SHA-256 is not available here (a browser offers it only on https or localhost)');
-  const hash = new Uint8Array(await subtle.digest('SHA-256', raw as Uint8Array<ArrayBuffer>));
-  return [...hash].map((b) => b.toString(16).padStart(2, '0')).join('');
-}
+// The digest lives in digest.ts (shots use it too); it is offered here as well, as notes were the first to need it.
+export { replayDigest } from './digest';

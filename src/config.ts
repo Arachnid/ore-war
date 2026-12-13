@@ -141,5 +141,21 @@ export const HARNESS = {
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
+  // The commentator: one session over one replay. A commentator config may override the first five.
+  commentary: {
+    toolCalls: 200,          // tool calls in the whole session
+    outputTokens: 150_000,   // output tokens in the whole session, reasoning included
+    maxUsd: 15,              // stop once the session has cost this much; only where the model's price is known
+    contextTokens: 150_000,  // conversation size at which the oldest rounds are dropped
+    maxTokensPerCall: 8_000,
+    roundToolCalls: 10,      // the session is cut into rounds of about this many tool calls; old rounds are what gets dropped
+    failedRounds: 2,         // rounds lost in a row to a failed model call or an empty reply before giving up
+    idleRounds: 3,           // rounds in a row with no tool call before giving up
+    notes: 60, shots: 40,    // the most of each one commentary may hold
+    // What the prompt asks of the cut. Advice, not a rule: a short match may need less.
+    cut: { shotsMin: 6, shotsMax: 20, minutesMin: 2, minutesMax: 6 },
+  },
 };
 export type Budgets = Pick<typeof HARNESS, 'toolCallsPerWake' | 'outputTokensPerWake' | 'maxTokensPerCall' | 'contextTokens'>;
+/** What one commentary may use. */
+export type CommentaryBudgets = Pick<typeof HARNESS.commentary, 'toolCalls' | 'outputTokens' | 'maxUsd' | 'contextTokens' | 'maxTokensPerCall'>;

@@ -324,6 +324,6 @@ describe('replayDigest', () => {
   });
   it('says so where there is no WebCrypto', async () => {
     vi.stubGlobal('crypto', undefined);
-    try { await expect(replayDigest(strToU8(text))).rejects.toThrow(/cannot work out a SHA-256/); } finally { vi.unstubAllGlobals(); }
+    try { await expect(replayDigest(strToU8(text))).rejects.toThrow(/SHA-256 is not available/); } finally { vi.unstubAllGlobals(); }
   });
 });
