@@ -88,7 +88,7 @@ describe('home', () => {
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
     api.ratings = []; api.matches = []; api.running = [];
     await page.goto(`${api.url}/`);
-    await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated matches yet.');
+    await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated series yet.');
     await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
@@ -119,13 +119,15 @@ describe('a model', () => {
     expect(await page.locator('#rating').innerText()).toBe('1104');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
-    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated matches 4');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4');
     expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);
     expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
     expect(await page.locator('#graph circle').count()).toBe(4);
-    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated matches, with its uncertainty');
+    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated results, with its uncertainty');
     expect(await page.locator('#history a').count()).toBe(4);
-    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/m/${fakeId(103)}`);
+    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series?id=${fakeId(700)}`);
+    expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
+    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -142,7 +144,7 @@ describe('a model', () => {
 
   it('says so for a model with no rated matches, for no name, and for a failed load', async () => {
     await page.goto(`${api.url}/models?name=${encodeURIComponent('<b>nobody</b>')}`);
-    await expect.poll(() => page.locator('#state').innerText()).toContain('No rated matches for this model.');
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No rated results for this model.');
     expect(await page.locator('#profile').isHidden()).toBe(true);
     await page.goto(`${api.url}/models`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No model named.');
@@ -154,6 +156,41 @@ describe('a model', () => {
     await page.locator('#state button').click();
     await page.waitForSelector('#history a');
     expect(await page.locator('#name').innerText()).toBe('scripted');
+  });
+});
+
+describe('a series', () => {
+  it('opens from a model result and shows model and pair verdicts', async () => {
+    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.locator('#history a').first().click();
+    await page.waitForSelector('#series:not([hidden])');
+    expect(await page.locator('#headline').innerText()).toBe('claude-opus-5-5 v claude-sonnet-5-5 v gpt-x');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('2 maps · 32 games a pair');
+    expect(await page.locator('#models-rows tr').count()).toBe(2);
+    expect(await page.locator('#models-rows tr').first().innerText()).toMatch(/claude-opus-5-5\s+v\s+claude-sonnet-5-5\s+claude-opus-5-5\s+75%/);
+    expect(await page.locator('#pairs-rows tr').count()).toBe(3);
+    expect(await page.locator('#pairs-rows tr').nth(1).innerText()).toContain('Not separated');
+    expect(await page.locator('#pairs-rows tr').nth(2).locator('td').last().innerText()).toBe('No');
+    expect(await page.locator('#pairs-rows a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
+    expect(await page.locator('#file').getAttribute('href')).toBe(`/api/series/${fakeId(700)}/file`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-series-desktop.png'), fullPage: true });
+  });
+
+  it('fits a phone', async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${api.url}/series?id=${fakeId(700)}`);
+    await page.waitForSelector('#series:not([hidden])');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-series-mobile.png'), fullPage: true });
+  });
+
+  it('says so for an unknown series and for none named', async () => {
+    await page.goto(`${api.url}/series?id=nope`);
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No such series.');
+    await page.goto(`${api.url}/series`);
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No series named.');
   });
 });
 

@@ -1,5 +1,5 @@
 // The system prompt: the rules as the simulator implements them, with every number read from config.
-import { HARNESS, PARTS, PART_NAMES, RULES, collapseOf, peakWatts, txCost, type Budgets, type Rules } from '../config';
+import { HARNESS, PARTS, PART_NAMES, RULES, peakWatts, siegePct, siegeStart, txCost, type Budgets, type Rules } from '../config';
 import { LOOK } from '../look/types';
 import { apiReference } from '../bot/prelude';
 import { START_BUDGET } from '../bot/runtime';
@@ -105,15 +105,16 @@ This wake-up is the only one you get. When your turn ends the match runs to its 
 - Your programs must find what you would have looked for yourself: deposits, the enemy base, where the fighting is. Bots can tell the base by touch or radio, and the base can send orders the same ways.
 - There are no direct messages: no agent is woken to read one.
 - Use the turn to adapt what you prepared to what the report shows (the map's size, where your base is, what is in sight), and test changes before you rely on them. A program that traps or jams will not be fixed.`;
-/** The collapse, as players are told it; empty when it is off. */
-const collapseRules = (R: Rules): string => {
-  const c = collapseOf(R);
-  if (!c) return '';
-  return ` Waiting does not hold a lead: from tick ${c.start} every base loses 1 hit point every ${c.every} tick${c.every === 1 ? '' : 's'} (${c.total} of its ${R.base.hp} by the end), and a base worn to nothing falls like any other. One faction is spared: the one with more bots than any other faction within ${R.collapse.radius} cells (straight-line) of the centre of the map, the point ((mapW()-1)/2, (mapH()-1)/2), counted each time the loss falls due. If nobody is there, or the most numerous are level, every base loses. Any bot counts, armed or not. Programs read the starting tick with collapseAt().`;
+/** The siege, as players are told it; empty when it is off. */
+const siegeRules = (R: Rules): string => {
+  const start = siegeStart(R);
+  if (start < 0) return '';
+  const mid = Math.floor((start + R.tickCap) / 2);
+  return ` Bases get easier to destroy as a match goes on: from tick ${start} a shot at a base does more than the weapon's damage, rising evenly from 100% at tick ${start} to ${siegePct(R, mid)}% at tick ${mid} and ${R.siege.maxPct}% at the end. So a defence that holds early may not hold late, and a lead in hit points can be overturned. Shots at bots are not affected. Programs read the starting tick with siegeAt() and the percentage now with siegePct().`;
 };
 
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and crystal in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${collapseRules(R)}`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and crystal in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${siegeRules(R)}`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,

@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pagePath } from '../cloud/src/routes';
 import type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
+import type { SeriesInfo } from '../src/server/series';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
@@ -52,10 +53,37 @@ export function cannedHistory(m: ModelRating): RatingChange[] {
   return Array.from({ length: m.matches }, (_, i): RatingChange => {
     const left = m.matches - 1 - i; // matches still to come after this one
     return {
-      match: fakeId(100 + left), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
+      ...(i % 2 ? { match: fakeId(100 + left) } : { match: `${fakeId(700)}.${i}`, series: fakeId(700) }), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
       before: m.rating - 30 * (i + 1) + (i % 2 ? 50 : 0), after: m.rating - 30 * i, mu: 25, sigma: m.sigma * (1 + 0.15 * i),
     };
   });
+}
+/** A rated series of three setups from two models and one from a third. */
+export function cannedSeries(): SeriesInfo {
+  const t = (wins: number, draws: number, losses: number, lo: number, hi: number, verdict: 'ahead' | 'behind' | 'even') => {
+    const n = wins + draws + losses;
+    return { n, wins, draws, losses, score: (wins + draws / 2) / n, interval: { lo, hi }, margin: { mean: 0, lo: -10, hi: 10 }, verdict };
+  };
+  return {
+    id: fakeId(700), created: Date.UTC(2026, 11, 13, 10), fileUrl: `/api/series/${fakeId(700)}/file`,
+    summary: {
+      version: 1, maps: ['faultline', 'ridge'], seeds: 8, firstSeed: 1, ticks: 4000, rules: {}, games: 32,
+      entries: [
+        { id: 'claude-opus-5-5#1', model: 'claude-opus-5-5', prep: 'p1', ...t(40, 8, 16, 0.5, 0.74, 'ahead'), series: { ahead: 2, even: 0, behind: 0 } },
+        { id: 'claude-sonnet-5-5#1', model: 'claude-sonnet-5-5', prep: 'p2', ...t(20, 10, 34, 0.25, 0.5, 'even'), series: { ahead: 0, even: 1, behind: 1 } },
+        { id: 'gpt-x#1', model: 'gpt-x', prep: 'p3', ...t(10, 6, 16, 0.24, 0.58, 'even'), series: { ahead: 0, even: 1, behind: 0 } },
+      ],
+      pairs: [
+        { a: 'claude-opus-5-5#1', b: 'claude-sonnet-5-5#1', ...t(22, 4, 6, 0.58, 0.86, 'ahead'), rated: true },
+        { a: 'claude-sonnet-5-5#1', b: 'gpt-x#1', ...t(14, 6, 12, 0.36, 0.68, 'even'), rated: true },
+        { a: 'claude-opus-5-5#1', b: 'gpt-x#1', ...t(4, 2, 4, 0.24, 0.76, 'even'), rated: false },
+      ],
+      models: [
+        { a: 'claude-opus-5-5', b: 'claude-sonnet-5-5', ...t(22, 4, 6, 0.58, 0.86, 'ahead'), series: { ahead: 1, even: 0, behind: 0 } },
+        { a: 'claude-sonnet-5-5', b: 'gpt-x', ...t(14, 6, 12, 0.36, 0.68, 'even'), series: { ahead: 0, even: 1, behind: 0 } },
+      ],
+    },
+  };
 }
 /** A commentary's notes: a summary and three notes in tick order, one with markup in it to show it stays text. */
 export function cannedNotes(): NotesFile {
@@ -137,6 +165,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const page: ModelRatingPage = { model: api.ratings[at], position: at + 1, history: cannedHistory(api.ratings[at]) };
       return send(res, 200, page);
     }
+    if (path === '/api/series' && method === 'GET') return send(res, 200, { series: [cannedSeries()] });
+    const oneSeries = /^\/api\/series\/([^/]+)$/.exec(path);
+    if (oneSeries && method === 'GET') return oneSeries[1] === fakeId(700) ? send(res, 200, cannedSeries()) : send(res, 404, { error: 'no such series' });
     if ((path === '/api/matches' || path === '/api/admin/matches') && method === 'POST') {
       if (path === '/api/admin/matches' && api.signedOut) { await read(req); res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return void res.end(); }
       let body: MatchRequest;
@@ -201,7 +232,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' ? `${to}.html` : to));
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' || to === '/series' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));
