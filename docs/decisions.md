@@ -10,9 +10,22 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Why it is safe to ask of an agent:** in a blind one-attempt trial, Sonnet 5.5, Opus 5.5 and Fable 5.2 each produced a usable six-unit fleet. The reader repairs sloppy input and never rejects it.
 - **Team colour (owner agreed):** agents choose primary and accent freely; the game assigns a team colour that must appear on a few blocks of every unit and is drawn as a ring beneath it.
 - **Also agreed:** agents design their base too; models stay 16 cells wide with a closer default zoom; the game does all motion; the agent gets a picture back from `save_design`.
-- **Deferred by the owner:** whether to render by stacking layers in the current PixiJS viewer or move the map view to a 3D engine. Work is ordered so the format, harness and replay changes do not depend on it.
+- **Deferred by the owner, then decided (below, "The map in 3D"):** whether to render by stacking layers in the PixiJS viewer or move the map view to a 3D engine.
 - **My calls, to revise:** when a unit has too few team-colour blocks, its accent blocks become team colour; looks are not shown to other agents; no camera rotation.
 - **Revisit if:** agent designs read as noise at map size, or designing looks visibly eats prep attention.
+
+### The map in 3D (step 7)
+- **Owner's decision:** move to a 3D engine, after seeing the live look trial (Sonnet 5.5 and Opus 5.5 each designed six bots and a base in one turn with no pictures back; all 14 looks kept, no repairs, $0.35) and the pros and cons of staying on PixiJS.
+- **Chosen engine: three.js** over Babylon.js and PlayCanvas. The scene is blocks generated from data, so there is nothing for an engine's asset pipeline, GUI, physics or editor to do, and both are several times the download. three.js 0.187, a dev dependency like the rest of the viewer's.
+- **PixiJS is removed**, not kept beside it for the 2D marks: ground marks are flat triangles in the 3D scene (`ink.ts`), and bars, badges and numbers are a 2D canvas over the map. Two engines in one page would have doubled what there is to keep working.
+- **[call]** The camera looks from the south, 58 degrees above the ground, with a narrow (24 degree) lens so that the far side of the map is not much smaller than the near. Its state is unchanged (a ground point and a zoom), so links, notes and shots made before still frame the same thing. The minimap draws the part of the ground in view as the four-sided shape it now is.
+- **[call]** Fog is the ground's colours dimmed (unknown nearly black), since a flat layer above blocks slides against them at a tilt. Walls in unknown ground are dark too.
+- **[call]** Every unit has a ring in its team's colour on the ground. Example bots in grey livery were otherwise hard to tell apart from far away; the team blocks on the model alone are too few pixels at map size.
+- **[call]** Bots turn smoothly towards their next facing while they move (the 2D map snapped). Turrets do not aim yet; that is with the motion extras.
+- **[call]** The sun is low in the west, so that shadows fall east where the camera sees them; with it behind the camera they hid behind what cast them.
+- **[call]** Agent preview pictures stay with the software rasteriser: the same blocks and colours from a similar angle, not the same pixels as the match.
+- **Tests:** the block mesher and the ink are tested without a browser; the browser tests of the 2D map all still pass, changed in one line (which reached into PixiJS for the fog layer), and one new test covers what is 3D: perspective, the ground under the pointer when dragging and zooming, and a unit drawn with its ring.
+- **Revisit if:** frame rate suffers on big maps with hundreds of units (share one instanced mesh per design), or the page's size matters (the viewer's script is about 190 kB gzipped with three.js in it).
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).

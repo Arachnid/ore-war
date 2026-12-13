@@ -256,7 +256,7 @@ src/commentary/      commentary on a finished match: the notes file format and i
 src/commentary/      the replay analyst: questions about a match answered as text, counterfactual re-runs
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
-viewer/              the replay viewer (Vite + PixiJS); follows a match in progress too (viewer/src/live.ts)
+viewer/              the replay viewer (Vite + three.js); follows a match in progress too (viewer/src/live.ts)
 viewer/src/app/      the hosted app's gallery and setup form
 cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files

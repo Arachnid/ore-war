@@ -4,13 +4,11 @@
 // cells marked on the map. Which notes are loaded, chosen and shown is the controller's state; this acts only
 // through the controller. Everything in a notes file was written by a model and is untrusted: it goes on the
 // page as text (textContent and text nodes), never as HTML. It builds its own elements, so the page needs none.
-import { Graphics } from 'pixi.js';
 import { parseNotes, replayDigest, type Note, type NotesFile } from '../../src/commentary/notes';
 import { ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel } from './model';
 import './notes.css';
-import type { Scene } from './scene';
-import { CELL } from './sprites';
+import { CELL, type Scene } from './scene';
 import { frameOfTick, frameToX } from './timeline';
 import { PAD } from './timeline-view';
 
@@ -47,7 +45,6 @@ export class NotesView {
   private dirty = true;
   private last = { file: null as NotesFile | null, chosen: '', current: '', layout: '' };
   private marked: Highlighted = { notes: [], units: [], cells: [] };
-  private overlay = new Graphics();
   private root = h('aside', { id: 'notes', 'aria-label': 'Notes', hidden: '' });
   private body = h('div', { class: 'body' });
   private by = h('span', { class: 'by' });
@@ -86,9 +83,7 @@ export class NotesView {
     });
     ctl.onChange(() => { this.dirty = true; });
     if ($('timeline')) new ResizeObserver(() => { this.dirty = true; }).observe($('timeline'));
-    this.overlay.label = 'notes';
-    scene.addOverlay(this.overlay);
-    scene.app.ticker.add(() => this.flush()); // after the scene's own draw, so units are where it has put them
+    scene.onFrame(() => this.flush()); // after the scene's own draw, so units are where it has put them
   }
 
   /** Fetch a notes file and show it. Resolves to whether it was taken. */
@@ -170,7 +165,7 @@ export class NotesView {
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       // The panel lies over the left of the map: centre on the part that is left, close enough to see what
       // happens, but never so close that part of what the note points at is off the view.
-      const { width, height } = this.scene.app.screen, panel = width - this.root.offsetWidth >= 200 ? this.root.offsetWidth : 0;
+      const { width, height } = this.scene.screen, panel = width - this.root.offsetWidth >= 200 ? this.root.offsetWidth : 0;
       const fit = Math.min((width - panel) / ((x1 - x0 + 1 + 2 * MARGIN) * CELL), height / ((y1 - y0 + 1 + 2 * MARGIN) * CELL));
       const zoom = Math.max(ZOOM_MIN, Math.min(Math.max(ctl.state.camera.zoom, 1.5), fit));
       ctl.setCamera((x0 + x1 + 1) / 2 - panel / 2 / (CELL * zoom), (y0 + y1 + 1) / 2, zoom);
@@ -190,22 +185,22 @@ export class NotesView {
   /** The marks on the map: a ring round each unit of a chosen note, a box on each cell. Redrawn every frame,
    *  since the units move and the line widths go with the zoom. */
   private draw(): void {
-    const g = this.overlay.clear(), chosen = this.ctl.notes.chosen;
+    const g = this.scene.over, chosen = this.ctl.notes.chosen; // the scene clears it before each frame
     if (!chosen.length) { if (this.marked.notes.length) this.marked = { notes: [], units: [], cells: [] }; return; }
-    const px = 1 / this.ctl.state.camera.zoom, map = this.model.map;
+    const px = 1 / (CELL * this.ctl.state.camera.zoom), map = this.model.map; // one screen pixel, in cells
     const units = new Set<number>(), cells = new Map<string, { x: number; y: number }>();
     for (const id of chosen) {
       const n = this.note(id)!;
       for (const c of n.cells ?? []) if (c.x < map.width && c.y < map.height) cells.set(`${c.x},${c.y}`, c);
       for (const u of n.units ?? []) units.add(u);
     }
-    for (const c of cells.values()) g.rect(c.x * CELL + 1, c.y * CELL + 1, CELL - 2, CELL - 2).fill({ color: HIGHLIGHT, alpha: 0.16 }).stroke({ width: Math.max(2, 2 * px), color: HIGHLIGHT, alpha: 0.95 });
+    for (const c of cells.values()) g.rect(c.x, c.y, 1, 1, HIGHLIGHT, 0.16).frame(c.x + 0.06, c.y + 0.06, 0.88, 0.88, Math.max(0.06, 2 * px), HIGHLIGHT, 0.95);
     const ringed: number[] = [];
     for (const id of units) {
       const at = this.scene.drawnAt(id);
       if (!at) continue;
       ringed.push(id);
-      g.circle(at.x, at.y, at.r + 5 + 2 * px).stroke({ width: Math.max(2.5, 2.5 * px), color: HIGHLIGHT, alpha: 0.95 });
+      g.ring(at.x, at.y, at.r + 0.16 + 2 * px, Math.max(0.08, 2.5 * px), HIGHLIGHT, 0.95);
     }
     this.marked = { notes: [...chosen], units: ringed.sort((a, b) => a - b), cells: [...cells.values()] };
   }
@@ -221,7 +216,7 @@ export class NotesView {
     if (rowHidden !== this.row.hidden) {
       this.row.hidden = rowHidden;
       $('timeline')?.classList.toggle('with-notes', !rowHidden);
-      this.scene.app.queueResize(); // the bar below the map is a row taller or shorter, and the map with it
+      this.scene.resize(); // the bar below the map is a row taller or shorter, and the map with it
     }
     if (!file) return;
 
