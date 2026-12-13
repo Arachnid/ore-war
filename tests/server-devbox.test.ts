@@ -5,6 +5,7 @@ import { HARNESS } from '../src/config';
 import { orewar } from '../src/devbox/orewar';
 import { Library } from '../src/harness/library';
 import { parseReplay } from '../src/replay/reader';
+import { verifyReplay } from '../src/replay/verify';
 import { serve } from '../src/server/http';
 import type { StatusEvent } from '../src/server/protocol';
 import { validateMatchRequest } from '../src/server/validate';
@@ -14,7 +15,7 @@ afterAll(() => { for (const c of closers.splice(0)) c(); });
 const TOKEN = 'box-token-0123456789abcdef';
 
 /** OpenCode's session API, answering each prompt by running `orewar` against the runner, as an agent in a box would. */
-async function fakeBox(door: string) {
+async function fakeBox(door: string, made?: { commit: string; setup: unknown }) {
   const prompts: string[] = [], said: string[] = [];
   let n = 0;
   const messages: unknown[] = [];
@@ -25,12 +26,14 @@ async function fakeBox(door: string) {
       const send = (v: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
       const path = req.url!.split('?')[0];
       if (path === '/session') return send({ id: 'ses_1' });
+      if (path === '/head') return made ? send(made) : (res.writeHead(404), res.end('no branch'));
       if (req.method === 'GET') return send(messages);
       if (path.endsWith('/abort')) return send(true);
       const text = JSON.parse(raw).parts[0].text as string;
       prompts.push(text);
       const sh = async (...argv: string[]) => { const lines: string[] = []; await orewar(argv, { OREWAR_GAME_URL: door, OREWAR_TOKEN: TOKEN }, (t) => lines.push(t)); return lines.join('\n'); };
-      if (n === 0) { said.push(await sh('rules')); said.push(await sh('queue_build', '--design', 'miner')); }
+      if (text.includes('this is your setup turn')) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
+      else if (n === 0) { said.push(await sh('rules')); said.push(await sh('queue_build', '--design', 'miner')); }
       if (n === 1) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
       if (text.startsWith('The match is over')) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
       const m = { info: { id: `a${n++}`, role: 'assistant' }, parts: [{ type: 'text', text: `turn ${n}` }, { type: 'step-finish', tokens: { input: 1000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } }] };
@@ -90,6 +93,56 @@ describe('dev-box factions', () => {
     // It went out to watchers as well, after the end line.
     const streamed = s.runner.events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
     expect(streamed.findIndex((l) => l.k === 'debrief')).toBeGreaterThan(streamed.findIndex((l) => l.k === 'end'));
+  });
+
+  it('give a new player a setup turn before its first match, and play the setup that turn left on its branch', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const lib = await Library.withExamples();
+    const setup = lib.toFile('anthropic/claude-haiku-5.5');
+    // What the setup turn left: the same designs, new notes, at a later commit.
+    const made = { commit: 'b'.repeat(40), setup: { ...setup, notes: 'made in the setup turn' } };
+    const box = await fakeBox(`${runner}/door`, made);
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), firstMatch: true, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    // The setup turn came first, with prep's rules and its practice runs.
+    expect(box.prompts[0]).toContain('this is your setup turn');
+    expect(box.prompts[0]).toContain('`match/m1`');
+    expect(box.said[0]).toMatch(/^Practice match 1 against mirror/);
+    // Then the match, with its own rules first as ever.
+    expect(box.prompts[1]).toMatch(/also at `orewar rules`/);
+    const replay = parseReplay(s.runner.replay()!);
+    expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: made.commit });
+    expect(replay.setups).toHaveLength(1);
+    expect(replay.setups![0]).toMatchObject({ faction: 0, commit: made.commit });
+    expect(JSON.stringify(replay.setups![0].transcript[0])).toContain('this is your setup turn');
+    expect(replay.wakes.find((w) => w.faction === 0)!.notes).toBe('made in the setup turn');
+    expect((await verifyReplay(replay)).ok).toBe(true); // a setup line changes nothing in the match
+  });
+
+  it('play the setup they were sent when the one a setup turn made cannot be read', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const box = await fakeBox(`${runner}/door`);
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), firstMatch: true, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status).toBe(202);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    const replay = parseReplay(s.runner.replay()!);
+    expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: 'a'.repeat(40) });
+    expect(replay.setups![0].error).toMatch(/could not be read after its setup turn.*404/);
+    expect(s.runner.events.some((e) => e.type === 'error' && /could not be read/.test(e.message))).toBe(true);
   });
 
   it('are checked: a box only for a dev-box faction, with an address, a token and a setup', () => {

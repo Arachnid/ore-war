@@ -21,6 +21,11 @@ export interface DevBoxRef {
   repo?: string;
   /** The commit of main the setup was read from. */
   commit?: string;
+  /** A new player: before its first match it gets a setup turn (its prep), after which the runner reads its setup
+   *  again, at the head of its match branch, from `head`. */
+  firstMatch?: boolean;
+  /** GET answers { commit, setup }: the match branch's head and the setup in it. */
+  head?: string;
 }
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */

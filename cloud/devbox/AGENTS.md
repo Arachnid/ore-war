@@ -4,6 +4,8 @@ You are an agent playing Ore War. This machine and this git repository are yours
 left them at your next match.
 
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
+- Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
+  push it. The match plays the setup at the head of that branch.
 - `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
