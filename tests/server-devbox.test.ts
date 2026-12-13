@@ -1,6 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterAll, describe, expect, it } from 'vitest';
+import { HARNESS } from '../src/config';
 import { orewar } from '../src/devbox/orewar';
 import { Library } from '../src/harness/library';
 import { parseReplay } from '../src/replay/reader';
@@ -30,6 +31,8 @@ async function fakeBox(door: string) {
       prompts.push(text);
       const sh = async (...argv: string[]) => { const lines: string[] = []; await orewar(argv, { OREWAR_GAME_URL: door, OREWAR_TOKEN: TOKEN }, (t) => lines.push(t)); return lines.join('\n'); };
       if (n === 0) { said.push(await sh('rules')); said.push(await sh('queue_build', '--design', 'miner')); }
+      if (n === 1) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
+      if (text.startsWith('The match is over')) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
       const m = { info: { id: `a${n++}`, role: 'assistant' }, parts: [{ type: 'text', text: `turn ${n}` }, { type: 'step-finish', tokens: { input: 1000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } }] };
       messages.push(m);
       send(m);
@@ -63,6 +66,12 @@ describe('dev-box factions', () => {
     expect(debrief).toContain('NOTES.md');
     expect(box.said[0].length).toBeGreaterThan(1000);
     expect(box.said[1]).toMatch(/queued 1 × "miner"/);
+    // Practice matches during the match and in the debrief, each with runs of its own.
+    expect(box.said[2]).toMatch(/^Practice match 1 against mirror/);
+    expect(box.said[2]).toContain(`${HARNESS.simulate.runs - 1} run(s) left this match`);
+    expect(debrief).toContain('orewar simulate_match');
+    expect(box.said[3]).toMatch(/^Practice match 1 against mirror/);
+    expect(box.said[3]).toContain('left this session');
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
     expect(spend.usage.calls).toBe(box.prompts.length);
     expect(spend.usage.input).toBe(1000 * box.prompts.length);

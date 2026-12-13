@@ -261,6 +261,20 @@ describe('the simulate_match tool', () => {
     expect(new ToolExecutor(lib).defs().map((d) => d.name)).toContain('simulate_match');
   });
 
+  it('is offered in a match that allows it (a dev box), with one session\'s runs for the whole match', async () => {
+    const lib = await Library.withExamples();
+    const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
+    const inMatch = new ToolExecutor(lib, { match: m, faction: 0, simulate: true });
+    expect(inMatch.defs().map((d) => d.name)).toEqual(expect.arrayContaining(['simulate_match', 'queue_build']));
+    expect(inMatch.defs().find((d) => d.name === 'simulate_match')!.description).toContain('this whole match is one session');
+    for (let i = 0; i < HARNESS.simulate.runs; i++) {
+      inMatch.beginWake(); // runs are counted for the match, not per wake-up
+      expect((await inMatch.call('simulate_match', { ticks: 5, opponent: 'mirror' })).text).toContain(`Practice match ${i + 1} `);
+    }
+    expect((await inMatch.call('simulate_match', { ticks: 5, opponent: 'mirror' })).text).toBe(`all ${HARNESS.simulate.runs} practice matches of this match are used`);
+    expect(m.state.tick).toBe(0); // the match itself did not move
+  });
+
   it('a setup with no base program plays, and builds only its opening', async () => {
     const lib = new Library();
     await lib.save('sitter', 'bot', BASIC, IDLE);

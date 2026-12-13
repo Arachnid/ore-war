@@ -67,17 +67,19 @@ export class OutsideAgent implements Agent {
 
   /**
    * One more turn once the match is over: the game's commands are closed, the agent's own shell and repository are
-   * not. Ends when the harness is done, at `ms`, or when `stop` aborts. Never throws.
+   * not. `practice`: tools it may call meanwhile (prep's: simulate_match and the rest), up to `limit` calls; spending
+   * them does not end the turn. Ends when the harness is done, at `ms`, or when `stop` aborts. Never throws.
    */
-  async debrief(prompt: string, ms: number, stop?: AbortSignal): Promise<HarnessTurn & { late: boolean }> {
+  async debrief(prompt: string, ms: number, stop?: AbortSignal, practice?: { tools: Toolbox; limit: number }): Promise<HarnessTurn & { late: boolean }> {
     if (stop?.aborted) return { error: 'stopped before it began', late: false };
     const ctl = new AbortController();
     let late = false;
     const timer = setTimeout(() => { late = true; ctl.abort('time'); }, ms);
     const onStop = () => ctl.abort('stopped');
     stop?.addEventListener('abort', onStop, { once: true });
+    if (practice) this.o.slot.open(practice.tools, practice.limit);
     try { return { ...(await this.o.harness.turn(prompt, ctl.signal)), late }; }
     catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 300), late }; }
-    finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); }
+    finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); if (practice) this.o.slot.close(); }
   }
 }

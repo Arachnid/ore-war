@@ -15,11 +15,12 @@ import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor, type RepoReader } from '../harness/door';
 import { RepoError } from '../harness/repo';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
-import type { PrepFile } from '../harness/library';
+import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup } from '../harness/match';
 import { runPrep } from '../harness/prep';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
+import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 import { packLines } from '../replay/writer';
@@ -88,7 +89,7 @@ export class Runner {
   /** Aborted when a stop is requested: ends a dev-box debrief in hand. */
   private stopper = new AbortController();
   /** The dev-box agents of the match in hand, debriefed when it is over. */
-  private boxAgents: { agent: OutsideAgent; faction: number; branch?: string }[] = [];
+  private boxAgents: { agent: OutsideAgent; faction: number; branch?: string; setup: PrepFile }[] = [];
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
   private meters: (Metered | null)[] = [];
@@ -266,11 +267,11 @@ export class Runner {
     const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
     this.secrets.push(box.token);
     return {
-      name: f.name, model: f.model!, prep: box.setup,
+      name: f.name, model: f.model!, prep: box.setup, simulate: true,
       ...(box.branch && box.commit ? { repo: { branch: box.branch, commit: box.commit } } : {}),
       makeAgent: (system) => {
         const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs });
-        this.boxAgents.push({ agent, faction: i, ...(box.branch ? { branch: box.branch } : {}) });
+        this.boxAgents.push({ agent, faction: i, setup: box.setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },
     };
@@ -287,9 +288,13 @@ export class Runner {
     if (!agents.length || this.stopRequested) return;
     const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
     const names = match.factions.map((f) => f.name);
-    await Promise.all(agents.map(async ({ agent, faction, branch }) => {
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)) });
-      const r = await agent.debrief(prompt, ms, this.stopper.signal);
+    await Promise.all(agents.map(async ({ agent, faction, branch, setup }) => {
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls });
+      // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
+      let practice: { tools: ToolExecutor; limit: number } | undefined;
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup)), limit: HARNESS.prep.toolCalls }; }
+      catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
+      const r = await agent.debrief(prompt, ms, this.stopper.signal, practice);
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
       // Kept in the replay, after its end, with the prompt first as a wake-up's report is.

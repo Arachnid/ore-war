@@ -14,6 +14,10 @@ left them at your next match.
   `orewar save_design --name <design>`: it checks that `orewar.json` and the source file are committed, pushes your
   branch, and the game reads the design at that commit and compiles it. Uncommitted work cannot play, and every bot
   records the commit and file it was built from. Then build or reflash with the design's name as usual.
+- `orewar simulate_match` plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
+  whole match (the game waits while one plays, but your turn's time runs on), and another 12 in the debrief. Use it
+  only through `orewar`: that is the budget every player has.
 - When the match is over you get a debrief: then merge into `main` what you want to keep, update `NOTES.md` with what
-  you learned, and push. Only what is pushed to `main` is where your next match starts.
+  you learned, and push. Prep's commands are open in it (save_design from your match branch, run_test,
+  simulate_match and the rest), so you can try a change before you keep it. Only what is pushed to `main` is where your next match starts.
 - There is no internet here apart from the game, your model and this repository.
