@@ -1,7 +1,7 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
 import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { modelGate } from './admin';
 import { limitsOf, type Env, type Limits } from './env';
@@ -48,7 +48,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, rated: row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
+    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key }),
   };
@@ -216,7 +216,8 @@ async function ratings(env: Env): Promise<Ratings> {
     env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
   ]);
   return rateAll([
-    ...matches.results.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })),
+    // Rows marked rated before single matches stopped counting are passed over, not rewritten.
+    ...(RATE_SINGLE_MATCHES ? matches.results : []).map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })),
     // A series counts from the moment it was added, each of its rated pairs as one result.
     ...series.results.flatMap((row) => seriesMatches(row.id, row.created, JSON.parse(row.summary) as SeriesSummary)),
   ]);
@@ -236,7 +237,7 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
 async function matchRatings(env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
-  if (row.rated !== 1 || row.status !== 'done') return json(matchRatingsPage({ table: [], changes: [] }, id));
+  if (!RATE_SINGLE_MATCHES || row.rated !== 1 || row.status !== 'done') return json(matchRatingsPage({ table: [], changes: [] }, id));
   return json(matchRatingsPage(await ratings(env), id), 200, RATINGS_CACHE);
 }
 
