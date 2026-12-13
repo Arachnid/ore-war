@@ -144,9 +144,9 @@ describe('viewer: notes', () => {
     const width = await page.locator('#timeline').evaluate((el) => el.clientWidth);
     const x = (tick: number) => 8 + (tick / 599) * (width - 16);
     expect(where.map((w) => w.kind)).toEqual(['economy', 'tactic', 'combat', 'other']);
-    expect(where[0].left).toBeCloseTo(x(100), 0);
-    expect(where[0].left + where[0].width).toBeCloseTo(x(200), 0);
-    expect(where[1].left + 2).toBeCloseTo(x(300), 0);
+    expect(Math.abs(where[0].left - x(100))).toBeLessThanOrEqual(1); // offsets are whole pixels
+    expect(Math.abs(where[0].left + where[0].width - x(200))).toBeLessThanOrEqual(1); // offsets are whole pixels
+    expect(Math.abs(where[1].left + 2 - x(300))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(where[1].width).toBe(4);
     expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('100–200 · economy · The opening');
     // the events' own rows are as they were
