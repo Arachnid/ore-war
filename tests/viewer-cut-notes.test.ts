@@ -3,7 +3,6 @@
 // left out with one warning; a recording shows the marks and the card and nothing else of the notes, and has each
 // faction's view ready when a shot cuts to it; and a dropped shots file starts the director, a dropped notes file
 // goes to the notes view, and neither complains about the other's.
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -15,6 +14,7 @@ import { main } from '../src/cli';
 import { replayDigest, type NotesFile } from '../src/commentary/notes';
 import { Director, type ShotsFile } from '../src/commentary/shots';
 import { parseReplay } from '../src/replay/reader';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: http.Server, browser: Browser, page: Page, url: string;
@@ -55,7 +55,7 @@ beforeAll(async () => {
   served.set('cut.json', JSON.stringify(cut));
 
   // Built into a folder of its own, and without Vite's lock on the project: other viewer tests build at the same time.
-  execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist, '--bypass-lock'], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(bytes); return; }
