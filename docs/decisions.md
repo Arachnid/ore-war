@@ -21,7 +21,7 @@ The owner asked for a one-shot mode for cheap evaluations: the agent is woken on
 - **Told to the agents:** the rules text describes the single wake-up; a "One-shot play" section says the base program has to run the faction; the report says it is the only one. `send_dm` is not offered, since no agent is woken to read a message. With `oneShot` in the config, `arena prep` tells the model its matches will be one-shot, so it prepares a base program that plays alone.
 - **Scripted baseline:** in a one-shot match a scripted faction sets the `foreman` base program and queues its relay, then nothing. `examples/one-shot.json` is two of them on faultline.
 - **Replays:** the header carries `oneShot: true`; nothing else changes, and they verify as before. Progress callbacks and the in-progress replay file still come every wake interval.
-- **Not done:** no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
+- **Not done:** the hosted app does not offer one-shot yet (its request format and budget limits would need the setting); no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
 - **Revisit if:** one-shot results rank models differently from ordinary matches in ways that look like prompt artefacts, or agents spend the whole turn rewriting instead of adapting (shrink the budget).
 
 ### Practice matches in prep

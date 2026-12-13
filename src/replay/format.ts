@@ -27,8 +27,9 @@ export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
 /** `ranking`: faction numbers, best first (drawn factions in faction order). `places`: each faction's place, 0 best,
- *  shared by factions that drew; replays written before draws existed lack it. */
-export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[] }
+ *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
+ *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
+export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
 export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
 
 export interface Replay {

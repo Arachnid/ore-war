@@ -1,0 +1,7 @@
+# The runner image takes package files, src/ and maps/ only.
+*
+!package.json
+!package-lock.json
+!tsconfig.json
+!src
+!maps

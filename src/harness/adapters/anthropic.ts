@@ -4,6 +4,8 @@ import type { Block, CompleteRequest, Completion, ModelAdapter, Msg, Stop } from
 
 export interface AnthropicOptions {
   model: string; apiKey: string; baseUrl?: string; effort?: string; thinking?: boolean; refusalFallback?: boolean; timeoutMs?: number;
+  /** In place of the global fetch: a server uses one that refuses private addresses. */
+  fetch?: typeof fetch;
 }
 type Effort = NonNullable<Anthropic.OutputConfig['effort']>;
 const PROVIDER = 'anthropic';
@@ -14,7 +16,7 @@ export class AnthropicAdapter implements ModelAdapter {
   private client: Anthropic;
   constructor(private o: AnthropicOptions) {
     this.client = new Anthropic({
-      apiKey: o.apiKey, ...(o.baseUrl ? { baseURL: o.baseUrl } : {}),
+      apiKey: o.apiKey, ...(o.baseUrl ? { baseURL: o.baseUrl } : {}), ...(o.fetch ? { fetch: o.fetch } : {}),
       maxRetries: HARNESS.attempts - 1, timeout: o.timeoutMs ?? HARNESS.timeoutMs,
     });
   }
