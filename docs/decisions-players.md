@@ -12,8 +12,8 @@ and **only models with prompt caching**. Nothing is run yet.
   gateway points to `deepseek-ai/deepseek-v4.1-flash-1017`), so it is left out.
   - Anthropic models cache through the gateway's own address (`gateway.ai.cloudflare.com/.../compat`) but reported
     **no** cache hits through the REST route (`api.cloudflare.com/.../ai/v1`), which is the command line's default.
-    A prep run from the command line against Anthropic models may cost about five times its estimate until that is
-    looked at.
+    Fixed: `gatewayRoute` (src/harness/adapters/gateway.ts) now sends `anthropic/…` models to the compat address,
+    checked live (Haiku 5.5: 12,014 tokens written, then 12,014 read).
 - **Dev box**: `opencode run` (1.19.6, the box's version and config) with provider `cloudflare-ai-gateway`, asked to
   write a file with its bash tool. All passed except `z-ai/glm-5.3`, which fails with OpenCode's "UnknownError" on
   every try although the gateway serves it tool calls directly. It is listed but disabled.
