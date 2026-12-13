@@ -26,6 +26,7 @@ export const BOT_API: ApiFn[] = [
   f('now(): i32', 'Current tick.'),
   f('siegeAt(): i32', 'The tick from which shots at a base do extra damage, or -1 if this match has no siege.'),
   f('siegePct(): i32', 'What a shot at a base does this tick, as a percentage of the weapon\'s damage: 100 before the siege, then rising to the cap.'),
+  f('weaponRange(): i32', 'Own weapon range in cells (0 without a weapon): a target is in range when dx*dx + dy*dy <= weaponRange()*weaponRange().'),
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
   f('towing(): i32', 'Id of the wreck this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),

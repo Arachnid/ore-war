@@ -209,8 +209,8 @@ export function tick(): void {
     if ((k == BOT || k == BASE) && seenFaction(i) != faction()) { enemy = seenId(i); ex = seenX(i); ey = seenY(i); break; }
   }
   if (enemy != 0) {
-    const dx = ex - posX(), dy = ey - posY();
-    if (dx * dx + dy * dy <= 9) fire(enemy); else go(ex, ey);
+    const dx = ex - posX(), dy = ey - posY(), r = weaponRange();
+    if (dx * dx + dy * dy <= r * r) fire(enemy); else go(ex, ey);
     return;
   }
   if (bx >= 0 && now() < alertUntil) { if (!near(bx, by)) go(bx, by); return; }
@@ -294,7 +294,7 @@ export function tick(): void {
     const k = seenKind(i);
     if ((k != BOT && k != BASE) || seenFaction(i) == faction()) continue;
     const dx = seenX(i) - posX(), dy = seenY(i) - posY();
-    const inRange = dx * dx + dy * dy <= 9;
+    const r = weaponRange(), inRange = dx * dx + dy * dy <= r * r;
     if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange && shoot == 0) shoot = seenId(i); }
     else if (inRange && !botShot) { botShot = true; shoot = seenId(i); }
   }

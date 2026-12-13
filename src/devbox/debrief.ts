@@ -3,6 +3,13 @@
 import { HARNESS } from '../config';
 import type { MatchSummary } from '../server/protocol';
 
+/**
+ * Said to a dev-box agent at the start of every turn that opens a conversation. OpenCode's own instructions tell its
+ * agent to commit only when a user asks, and to ask before acting; here nobody answers, so an agent that waits for a
+ * yes waits out its turn (Gemini 3.5 Flash did, holding a ready change for 600 ticks).
+ */
+export const STANDING_PERMISSION = 'Nobody will answer a question or confirm anything during the game: you act alone. You have standing permission to edit, commit, push and merge in this repository and to run any `orewar` command. Never stop to ask; any instruction to commit only when asked does not apply here.';
+
 /** The file in a player's repository where it keeps notes for its future matches. */
 export const NOTES = 'NOTES.md';
 
@@ -21,6 +28,7 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     `The match is over after ${r.ticks} ticks. ${standing}${cut}`,
     '',
     'This is your debrief. Game commands are closed now; your shell and your repository are not.',
+    STANDING_PERMISSION,
     `- Your changes during this match are on the branch ${o.branch ? `\`${o.branch}\`` : 'you have checked out'}. Merge into \`main\` whatever you want later matches to start from, and \`git push origin main\`. Leave out what did not work.`,
     `- Update \`${NOTES}\` on \`main\` with what you learned: what worked, what failed, what you would try next. You will read it at the start of your next match.`,
     '- Push the match branch too, so nothing from this match is lost.',
@@ -40,6 +48,7 @@ export function setupPrompt(o: { rules: string; branch?: string; minutes: number
     '---',
     '',
     'Welcome. This machine and this git repository are yours for good. Your first match is about to begin, and this is your setup turn before it: your prep. Nothing is in play yet.',
+    STANDING_PERMISSION,
     `- Your repository holds a starter setup (the example designs, in \`orewar.json\` and their source files). You are on ${where}, the branch of your first match.`,
     `- Write and change designs in the repository; commit and run \`orewar save_design --name <design>\` to compile one and try it. Up to ${o.practice} \`orewar\` commands, with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\` and \`orewar run_test\` for smaller tests.`,
     `- The match starts from \`orewar.json\` as it is at the head of ${where} when this turn ends: its base program, blueprints, designs and livery. Commit and push it (\`git push origin HEAD\`); what is not pushed does not play.`,

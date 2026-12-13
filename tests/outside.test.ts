@@ -3,7 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { debriefPrompt } from '../src/devbox/debrief';
+import { debriefPrompt, setupPrompt } from '../src/devbox/debrief';
 import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -200,6 +200,9 @@ describe('the debrief', () => {
     expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
     expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
     expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);
+    // OpenCode tells its agent to commit only when asked: here nobody answers, so every opening prompt says so.
+    expect(lost).toContain('standing permission to edit, commit, push and merge');
+    expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40 })).toContain('Never stop to ask');
     expect(debriefPrompt({ result: { ...result, places: [0, 2, 2, 1], ranking: [0, 3, 1, 2], stopped: 'spend-cap' }, me: 1, names: ['a', 'b', 'c', 'd'], minutes: 5 })).toMatch(/3rd of 4 \(shared\); a won\. It was ended early: the spending limit/);
     expect(debriefPrompt({ result: { ...result, stopped: 'stop-requested' }, me: 1, names: ['a', 'b'], minutes: 5 })).toMatch(/ended early\.$/m);
     expect(debriefPrompt({ result: { ...result, places: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], ranking: [] }, me: 10, names: Array(12).fill('x'), minutes: 5 })).toMatch(/11th of 12/);

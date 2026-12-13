@@ -1021,7 +1021,7 @@ export class Match {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
       posX: () => u.x, posY: () => u.y, hp: () => u.hp, charge: () => this.chargeOf(u), crystal: () => u.crystal,
       cargoOre: () => u.ore, cargoCrystal: () => u.cargoCrystal, cargoFree: () => this.cargoFree(u),
-      now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
+      now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), weaponRange: () => (isBot ? this.statsOf(u).weaponRange : 0), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
       terrain: (x, y) => {
