@@ -87,6 +87,8 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
 export class SocketSource extends Source {
   /** The last sequence number seen; 0 before the first. */
   seq = 0;
+  /** The sequence number of the last status handed on; 0 before the first. */
+  private statusSeq = 0;
   /** Replay lines handed on so far. */
   lineCount = 0;
   private socket: SocketLike | null = null;
@@ -133,7 +135,14 @@ export class SocketSource extends Source {
   private take(e: LiveMessage): void {
     if (this.closed) return;
     if (e.type === 'gap') { if (e.line > this.lineCount) void this.fill(e); return; }
-    if (typeof e.seq === 'number') { if (e.seq <= this.seq) return; this.seq = e.seq; }
+    if (typeof e.seq === 'number') {
+      // A status says how things stand, so the newest one seen counts even when it is numbered below lines already
+      // taken: a late joiner is sent the latest status with the lines still held, and when the match is waiting on
+      // a model that status is older than those lines (and than the gap that was filled to reach them).
+      if (e.type === 'status' ? e.seq <= this.statusSeq : e.seq <= this.seq) return;
+      if (e.type === 'status') this.statusSeq = e.seq;
+      this.seq = Math.max(this.seq, e.seq);
+    }
     if (e.type === 'lines' && Array.isArray(e.lines)) this.lineCount += e.lines.length;
     if (e.type === 'status' && (e.phase === 'done' || e.phase === 'failed')) this.finished = true;
     this.emit(e);
