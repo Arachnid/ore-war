@@ -1,5 +1,6 @@
 // The Worker's tests run inside the Workers runtime (workerd), with local D1, R2 and Durable Objects.
 // The Container binding is replaced by a fake runner (test/worker.ts); no Docker and no Cloudflare account are needed.
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
@@ -9,6 +10,8 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(here, 'migrations'));
+  // A short match of the example bots, played in Node (it needs the compiler), for test/resim.test.ts.
+  const replay = execFileSync(process.execPath, ['--import', 'tsx', path.join(here, '../scripts/example-replay.ts')], { encoding: 'utf8', maxBuffer: 64 << 20 });
   return {
     plugins: [
       cloudflareTest({
@@ -27,6 +30,7 @@ export default defineConfig(async () => {
           },
           bindings: {
             TEST_MIGRATIONS: migrations,
+            TEST_REPLAY_B64: replay,
             MAX_CONCURRENT_MATCHES: '2',
             RATE_LIMIT_MAX: '3',
             RATE_LIMIT_WINDOW_S: '3600',

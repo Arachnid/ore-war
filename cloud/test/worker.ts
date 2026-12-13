@@ -10,7 +10,7 @@ import type { RunnerTarget } from '../src/runner';
 export { default } from '../src/worker';
 export { MatchRoom } from '../src/room';
 
-export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; RUNNER: DurableObjectNamespace<FakeRunner> };
+export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner> };
 
 type Pushed = { type: 'status' | 'lines' | 'error'; [field: string]: unknown };
 

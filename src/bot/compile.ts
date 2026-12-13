@@ -4,7 +4,7 @@ import { createRequire } from 'node:module';
 import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { instrument } from './meter';
-import { BotInstance } from './runtime';
+import { BotInstance, moduleFor } from './runtime';
 import { BOT_PRELUDE, BOT_IMPORTS } from './prelude';
 import { HARNESS, RULES } from '../config';
 
@@ -73,7 +73,7 @@ function startCompiler(): Compiler {
   // `execArgv: []`: the worker is plain JavaScript and must not inherit this process's loaders. Under tsx (how the
   // runner is started) the inherited loader put the whole compiler through a transform on every start: 30 s on half
   // a vCPU, against 3 s without it.
-  const w = new Worker(new URL('./asc-worker.mjs', import.meta.url), { execArgv: [], stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } });
+  const w = new Worker(new URL('./asc-worker.mjs', import.meta.url) as unknown as import('node:url').URL, { execArgv: [], stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } });
   w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
   const ready = new Promise<boolean>((done) => {
     const settle = (ok: boolean) => { clearTimeout(timer); w.off('message', onMessage); w.off('exit', onGone); w.off('error', onGone); done(ok); };
@@ -143,7 +143,7 @@ async function compileNow(source: string, target: CompileTarget, timeoutMs: numb
   try { metered = instrument(wasm); } catch (e) { return { ok: false, errors: `program uses something the arena does not allow: ${(e as Error).message}` }; }
   if (metered.length > RULES.programBytes) return { ok: false, errors: `compiled program is ${metered.length} bytes; the limit is ${RULES.programBytes}` };
 
-  const module = new WebAssembly.Module(metered as BufferSource);
+  const module = moduleFor(metered);
   const bad = WebAssembly.Module.imports(module).filter((i) => i.module !== 'env' || !target.imports.has(i.name));
   if (bad.length) {
     return { ok: false, errors: `program needs host functions the arena does not provide: ${bad.map((i) => `${i.module}.${i.name}`).join(', ')}. ` +
