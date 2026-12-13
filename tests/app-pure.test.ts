@@ -1,0 +1,241 @@
+// The app pages' pure parts: the request the setup form sends, the map preview, and what the gallery prints.
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { ROUTES, createMatch, listMatches, stopMatch, watchUrlFor, type MatchRequest } from '../viewer/src/app/api';
+import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
+import { LIMITS, baseUrlProblem, buildRequest, estimate, estimateNote, redacted, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
+import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
+import { mapsIndex } from '../viewer/vite.config';
+
+const root = join(__dirname, '..');
+const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
+const faction = (over: Partial<FactionForm> = {}): FactionForm => ({ name: 'red', adapter: 'scripted', model: '', baseUrl: '', apiKey: '', vision: false, ...over });
+const form = (over: Partial<MatchForm> = {}): MatchForm => ({ map: 'faultline', seed: '', tickCap: '3000', spendCapUsd: '5', factions: [faction(), faction({ name: 'blue' })], ...over });
+const fields = (f: MatchForm) => validate(f, maps).map((e) => e.field);
+
+describe('place labels', () => {
+  it('writes ordinals', () => {
+    expect([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 101, 111].map(ordinal)).toEqual(['1st', '2nd', '3rd', '4th', '11th', '12th', '13th', '21st', '22nd', '23rd', '101st', '111th']);
+  });
+  it('marks a shared place with =', () => {
+    expect(placeLabels([1, 2])).toEqual(['1st', '2nd']);
+    expect(placeLabels([1, 1])).toEqual(['1st=', '1st=']);
+    expect(placeLabels([2, 4, 1, 2])).toEqual(['2nd=', '4th', '1st', '2nd=']);
+  });
+  it('is empty for a faction with no place', () => {
+    expect(placeLabels([undefined, null, 0, 1.5])).toEqual(['', '', '', '']);
+    expect(placeLabel(1, [1, null])).toBe('1st');
+  });
+});
+
+describe('gallery figures', () => {
+  it('adds up spend in every shape', () => {
+    expect(spendTotal(4.5)).toEqual({ usd: 4.5, partial: false });
+    expect(spendTotal([1, 2.5])).toEqual({ usd: 3.5, partial: false });
+    expect(spendTotal({ red: 1, blue: null })).toEqual({ usd: 1, partial: true });
+    expect(spendTotal({ red: { usd: 2 }, blue: { usd: 3 } })).toEqual({ usd: 5, partial: false });
+    expect(spendTotal(undefined).usd).toBeNull();
+    expect(spendTotal({ red: null }).usd).toBeNull();
+    expect(spendTotal(NaN).usd).toBeNull();
+  });
+  it('prints spend, ticks and dates', () => {
+    expect(spendLabel(8.6)).toBe('$8.60');
+    expect(spendLabel({ a: 3.05, b: null })).toBe('$3.05+');
+    expect(spendLabel(null)).toBe('–');
+    expect(ticksLabel({ ticks: 4312, tickCap: 6000 })).toBe('4,312 / 6,000');
+    expect(ticksLabel({ ticks: 600 })).toBe('600');
+    expect(ticksLabel({ ticks: null })).toBe('–');
+    expect(matchDate({ created: '2026-12-01T10:00:00Z', finished: '2026-12-01T11:00:00Z' })?.toISOString()).toBe('2026-12-01T11:00:00.000Z');
+    expect(matchDate({ created: 1765620000000 })?.getTime()).toBe(1765620000000);
+    expect(matchDate({ created: 'soon', finished: null })).toBeNull();
+  });
+});
+
+describe('map picker data', () => {
+  it('lists every map in maps/, sorted', () => {
+    expect(maps.map((m) => m.name)).toEqual(readdirSync(join(root, 'maps')).map((f) => f.replace('.json', '')).sort());
+  });
+  it('turns rows into terrain cells', () => {
+    const m: MapFile = { name: 't', width: 3, height: 2, rows: ['.#~', '~..'], deposits: [{ x: 0, y: 0, kind: 'ore', amount: 5 }], sites: [{ x: 0, y: 0 }, { x: 2, y: 1 }] };
+    const p = mapPreview(m);
+    expect([...p.cells]).toEqual([GROUND, ROCK, WATER, WATER, GROUND, GROUND]);
+    expect(p.deposits).toEqual([{ x: 0, y: 0, kind: 'ore' }]);
+    expect(p.sites).toEqual(m.sites);
+  });
+  it('matches the real maps cell for cell', () => {
+    for (const m of maps) {
+      const p = mapPreview(m);
+      const count = (c: string) => m.rows.join('').split(c).length - 1;
+      expect(p.cells.length).toBe(m.width * m.height);
+      expect(p.cells.filter((c) => c === ROCK).length).toBe(count('#'));
+      expect(p.cells.filter((c) => c === WATER).length).toBe(count('~'));
+    }
+  });
+  it('works out the facts', () => {
+    const f = mapFacts(maps.find((m) => m.name === 'faultline')!);
+    expect(f).toMatchObject({ size: '64 × 44', players: 2, baseDistance: Math.round(Math.hypot(51 - 12, 28 - 15)) });
+    const raw = JSON.parse(readFileSync(join(root, 'maps/faultline.json'), 'utf8'));
+    expect(f.ore).toBe(raw.deposits.filter((d: any) => d.kind === 'ore').reduce((a: number, d: any) => a + d.amount, 0));
+    expect(f.oreDeposits + f.fuelWells).toBe(raw.deposits.length);
+    expect(mapFacts(maps.find((m) => m.name === 'ridge-four')!)).toMatchObject({ players: 4, baseDistance: 37 });
+    expect(mapFacts({ name: 'solo', width: 1, height: 1, rows: ['.'], deposits: [], sites: [{ x: 0, y: 0 }] }).baseDistance).toBeNull();
+    expect(describeMap(maps.find((m) => m.name === 'faultline')!)).toMatch(/^faultline: 64 × 44 cells, up to 2 factions, nearest bases 41 cells apart, \d+ ore deposits, \d+ fuel wells\.$/);
+  });
+});
+
+describe('setup form validation', () => {
+  it('passes a scripted match and a model match', () => {
+    expect(validate(form(), maps)).toEqual([]);
+    expect(validate(form({ seed: '42', factions: [faction({ adapter: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-x' }), faction({ name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: '' })] }), maps)).toEqual([]);
+  });
+  it('wants a known map', () => {
+    expect(fields(form({ map: '' }))).toEqual(['map']);
+    expect(fields(form({ map: 'atlantis' }))).toEqual(['map']);
+  });
+  it('holds the faction count to the map', () => {
+    expect(fields(form({ factions: [faction()] }))).toEqual(['factions']);
+    const three = [faction(), faction({ name: 'blue' }), faction({ name: 'amber' })];
+    expect(validate(form({ factions: three }), maps)[0]).toEqual({ field: 'factions', message: 'faultline has room for 2 factions; remove 1.' });
+    expect(validate(form({ map: 'ridge-four', factions: three }), maps)).toEqual([]);
+  });
+  it('checks names', () => {
+    expect(fields(form({ factions: [faction({ name: ' ' }), faction({ name: 'blue' })] }))).toEqual(['factions.0.name']);
+    expect(fields(form({ factions: [faction({ name: 'Red' }), faction({ name: 'red ' })] }))).toEqual(['factions.1.name']);
+    expect(fields(form({ factions: [faction({ name: '<b>' }), faction({ name: 'x'.repeat(25) })] }))).toEqual(['factions.0.name', 'factions.1.name']);
+    expect(fields(form({ factions: [faction({ name: 'Équipe 1' }), faction({ name: 'team_2.b-c' })] }))).toEqual([]);
+  });
+  it('wants a model and a key for a model faction', () => {
+    expect(fields(form({ factions: [faction({ adapter: 'anthropic' }), faction({ name: 'blue', adapter: 'openai' })] }))).toEqual(['factions.0.model', 'factions.0.apiKey', 'factions.1.model', 'factions.1.apiKey']);
+    expect(fields(form({ factions: [faction({ adapter: 'anthropic', model: 'two words', apiKey: 'a b' }), faction({ name: 'blue' })] }))).toEqual(['factions.0.model', 'factions.0.apiKey']);
+    // an Anthropic faction needs a key even if a base URL was typed before the adapter was changed
+    expect(fields(form({ factions: [faction({ adapter: 'anthropic', model: 'm', baseUrl: 'https://x.example.com' }), faction({ name: 'blue' })] }))).toEqual(['factions.0.apiKey']);
+  });
+  it('restricts the base URL to https and public hosts', () => {
+    for (const ok of ['https://api.openai.com/v1', 'https://openrouter.ai/api/v1', 'https://8.8.8.8/v1', 'https://[2606:4700::1111]/v1', 'https://api.example.com:8443/v1']) expect(baseUrlProblem(ok), ok).toBeNull();
+    for (const bad of ['http://api.example.com/v1', 'ftp://example.com', 'api.example.com', 'https://localhost:11434/v1', 'https://127.0.0.1/v1', 'https://2130706433/', 'https://10.1.2.3/', 'https://172.20.0.1/', 'https://192.168.1.5/', 'https://169.254.169.254/latest', 'https://100.64.0.1/', 'https://0.0.0.0/', 'https://[::1]/', 'https://[fd00::1]/', 'https://[fe80::1]/', 'https://[::ffff:10.0.0.1]/', 'https://printer.local/', 'https://db.internal/v1', 'https://intranet/', 'https://user:pw@api.example.com/', 'https://api.example.com/v1?key=1', 'https://api.example.com/#x']) {
+      expect(baseUrlProblem(bad), bad).not.toBeNull();
+    }
+    const f = form({ factions: [faction({ adapter: 'openai', model: 'm', baseUrl: 'http://10.0.0.1/v1', apiKey: 'k' }), faction({ name: 'blue' })] });
+    expect(validate(f, maps)).toEqual([{ field: 'factions.0.baseUrl', message: 'Faction 1: the base URL must start with https://.' }]);
+  });
+  it('checks the limits', () => {
+    for (const bad of ['', 'many', '99', '9001', '3000.5', '-5', '1e3']) expect(fields(form({ tickCap: bad })), bad).toEqual(['tickCap']);
+    for (const ok of ['100', '9000', ' 6000 ']) expect(fields(form({ tickCap: ok })), ok).toEqual([]);
+    const model = [faction({ adapter: 'anthropic', model: 'm', apiKey: 'k' }), faction({ name: 'blue' })];
+    for (const bad of ['', '0', '-1', '100.01', '5.555', 'five', '1e2']) expect(fields(form({ factions: model, spendCapUsd: bad })), bad).toEqual(['spendCapUsd']);
+    for (const ok of ['0.5', '5', '100', '12.25']) expect(fields(form({ factions: model, spendCapUsd: ok })), ok).toEqual([]);
+    expect(fields(form({ spendCapUsd: 'nonsense' }))).toEqual([]); // no model plays, so nothing is spent
+    for (const bad of ['-1', '1.5', 'x', '4294967296']) expect(fields(form({ seed: bad })), bad).toEqual(['seed']);
+    expect(fields(form({ seed: '4294967295' }))).toEqual([]);
+    expect(LIMITS.maxTicks).toBe(9000);
+  });
+});
+
+describe('building the request', () => {
+  it('sends only what applies', () => {
+    expect(buildRequest(form())).toEqual({ map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }] });
+    const req = buildRequest(form({
+      map: 'ridge-four', seed: ' 42 ', tickCap: ' 6000 ', spendCapUsd: '7.5',
+      factions: [
+        faction({ name: ' red ', adapter: 'anthropic', model: ' claude-opus-5-5 ', baseUrl: 'https://ignored.example.com', apiKey: ' sk-ant-1 ', vision: true }),
+        faction({ name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: ' https://api.example.com/v1 ', apiKey: 'sk-2' }),
+        faction({ name: 'amber', adapter: 'openai', model: 'local', baseUrl: 'https://llm.example.org/v1' }),
+        faction({ name: 'green', adapter: 'scripted', model: 'left over', apiKey: 'left over', vision: true }),
+      ],
+    }));
+    expect(req).toEqual({
+      map: 'ridge-four', seed: 42, rules: { tickCap: 6000 }, spendCapUsd: 7.5,
+      factions: [
+        { name: 'red', adapter: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-1', vision: true },
+        { name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-2', vision: false },
+        { name: 'amber', adapter: 'openai', model: 'local', baseUrl: 'https://llm.example.org/v1', vision: false },
+        { name: 'green', adapter: 'scripted' },
+      ],
+    });
+    expect(JSON.stringify(req)).not.toContain('left over');
+    expect(JSON.stringify(redacted(req))).not.toMatch(/sk-ant-1|sk-2/);
+    expect(redacted(req).factions.map((f) => f.apiKey)).toEqual(['[key]', '[key]', undefined, undefined]);
+    expect(req.factions[0].apiKey).toBe('sk-ant-1');
+  });
+});
+
+describe('the cost estimate', () => {
+  it('counts wake-ups and prices known models', () => {
+    const e = estimate(3000, ['claude-opus-5-5', 'gpt-x', 'gpt-x']);
+    expect(e.wakes).toBe(30);
+    expect(e.output).toEqual([{ model: 'claude-opus-5-5', usd: ((30 * 12000 + 60000) * 20) / 1e6 }]);
+    expect(e.unpriced).toEqual(['gpt-x']);
+    expect(estimate(250, []).wakes).toBe(3);
+  });
+  it('says it in plain words', () => {
+    expect(estimateNote(3000, [])).toEqual(['Scripted factions call no model, so this match costs nothing.']);
+    const note = estimateNote(9000, ['claude-sonnet-5-5', 'gpt-x']).join('\n');
+    expect(note).toContain('90 wake-ups');
+    expect(note).toContain('claude-sonnet-5-5: at most about $11.40 of output');
+    expect(note).toContain('No list price is built in for gpt-x');
+    expect(note).toContain('stops at the next wake-up');
+  });
+});
+
+describe('the API client', () => {
+  const answer = (status: number, body: unknown) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  it('keeps the watch address on this site', () => {
+    expect(ROUTES.watch('a b')).toBe('/index.html?match=a%20b');
+    expect(watchUrlFor({ id: 'm1', watchUrl: '/m/m1' })).toBe('/m/m1');
+    for (const bad of ['https://evil.example/', '//evil.example/', '/\\evil.example', 'javascript:alert(1)', '', undefined]) expect(watchUrlFor({ id: 'm1', watchUrl: bad })).toBe('/index.html?match=m1');
+  });
+  it('lists with the cursor in the query', async () => {
+    const seen: string[] = [];
+    const f = async (url: string) => { seen.push(url); return new Response(JSON.stringify({ matches: [], cursor: null })); };
+    await listMatches(null, f); await listMatches('a/b', f);
+    expect(seen).toEqual(['/api/matches', '/api/matches?cursor=a%2Fb']);
+    await expect(listMatches(null, answer(200, { nope: 1 }))).rejects.toThrow(/could not read/);
+    await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
+  });
+  it('posts the request as the body and nowhere else', async () => {
+    const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'anthropic', model: 'm', apiKey: 'sk-secret' }, { name: 'blue', adapter: 'scripted' }] };
+    let url = '', init: RequestInit = {};
+    const res = await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); });
+    expect(res).toEqual({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' });
+    expect(url).toBe('/api/matches');
+    expect(init.method).toBe('POST');
+    expect(JSON.parse(init.body as string)).toEqual(req);
+    expect(JSON.stringify(init.headers)).not.toContain('sk-secret');
+    await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
+  });
+  it('turns failures into messages that can be shown', async () => {
+    const req: MatchRequest = { map: 'x', factions: [] };
+    await expect(createMatch(req, answer(400, { error: 'unknown map "x"' }))).rejects.toThrow('unknown map "x"');
+    await expect(createMatch(req, answer(429, 'slow down'))).rejects.toThrow(/Too many matches/);
+    await expect(createMatch(req, answer(503, { error: 7 }))).rejects.toThrow(/answered 503/);
+    await expect(createMatch(req, async () => { throw new TypeError('fetch failed'); })).rejects.toThrow(/Could not reach the server/);
+  });
+  it('stops with the token in the header and body', async () => {
+    let url = '', init: RequestInit = {};
+    await stopMatch('m 9', 'tok', async (u, i) => { url = u; init = i!; return new Response('{}'); });
+    expect(url).toBe('/api/matches/m%209/stop');
+    expect(init.headers).toMatchObject({ authorization: 'Bearer tok' });
+    expect(JSON.parse(init.body as string)).toEqual({ stopToken: 'tok' });
+  });
+});
+
+describe('the stop token store', () => {
+  it('keeps, finds and forgets a token by match id', () => {
+    const data = new Map<string, string>();
+    const s = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
+    saveStopToken('m1', 'tok', s);
+    expect([...data]).toEqual([['orewar.stop.m1', 'tok']]);
+    expect(stopTokenFor('m1', s)).toBe('tok');
+    expect(stopTokenFor('m2', s)).toBeNull();
+    forgetStopToken('m1', s);
+    expect(stopTokenFor('m1', s)).toBeNull();
+  });
+  it('does nothing without storage, or when storage refuses', () => {
+    expect(stopTokenFor('m1', null)).toBeNull();
+    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
+    expect(() => { saveStopToken('m1', 't', broken); forgetStopToken('m1', broken); }).not.toThrow();
+    expect(stopTokenFor('m1', broken)).toBeNull();
+  });
+});
