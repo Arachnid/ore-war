@@ -57,7 +57,8 @@ export const PARTS = {
   drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
   tank: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 60, 150, 300] },
   solar: { min: 0, cost: [0, 40], watts: [0, 20] },
-  armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
+  // armour: levels 1 to 3 are tuned to be worth about the same on a fighter at equal ore (scripts/part-duel.ts); level 0 is for bots not meant to fight
+  armour: { min: 0, cost: [0, 30, 55, 85], hp: [20, 40, 50, 60] },
   weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
   cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 15] },

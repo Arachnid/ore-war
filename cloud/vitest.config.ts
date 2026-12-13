@@ -35,7 +35,7 @@ export default defineConfig(async () => {
             RUNNER_RETRIES: '2',
             RUNNER_RETRY_MS: '10',
             IP_HASH_SALT: 'test-salt',
-            ADMIN_TOKEN: 'test-owner-token-0123456789',
+            ADMIN_TOKEN: 'test-access-code-0123456789',
           },
         },
       }),

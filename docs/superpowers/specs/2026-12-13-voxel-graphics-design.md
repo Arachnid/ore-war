@@ -1,6 +1,6 @@
 # Voxel graphics with agent-designed units: design
 
-Status: for the owner's approval. Brainstormed with the owner on 2026-12-13. The rendering engine is deliberately left open (section 9).
+Status: for the owner's approval. Brainstormed with the owner on 2026-12-13. The rendering engine was decided later the same day (section 9).
 
 ## 1. Intent
 
@@ -124,14 +124,21 @@ Accepted consequence: an agent can make a hauler look like a tank. Only spectato
 - **Carried over from the current viewer:** fog and remembered ground in a faction's view, ghosts of out-of-contact bots, health bars, radio pulses, shots, selection, labels, the inspector, the timeline, live following.
 - **Zoom:** the default zoom is closer than today's so the smallest units read; fit-to-map stays available.
 
-## 9. Open: the rendering engine
+## 9. The rendering engine
 
-Deferred by the owner. Two candidates:
+Decided by the owner on 2026-12-13, after the live look trial: **the map moves to a 3D engine**, for a camera that can orbit and tilt in commentary cuts and for real light and shadow. Layer stacking in the PixiJS viewer (each model a stack of flat slices) was the other candidate: the shortest route and an exact match for the agents' preview pictures, but with a camera fixed at one angle.
 
-- **Layer stacking in the current PixiJS viewer:** each model is drawn as a stack of flat layers, offset upward. Smallest change; keeps the scene, pointer and fog code. Fixed tilt only, and the look is specifically the "stacked sprite" style.
-- **A 3D engine (for example three.js) for the map view:** real lighting, shadows and camera freedom, at the price of rewriting the scene layer and its tests.
+The engine is **three.js**. Babylon.js and PlayCanvas were looked at: both are full game engines several times its size, and what they add (GUI, physics, an editor, asset pipelines) the viewer either has in plain HTML or has no use for, since every model is blocks generated from data. three.js is also the most widely written of the three.
 
-The work is ordered so nothing before the renderer depends on this choice.
+How the viewer uses it (`viewer/src/scene.ts`):
+- One map cell is one unit of the world. Terrain, units, bases, deposits and wrecks are block meshes built from data (`viewer/src/voxels.ts`, which has no engine in it and is tested without a browser), lit by one sun that casts shadows.
+- Marks that lie on the ground (radio rings, shots, the edge of sight, selection, note highlights) are flat "ink" redrawn each frame (`viewer/src/ink.ts`).
+- Fog is in the ground's own colours, not a layer over it: a layer above blocks of different heights would slide against them as the camera tilts.
+- Bars, badges and unit numbers are drawn on a 2D canvas over the map, each where its unit is on the screen, so they stay crisp and the same size at any angle.
+- The camera's state is still a point on the ground and a zoom; zoom 1 is 32 screen pixels to a cell at the middle of the view. Orbit and tilt are added to that state in their own step.
+- The agents' preview pictures are still drawn by the software rasteriser of step 2. They show the same blocks in the same colours from a similar angle, not the same pixels as the match.
+
+PixiJS is gone from the viewer.
 
 ## 10. Order of work (one feature per pull request)
 
@@ -146,9 +153,9 @@ Engine-independent, can start on approval:
 Gate before step 7: the owner looks at the sheet from step 6 and the example-library looks, drawn by the rasteriser at the reference map size of 48 pixels per cell (my call; today's cell is 32), and agrees they are not crude.
 
 After the engine decision:
-7. Units and bases drawn from looks, with team rings and turret aiming.
-8. Voxel terrain, deposits and wrecks.
-9. Motion extras: recoil, glow, build-in, break-up.
+7. The map on three.js: block terrain, deposits and wrecks; units and bases drawn from looks, with team rings. Everything the 2D map showed is still shown.
+8. A free camera: orbit and tilt, for a viewer and in commentary shots.
+9. Motion extras: turrets that aim, recoil, glow, build-in, break-up.
 
 ## 11. Left to the builder
 

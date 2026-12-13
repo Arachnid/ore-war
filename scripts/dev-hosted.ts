@@ -19,6 +19,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { modelGate } from '../cloud/src/admin';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
@@ -41,14 +42,14 @@ export interface HostedOptions {
   outDir?: string;
   /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
   runnerEnv?: Record<string, string>;
+  /** The access code, as the Worker's ADMIN_TOKEN: a match with a model must carry it, and so must adding or removing
+   *  a rated series. Left out: the ADMIN_TOKEN variable; with neither, matches ask for none and nobody may change series. */
+  adminToken?: string;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
   /** Milliseconds after a match ends before its events are dropped and `/live` answers 410. Default: 10 minutes. */
   liveTailMs?: number;
-  /** The owner's secret, as the Worker's ADMIN_TOKEN: who sends it may add and remove rated series. Default: the
-   *  environment's ADMIN_TOKEN; with none, nobody may. */
-  adminToken?: string;
   log?: (line: string) => void;
 }
 export interface Hosted { url: string; port: number; outDir: string; close(): Promise<void> }
@@ -110,11 +111,10 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {}, adminToken = o.adminToken ?? process.env.ADMIN_TOKEN;
   const matches = new Map<string, Match>();
   /** Rated series, as the Worker keeps them in D1 and R2. */
   const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
-  const adminToken = o.adminToken ?? process.env.ADMIN_TOKEN ?? '';
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -271,6 +271,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
+    // On this machine a model match is open unless an access code is set (ADMIN_TOKEN), as the Worker always wants.
+    const refused = modelGate(request, req.headers.authorization ?? null, adminToken, false);
+    if (refused) return fail(res, refused.status, refused.error);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
     const target = new ChildRunner(runnerEnv, log);
@@ -350,7 +353,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   async function seriesApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
     const method = req.method ?? 'GET';
     const owner = (): boolean => {
-      const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(adminToken);
+      const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(adminToken ?? '');
       return wanted.length > 0 && given.length === wanted.length && timingSafeEqual(given, wanted);
     };
     if (path === '/api/series') {

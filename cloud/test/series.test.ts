@@ -2,9 +2,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MatchRatingsPage, ModelRatingPage, RatingsPage } from '../../src/server/ratings';
 import { SERIES, schedule, summarise, type CreateSeriesResponse, type SeriesFile, type SeriesGame, type SeriesInfo, type SeriesListPage } from '../../src/server/series';
-import { BASE, E, app, cleanUp, get, post } from './helpers';
+import { ACCESS, BASE, E, app, cleanUp, get, post } from './helpers';
 
-const TOKEN = 'test-owner-token-0123456789';
+const TOKEN = ACCESS;
 const OWNER = { authorization: `Bearer ${TOKEN}` };
 const made: string[] = [];
 afterEach(async () => {

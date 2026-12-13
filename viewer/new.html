@@ -92,6 +92,15 @@
       <ul id="estimate" aria-label="What this match may cost" aria-live="polite"></ul>
     </fieldset>
 
+    <fieldset id="access-field" hidden>
+      <legend>Access</legend>
+      <div class="field">
+        <label for="access-code">Access code</label>
+        <input type="password" id="access-code" name="access-code" maxlength="200" autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="access-code-hint">
+        <p class="hint" id="access-code-hint">A match with a model or a commentary spends the AI credits of whoever runs this site, so it needs their access code. It is sent with this one request and kept nowhere on this page. A server on your own machine may need none.</p>
+      </div>
+    </fieldset>
+
     <div class="actions">
       <button type="submit" class="primary" id="start">Start the match</button>
       <span class="note" id="progress" role="status"></span>

@@ -3,6 +3,7 @@ import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type Ga
 import type { FactionSpend } from '../../src/server/protocol';
 import { matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
 import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { modelGate } from './admin';
 import { limitsOf, type Env, type Limits } from './env';
 import { commentaryInfo } from './room';
 import { MATCH_ID as ID, pagePath } from './routes';
@@ -77,6 +78,10 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
     return fail(429, 'too many matches created from this address; try again later', { 'retry-after': String(wait) });
   }
   await env.DB.prepare('INSERT INTO creations (ip_hash, at) VALUES (?, ?)').bind(ipHash, now).run();
+
+  // After the rate limit, so guesses at the access code are counted too.
+  const refused = modelGate(match, request.headers.get('authorization'), env.ADMIN_TOKEN, true);
+  if (refused) return fail(refused.status, refused.error);
 
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();

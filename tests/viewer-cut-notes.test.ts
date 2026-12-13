@@ -217,7 +217,7 @@ describe('viewer: recording a cut with notes', () => {
     if (!a || !a.director) { requestAnimationFrame(wait); return; }
     window.__samples = [];
     const seen = (id) => { const el = document.getElementById(id); return !!el && el.getClientRects().length > 0; };
-    a.scene.app.ticker.add(() => {
+    a.scene.onFrame(() => {
       const s = a.director.director.state, el = document.getElementById('cut-notes'), drawn = a.scene.drawn();
       window.__samples.push({ phase: s.phase, shot: s.shot, card: seen('cut-notes') ? [...el.children].map((r) => Number(r.dataset.note)) : null,
         chosen: [...a.controller.notes.chosen], marked: a.notes.highlighted().notes, view: drawn.view, waiting: drawn.waiting, fog: drawn.fog, lag: drawn.lag, tick: s.tick,
