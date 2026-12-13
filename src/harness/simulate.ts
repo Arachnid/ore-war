@@ -74,7 +74,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? S.defaultTicks, S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });

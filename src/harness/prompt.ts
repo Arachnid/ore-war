@@ -1,5 +1,5 @@
 // The system prompt: the rules as the simulator implements them, with every number read from config.
-import { HARNESS, PARTS, PART_NAMES, RULES, peakWatts, txFuelCost, type Budgets, type Rules } from '../config';
+import { HARNESS, PARTS, PART_NAMES, RULES, collapseOf, peakWatts, txFuelCost, type Budgets, type Rules } from '../config';
 import { LOOK } from '../look/types';
 import { apiReference } from '../bot/prelude';
 import { START_BUDGET } from '../bot/runtime';
@@ -83,7 +83,7 @@ Syntax only (a deliberately dull crate; do not imitate it):
   height: ["00000000","00000000","00000000","00000000","00001222","00001222","00001233","00001233","00001222","00001222","00001211","00000000","00000000","00000000","00000000","00000000"]
 Count each row before you write it: ${LOOK.hull.half} characters in a hull, ${LOOK.turret.half} in a turret, ${LOOK.base.half} in a base.`;
 
-const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint and a long step(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
+const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint, setStore (a rich base, a poor one) and a long step(), finding the bots it built with builtCount() and builtBot(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
 const PRACTICE = `# Practice matches
 
@@ -108,8 +108,15 @@ This wake-up is the only one you get. When your turn ends the match runs to its 
 /** The strongest transmission a bot with an empty tank can pay for out of a full capacitor. */
 const maxSolarTx = (R: Rules): number => { let p = 1; while (txFuelCost(p + 1, R) * R.fuelEnergy <= R.capacitor) p++; return p; };
 
+/** The collapse, as players are told it; empty when it is off. */
+const collapseRules = (R: Rules): string => {
+  const c = collapseOf(R);
+  if (!c) return '';
+  return ` Waiting does not hold a lead: from tick ${c.start} every base loses 1 hit point every ${c.every} tick${c.every === 1 ? '' : 's'} (${c.total} of its ${R.base.hp} by the end), and a base worn to nothing falls like any other. One faction is spared: the one with more bots than any other faction within ${R.collapse.radius} cells (straight-line) of the centre of the map, the point ((mapW()-1)/2, (mapH()-1)/2), counted each time the loss falls due. If nobody is there, or the most numerous are level, every base loses. Any bot counts, armed or not. Programs read the starting tick with collapseAt().`;
+};
+
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and fuel in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and fuel in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${collapseRules(R)}`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,

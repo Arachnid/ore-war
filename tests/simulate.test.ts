@@ -155,6 +155,16 @@ describe('simulateMatch', () => {
     expect(report(simulateMatch([idle, idle], { map: SMALL, ticks: 0 })).ticks).toBe(1);
   });
 
+  it('is as long as the matches the config plays, unless a length is asked for', async () => {
+    const lib = await Library.withExamples();
+    const idle = side(lib, { base: null, blueprints: [] });
+    expect(report(simulateMatch([idle, idle], { map: SMALL, rules: { tickCap: 700 } })).ticks).toBe(700);
+    expect(report(simulateMatch([idle, idle], { map: SMALL, rules: { tickCap: 700 }, ticks: 300 })).ticks).toBe(300);
+    const t = new ToolExecutor(lib, undefined, { rules: { tickCap: 700 } });
+    expect(t.defs().find((d) => d.name === 'simulate_match')!.description).toContain('default 700 (the length of your matches)');
+    expect((await t.call('simulate_match', { opponent: 'mirror' })).text).toContain('The match ran 700 ticks.');
+  });
+
   it('counts bots scrapped by a base, bots taken by flashing and what is hauled in', async () => {
     const lib = await Library.withExamples();
     await lib.save('scrapper', 'base', null, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) == faction()) { scrap(seenId(i)); return; } }`);
