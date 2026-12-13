@@ -1,36 +1,52 @@
-// A stand-in for the M3 Worker: serves the built app pages and the spec's API with canned data, for tests and for working on the pages.
+// A stand-in for the M3 Worker: serves the built app pages and the API (src/server/api.ts) with canned data, for tests and for
+// working on the pages. It runs no matches; scripts/dev-hosted.ts does.
 //   npm run build:viewer && npx tsx tests/fake-api.ts [port]     then open http://127.0.0.1:8788/
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { CreateMatchResponse, MatchList, MatchRequest, MatchSummary } from '../viewer/src/app/api';
+import { pagePath } from '../cloud/src/routes';
+import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
+import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm' };
-const PAGES: Record<string, string> = { '/': '/gallery.html', '/new': '/new.html' };
+
+type Side = [name: string, model: string | null, place: number | null, usd: number | null];
+/** One match as the API lists it. Places count from 0. A side's `usd` null with a model: no list price is known. */
+function info(n: number, daysAgo: number, status: MatchInfo['status'], map: string, seed: number, ticks: number, tickCap: number, sides: Side[], spent = true): MatchInfo {
+  const at = Date.UTC(2026, 11, 13 - daysAgo, 18, 30), over = status === 'done' || status === 'failed';
+  const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
+  return {
+    id: fakeId(n), status, created: at, finished: over ? at : null, map, seed, ticks, tickCap, public: true,
+    factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'anthropic' : 'scripted', model, place })),
+    spend: spent ? sides.map(([name, model, , usd]) => ({ name, model: model ?? 'scripted', usage, usd })) : null,
+    replayUrl: over ? `/api/matches/${fakeId(n)}/replay` : null, error: status === 'failed' ? 'the model could not be used' : null,
+  };
+}
+/** Match ids as the Worker makes them: 16 letters and digits. */
+export const fakeId = (n: number): string => `m${String(n).padStart(15, '0')}`;
 
 /** Seven finished matches, newest first: a win, a draw, a four-way, a failure, one with odd text in its names. */
-export function cannedMatches(): MatchSummary[] {
-  const day = (n: number) => new Date(Date.UTC(2026, 11, 13 - n, 18, 30)).toISOString();
+export function cannedMatches(): MatchInfo[] {
   return [
-    { id: 'm-107', created: day(0), finished: day(0), status: 'done', map: 'faultline', seed: 7, ticks: 4312, tickCap: 6000, factions: [{ name: 'red', model: 'claude-opus-5-5', place: 1 }, { name: 'blue', model: 'claude-sonnet-5-5', place: 2 }], spend: { red: 6.42, blue: 2.18 } },
-    { id: 'm-106', created: day(1), finished: day(1), status: 'done', map: 'faultline', seed: 3, ticks: 6000, tickCap: 6000, factions: [{ name: 'red', model: 'claude-sonnet-5-5', place: 1 }, { name: 'blue', model: 'gpt-x', place: 1 }], spend: { red: 3.05, blue: null } },
-    { id: 'm-105', created: day(2), finished: day(2), status: 'done', map: 'ridge-four', seed: 11, ticks: 9000, tickCap: 9000, factions: [{ name: 'red', model: 'claude-opus-5-5', place: 2 }, { name: 'blue', model: null, place: 4 }, { name: 'amber', model: 'claude-sonnet-5-5', place: 1 }, { name: 'green', model: null, place: 2 }], spend: [9.1, 0, 4.4, 0] },
-    { id: 'm-104', created: day(3), finished: day(3), status: 'failed', map: 'highlands', seed: 1, ticks: 300, tickCap: 3000, factions: [{ name: 'red', model: 'claude-opus-5-5' }, { name: 'blue', model: null }], spend: 0.31 },
-    { id: 'm-103', created: day(4), finished: day(4), status: 'done', map: 'faultline', seed: 5, ticks: 2788, tickCap: 3000, factions: [{ name: '<img src=x onerror="window.__xss=1">', model: '<b>bold</b>', place: 2 }, { name: 'blue', model: null, place: 1 }], spend: 1.5 },
-    { id: 'm-102', created: day(5), finished: day(5), status: 'done', map: 'highlands', seed: 2, ticks: 6000, tickCap: 6000, factions: [{ name: 'red', model: null, place: 1 }, { name: 'blue', model: null, place: 1 }, { name: 'amber', model: null, place: 3 }] },
-    { id: 'm-101', created: day(6), finished: day(6), status: 'done', map: 'ridge-four', seed: 9, ticks: 5120, tickCap: 6000, factions: [{ name: 'red', model: null, place: 2 }, { name: 'blue', model: null, place: 1 }], spend: 0 },
+    info(107, 0, 'done', 'faultline', 7, 4312, 6000, [['red', 'claude-opus-5-5', 0, 6.42], ['blue', 'claude-sonnet-5-5', 1, 2.18]]),
+    info(106, 1, 'done', 'faultline', 3, 6000, 6000, [['red', 'claude-sonnet-5-5', 0, 3.05], ['blue', 'gpt-x', 0, null]]),
+    info(105, 2, 'done', 'ridge-four', 11, 9000, 9000, [['red', 'claude-opus-5-5', 1, 9.1], ['blue', null, 3, 0], ['amber', 'claude-sonnet-5-5', 0, 4.4], ['green', null, 1, 0]]),
+    info(104, 3, 'failed', 'highlands', 1, 300, 3000, [['red', 'claude-opus-5-5', null, 0.31], ['blue', null, null, 0]]),
+    info(103, 4, 'done', 'faultline', 5, 2788, 3000, [['<img src=x onerror="window.__xss=1">', '<b>bold</b>', 1, 1.5], ['blue', null, 0, 0]]),
+    info(102, 5, 'done', 'highlands', 2, 6000, 6000, [['red', null, 0, 0], ['blue', null, 0, 0], ['amber', null, 2, 0]], false),
+    info(101, 6, 'done', 'ridge-four', 9, 5120, 6000, [['red', null, 1, 0], ['blue', null, 0, 0]]),
   ];
 }
-export function cannedRunning(): MatchSummary[] {
-  return [{ id: 'm-108', created: new Date(Date.UTC(2026, 11, 13, 19, 0)).toISOString(), status: 'running', map: 'highlands', ticks: 1200, tickCap: 6000, factions: [{ name: 'red', model: 'claude-opus-5-5' }, { name: 'blue', model: 'claude-opus-5-5' }], spend: 2.2 }];
+export function cannedRunning(): MatchInfo[] {
+  return [info(108, 0, 'running', 'highlands', 4, 1200, 6000, [['red', 'claude-opus-5-5', null, 1.1], ['blue', 'claude-opus-5-5', null, 1.1]])];
 }
 
 export interface FakeApi {
   server: http.Server; url: string;
   /** What the gallery lists; change these between page loads to stage a case. */
-  matches: MatchSummary[]; running: MatchSummary[]; pageSize: number;
+  matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches answers 400 with this message. */
@@ -65,7 +81,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path === '/api/matches' && method === 'GET') {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
-      const page: MatchList = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
+      const page: GalleryPage = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
       if (from === 0) page.running = api.running;
       return send(res, 200, page);
     }
@@ -75,11 +91,14 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       api.posts.push(body);
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
-      const id = `m-${++next}`, stopToken = `stop-${id}-4f9c2e7a`;
+      const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
       api.tokens.set(id, stopToken);
-      api.running.unshift({ id, created: new Date().toISOString(), status: 'prep', map: body.map, ticks: 0, tickCap: body.rules?.tickCap, factions: body.factions.map((f) => ({ name: f.name, model: f.model ?? null })) });
-      const created: CreateMatchResponse = { id, watchUrl: `/index.html?match=${id}`, stopToken };
-      return send(res, 200, created);
+      api.running.unshift({
+        id, status: 'starting', created: Date.now(), finished: null, map: body.map, seed: body.seed ?? 1, ticks: 0, tickCap: body.rules?.tickCap ?? null, public: true,
+        factions: body.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })), spend: null, replayUrl: null, error: null,
+      });
+      const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
+      return send(res, 201, created);
     }
     const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live)?$/.exec(path);
     if (one) {
@@ -91,12 +110,14 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         await read(req);
         if (!token || api.tokens.get(id) !== token) return send(res, 403, { error: 'that stop token is not for this match' });
         api.tokens.delete(id);
-        return send(res, 200, { id, stopping: true });
+        return send(res, 202, { ok: true });
       }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
-    const file = resolve(root, '.' + (PAGES[path] ?? path));
+    // The Worker's page routes; `/new` is new.html, as the assets serve it.
+    const to = pagePath(path, url.searchParams, '/index.html', '/gallery.html');
+    const file = resolve(root, '.' + (to === '/new' ? '/new.html' : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));

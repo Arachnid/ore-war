@@ -1,7 +1,9 @@
 // Checks a `POST /api/matches` body before anything is created. The runner checks again (it owns the maps and
 // the budget maxima); this is the cheap first gate and the place the Worker's own limits apply.
-import type { Limits } from './env';
-import type { Adapter, CreateMatchBody, FactionRequest, MatchRequest } from './protocol';
+// Nothing from Workers here: the local stand-in (scripts/dev-hosted.ts) uses it too.
+import type { CreateMatchBody } from '../../src/server/api';
+import type { AdapterName as Adapter, FactionRequest, MatchRequest } from '../../src/server/protocol';
+import type { Limits } from './limits';
 
 export class BadRequest extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
@@ -43,7 +45,7 @@ export function checkBaseUrl(raw: string, where: string): string {
   return raw;
 }
 
-function faction(v: unknown, i: number): FactionRequest {
+function faction(v: unknown, i: number, allowPrivate: boolean): FactionRequest {
   const where = `factions[${i}]`;
   if (!isObject(v)) throw new BadRequest(`${where}: must be an object`);
   onlyKeys(v, ['name', 'adapter', 'model', 'baseUrl', 'apiKey', 'vision', 'effort'], where);
@@ -53,7 +55,10 @@ function faction(v: unknown, i: number): FactionRequest {
   };
   if (!ADAPTERS.includes(out.adapter)) throw new BadRequest(`${where}.adapter: must be one of ${ADAPTERS.join(', ')}`);
   if (v.model !== undefined) out.model = text(v.model, `${where}.model`, 120, /^[\w.:\/@-]+$/);
-  if (v.baseUrl !== undefined) out.baseUrl = checkBaseUrl(text(v.baseUrl, `${where}.baseUrl`, 300), `${where}.baseUrl`);
+  if (v.baseUrl !== undefined) {
+    out.baseUrl = text(v.baseUrl, `${where}.baseUrl`, 300);
+    if (!allowPrivate) checkBaseUrl(out.baseUrl, `${where}.baseUrl`);
+  }
   if (v.apiKey !== undefined) out.apiKey = text(v.apiKey, `${where}.apiKey`, 400, /^[\x21-\x7e]+$/);
   if (v.vision !== undefined) {
     if (typeof v.vision !== 'boolean') throw new BadRequest(`${where}.vision: must be true or false`);
@@ -64,8 +69,9 @@ function faction(v: unknown, i: number): FactionRequest {
   return out;
 }
 
-/** The request for the runner (rebuilt field by field, so nothing unexpected passes through) and the gallery flag. */
-export function validateCreate(body: unknown, limits: Limits): { request: MatchRequest & { seed: number; spendCapUsd: number }; isPublic: boolean } {
+/** The request for the runner (rebuilt field by field, so nothing unexpected passes through) and the gallery flag.
+ *  `allowPrivate` leaves the base URLs to the runner: only for the local stand-in, whose runner is told the same. */
+export function validateCreate(body: unknown, limits: Limits, allowPrivate = false): { request: MatchRequest & { seed: number; spendCapUsd: number }; isPublic: boolean } {
   if (!isObject(body)) throw new BadRequest('the body must be a JSON object');
   onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'public'], 'match');
   const map = text(body.map, 'map', 64, /^[a-z0-9][a-z0-9-]*$/);
@@ -103,7 +109,7 @@ export function validateCreate(body: unknown, limits: Limits): { request: MatchR
   if (!Array.isArray(body.factions) || body.factions.length < 2 || body.factions.length > limits.maxFactions) {
     throw new BadRequest(`factions: must be a list of 2 to ${limits.maxFactions}`);
   }
-  const factions = body.factions.map(faction);
+  const factions = body.factions.map((f, i) => faction(f, i, allowPrivate));
   if (new Set(factions.map((f) => f.name)).size !== factions.length) throw new BadRequest('factions: names must differ');
 
   let spendCapUsd = limits.defaultSpendCapUsd;

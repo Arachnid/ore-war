@@ -11,7 +11,8 @@
 //    the stream reader. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
-import type { Adapter, FactionSpend, GapMessage, MatchInfo, MatchRequest, MatchStatus, Phase, RunnerEvent, StatusEvent } from './protocol';
+import { replayPath, type GapMessage, type MatchInfo, type MatchStatus } from '../../src/server/api';
+import type { AdapterName as Adapter, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -28,7 +29,7 @@ interface Meta {
   id: string; created: number; deadline: number;
   map: string; seed: number; tickCap: number | null; public: boolean;
   factions: { name: string; adapter: Adapter; model: string | null }[];
-  state: RoomState; phase: Phase | 'starting';
+  state: RoomState; phase: StatusEvent['phase'] | 'starting';
   tick: number; spend: FactionSpend[] | null; spendUsd: number | null;
   lastSeq: number;            // the last sequence number handled; -1 before the first
   lines: number;              // replay lines seen so far
@@ -48,7 +49,6 @@ const FINALIZE_ATTEMPTS = 3;
 const REDACTED = '[redacted]';
 
 export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
-export const replayUrlOf = (id: string): string => `/api/matches/${id}/replay`;
 
 function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -144,7 +144,7 @@ export class MatchRoom extends DurableObject<Env> {
       id: m.id, status, created: m.created, finished: m.finished, map: m.map, seed: m.seed, ticks: m.tick, tickCap: m.tickCap,
       factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
       spend: m.spend, public: m.public,
-      replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayUrlOf(m.id) : null,
+      replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayPath(m.id) : null,
       error: m.error,
     };
   }
@@ -175,7 +175,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return Response.json({ error: 'expected a WebSocket' }, { status: 426 });
       const fromParam = url.searchParams.get('from');
       const from = fromParam !== null && /^\d{1,15}$/.test(fromParam) ? Number(fromParam) : 0;
-      if (m.purged) return Response.json({ error: 'the match is over', replayUrl: m.replayKey ? replayUrlOf(m.id) : null }, { status: 410 });
+      if (m.purged) return Response.json({ error: 'the match is over', replayUrl: m.replayKey ? replayPath(m.id) : null }, { status: 410 });
       const pair = new WebSocketPair();
       this.ctx.acceptWebSocket(pair[1]);
       this.ctx.waitUntil(this.catchUp(pair[1], from));
@@ -210,7 +210,7 @@ export class MatchRoom extends DurableObject<Env> {
           // Lines this watcher asked for are no longer here. Say where the kept ones begin: the watcher takes the
           // first `line` lines from the replay so far and carries on from the stream.
           const first = this.sql.exec<{ seq: number; line0: number }>("SELECT seq, line0 FROM events WHERE type = 'lines' ORDER BY seq LIMIT 1").toArray()[0];
-          const gap: GapMessage = { type: 'gap', from: first ? first.seq : m.lastSeq + 1, line: first ? first.line0 : m.lines, replayUrl: replayUrlOf(m.id) };
+          const gap: GapMessage = { type: 'gap', from: first ? first.seq : m.lastSeq + 1, line: first ? first.line0 : m.lines, replayUrl: replayPath(m.id) };
           ws.send(JSON.stringify(gap));
           gapFor = m.trimmedSeq;
         }
@@ -427,10 +427,10 @@ export class MatchRoom extends DurableObject<Env> {
 
     // Tell the watchers, unless the runner's own last word already did.
     if (outcome === 'failed' && m.phase !== 'failed') {
-      const last: StatusEvent = { seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: m.tick, message: m.error ?? 'the match failed' };
-      if (m.tickCap !== null) last.tickCap = m.tickCap;
-      if (m.spend !== null) last.spend = m.spend;
-      if (m.spendUsd !== null) last.spendUsd = m.spendUsd;
+      const last: StatusEvent = {
+        seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: m.tick, tickCap: m.tickCap ?? 0,
+        spend: m.spend ?? [], spendUsd: m.spendUsd ?? 0, message: m.error ?? 'the match failed',
+      };
       m.phase = 'failed';
       this.dropStatus();
       const data = JSON.stringify(last);

@@ -13,22 +13,13 @@ import { AgentFeed } from './feed';
 import { ReplayModel } from './model';
 import { TimelineBuilder } from './timeline';
 
-// TODO: import RunnerEvent from src/server/protocol.ts once the runner service lands; this is the spec's shape
-// (docs/superpowers/specs/2026-12-13-m3-hosted.md), declared here so the viewer does not wait on it.
-export type RunnerPhase = 'prep' | 'running' | 'done' | 'failed';
-export interface RunnerStatus {
-  phase: RunnerPhase; tick: number; tickCap: number;
-  /** List-price spend so far per faction. Read loosely (see `spendOf`): dollars, or an object with the dollars in it. */
-  spend: unknown;
-}
-export type RunnerEvent =
-  | ({ seq: number; type: 'status' } & RunnerStatus)
-  /** Replay lines as JSON objects, in file order: header, design, wake, cmd, tick, mem, hash, end. */
-  | { seq: number; type: 'lines'; lines: ReplayLine[] }
-  | { seq: number; type: 'error'; message: string };
+import type { GapMessage, LiveMessage } from '../../src/server/api';
+import type { RunnerEvent, StatusEvent } from '../../src/server/protocol';
 
-/** What a source says besides lines. `connected` is false while a dropped connection is being re-made. */
-export interface SourceStatus { phase: RunnerPhase; tick: number; tickCap: number; spend: (number | null)[] }
+export type { RunnerEvent };
+
+/** What a source says besides lines: the runner's status, with the spend as dollars per faction (null: no list price). */
+export interface SourceStatus { phase: StatusEvent['phase']; tick: number; tickCap: number; spend: (number | null)[]; message?: string }
 export interface LiveSource {
   /** Each batch of lines, in order, each line once. */
   onLines(cb: (lines: ReplayLine[]) => void): void;
@@ -38,16 +29,6 @@ export interface LiveSource {
   /** The connection came up or went down. */
   onConnection(cb: (up: boolean) => void): void;
   close(): void;
-}
-
-/** Spend per faction in dollars from whatever the status holds: numbers, or objects with `usd`, `cost` or `total`. */
-export function spendOf(v: unknown): (number | null)[] {
-  if (!Array.isArray(v)) return [];
-  return v.map((x) => {
-    if (typeof x === 'number') return Number.isFinite(x) ? x : null;
-    if (typeof x === 'object' && x !== null) for (const k of ['usd', 'cost', 'total']) { const n = (x as Record<string, unknown>)[k]; if (typeof n === 'number' && Number.isFinite(n)) return n; }
-    return null;
-  });
 }
 
 abstract class Source implements LiveSource {
@@ -65,7 +46,10 @@ abstract class Source implements LiveSource {
   /** Hand one runner event to whoever listens. Anything that is not one is ignored. */
   protected emit(e: RunnerEvent): void {
     if (e.type === 'lines') { if (Array.isArray(e.lines) && e.lines.length) for (const cb of this.lines) cb(e.lines); }
-    else if (e.type === 'status') { const s = { phase: e.phase, tick: e.tick, tickCap: e.tickCap, spend: spendOf(e.spend) }; for (const cb of this.statuses) cb(s); }
+    else if (e.type === 'status') {
+      const s: SourceStatus = { phase: e.phase, tick: e.tick, tickCap: e.tickCap, spend: (Array.isArray(e.spend) ? e.spend : []).map((f) => f.usd), message: e.message };
+      for (const cb of this.statuses) cb(s);
+    }
     else if (e.type === 'error') this.error(String(e.message), false);
   }
 }
@@ -83,22 +67,35 @@ export interface SocketOptions {
   retryMs?: number; retryMaxMs?: number;
   /** After this many tries in a row that never connected, give up (a fatal error). Default: never. */
   giveUpAfter?: number;
+  /** Fetches the replay so far, to fill a gap; the browser's fetch by default. */
+  fetchReplay?: (url: string) => Promise<Uint8Array>;
+}
+
+async function fetchBytes(url: string): Promise<Uint8Array> {
+  const res = await fetch(url, { cache: 'no-store' });
+  if (!res.ok) throw new Error(String(res.status));
+  return new Uint8Array(await res.arrayBuffer());
 }
 
 /**
- * The hosted API's live stream: a WebSocket whose messages are RunnerEvents as JSON. Every event has a sequence
- * number. If the connection drops it is made again with `?from=<the last number seen>`, and events numbered at
- * or below that are dropped, so that each line is delivered once whether the server resumes after that number,
- * at it, or from the start. Stops for good once the match is done or failed.
+ * The hosted API's live stream (`LiveMessage` in src/server/api.ts): a WebSocket whose messages are the runner's
+ * events as JSON, each with a sequence number counted from 1. If the connection drops it is made again with
+ * `?from=<the next number wanted>`, and events numbered at or below the last one seen are dropped, so each line is
+ * delivered once. A `gap` message says the server no longer holds the lines up to some point: those are read from
+ * the replay so far, and the stream carries on after them. Stops for good once the match is done or failed.
  */
 export class SocketSource extends Source {
-  /** The last sequence number seen; -1 before the first. */
-  seq = -1;
+  /** The last sequence number seen; 0 before the first. */
+  seq = 0;
+  /** Replay lines handed on so far. */
+  lineCount = 0;
   private socket: SocketLike | null = null;
   private closed = false;
   private finished = false;
   private failures = 0;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Messages held back, in order, while a gap is being filled from the replay; null when none is. */
+  private held: LiveMessage[] | null = null;
 
   constructor(private url: string, private opts: SocketOptions = {}) {
     super();
@@ -109,7 +106,7 @@ export class SocketSource extends Source {
   private open(): void {
     this.timer = null;
     if (this.closed) return;
-    const url = this.seq < 0 ? this.url : `${this.url}${this.url.includes('?') ? '&' : '?'}from=${this.seq}`;
+    const url = this.seq < 1 ? this.url : `${this.url}${this.url.includes('?') ? '&' : '?'}from=${this.seq + 1}`;
     let s: SocketLike;
     try { s = (this.opts.connect ?? ((u) => new WebSocket(u) as unknown as SocketLike))(url); }
     catch (e) { this.dropped(`could not connect: ${(e as Error).message}`); return; }
@@ -118,21 +115,52 @@ export class SocketSource extends Source {
     s.onopen = () => { if (this.socket !== s) return; up = true; this.failures = 0; this.connection(true); };
     s.onmessage = (m) => {
       if (this.socket !== s) return;
-      let e: RunnerEvent;
+      let e: LiveMessage;
       try { e = JSON.parse(String(m.data)); } catch { return; }
       if (typeof e !== 'object' || e === null) return;
-      if (typeof e.seq === 'number') { if (e.seq <= this.seq) return; this.seq = e.seq; }
-      if (e.type === 'status' && (e.phase === 'done' || e.phase === 'failed')) this.finished = true;
-      this.emit(e);
-      if (this.finished) this.close();
+      if (this.held) this.held.push(e); else this.take(e);
     };
     s.onerror = () => {}; // a close always follows, and says no more than this would
     s.onclose = () => {
       if (this.socket !== s) return;
       this.socket = null;
       if (up) this.connection(false);
-      this.dropped(up ? 'the connection was lost' : 'could not connect');
+      // While a gap is being filled the stream is not needed; it is asked for again afterwards if there is more to come.
+      if (!this.held) this.dropped(up ? 'the connection was lost' : 'could not connect');
     };
+  }
+
+  private take(e: LiveMessage): void {
+    if (this.closed) return;
+    if (e.type === 'gap') { if (e.line > this.lineCount) void this.fill(e); return; }
+    if (typeof e.seq === 'number') { if (e.seq <= this.seq) return; this.seq = e.seq; }
+    if (e.type === 'lines' && Array.isArray(e.lines)) this.lineCount += e.lines.length;
+    if (e.type === 'status' && (e.phase === 'done' || e.phase === 'failed')) this.finished = true;
+    this.emit(e);
+    if (this.finished) this.close();
+  }
+
+  /** Hand on the lines the server no longer holds, read from the replay so far; then whatever arrived meanwhile. */
+  private async fill(gap: GapMessage): Promise<void> {
+    this.held = [];
+    for (let next: LiveMessage | undefined = gap; next && !this.closed; next = this.held.shift()) {
+      if (next.type !== 'gap') { this.take(next); continue; }
+      if (next.line <= this.lineCount) continue;
+      try {
+        const all = parseReplayLines(await (this.opts.fetchReplay ?? fetchBytes)(next.replayUrl));
+        if (all.length < next.line) throw new Error('the replay is shorter than the stream');
+        const missing = all.slice(this.lineCount, next.line);
+        this.lineCount = next.line;
+        this.seq = Math.max(this.seq, next.from - 1);
+        if (!this.closed) this.emit({ seq: this.seq, type: 'lines', lines: missing });
+      } catch {
+        this.error('the earlier part of this match could not be loaded; reload the page to try again', true);
+        this.close();
+      }
+    }
+    this.held = null;
+    // The connection may have gone meanwhile; if there is more to come, ask again from where this got to.
+    if (!this.closed && !this.socket && this.timer === null) this.dropped('the connection was lost');
   }
 
   private dropped(why: string): void {
@@ -156,7 +184,7 @@ export class SocketSource extends Source {
 }
 
 /**
- * A recorded match as the runner would have sent it: a 'prep' status, then the lines in file order in batches
+ * A recorded match as the runner would have sent it (sequence numbers from 1): a 'prep' status, then the lines in file order in batches
  * that each end with the `ticksPerBatch`-th tick line since the last (and what follows it up to the next wake-up,
  * command or tick), each followed by a 'running' status, and a 'done' status after the last. Spend is worked out
  * from the wake-ups' token counts at list prices, as the agent panel does.
@@ -165,14 +193,17 @@ export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10): 
   const header = lines.find((l): l is HeaderLine => l.k === 'header');
   const tickCap = header?.rules.tickCap ?? 0, n = header?.factions.length ?? 0;
   const usage = Array.from({ length: n }, noUsage);
-  const spend = () => usage.map((u, f) => (u.calls ? usd(u, PRICES[header!.factions[f].model]) : 0));
+  const status = (phase: StatusEvent['phase']): StatusEvent => {
+    const spend = usage.map((u, f) => ({ name: header!.factions[f].name, model: header!.factions[f].model, usage: { ...u }, usd: u.calls ? usd(u, PRICES[header!.factions[f].model]) : 0 }));
+    return { seq: ++seq, type: 'status', phase, tick, tickCap, spend, spendUsd: spend.reduce((a, s) => a + (s.usd ?? 0), 0) };
+  };
   const out: RunnerEvent[] = [];
   let seq = 0, tick = 0, batch: ReplayLine[] = [], ticks = 0;
-  out.push({ seq: seq++, type: 'status', phase: 'prep', tick: 0, tickCap, spend: spend() });
+  out.push(status('prep'));
   const flush = () => {
     if (!batch.length) return;
-    out.push({ seq: seq++, type: 'lines', lines: batch });
-    out.push({ seq: seq++, type: 'status', phase: 'running', tick, tickCap, spend: spend() });
+    out.push({ seq: ++seq, type: 'lines', lines: batch });
+    out.push(status('running'));
     batch = []; ticks = 0;
   };
   const per = Math.max(1, Math.floor(ticksPerBatch));
@@ -184,7 +215,7 @@ export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10): 
     if (l.k === 'wake' && usage[l.faction]) addUsage(usage[l.faction], l.usage);
   }
   flush();
-  out.push({ seq: seq++, type: 'status', phase: 'done', tick, tickCap, spend: spend() });
+  out.push(status('done'));
   return out;
 }
 
@@ -270,7 +301,7 @@ export class LiveSession {
 
   constructor(readonly source: LiveSource, private hooks: SessionHooks = {}) {
     source.onLines((lines) => this.take(lines));
-    source.onStatus((s) => this.set({ ...s, ...(s.phase === 'failed' ? {} : { error: null }) }));
+    source.onStatus(({ message, ...s }) => this.set({ ...s, ...(s.phase !== 'failed' ? { error: null } : message ? { error: message } : {}) }));
     source.onError((message) => this.set({ error: message }));
     source.onConnection((up) => this.set({ connected: up, ...(up ? { error: null } : {}) }));
   }

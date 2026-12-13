@@ -1,0 +1,347 @@
+// The hosted app on one machine, without Cloudflare: a DEVELOPMENT STAND-IN for the Worker and its MatchRoom (cloud/).
+//
+//   npm run dev:hosted            builds the pages, then serves http://127.0.0.1:8787/   (PORT= to change)
+//
+// It serves the built pages on the Worker's routes (`/`, `/new`, `/m/<id>`) and the Worker's API (src/server/api.ts),
+// and runs real matches: one runner process per match (`src/server/main.ts` on a free port), whose event stream it
+// relays to watchers over WebSocket in the shapes MatchRoom uses. Finished replays are kept under out/hosted/; the
+// index of matches is in memory and gone when this stops.
+//
+// What it is not: it has no rate limit, no accounts and no protection beyond listening on 127.0.0.1 only; nothing
+// here is meant to face the internet. RUNNER_ALLOW_PRIVATE=1 lets model endpoints be plain http on this machine.
+import { spawn, type ChildProcess } from 'node:child_process';
+import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { extname, join, resolve, sep } from 'node:path';
+import type { Duplex } from 'node:stream';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { limitsOf } from '../cloud/src/limits';
+import { MATCH_ID, pagePath } from '../cloud/src/routes';
+import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
+import { BadRequest, validateCreate } from '../cloud/src/validate';
+import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
+import type { RunnerEvent, StatusEvent } from '../src/server/protocol';
+import { acceptWebSocket, type LiteSocket } from './ws-lite';
+
+const ROOT = fileURLToPath(new URL('..', import.meta.url));
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.wasm': 'application/wasm', '.gz': 'application/gzip' };
+
+export interface HostedOptions {
+  /** 0 picks a free port. */
+  port?: number;
+  /** The built pages. Default: viewer/dist. */
+  dist?: string;
+  /** Where finished replays go. Default: out/hosted. */
+  outDir?: string;
+  /** Let model endpoints be http and on private addresses (the runners get RUNNER_ALLOW_PRIVATE=1). */
+  allowPrivate?: boolean;
+  /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
+   *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
+  keepLinesEvents?: number;
+  /** Milliseconds after a match ends before its events are dropped and `/live` answers 410. Default: 10 minutes. */
+  liveTailMs?: number;
+  log?: (line: string) => void;
+}
+export interface Hosted { url: string; port: number; outDir: string; close(): Promise<void> }
+
+/** One runner process, as the room's client sees a Container. */
+class ChildRunner implements RunnerTarget {
+  private child: ChildProcess | null = null;
+  private base = '';
+  constructor(private allowPrivate: boolean, private log: (line: string) => void) {}
+
+  boot(): Promise<void> {
+    return new Promise((ok, fail) => {
+      const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
+        cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
+        env: { ...process.env, PORT: '0', HOST: '127.0.0.1', RUNNER_ALLOW_PRIVATE: this.allowPrivate ? '1' : '' },
+      });
+      this.child = child;
+      let text = '';
+      const onLine = (line: string) => {
+        if (line) this.log(`runner ${child.pid}: ${line}`);
+        const port = /listening on port (\d+)/.exec(line)?.[1];
+        if (port) { this.base = `http://127.0.0.1:${port}`; ok(); }
+      };
+      child.stdout!.setEncoding('utf8').on('data', (chunk: string) => { text += chunk; const lines = text.split('\n'); text = lines.pop()!; lines.forEach(onLine); });
+      child.stderr!.setEncoding('utf8').on('data', (chunk: string) => this.log(`runner ${child.pid}: ${chunk.trimEnd()}`));
+      child.once('error', fail);
+      child.once('exit', (code) => { this.child = null; fail(new Error(`the runner exited (${code})`)); });
+    });
+  }
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    return fetch(this.base + url.pathname + url.search, { method: request.method, headers: request.headers, body: request.method === 'POST' ? await request.text() : undefined, signal: request.signal });
+  }
+  async alive(): Promise<boolean> { return this.child !== null && this.child.exitCode === null; }
+  async halt(): Promise<void> { this.child?.kill(); this.child = null; }
+}
+
+interface Kept { seq: number; type: RunnerEvent['type']; line0: number; data: string }
+interface Match {
+  info: MatchInfo;
+  stopToken: string;
+  target: ChildRunner; client: HttpRunnerClient;
+  /** What a late joiner is sent: every `lines` event (unless trimmed), the latest status, the errors. */
+  events: Kept[];
+  lastSeq: number; lines: number; trimmedSeq: number;
+  sockets: Set<LiteSocket>;
+  /** The events have been dropped: `/live` answers 410. */
+  purged: boolean;
+  replayFile: string | null;
+}
+
+const isOver = (m: Match): boolean => m.info.status === 'done' || m.info.status === 'failed';
+const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, ms));
+
+export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
+  const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
+  const log = o.log ?? (() => {}), limits = limitsOf(), allowPrivate = !!o.allowPrivate;
+  const matches = new Map<string, Match>();
+  mkdirSync(outDir, { recursive: true });
+
+  const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
+    res.writeHead(status, { 'content-type': 'application/json', 'cache-control': 'no-store', ...headers });
+    res.end(JSON.stringify(body));
+  };
+  const fail = (res: http.ServerResponse, status: number, error: string): void => json(res, status, { error } satisfies ApiError);
+
+  function readBody(req: http.IncomingMessage, max: number): Promise<unknown> {
+    return new Promise((ok, no) => {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      req.on('data', (c: Buffer) => { size += c.length; if (size <= max) chunks.push(c); });
+      req.on('error', () => no(new BadRequest('the body could not be read')));
+      req.on('end', () => {
+        if (size > max) return no(new BadRequest(`the body is larger than ${max} bytes`, 413));
+        try { ok(JSON.parse(Buffer.concat(chunks).toString('utf8'))); } catch { no(new BadRequest('the body is not JSON')); }
+      });
+    });
+  }
+
+  // ---- A match's events: what MatchRoom.handle does, in memory ----
+
+  function broadcast(m: Match, data: string): void { for (const ws of m.sockets) ws.send(data); }
+
+  function handle(m: Match, event: RunnerEvent): void {
+    if (event.seq <= m.lastSeq) return;
+    const line0 = m.lines, info = m.info;
+    if (event.type === 'lines') {
+      m.lines += event.lines.length;
+      for (const line of event.lines) {
+        if (line.k === 'header') line.factions.forEach((f, i) => { if (info.factions[i] && f.model) info.factions[i].model = f.model; });
+      }
+    } else if (event.type === 'status') {
+      if (event.phase === 'prep' || event.phase === 'running') info.status = event.phase;
+      info.ticks = Math.max(info.ticks, event.tick, event.result?.ticks ?? 0);
+      info.tickCap = event.tickCap;
+      info.spend = event.spend;
+      if (event.result) info.factions.forEach((f, i) => { f.place = event.result!.places[i] ?? null; });
+      m.events = m.events.filter((e) => e.type !== 'status'); // only the latest is worth keeping
+    } else {
+      info.error = event.message.slice(0, 300);
+    }
+    const data = JSON.stringify(event);
+    m.events.push({ seq: event.seq, type: event.type, line0, data });
+    m.lastSeq = event.seq;
+    if (o.keepLinesEvents !== undefined) {
+      while (m.events.filter((e) => e.type === 'lines').length > o.keepLinesEvents) {
+        const at = m.events.findIndex((e) => e.type === 'lines');
+        m.trimmedSeq = m.events[at].seq;
+        m.events.splice(at, 1);
+      }
+    }
+    broadcast(m, data);
+  }
+
+  /** Reads the runner's events to the end of the match, picking the stream up again if it drops. */
+  async function pump(m: Match): Promise<void> {
+    for (let failures = 0; !isOver(m);) {
+      try {
+        for await (const event of m.client.events(m.lastSeq + 1)) {
+          failures = 0;
+          handle(m, event);
+          if (event.type === 'status' && (event.phase === 'done' || event.phase === 'failed')) return finish(m, event.phase, event.message ?? null);
+        }
+      } catch { /* counted below */ }
+      if (++failures > 3 || !(await m.target.alive())) return finish(m, 'failed', 'lost the runner');
+      await sleep(500);
+    }
+  }
+
+  async function finish(m: Match, outcome: 'done' | 'failed', why: string | null): Promise<void> {
+    if (isOver(m)) return;
+    const info = m.info;
+    // The replay: complete when the match is done; whatever the runner still has when it failed.
+    try {
+      const response = await m.client.replay();
+      if (!response.ok) throw new Error(`the runner answered ${response.status}`);
+      const file = join(outDir, `${info.id}.replay.gz`);
+      writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+      m.replayFile = file;
+    } catch (e) {
+      if (outcome === 'done') { outcome = 'failed'; why = `the replay could not be saved: ${(e as Error).message}`; }
+    }
+    // Tell the watchers, unless the runner's own last word already did.
+    const said = m.events.some((e) => e.type === 'status' && (JSON.parse(e.data) as StatusEvent).phase === 'failed');
+    if (outcome === 'failed' && !said) {
+      handle(m, { seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: info.ticks, tickCap: info.tickCap ?? 0, spend: info.spend ?? [], spendUsd: 0, message: why ?? 'the match failed' });
+    }
+    info.error = outcome === 'failed' ? (why ?? info.error ?? 'the match failed') : null;
+    info.replayUrl = m.replayFile ? replayPath(info.id) : null;
+    info.finished = Date.now();
+    info.status = outcome;
+    log(`match ${info.id}: ${outcome}${info.error ? `: ${info.error}` : ''}`);
+    for (const ws of m.sockets) ws.close('match over');
+    await m.target.halt();
+    setTimeout(() => { m.events = []; m.purged = true; }, o.liveTailMs ?? 600_000).unref();
+  }
+
+  // ---- The API ----
+
+  async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits, allowPrivate);
+    if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
+    const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
+    const target = new ChildRunner(allowPrivate, log);
+    const m: Match = {
+      info: {
+        id, status: 'starting', created: Date.now(), finished: null, map: request.map, seed: request.seed, ticks: 0, tickCap: request.rules?.tickCap ?? null,
+        factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })),
+        spend: null, public: isPublic, replayUrl: replayPath(id), error: null,
+      },
+      stopToken, target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null,
+    };
+    matches.set(id, m);
+    try {
+      await m.client.start(request); // the request, keys and all, goes to the runner and is kept nowhere here
+    } catch (e) {
+      await target.halt();
+      matches.delete(id);
+      // Refused by the runner (an unknown map, a base URL it will not call): it never existed.
+      if (e instanceof RunnerError && e.status >= 400 && e.status < 500) return fail(res, 400, e.message);
+      return fail(res, 502, 'the runner did not start');
+    }
+    m.info.status = 'prep';
+    log(`match ${id}: started on ${request.map}`);
+    void pump(m);
+    json(res, 201, { id, watchUrl: watchPath(id), stopToken } satisfies CreateMatchResponse);
+  }
+
+  function gallery(res: http.ServerResponse): void {
+    const all = [...matches.values()].filter((m) => m.info.public).map((m) => m.info);
+    const page: GalleryPage = {
+      matches: all.filter((i) => i.status === 'done').sort((a, b) => b.finished! - a.finished!), cursor: null, // one page: the index is small
+      running: all.filter((i) => i.status !== 'done' && i.status !== 'failed').sort((a, b) => b.created - a.created),
+    };
+    json(res, 200, page);
+  }
+
+  async function replay(m: Match, res: http.ServerResponse): Promise<void> {
+    let bytes: Buffer;
+    if (m.replayFile) bytes = readFileSync(m.replayFile);
+    else if (isOver(m)) return fail(res, 404, 'this match has no replay');
+    else {
+      const response = await m.client.replay().catch(() => null);
+      if (!response?.ok) return fail(res, 503, 'the runner has no replay yet');
+      bytes = Buffer.from(await response.arrayBuffer());
+    }
+    res.writeHead(200, { 'content-type': 'application/gzip', 'content-length': String(bytes.length), 'content-disposition': `attachment; filename="${m.info.id}.replay.gz"`, 'cache-control': 'no-store' });
+    res.end(bytes);
+  }
+
+  async function stop(m: Match, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    req.resume();
+    const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(m.stopToken);
+    if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return fail(res, 403, 'the stop token is wrong');
+    if (isOver(m) || m.info.status === 'starting') return fail(res, 409, 'the match is not running');
+    try { await m.client.stop(); } catch { return fail(res, 502, 'the runner did not take the stop'); }
+    json(res, 202, { ok: true } satisfies StopReply);
+  }
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? 'GET';
+    if (path === '/api/matches') {
+      if (method === 'POST') return createMatch(req, res);
+      if (method === 'GET') return gallery(res);
+      return fail(res, 405, 'method not allowed');
+    }
+    const found = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
+    if (!found) return fail(res, 404, 'not found');
+    const m = MATCH_ID.test(found[1]) ? matches.get(found[1]) : undefined, action = found[2];
+    if (!m) return fail(res, 404, 'no such match');
+    if (action === undefined && method === 'GET') return json(res, 200, m.info);
+    if (action === '/replay' && method === 'GET') return replay(m, res);
+    if (action === '/stop' && method === 'POST') return stop(m, req, res);
+    if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
+    fail(res, action === undefined || ['/live', '/replay', '/stop'].includes(action) ? 405 : 404, 'not found');
+  }
+
+  /** `GET /api/matches/:id/live?from=`: what the match has from `from` on, then live events; as MatchRoom's catchUp. */
+  function live(req: http.IncomingMessage, socket: Duplex): void {
+    const url = new URL(req.url ?? '/', 'http://local');
+    const m = matches.get(/^\/api\/matches\/([a-z0-9]{16})\/live$/.exec(url.pathname)?.[1] ?? '');
+    const refuse = (status: number, body: object) => {
+      const text = JSON.stringify(body);
+      socket.end(`HTTP/1.1 ${status} ${http.STATUS_CODES[status]}\r\ncontent-type: application/json\r\ncontent-length: ${Buffer.byteLength(text)}\r\nconnection: close\r\n\r\n${text}`);
+    };
+    if (!m) return refuse(404, { error: 'no such match' });
+    if (m.purged) return refuse(410, { error: 'the match is over', replayUrl: m.info.replayUrl });
+    const ws = acceptWebSocket(req, socket);
+    if (!ws) return refuse(426, { error: 'expected a WebSocket' });
+    const from = Number(/^\d{1,15}$/.exec(url.searchParams.get('from') ?? '')?.[0] ?? 0);
+    if (from <= m.trimmedSeq) {
+      const first = m.events.find((e) => e.type === 'lines');
+      ws.send(JSON.stringify({ type: 'gap', from: first ? first.seq : m.lastSeq + 1, line: first ? first.line0 : m.lines, replayUrl: replayPath(m.info.id) } satisfies GapMessage));
+    }
+    for (const e of m.events) if (e.seq >= from) ws.send(e.data);
+    if (isOver(m)) return ws.close('match over');
+    m.sockets.add(ws);
+    ws.onClose(() => m.sockets.delete(ws));
+    ws.onText((text) => { if (text === 'ping') ws.send('pong'); });
+  }
+
+  // ---- The pages ----
+
+  function page(res: http.ServerResponse, url: URL): void {
+    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/gallery.html');
+    // As the Worker's assets do: `/new` is new.html.
+    const file = [resolve(dist, `.${to}`), resolve(dist, `.${to}.html`)].find((f) => f.startsWith(dist + sep) && existsSync(f) && statSync(f).isFile());
+    if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
+    res.end(readFileSync(file));
+  }
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url ?? '/', 'http://local');
+    if (!url.pathname.startsWith('/api/')) return page(res, url);
+    api(req, res, url.pathname).catch((e) => {
+      if (e instanceof BadRequest) return fail(res, e.status, e.message);
+      log(`${req.method} ${url.pathname}: ${(e as Error).message}`); // never the request: it may carry keys
+      if (!res.headersSent) fail(res, 500, 'something went wrong'); else res.end();
+    });
+  });
+  server.on('upgrade', (req, socket) => live(req, socket));
+  await new Promise<void>((ok, no) => { server.once('error', no); server.listen(o.port ?? 8787, '127.0.0.1', () => ok()); });
+  const port = (server.address() as AddressInfo).port;
+  return {
+    url: `http://127.0.0.1:${port}`, port, outDir,
+    close: async () => {
+      for (const m of matches.values()) { for (const ws of m.sockets) ws.close(); await m.target.halt(); }
+      await new Promise<void>((ok) => { server.close(() => ok()); server.closeAllConnections(); });
+    },
+  };
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  if (!existsSync(join(ROOT, 'viewer', 'dist', 'gallery.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
+  const allowPrivate = process.env.RUNNER_ALLOW_PRIVATE === '1';
+  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, allowPrivate, log: console.log }).then((h) => {
+    console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);
+    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.${allowPrivate ? ' Model endpoints may be private addresses (RUNNER_ALLOW_PRIVATE=1).' : ''}`);
+    const stop = () => { void h.close().then(() => process.exit(0)); };
+    process.on('SIGINT', stop); process.on('SIGTERM', stop);
+  });
+}
