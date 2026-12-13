@@ -49,7 +49,7 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
 
 async function load(): Promise<void> {
   const state = $('state'), id = new URLSearchParams(location.search).get('id');
-  state.className = 'state'; state.hidden = false; $('report').hidden = true; $('story').hidden = true;
+  state.className = 'state'; state.hidden = false; $('report').hidden = true; $('story').hidden = true; $('box').hidden = true;
   const all = h('a', { class: 'button', href: ROUTES.gallery }, 'See all matches');
   if (!id) { state.replaceChildren(h('p', {}, 'No match named.'), all); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
@@ -58,6 +58,8 @@ async function load(): Promise<void> {
     // The ratings and the notes are extras: the report stands without either.
     const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
     show(m, changes);
+    // The box score needs the whole replay: fetched and read only here, and the report stands without it.
+    if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url)).catch(() => { /* no replay to read */ }); }
     if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such match.'), all); return; }
