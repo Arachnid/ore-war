@@ -421,7 +421,7 @@ describe('npm run serve', () => {
     expect(logs[1]).toBe('model calls go through AI Gateway "ore-war"');
     const given = await main({ PORT: '0', HOST: '127.0.0.1', AI_GATEWAY_URL: 'http://ai.internal/v1' }, (l) => logs.push(l));
     closers.push(() => given.close());
-    expect(logs[3]).toBe('model calls go through AI Gateway "default" at http://ai.internal/v1');
+    expect(logs).toContain('model calls go through AI Gateway "default" at http://ai.internal/v1'); // the compiler may have reported in between
     expect(logs.join('\n')).not.toContain(TOKEN);
     await expect(main({ PORT: '0', CLOUDFLARE_API_TOKEN: TOKEN }, () => {})).rejects.toThrow(/CLOUDFLARE_ACCOUNT_ID/);
   });
