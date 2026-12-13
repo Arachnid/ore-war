@@ -2,6 +2,24 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: base hit points after power and crystal
+
+### 600 to 1,000
+- **Chosen:** `RULES.base.hp` is 1,000. The siege start stays at tick 2,400.
+- **Why:** 600 was tuned when fuel sent attackers home. With power they never leave, so an unanswered attack only gets stronger and hit points alone set how soon a game ends. At 600 every scripted game on faultline ended by tick 2,542, and the rush finished the foreman as early as tick 596: before an agent woken every 100 ticks has had six turns to see it and answer.
+- **Measured** (faultline, 16 games of 4,000 ticks a cell, `scripts/outcomes.ts`, with the siege; every game ended with a base destroyed. The siege starts after nearly all of these end, so the numbers match those taken under the collapse to within a game):
+
+| Base hp | rush v foreman: wins, median end (range) | rush v rush: median end | foreman v foreman: median end (range) |
+| --- | --- | --- | --- |
+| 600 | 7 to 9, 751 (596 to 1,206) | 931 | 1,617 (1,196 to 2,542) |
+| **1,000** | 7 to 9, 915 (689 to 1,413) | 1,135 | 2,091 (1,604 to 3,040) |
+| 1,500 | 7 to 9, 1,121 (795 to 1,672) | 1,405 | 2,581 (2,114 to 3,332) |
+| 2,000 | 7 to 9, 1,266 (881 to 1,930) | 1,629 | 2,750 (2,566 to 3,385) |
+
+- **Why not higher:** each step buys less, since attackers pile up (2,000 hit points delay the rush by only 500 ticks over 600), while two foremen are pushed past tick 2,400 into the siege, which is meant for stalls, not for the ordinary game.
+- **Siege start not moved:** at 1,000 about one foreman game in five runs past tick 2,400. Scripted players all attack; agents that turtle are what the siege is for.
+- **The rush and the foreman are level now** (7 to 9 at every value). With power the raider never goes home either, so the foreman is a rush with four miners. Tried and not shipped: a rusher with three or four miners (3 to 13, 6 to 10), and fighters with armour 1 or 2 (6 to 10, 4 to 12), or weapon 1 (0 to 16, 1 to 14). In these games the rusher's crystal store sits at 150 to 190: ore, not crystal, paces it. The rush stays as the fast practice opponent: in each pairing it ends games soonest.
+- **Revisit if:** live matches end before agents have reacted (raise this), or run to the cap untouched (lower it).
 ## 2026-12-13: scheduled matches (fixtures)
 
 Nick asked for an admin interface that schedules matches. Nothing scheduled matches before; this is the queue under that screen (`cloud/src/fixtures.ts`, API in `cloud/README.md`).

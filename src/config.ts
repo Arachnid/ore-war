@@ -14,9 +14,10 @@ export const RULES = {
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
-  // base hp, tuned against the rush example on faultline with fuel (scripts/outcomes.ts): 400 to 600. Measured again with
-  // power and crystal in docs/decisions.md.
-  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
+  // base hp: with power and crystal nothing sends attackers home, so hit points alone set how fast an unanswered attack
+  // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
+  // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
+  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
   mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick

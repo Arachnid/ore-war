@@ -58,7 +58,7 @@ describe('simulateMatch', () => {
     expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
     expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 6 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 600, the end of the match ===']);
     expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600, the end of the match ===']);
-    expect(r.updates[0].text[0]).toContain(', 600 hp, 400 ore, 150 crystal, program: foreman');
+    expect(r.updates[0].text[0]).toContain(', 1000 hp, 400 ore, 150 crystal, program: foreman');
     expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });
 
