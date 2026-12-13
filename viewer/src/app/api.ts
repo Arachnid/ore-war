@@ -1,16 +1,17 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
 import { ADMIN_FIXTURES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
+import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from '../../../src/server/series';
 import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
+export type { SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -51,7 +52,7 @@ export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPag
   return page;
 }
 
-/** One model's rating, its position and its rated matches, newest first. A model with none is a 404. */
+/** One model's rating, its position and its rated results (pairs of rated series), newest first. A model with none is a 404. */
 export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
   const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
   if (!page || !page.model || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
@@ -77,6 +78,20 @@ export async function cancelFixture(id: string, doFetch: Fetch = theFetch): Prom
   let res: Response;
   try { res = await doFetch(adminFixturePath(encodeURIComponent(id)), { method: 'DELETE', headers: { accept: 'application/json' } }); } catch { throw new ApiError('Could not reach the server. Check your connection and try again.', 0); }
   if (!res.ok) throw await failure(res);
+}
+
+/** One rated series: its setups, pairs and verdicts, without the games. A series that does not exist is a 404. */
+export async function getSeries(id: string, doFetch: Fetch = theFetch): Promise<SeriesInfo> {
+  const info = await json<SeriesInfo>(doFetch, seriesPath(encodeURIComponent(id)), { headers: { accept: 'application/json' } });
+  if (!info || !info.summary || !Array.isArray(info.summary.pairs) || !Array.isArray(info.summary.entries)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return info;
+}
+
+/** The rated series, newest first. */
+export async function listSeries(doFetch: Fetch = theFetch): Promise<SeriesInfo[]> {
+  const page = await json<SeriesListPage>(doFetch, seriesListPath, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.series)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.series;
 }
 
 /** One match as the API has it. A match that does not exist is a 404. */
