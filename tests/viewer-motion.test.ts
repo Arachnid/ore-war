@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AIM_HOLD, AIM_RETURN, RECOIL_BLOCKS, RECOIL_TICKS, aimWeight, bearing, recoil, turnBetween, turretBearing } from '../viewer/src/motion';
+import { AIM_HOLD, AIM_RETURN, GLOW_FLAT, GLOW_IDLE, GLOW_MOVING, RECOIL_BLOCKS, RECOIL_TICKS, aimWeight, bearing, glowLevel, recoil, turnBetween, turretBearing } from '../viewer/src/motion';
 
 const deg = (r: number) => (r * 180) / Math.PI, rad = (d: number) => (d * Math.PI) / 180;
 
@@ -47,5 +47,28 @@ describe('turret motion', () => {
     expect(recoil(RECOIL_TICKS)).toBe(0);
     expect(recoil(5)).toBe(0);
     expect(recoil(-0.1)).toBe(0);
+  });
+});
+
+describe('glowing blocks', () => {
+  it('are bright while a bot moves and low while it stands', () => {
+    for (const f of [0, 0.3, 0.9]) {
+      expect(glowLevel(true, true, f)).toBeCloseTo(GLOW_MOVING);
+      expect(glowLevel(false, false, f)).toBeCloseTo(GLOW_IDLE);
+    }
+    expect(GLOW_MOVING).toBeGreaterThan(GLOW_IDLE);
+  });
+
+  it('brighten as it sets off and fade as it stops, over the first half of the tick', () => {
+    expect(glowLevel(false, true, 0)).toBeCloseTo(GLOW_IDLE);
+    expect(glowLevel(false, true, 0.25)).toBeCloseTo((GLOW_IDLE + GLOW_MOVING) / 2);
+    expect(glowLevel(false, true, 0.5)).toBeCloseTo(GLOW_MOVING);
+    expect(glowLevel(true, false, 0)).toBeCloseTo(GLOW_MOVING);
+    expect(glowLevel(true, false, 0.75)).toBeCloseTo(GLOW_IDLE);
+  });
+
+  it('go out with the battery flat', () => {
+    expect(glowLevel(true, true, 0.5, false)).toBe(GLOW_FLAT);
+    expect(GLOW_FLAT).toBeLessThan(GLOW_IDLE);
   });
 });

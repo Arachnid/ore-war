@@ -8,16 +8,17 @@
 // a 2D canvas over it, where each unit is on the screen. One map cell is one unit of the world, x across and z
 // down the map, y up.
 import {
-  AmbientLight, BufferAttribute, BufferGeometry, DirectionalLight, Group, HemisphereLight, Mesh, MeshLambertMaterial,
+  AmbientLight, BufferAttribute, BufferGeometry, DirectionalLight, Group, HemisphereLight, Mesh, MeshBasicMaterial, MeshLambertMaterial,
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
-import { AIM_HOLD, AIM_RETURN, bearing, recoil, turretBearing } from './motion';
+import { AIM_HOLD, AIM_RETURN, bearing, glowLevel, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
+import type { Grid } from '../../src/look/types';
 import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
@@ -39,8 +40,11 @@ export interface Drawn {
   /** Radio rings drawn at the last frame drawn, by sender; and bearings heard by the viewing faction's base. */
   pulses: number[]; heard: number;
 }
-/** `turret`: the part that turns to aim, where it sits when it is still, and the bearing it points on now (radians). */
-interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string; turret: { mesh: Mesh; home: Vector3; bearing: number } | null }
+/**
+ * `turret`: the part that turns to aim, where it sits when it is still, and the bearing it points on now (radians).
+ * `glow`: the material of its glowing blocks, unlit so that they shine, and how bright they are now (null: it has none).
+ */
+interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string; turret: { mesh: Mesh; home: Vector3; bearing: number } | null; glow: { material: MeshBasicMaterial; level: number } | null }
 interface GhostModel { box: Group; x: number; y: number }
 
 function hash(x: number, y: number): number {
@@ -95,6 +99,7 @@ export class Scene {
   private deposits: Mesh[] = [];
   private shown = -1;
   private next = new Map<number, number[]>();
+  private before = new Map<number, number[]>();
   private canvas!: HTMLCanvasElement;
   private host!: HTMLElement;
   private frames: (() => void)[] = [];
@@ -334,29 +339,41 @@ export class Scene {
   }
 
   /** The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north. */
-  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null } {
+  /**
+   * The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north.
+   * Glowing blocks are meshes of their own, in `glow` (a material of their own, so that each unit's can be as bright
+   * as it is doing) unless `material` is given for them too, as a ghost's is.
+   */
+  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material, glowWith?: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null; glow: MeshBasicMaterial | null } {
     const style = this.model.factionStyle(u.faction, tick), isBase = u.kind === 'base', key = this.keyOf(u, tick);
     const look = isBase ? style.baseLook : this.model.lookOf(u.partsDesign);
     const hull = gridMesh(look, style.livery, style.team), k = (isBase ? BASE_SIZE : BOT_SIZE) / hull.w;
     const group = new Group(), meshes: Mesh[] = [];
-    const add = (name: string, make: () => BufferGeometry, x = 0, y = 0, z = 0) => {
-      const mesh = new Mesh(this.shape(`${name}:${key}`, make), material);
+    let glow: MeshBasicMaterial | null = null;
+    const add = (name: string, make: () => BufferGeometry, x = 0, y = 0, z = 0, into: Group | Mesh = group, lamps = false) => {
+      const g = this.shape(`${name}:${key}`, make);
+      if (lamps && !g.index?.count) return null;
+      if (lamps && !glowWith) glow ??= new MeshBasicMaterial({ vertexColors: true });
+      const mesh = new Mesh(g, lamps ? glowWith ?? glow! : material);
       mesh.position.set(x, y, z);
-      mesh.castShadow = true; mesh.receiveShadow = true;
-      group.add(mesh);
-      meshes.push(mesh);
+      mesh.castShadow = true; mesh.receiveShadow = !lamps;
+      into.add(mesh);
+      if (!lamps) meshes.push(mesh);
       return mesh;
     };
-    add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2));
+    const part = (grid: Grid, lamps: boolean, dx: number, dz: number) => geometry(gridMesh(grid, style.livery, style.team, lamps)).translate(dx, 0, dz);
+    add('hull', () => part(look, false, -hull.w / 2, -hull.d / 2));
+    add('hull-glow', () => part(look, true, -hull.w / 2, -hull.d / 2), 0, 0, 0, group, true);
     let height = hull.h, turret: Mesh | null = null;
     const seat = turretSeat(look);
     if (seat && look.turret) {
-      const t = gridMesh(look.turret, style.livery, style.team);
-      turret = add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
-      height = Math.max(height, seat.y + t.h);
+      const t = look.turret, th = gridMesh(t, style.livery, style.team).h;
+      turret = add('turret', () => part(t, false, -seat.pivotX, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2)!;
+      add('turret-glow', () => part(t, true, -seat.pivotX, -seat.pivotZ), 0, 0, 0, turret, true);
+      height = Math.max(height, seat.y + th);
     }
     group.scale.setScalar(k);
-    return { group, meshes, height: height * k, key, turret };
+    return { group, meshes, height: height * k, key, turret, glow };
   }
 
   private make(u: UnitView, tick: number): UnitModel {
@@ -364,7 +381,12 @@ export class Scene {
     turn.add(b.group);
     box.add(turn);
     this.world.add(box);
-    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key, turret: b.turret && { mesh: b.turret, home: b.turret.position.clone(), bearing: 0 } };
+    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key, turret: b.turret && { mesh: b.turret, home: b.turret.position.clone(), bearing: 0 }, glow: b.glow && { material: b.glow, level: 1 } };
+  }
+
+  private drop(s: UnitModel): void {
+    this.world.remove(s.box);
+    s.glow?.material.dispose();
   }
 
   private sync(tick: number): void {
@@ -373,16 +395,18 @@ export class Scene {
     for (const u of this.model.units(tick)) {
       seen.add(u.id);
       let s = this.units.get(u.id);
-      if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
+      if (s && s.key !== this.keyOf(u, tick)) { this.drop(s); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
       const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.lit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
-    for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
+    for (const [id, s] of this.units) if (!seen.has(id)) { this.drop(s); this.units.delete(id); }
 
     this.next.clear();
     if (tick + 1 < this.model.length) for (const row of this.model.frame(tick + 1).units) this.next.set(row[0], row);
+    this.before.clear();
+    if (tick > 0) for (const row of this.model.frame(tick - 1).units) this.before.set(row[0], row);
 
     const wrecks = new Set<number>();
     for (const w of this.model.wrecks(tick)) {
@@ -428,7 +452,7 @@ export class Scene {
       let s = this.ghosts.get(g.id);
       if (!s) {
         const box = new Group(), known = this.model.known(g.id);
-        if (known?.parts) box.add(this.body({ kind: 'bot', faction: known.faction, partsDesign: known.partsDesign }, tick, this.ghostly).group);
+        if (known?.parts) box.add(this.body({ kind: 'bot', faction: known.faction, partsDesign: known.partsDesign }, tick, this.ghostly, this.ghostly).group);
         else box.add(new Mesh(this.shape('wreck', () => this.lump(0x4a4f57, 6, 2.6, 3)), this.ghostly));
         this.world.add(box);
         s = { box, x: g.x, y: g.y };
@@ -476,6 +500,9 @@ export class Scene {
     return t ? ((((t.bearing * 180) / Math.PI) % 360) + 360) % 360 : null;
   }
 
+  /** How bright a unit's glowing blocks are now (1 is their full colour); null for a unit with none, or not on the map. */
+  glowOf(id: number): number | null { return this.units.get(id)?.glow?.level ?? null; }
+
   /** Where the centre of a unit's cell was at a frame, in map cells; looks one frame back for a unit that has just died. */
   private where(id: number, frame: number): { x: number; y: number } | null {
     for (const f of [frame, frame - 1]) {
@@ -516,6 +543,13 @@ export class Scene {
         const turn = to ? ((to[9] - u.facing + 6) % 4) - 2 : 0;
         s.turn.rotation.y = -(u.facing + (turn === -2 ? 2 : turn) * frac) * quarter;
       }
+    }
+    // Engines and lamps: bright while a bot moves, low while it stands, out with its battery flat. A base's stay lit.
+    for (const s of this.units.values()) {
+      if (!s.glow) continue;
+      const u = s.view, to = this.next.get(u.id), before = this.before.get(u.id);
+      s.glow.level = u.kind === 'base' ? 1 : glowLevel(!!before && (before[3] !== u.x || before[4] !== u.y), !!to && (to[3] !== u.x || to[4] !== u.y), frac, u.charge > 0);
+      s.glow.material.color.setScalar(s.glow.level);
     }
     // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
     const fired = new Map<number, { frame: number; at: { x: number; y: number } }>();

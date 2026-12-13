@@ -1,4 +1,4 @@
-// How units move beyond going from cell to cell: where a turret points and how it kicks. All of it is worked out
+// How units move beyond going from cell to cell: where a turret points and how it kicks, and how bright its lamps are. All of it is worked out
 // from the tick shown and the ticks just before, never from what was drawn last, so that a match looks the same
 // played, scrubbed or stepped backwards. Angles are bearings in radians: 0 north, a quarter turn east.
 
@@ -32,4 +32,17 @@ export function recoil(age: number): number {
   if (age < 0 || age >= RECOIL_TICKS) return 0;
   const t = 1 - age / RECOIL_TICKS;
   return RECOIL_BLOCKS * t * t;
+}
+
+/** How bright glowing blocks (engines, lamps) are on a bot standing still, moving, and with its battery flat; 1 is their full colour. */
+export const GLOW_IDLE = 0.5, GLOW_MOVING = 1.35, GLOW_FLAT = 0.12;
+/**
+ * How bright a bot's glowing blocks are `frac` of the way through a tick: `was` whether it moved into the tick shown,
+ * `goes` whether it moves on out of it. It brightens or fades over the first half of the tick, so a bot that keeps
+ * moving stays lit and one that stops winds down as it arrives.
+ */
+export function glowLevel(was: boolean, goes: boolean, frac: number, charged = true): number {
+  if (!charged) return GLOW_FLAT;
+  const from = was ? GLOW_MOVING : GLOW_IDLE, to = goes ? GLOW_MOVING : GLOW_IDLE, t = Math.max(0, Math.min(1, frac * 2));
+  return from + (to - from) * t * t * (3 - 2 * t);
 }

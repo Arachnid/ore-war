@@ -408,6 +408,32 @@ describe('viewer', () => {
     expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
   });
 
+  it('lights a bot\'s engines while it moves and dims them while it stands', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    // a charged bot that stood still from the tick before to the tick after, and one that has just moved (the frame is shown at its start)
+    const pick = await arena<{ frame: number; still: number; moving: number } | null>(`
+      const m = a.model;
+      for (let f = 20; f < m.length - 2; f++) {
+        const at = (g, id) => m.unit(g, id);
+        let still = null, moving = null;
+        for (const u of m.units(f)) {
+          if (u.kind !== 'bot' || u.charge === 0) continue;
+          const b = at(f - 1, u.id), n = at(f + 1, u.id);
+          if (!b || !n) continue;
+          if (b.x === u.x && b.y === u.y && n.x === u.x && n.y === u.y) still ??= u.id;
+          if (b.x !== u.x || b.y !== u.y) moving ??= u.id;
+        }
+        if (still !== null && moving !== null) return { frame: f, still, moving };
+      }
+      return null;`);
+    expect(pick).not.toBeNull();
+    await arena(`a.controller.goTo(${pick!.frame});`);
+    await page.waitForFunction((id) => (window as any).__arena.scene.glowOf(id) !== null, pick!.moving);
+    const still = await arena<number>(`return a.scene.glowOf(${pick!.still});`), moving = await arena<number>(`return a.scene.glowOf(${pick!.moving});`);
+    expect(moving).toBeGreaterThan(still);
+    expect(await arena(`return a.scene.glowOf(987654);`)).toBeNull();
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {

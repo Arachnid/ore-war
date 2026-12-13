@@ -231,6 +231,9 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Chosen:** a turret turns to what its bot fires at, follows it for 6 ticks after the last shot, and eases back to the front over the next 5. Each shot kicks the turret back 1.4 blocks, easing home over a tick and a half, with a flash at the muzzle. Numbers in `viewer/src/motion.ts`.
 - **[call]** It is all worked out from the tick shown and the ticks before it, never from the frame drawn last, so playing, scrubbing and stepping backwards show the same thing. The price is that a turret snaps onto its target at the shot rather than swinging there first: the replay does not say a shot is coming, and looking ahead for one would show a bot's intent before it acted.
 - **[call]** A turret follows its target while the target is on the map, and stays on where it was once it is gone.
+
+### Glowing engines and lamps (step 9)
+- **[call]** `G` blocks are drawn apart, unlit (so they shine whatever the sun does), each unit with its own brightness: 1.35x their colour while the bot moves, 0.5x standing, 0.12x with its battery flat; a base's stay at full. The change eases over the first half of a tick. Numbers in `viewer/src/motion.ts`. No bloom pass: it would cost a full-screen pass a frame on slow machines for a small gain.
 - **Still to do in step 9:** glow for the `G` blocks, bots building in, wrecks breaking up.
 
 ### Looks in the agent's tools (step 3)

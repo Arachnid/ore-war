@@ -80,6 +80,19 @@ describe('a look as blocks', () => {
     expect(found).toBeGreaterThanOrEqual(4 * 4);
   });
 
+  it('can split off the glowing blocks, so that they can light up on their own', () => {
+    const model = buildModel(look), all = gridMesh(look, DEFAULT_LIVERY, 0xe5484d);
+    const lamps = gridMesh(look, DEFAULT_LIVERY, 0xe5484d, true), rest = gridMesh(look, DEFAULT_LIVERY, 0xe5484d, false);
+    let glowing = 0;
+    for (let y = 0; y < model.d; y++) for (let x = 0; x < model.w; x++) if (model.cell(x, y)?.role === 'G' && model.cell(x, y)!.height > 0) glowing++;
+    expect(glowing).toBeGreaterThan(0);
+    expect(faces(lamps).up).toBe(glowing);
+    expect(faces(rest).up + faces(lamps).up).toBe(faces(all).up);
+    const g = linear(0xfff4c2);
+    for (let i = 0; i < lamps.colour.length; i += 3) expect([...lamps.colour.slice(i, i + 3)].map((v, k) => Math.abs(v - g[k]) < 1e-6)).toEqual([true, true, true]);
+    expect([lamps.w, lamps.d, lamps.h]).toEqual([all.w, all.d, all.h]);
+  });
+
   it('seats a turret on the hull at its mount row, turning about its pivot', () => {
     const seat = turretSeat(look)!, hull = buildModel(look);
     expect(seat.x).toBe(hull.w / 2);

@@ -45,11 +45,16 @@ export function columns(w: number, d: number, at: (x: number, z: number) => Colu
   return { position: new Float32Array(position), normal: new Float32Array(normal), colour: new Float32Array(colour), column: new Uint32Array(column), index: new Uint32Array(index) };
 }
 
-/** One part of a look (a hull, a base or a turret) as blocks one unit across: x across, z from the front (row 0) back. */
-export function gridMesh(grid: Grid, livery: Livery, team: number): MeshData & { w: number; d: number; h: number } {
+/**
+ * One part of a look (a hull, a base or a turret) as blocks one unit across: x across, z from the front (row 0) back.
+ * `glow` picks the blocks: true only the glowing ones (G, drawn apart so that they can light up), false all the
+ * others, left out all of them. `w`, `d` and `h` are always the whole part's.
+ */
+export function gridMesh(grid: Grid, livery: Livery, team: number, glow?: boolean): MeshData & { w: number; d: number; h: number } {
   const m = buildModel(grid);
   const mesh = columns(m.w, m.d, (x, z) => {
     const c = m.cell(x, z);
+    if (glow !== undefined && (c?.role === 'G') !== glow) return null;
     return c && c.height > 0 ? { h: c.height, colour: roleColour(c.role, livery, team) } : null;
   });
   return { ...mesh, w: m.w, d: m.d, h: m.h };
