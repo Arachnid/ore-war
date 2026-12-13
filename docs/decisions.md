@@ -2,6 +2,24 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: base hit points retuned against the rush
+
+### 400 to 600
+- **Chosen:** `RULES.base.hp` is 600. Measured on faultline with `scripts/outcomes.ts`, 16 games of 6,000 ticks at each value:
+
+| Base hp | rush v foreman: wins, bases destroyed, median tick | rush v rush: destroyed, median tick | foreman v foreman: destroyed |
+| --- | --- | --- | --- |
+| 400 | 15 to 1, 15, 477 | 16, 937 | 11 |
+| 600 | 13 to 3, 13, 1,922 | 13, 2,639 | 1 |
+| 800 | 13 to 3, 7, 2,007 | 11, 3,870 | 0 |
+| 1,000 | 13 to 3, 2, 3,823 | 5, 4,927 | 0 |
+| 1,400 | 13 to 3, 0 | 1, 5,293 | 0 |
+
+- **Why:** at 400 three unopposed fighters (32 shots of 5 each after the drive) end the game around tick 400, before an agent woken every 100 ticks has seen a fighter and answered, and before a one-shot base program has built a defender. At 600 the first wave cannot finish the job, the median kill is near tick 1,900, and bases still fall in four games of five when somebody attacks. From 800 up most games go to the cap. Who wins barely moves (13 to 3 from 600 up): hit points set when a game ends, not who is ahead.
+- **Cost:** two foremen now almost never destroy a base (1 of 16); those games are decided on hit points at the cap, none drawn. The foreman is the weak example; the escalation clock from the same review is the tool for slow games.
+- **Fuel is about to go:** this number rests on fuel limiting a rush (a fighter's tank is 32 shots, and a base starts with 1,200 fuel, eight tanks). When fuel is replaced, re-run `npx tsx scripts/outcomes.ts maps/faultline.json 16 6000 '{"base":{"hp":N}}' 1 4 rush:foreman` and `rush:rush` and pick the value where rush against rush ends by elimination in about four games of five.
+- **Revisit if:** live matches end too early or too often at the cap.
+
 ## 2026-12-13: mirror-rush example
 
 From the critics' review, section 8: a plain script of two miners and a stream of armoured fighters beat the shipped examples 8 to 0, and base hit points and prep practice were tuned against those examples.

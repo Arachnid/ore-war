@@ -53,7 +53,7 @@ describe('simulateMatch', () => {
       expect(f.baseHp).toBeGreaterThan(0);
       expect(f.eliminatedAt).toBe(-1);
     }
-    expect(r.timeline[0]).toEqual({ tick: 0, sides: [{ ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 400 }, { ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 400 }] });
+    expect(r.timeline[0]).toEqual({ tick: 0, sides: [{ ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 600 }, { ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 600 }] });
     expect(r.timeline[r.timeline.length - 1].tick).toBe(900);
     expect(r.timeline.length).toBe(HARNESS.simulate.timelineRows + 1);
     expect(r.timeline.some((row) => row.sides[0].bots > 0)).toBe(true);
@@ -197,7 +197,7 @@ describe('the simulate_match tool', () => {
   it('uses the practice map and rules it was given', async () => {
     const custom = await prep({ map: SMALL, rules: { buildRate: 1000 } });
     const r = await custom.tools.call('simulate_match', { ticks: 13, opponent: 'mirror' });
-    expect(r.text).toMatch(/\n13 \| \d+ \d+ 3 0 400 \| /);          // a 13-tick match, and three miners already built at the faster rate
+    expect(r.text).toMatch(/\n13 \| \d+ \d+ 3 0 600 \| /);          // a 13-tick match, and three miners already built at the faster rate
   });
 
   it('refuses bad arguments without using up a run, and stops at the limit', async () => {
@@ -262,8 +262,8 @@ describe('prep with practice matches', () => {
       seen.push((await tools.call('simulate_match', { ticks: 13, opponent: 'mirror' })).text);
     }), 'scripted', { practice: { map: SMALL, rules: { buildRate: 1000 } } });
     expect(told).toContain('try the whole setup with simulate_match');
-    expect(seen[0]).toMatch(/\n13 \| \d+ \d+ 0 0 400 \| /);          // the plain base program builds nothing
-    expect(seen[1]).toMatch(/\n13 \| \d+ \d+ 3 0 400 \| /);          // the foreman has miners out
+    expect(seen[0]).toMatch(/\n13 \| \d+ \d+ 0 0 600 \| /);          // the plain base program builds nothing
+    expect(seen[1]).toMatch(/\n13 \| \d+ \d+ 3 0 600 \| /);          // the foreman has miners out
     expect(file.baseProgram).toBe('foreman');
     let scratch = '';
     await runPrep(new ScriptedAgent(async (o) => { scratch = o.text; }), 'scripted', { examples: false });
