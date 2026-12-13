@@ -81,13 +81,17 @@ describe('OpenCode as the harness', () => {
   });
 
   it('reports a model error or a server failure as the turn\'s error', async () => {
-    let fail = false;
-    const fake = fakeOpenCode(async () => (fail ? 'fail' : { parts: [], error: { message: 'Provider request failed with HTTP 401' } }));
+    let fail = false, shape = 0;
+    const errors = [{ message: 'Provider request failed with HTTP 401' }, { name: 'APIError', data: { message: 'Forbidden', statusCode: 403 } }, { name: 'UnknownError' }];
+    const fake = fakeOpenCode(async () => (fail ? 'fail' : { parts: [], error: errors[shape++] }));
     open = fake.server;
     const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm' });
     const r = await h.turn('go', new AbortController().signal);
     expect(r.error).toMatch(/401/);
     expect(JSON.stringify(r.transcript)).toContain('[error: Provider request failed');
+    // OpenCode's own shape: a name, and the message and status under data.
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('Forbidden (HTTP 403)');
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('UnknownError');
     fail = true;
     expect((await h.turn('go', new AbortController().signal)).error).toMatch(/answered 500/);
   });
