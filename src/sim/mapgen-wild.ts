@@ -1,0 +1,394 @@
+// Asymmetric random maps: no two sites see the same ground, so a single match may favour one, and fairness comes
+// from drawing sites at random over many matches. What this layout does is keep that advantage small.
+//
+// The approach follows search-based map generation for strategy games (Togelius et al., "Multiobjective exploration
+// of the StarCraft map space", 2010): lay out terrain, then place sites and resources against balance measures
+// (optionally generating several candidates and keeping the best). Terrain comes in four styles, so that maps differ in shape and not
+// only in detail:
+//   regions  Voronoi cells (as in PSMAGE and Red Blob Games' polygon maps), each open ground, a plateau, woods, a
+//            lake or broken rock, with some borders walled by cliffs broken by passes
+//   rivers   one to three rivers winding from edge to edge, crossed at fords, over rolling noise terrain
+//   caves    cellular-automaton caverns (rock is the default; tunnels and chambers are carved out)
+//   open     noise massifs and lakes on wide ground
+// Every site gets the same home package at as near the same walking distances as the ground allows (as Age of
+// Empires' random maps give each player its own resources), rich deposits sit on the line where two neighbouring
+// sites are equally far, and a few neutral deposits go where every site is about equally far. Sites are chosen so
+// that their walking distances to their enemies, and their distances from the middle, are as even as the ground
+// allows. With candidates > 1 the one kept has the least static imbalance (enemy distance, resources in reach,
+// room); scripted games showed that score does not predict which site wins, so by default one candidate is made.
+import { Rng } from './rng';
+import { BIOMES, type Biome, type MapFile } from './types';
+import {
+  CHARS, LAND, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  type Ctx, type PlacedDeposit,
+} from './mapgen-core';
+
+export const STYLES = ['regions', 'rivers', 'caves', 'open'] as const;
+export type MapStyle = typeof STYLES[number];
+
+export interface WildOptions {
+  seed: number; factions: number; biome?: Biome; style?: MapStyle; width?: number; height?: number;
+  /** Candidate layouts to try; the one with the lowest balance score is kept. Default 1: in scripted games the score did not pick fairer maps (see docs/decisions.md). */
+  candidates?: number;
+}
+
+const PROFILE: Record<Biome, { rock: number; lake: number; forest: number }> = {
+  meadow: { rock: 0.08, lake: 0.04, forest: 0.08 },
+  mesa: { rock: 0.15, lake: 0.01, forest: 0.03 },
+  frost: { rock: 0.11, lake: 0.06, forest: 0.06 },
+};
+const SITE_CLEAR = 4.5;
+/** Most spacingSpread a finished map may have (on foot, trees standing). */
+const MAX_SPACING = 0.15;
+/** Home package for every site: kind, amount, and the walking distance it is placed nearest to. */
+const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6], ['crystal', 300, 7], ['crystal', 300, 9]];
+
+export interface Balance {
+  /** Spread of each site's walking distance to its nearest enemy, (max - min) / mean. */
+  enemy: number;
+  /** Spread of resources in reach, each deposit weighted by exp(-steps / 25) and crystal counted 3.6 times. */
+  access: number;
+  /** Spread of open ground within 15 steps that is nearer that site than any other. */
+  room: number;
+  /** The score a candidate is judged by: enemy + access + room / 2. Lower is better. */
+  score: number;
+}
+
+/** Lays out an asymmetric map. Same options, same map. Null if no candidate passed the checks. */
+export function generateWild(o: WildOptions): { map: MapFile; balance: Balance; style: MapStyle } | null {
+  const pick = new Rng(o.seed ^ 0x51a7e);
+  const biome = o.biome ?? BIOMES[new Rng(o.seed).below(BIOMES.length)];
+  const style = o.style ?? STYLES[pick.below(STYLES.length)];
+  let best: { map: MapFile; balance: Balance } | null = null;
+  const tries = o.candidates ?? 1;
+  for (let k = 0, made = 0; k < tries * 4 && made < tries; k++) {
+    const got = attempt(o, biome, style, (o.seed * 7919 + k * 104729) >>> 0);
+    if (!got) continue;
+    made++;
+    if (!best || got.balance.score < best.balance.score) best = got;
+  }
+  return best && { ...best, style };
+}
+
+function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): { map: MapFile; balance: Balance } | null {
+  const rng = new Rng(seed);
+  const r = () => rng.next() / 4294967296;
+  const n = o.factions;
+  const even = (v: number) => v - (v % 2);
+  const area = n === 2 ? 2600 + r() * 1400 : n === 3 ? 3400 + r() * 1600 : 4000 + r() * 2000;
+  const aspect = 1 + r() * 0.5;
+  const W = o.width ?? Math.min(96, even(Math.round(Math.sqrt(area * aspect))));
+  const H = o.height ?? Math.min(96, even(Math.round(area / W)));
+  const c: Ctx = { W, H, factions: n, rng, seed, grid: new Uint8Array(W * H), orbit: (x, y) => [[x, y]] };
+  const profile = PROFILE[biome];
+  const forestBias = terrain(c, style, profile, r);
+
+  const sites = placeSites(c, n, r);
+  if (!sites) return null;
+  for (const [sx, sy] of sites) disc(c, sx, sy, SITE_CLEAR, LAND);
+  connect(c, sites);
+  const deposits = placeDeposits(c, sites, r);
+  if (!deposits) return null;
+  // Trees lengthen some ways and not others, so each belt and grove must leave the sites evenly spaced on foot
+  // (trees standing), or a little better spaced than they were.
+  const spacing = () => {
+    const steps = sites.map(([x, y]) => walk(W, H, (j) => c.grid[j] === LAND, x, y));
+    return spacingSpread(sites.map((_a, i) => sites.map(([x, y]) => steps[i][y * W + x])));
+  };
+  const start = spacing();
+  const keep = () => spacing() <= Math.max(MAX_SPACING, start);
+  const gates = addGates(c, sites, deposits, keep);
+  addForests(c, sites, deposits, profile.forest, gates, forestBias, keep);
+  if (!checkMap(c, sites, deposits)) return null;
+  // Generate and test: the finished ground must space the sites evenly on foot.
+  if (spacing() > MAX_SPACING) return null;
+  const rows: string[] = [];
+  for (let y = 0; y < H; y++) { let row = ''; for (let x = 0; x < W; x++) row += CHARS[c.grid[y * W + x]]; rows.push(row); }
+  return {
+    map: { name: '', width: W, height: H, biome, rows, deposits, sites: sites.map(([x, y]) => ({ x, y })) },
+    balance: measureBalance(c, sites, deposits),
+  };
+}
+
+// ---------------------------------------------------------------- terrain styles
+
+/** Paints the style's terrain; returns a bias for where forest should grow. */
+function terrain(c: Ctx, style: MapStyle, p: { rock: number; lake: number; forest: number }, r: () => number): (x: number, y: number) => number {
+  const { W, H, grid, seed } = c;
+  const top = (v: Float32Array, share: number) => { const s = Array.from(v).sort((a, b) => b - a); return s[Math.min(s.length - 1, Math.floor(share * s.length))]; };
+  const field = (fn: (x: number, y: number) => number) => { const v = new Float32Array(W * H); for (let i = 0; i < W * H; i++) v[i] = fn(i % W, Math.floor(i / W)); return v; };
+  const noiseRock = (share: number, scale = 9) => {
+    if (share <= 0) return;
+    const m = field((x, y) => 0.55 * fbm(x, y, scale, seed) + 0.45 * (1 - Math.abs(2 * fbm(x, y, 20, seed + 31) - 1)));
+    const at = top(m, share);
+    for (let i = 0; i < W * H; i++) if (m[i] > at && grid[i] === LAND) grid[i] = ROCK;
+  };
+  const noiseLakes = (share: number) => {
+    if (share <= 0) return;
+    const m = field((x, y) => 1 - fbm(x, y, 10, seed + 77)), at = top(m, share);
+    for (let i = 0; i < W * H; i++) if (m[i] > at && grid[i] === LAND) grid[i] = WATER;
+  };
+  const none = () => 0;
+
+  if (style === 'open') {
+    noiseRock(p.rock * 1.15); noiseLakes(p.lake * 1.15);
+    smooth(c, ROCK); smooth(c, WATER);
+    return none;
+  }
+  if (style === 'rivers') {
+    noiseRock(p.rock * 0.8); smooth(c, ROCK);
+    noiseLakes(p.lake * 0.6); smooth(c, WATER);
+    const count = 1 + Math.floor(r() * 3);
+    for (let k = 0; k < count; k++) river(c, r);
+    return none;
+  }
+  if (style === 'caves') {
+    // Rock first, then a cellular automaton (4-5 rule) opens caverns; connect() later joins them by tunnels.
+    for (let i = 0; i < W * H; i++) grid[i] = r() < 0.47 ? ROCK : LAND;
+    for (let pass = 0; pass < 5; pass++) {
+      const g = grid.slice();
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+        let k = 0;
+        for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+          const nx = x + dx, ny = y + dy;
+          if ((dx || dy) && (nx < 0 || ny < 0 || nx >= W || ny >= H || g[ny * W + nx] === ROCK)) k++;
+        }
+        grid[y * W + x] = k >= 5 ? ROCK : k <= 3 ? LAND : g[y * W + x];
+      }
+    }
+    // Wider halls where a slow noise says so, so not every way is a tunnel.
+    const hall = field((x, y) => fbm(x, y, 12, seed + 5)), at = top(hall, 0.3);
+    for (let i = 0; i < W * H; i++) if (hall[i] > at) grid[i] = LAND;
+    noiseLakes(p.lake * 0.5);
+    return none;
+  }
+  // regions: Voronoi cells with wobbly borders, each given a kind; some borders walled.
+  const count = Math.max(8, Math.round((W * H) / 230));
+  const seeds: { x: number; y: number; kind: number }[] = [];
+  for (let k = 0; k < count; k++) {
+    const t = r();
+    seeds.push({ x: r() * W, y: r() * H, kind: t < 0.42 ? 0 : t < 0.58 ? 1 : t < 0.74 ? 2 : t < 0.86 ? 3 : 4 }); // open, plateau, woods, lake, broken
+  }
+  const owner = new Int32Array(W * H);
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W, y = (i - x) / W;
+    const jx = x + (fbm(x, y, 6, seed + 11) - 0.5) * 6, jy = y + (fbm(x, y, 6, seed + 13) - 0.5) * 6;
+    let bi = 0, bd = Infinity;
+    seeds.forEach((s, k) => { const d = (s.x - jx) ** 2 + (s.y - jy) ** 2; if (d < bd) { bd = d; bi = k; } });
+    owner[i] = bi;
+  }
+  // Borders: a cliff along about half of them, broken by one or two passes three cells wide.
+  const walled = new Map<string, boolean>();
+  const wallOf = (a: number, b: number) => {
+    const key = a < b ? `${a},${b}` : `${b},${a}`;
+    if (!walled.has(key)) walled.set(key, r() < 0.5 || seeds[a].kind === 1 || seeds[b].kind === 1);
+    return walled.get(key)!;
+  };
+  const border: Map<string, number[]> = new Map();
+  for (let i = 0; i < W * H; i++) {
+    const x = i % W, y = (i - x) / W;
+    for (const [dx, dy] of [[1, 0], [0, 1]]) {
+      const nx = x + dx, ny = y + dy;
+      if (nx >= W || ny >= H) continue;
+      const a = owner[i], b = owner[ny * W + nx];
+      if (a !== b && wallOf(a, b)) {
+        const key = a < b ? `${a},${b}` : `${b},${a}`;
+        if (!border.has(key)) border.set(key, []);
+        border.get(key)!.push(i);
+      }
+    }
+  }
+  // A wall two cells thick; its passes are cut afterwards so that no wall paints over another's pass.
+  const passes: number[] = [];
+  for (const cells of border.values()) {
+    for (const i of cells) disc(c, i % W + 0.5, Math.floor(i / W) + 0.5, 0.75, ROCK);
+    const count = cells.length > 14 ? 2 : 1;
+    for (let k = 0; k < count; k++) passes.push(cells[Math.floor(r() * cells.length)]);
+  }
+  for (const i of passes) disc(c, i % W + 0.5, Math.floor(i / W) + 0.5, 2.1, LAND);
+  // Inside each region, by kind.
+  const rough = field((x, y) => fbm(x, y, 5, seed + 21));
+  for (let i = 0; i < W * H; i++) {
+    if (grid[i] !== LAND) continue;
+    const kind = seeds[owner[i]].kind;
+    if (kind === 3) { const s = seeds[owner[i]], x = i % W, y = (i - x) / W; if (Math.hypot(s.x - x, s.y - y) < 3.5 + rough[i] * 3) grid[i] = WATER; }
+    else if (kind === 4 && rough[i] > 0.62) grid[i] = ROCK;
+  }
+  smooth(c, WATER);
+  return (x, y) => (seeds[owner[y * W + x]].kind === 2 ? 0.5 : seeds[owner[y * W + x]].kind === 0 ? -0.1 : 0);
+}
+
+/** A river winding from one edge to another, about two cells wide, with a ford or two. */
+function river(c: Ctx, r: () => number) {
+  const { W, H } = c;
+  const edge = (side: number): [number, number] => side === 0 ? [r() * W, -1] : side === 1 ? [W, r() * H] : side === 2 ? [r() * W, H] : [-1, r() * H];
+  const s0 = Math.floor(r() * 4), s1 = (s0 + 1 + Math.floor(r() * 3)) % 4;
+  const [ax, ay] = edge(s0), [bx, by] = edge(s1);
+  const pts: [number, number][] = [[ax, ay]];
+  for (let k = 1; k < 6; k++) {
+    const t = k / 6, wob = (r() - 0.5) * Math.min(W, H) * 0.3;
+    const len = Math.hypot(bx - ax, by - ay) || 1;
+    pts.push([ax + (bx - ax) * t - (wob * (by - ay)) / len, ay + (by - ay) * t + (wob * (bx - ax)) / len]);
+  }
+  pts.push([bx, by]);
+  const cells: [number, number][] = [];
+  for (let k = 0; k + 1 < pts.length; k++) {
+    const [px, py] = pts[k], [qx, qy] = pts[k + 1], steps = Math.ceil(Math.hypot(qx - px, qy - py) * 2);
+    for (let i = 0; i <= steps; i++) cells.push([px + ((qx - px) * i) / steps, py + ((qy - py) * i) / steps]);
+  }
+  const width = 0.9 + r() * 0.5;
+  for (const [x, y] of cells) disc(c, x, y, width, WATER);
+  const fords = 1 + Math.floor(r() * 2);
+  for (let k = 0; k < fords; k++) { const [x, y] = cells[Math.floor(cells.length * (0.15 + 0.7 * r()))]; disc(c, x, y, 2, LAND); }
+}
+
+// ---------------------------------------------------------------- sites
+
+/** Picks n sites far apart, as evenly spaced on foot as the ground allows, each with room round it. */
+/** How uneven the sites' spacing is: for each site its distances to the others, nearest first; for each rank, the
+ *  spread across sites ((max - min) / min), summed. With two sites it is 0. With three it is 0 only when all three
+ *  are equally far apart: a site further from both others than they are from each other did far better in scripted
+ *  games (its rivals fight each other first), even when every site's nearest enemy was equally far. */
+export function spacingSpread(d: number[][]): number {
+  const n = d.length, ranked = d.map((row, i) => row.filter((_v, j) => j !== i).sort((a, b) => a - b));
+  let total = 0;
+  for (let k = 0; k < n - 1; k++) {
+    const col = ranked.map((r) => r[k]), lo = Math.min(...col);
+    total += (Math.max(...col) - lo) / lo;
+  }
+  return total;
+}
+
+function placeSites(c: Ctx, n: number, r: () => number): [number, number][] | null {
+  const { W, H, grid } = c;
+  const margin = 6, cx = (W - 1) / 2, cy = (H - 1) / 2;
+  // Candidate layouts: the sites spread evenly round an ellipse about the middle (a random turn, a random size, each
+  // site nudged a little), so they start equally far from the middle and from each other. The ground then decides
+  // how far apart they are on foot, so each candidate is walked and the most evenly spaced kept. The site's own
+  // clearing is cut first, so any spot will do.
+  let best: { sites: [number, number][]; score: number } | null = null;
+  for (let k = 0; k < 48; k++) {
+    const turn = r() * 2 * Math.PI, size = 0.78 + 0.22 * r();
+    const rx = (W / 2 - margin) * size, ry = (H / 2 - margin) * size;
+    const sites: [number, number][] = [];
+    for (let i = 0; i < n; i++) {
+      const a = turn + (2 * Math.PI * i) / n;
+      const x = Math.round(cx + rx * Math.cos(a) + (r() - 0.5) * 4), y = Math.round(cy + ry * Math.sin(a) + (r() - 0.5) * 4);
+      sites.push([Math.max(margin, Math.min(W - 1 - margin, x)), Math.max(margin, Math.min(H - 1 - margin, y))]);
+    }
+    const g = grid.slice();
+    for (const [sx, sy] of sites) disc(c, sx, sy, SITE_CLEAR, LAND);
+    const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
+    grid.set(g);
+    const d = sites.map(([ax, ay], i) => sites.map(([bx, by], j) => {
+      if (i === j) return 0;
+      const v = dist[i][by * W + bx];
+      return v >= 0 ? v : 1.6 * Math.hypot(ax - bx, ay - by); // joined later by connect(); judge by straight line
+    }));
+    const score = spacingSpread(d);
+    if (!best || score < best.score) best = { sites, score };
+  }
+  return best!.sites;
+}
+
+// ---------------------------------------------------------------- deposits
+
+function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): PlacedDeposit[] | null {
+  const { W, H, grid } = c;
+  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
+  const out: PlacedDeposit[] = [];
+  const taken = new Set<number>();
+  const roomy = (i: number) => {
+    const x = i % W, y = (i - x) / W;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) {
+      const nx = x + dx, ny = y + dy;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || grid[ny * W + nx] !== LAND) return false;
+    }
+    return !sites.some(([sx, sy]) => Math.max(Math.abs(sx - x), Math.abs(sy - y)) < 3)
+      && ![...taken].some((t) => Math.max(Math.abs(t % W - x), Math.abs(Math.floor(t / W) - y)) < 3);
+  };
+  const put = (i: number, kind: PlacedDeposit['kind'], amount: number) => { taken.add(i); out.push({ x: i % W, y: Math.floor(i / W), kind, amount }); };
+  // Home package: each kind at the cell nearest its target distance that is clearly this site's (others 4+ further).
+  for (const [kind, amount, target] of HOME) {
+    for (let s = 0; s < sites.length; s++) {
+      let bestI = -1, bestErr = Infinity;
+      for (let i = 0; i < W * H; i++) {
+        const d = dist[s][i];
+        if (d < 3 || !roomy(i)) continue;
+        if (!dist.every((o, j) => j === s || o[i] < 0 || o[i] - d >= 4)) continue;
+        const err = Math.abs(d - target) + r() * 0.5;
+        if (err < bestErr) { bestErr = err; bestI = i; }
+      }
+      if (bestI < 0 || bestErr > 3) return null;
+      put(bestI, kind, amount);
+    }
+  }
+  // Own-side ore, about a third of the way to the nearest enemy.
+  for (let s = 0; s < sites.length; s++) {
+    const enemy = Math.min(...sites.filter((_b, j) => j !== s).map(([x, y]) => dist[s][y * W + x]).filter((v) => v > 0));
+    let bestI = -1, bestErr = Infinity;
+    for (let i = 0; i < W * H; i++) {
+      const d = dist[s][i];
+      if (d < 0 || !roomy(i) || !dist.every((o, j) => j === s || o[i] < 0 || o[i] - d >= 6)) continue;
+      const err = Math.abs(d - enemy * 0.33) + r();
+      if (err < bestErr) { bestErr = err; bestI = i; }
+    }
+    if (bestI >= 0) put(bestI, 'ore', 1100);
+  }
+  // Contested: for each site and its nearest neighbour on foot, rich ore and crystal where the two are equally far
+  // (within a step) and no third site is nearer, anywhere along that line.
+  const pairs = new Set<string>();
+  for (let s = 0; s < sites.length; s++) {
+    const order = sites.map((_b, j) => j).filter((j) => j !== s).sort((a, b) => dist[s][sites[a][1] * W + sites[a][0]] - dist[s][sites[b][1] * W + sites[b][0]]);
+    for (const j of order.slice(0, sites.length > 3 ? 2 : 1)) pairs.add(s < j ? `${s},${j}` : `${j},${s}`);
+  }
+  for (const key of pairs) {
+    const [a, b] = key.split(',').map(Number);
+    for (const [kind, amount] of [['ore', 2000], ['crystal', 1200]] as const) {
+      const cand: number[] = [];
+      for (let i = 0; i < W * H; i++) {
+        const da = dist[a][i], db = dist[b][i];
+        if (da < 8 || db < 8 || Math.abs(da - db) > 1 || !roomy(i)) continue;
+        if (!dist.every((o, j) => j === a || j === b || o[i] < 0 || o[i] > Math.max(da, db))) continue;
+        cand.push(i);
+      }
+      if (cand.length) put(cand[Math.floor(r() * cand.length)], kind, amount);
+    }
+  }
+  // Neutral: a few more deposits 10+ steps from every site and about equally far from all of them (within 3 steps).
+  const extra = 1 + Math.floor(r() * sites.length);
+  for (let k = 0; k < extra; k++) {
+    const cand: number[] = [];
+    for (let i = 0; i < W * H; i++) {
+      if (!roomy(i) || !dist.every((o) => o[i] >= 10)) continue;
+      const ds = dist.map((o) => o[i]);
+      if (Math.max(...ds) - Math.min(...ds) <= 3) cand.push(i);
+    }
+    if (!cand.length) break;
+    put(cand[Math.floor(r() * cand.length)], r() < 0.7 ? 'ore' : 'crystal', 600 + Math.floor(r() * 5) * 200);
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- balance
+
+/** How evenly the ground treats the sites: see `Balance`. Walking goes round deposits and standing trees. */
+export function measureBalance(c: { W: number; H: number; grid: Uint8Array }, sites: [number, number][], deposits: PlacedDeposit[]): Balance {
+  const { W, H, grid } = c;
+  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
+  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y));
+  const spread = (v: number[]) => { const mean = v.reduce((a, b) => a + b, 0) / v.length; return mean > 0 ? (Math.max(...v) - Math.min(...v)) / mean : 0; };
+  const enemy = sites.map((_a, i) => Math.min(...sites.map(([x, y], j) => (j === i ? Infinity : dist[i][y * W + x] < 0 ? Infinity : dist[i][y * W + x]))));
+  const access = sites.map((_a, i) => deposits.reduce((sum, d) => {
+    const steps = stepsTo(W, H, dist[i], d.y * W + d.x);
+    return steps < 0 ? sum : sum + d.amount * (d.kind === 'crystal' ? 3.6 : 1) * Math.exp(-steps / 25);
+  }, 0));
+  const room = sites.map((_a, i) => {
+    let n = 0;
+    for (let j = 0; j < W * H; j++) { const d = dist[i][j]; if (d >= 0 && d <= 15 && dist.every((o, k) => k === i || o[j] < 0 || o[j] > d)) n++; }
+    return n;
+  });
+  const b = { enemy: spread(enemy), access: spread(access), room: spread(room) };
+  return { ...b, score: b.enemy + b.access + b.room / 2 };
+}
+

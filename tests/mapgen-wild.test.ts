@@ -1,0 +1,90 @@
+import { describe, it, expect } from 'vitest';
+import { generateMap, surveyMap, walk } from '../src/sim/mapgen';
+import { STYLES, generateWild, measureBalance, spacingSpread } from '../src/sim/mapgen-wild';
+import { loadMap } from '../src/sim/map';
+import type { MapFile } from '../src/sim/types';
+
+/** Steps from each site to each deposit, around deposits and standing trees. */
+function stepsFromSites(m: MapFile) {
+  const W = m.width, H = m.height, blocked = new Set(m.deposits.map((d) => d.y * W + d.x));
+  return m.sites.map((s) => {
+    const d = walk(W, H, (j) => m.rows[Math.floor(j / W)][j % W] === '.' && !blocked.has(j), s.x, s.y);
+    return m.deposits.map((dep) => Math.min(...[[1, 0], [-1, 0], [0, 1], [0, -1]].map(([dx, dy]) => {
+      const x = dep.x + dx, y = dep.y + dy;
+      return x < 0 || y < 0 || x >= W || y >= H || d[y * W + x] < 0 ? Infinity : d[y * W + x] + 1;
+    })));
+  });
+}
+
+function grid(m: MapFile) {
+  const W = m.width, g = new Uint8Array(W * m.height);
+  m.rows.forEach((row, y) => [...row].forEach((ch, x) => { g[y * W + x] = '.#~^'.indexOf(ch); }));
+  return { W, H: m.height, grid: g };
+}
+
+describe('asymmetric random maps', () => {
+  it('is the default, and the same options give the same map', () => {
+    const a = generateMap({ seed: 11 }), b = generateMap({ seed: 11 });
+    expect(a).toEqual(b);
+    expect(surveyMap(a).symmetric).toBe(false);
+    expect(generateMap({ seed: 12 }).rows).not.toEqual(a.rows);
+  });
+
+  describe.each(STYLES)('style %s', (style) => {
+    it.each([2, 3, 4] as const)('with %i factions: playable, nothing behind trees, and every site its own home deposits', (factions) => {
+      const map = generateMap({ seed: 21, factions, style });
+      const where = map.name;
+      expect(where).toBe(`random-${factions}p-21-${style}`);
+      expect(() => loadMap(map, factions)).not.toThrow();
+      expect(map.sites).toHaveLength(factions);
+      const s = surveyMap(map);
+      expect(s.unreachableSites, where).toBe(0);
+      expect(s.unreachableDeposits, where).toBe(0);
+      expect(s.cutOffOpen, where).toBe(0);
+      expect(s.cutOffByTrees, where).toBeLessThanOrEqual(12);
+      expect(s.nearestKept, where).toBe(true);
+      for (const site of map.sites) for (let dy = -1; dy <= 1; dy++) expect(map.rows[site.y + dy].slice(site.x - 1, site.x + 2), where).toBe('...');
+      // The home package: each site has ore 1,500 and 800 and two crystal 300s, all within 12 steps.
+      const steps = stepsFromSites(map);
+      for (let i = 0; i < factions; i++) {
+        const home = map.deposits.map((d, k) => ({ d, steps: steps[i][k] })).filter((x) => x.steps <= 12);
+        for (const [kind, amount] of [['ore', 1500], ['ore', 800], ['crystal', 300]] as const)
+          expect(home.some((x) => x.d.kind === kind && x.d.amount === amount), `${where} site ${i} ${kind} ${amount}`).toBe(true);
+      }
+      // The sites are about equally far apart on foot with every tree standing.
+      const g = grid(map), walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0, a.x, a.y));
+      expect(spacingSpread(map.sites.map((_a, i) => map.sites.map((b) => walked[i][b.y * g.W + b.x]))), where).toBeLessThanOrEqual(0.15);
+      // The generator's balance score, recomputed from the file.
+      const b = measureBalance(grid(map), map.sites.map((p) => [p.x, p.y]), map.deposits);
+      expect(b.score, where).toBeLessThan(1);
+    });
+  });
+
+  it('keeps the most balanced of its candidates', () => {
+    const one = generateWild({ seed: 5, factions: 3, style: 'open', candidates: 1 })!;
+    const six = generateWild({ seed: 5, factions: 3, style: 'open', candidates: 6 })!;
+    expect(six.balance.score).toBeLessThanOrEqual(one.balance.score);
+  });
+
+  it('honours a chosen size and refuses impossible ones', () => {
+    const m = generateMap({ seed: 2, width: 60, height: 40, style: 'rivers' });
+    expect([m.width, m.height]).toEqual([60, 40]);
+    expect(() => generateMap({ seed: 1, width: 20 })).toThrow(/from 32 to 128/);
+    expect(() => generateMap({ seed: 1, factions: 5 as 2 })).toThrow(/2, 3 or 4/);
+  });
+
+  it('measures spacing by rank: zero for an even triangle, more when one site stands off', () => {
+    expect(spacingSpread([[0, 50], [50, 0]])).toBe(0);
+    expect(spacingSpread([[0, 50, 50], [50, 0, 50], [50, 50, 0]])).toBe(0);
+    // Sites 0 and 1 are 50 apart, site 2 is 80 from both and watches them fight: nearest rivals 50, 50 and 80.
+    expect(spacingSpread([[0, 50, 80], [50, 0, 80], [80, 80, 0]])).toBeCloseTo(30 / 50, 5);
+  });
+
+  it('measures balance: identical surroundings score zero, lopsided ones more', () => {
+    const W = 40, H = 40, g = new Uint8Array(W * H);
+    const even = measureBalance({ W, H, grid: g }, [[5, 20], [34, 20]], [{ x: 9, y: 20, kind: 'ore', amount: 100 }, { x: 30, y: 20, kind: 'ore', amount: 100 }]);
+    expect(even.score).toBeCloseTo(0, 5);
+    const lop = measureBalance({ W, H, grid: g }, [[5, 20], [34, 20]], [{ x: 9, y: 20, kind: 'ore', amount: 100 }, { x: 30, y: 20, kind: 'crystal', amount: 100 }]);
+    expect(lop.access).toBeGreaterThan(0.4);
+  });
+});

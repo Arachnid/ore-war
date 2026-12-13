@@ -38,7 +38,7 @@ describe('random maps by name', () => {
     expect(r.code, r.out).toBe(0);
     const replay = readFileSync(join(dir, 'out', 'match-1.replay.gz'));
     expect(new TextDecoder().decode(gunzipSync(replay)).split('\n')[0]).toContain('"mine"');
-    writeFileSync(join(dir, 'd.json'), JSON.stringify({ map: 'random-3p-1', factions: scripted(2) }));
+    writeFileSync(join(dir, 'd.json'), JSON.stringify({ map: 'random-5p-1', factions: scripted(2) }));
     expect(await cli('run', join(dir, 'd.json'))).toMatchObject({ code: 1, out: expect.stringContaining('no such map file') });
     // A two-faction random map cannot hold four factions.
     writeFileSync(join(dir, 'e.json'), JSON.stringify({ map: 'random-2p-1', factions: scripted(4) }));
