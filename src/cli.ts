@@ -1,4 +1,4 @@
-// arena prep | run | rate | revise | publish | view | verify | commentate | render | voice
+// arena prep | run | rate | revise | publish | view | verify | commentate | render | script | voice
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -9,6 +9,8 @@ import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
 import { validateShots } from './commentary/shots';
 import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
+import { writeLines } from './commentary/writers';
+import { parseNotes } from './commentary/notes';
 import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
@@ -114,6 +116,7 @@ const USAGE = `Usage:
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
   arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>]
+  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>]
   arena voice <shots.json> --out <dir> [--cast <cast.json>]
                [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
                                                                      narration as <file.webm>.vtt beside it`;
@@ -584,6 +587,38 @@ async function renderCut(args: string[], flags: Record<string, string>, log: Log
   return 0;
 }
 
+/** The writers' room (src/commentary/writers.ts): a model writes the cast's spoken lines over a finished cut. */
+async function script(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const [path] = args;
+  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--instructions <text>]';
+  if (!path || !flags.notes || !flags.shots || !flags.config || !flags.out) throw new UserError(usage);
+  const read = (p: string, what: string) => { if (!existsSync(p)) throw new UserError(`no such ${what} file: ${p}`); return readFileSync(p); };
+  const json = (p: string, what: string): unknown => { try { return JSON.parse(read(p, what).toString('utf8')); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${p} is not valid JSON: ${(e as Error).message}`); } };
+  let replay;
+  try { replay = parseReplay(new Uint8Array(read(path, 'replay'))); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${path} is not a replay: ${(e as Error).message}`); }
+  const notes = parseNotes(read(flags.notes, 'notes').toString('utf8'));
+  if (!notes.ok) throw new UserError([`${flags.notes}: these notes cannot be used:`, ...notes.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  const cast = flags.cast ? json(flags.cast, 'cast') : DEFAULT_CAST;
+  const shots = validateShots({ ...(json(flags.shots, 'shots') as object), cast }, { length: replay.ticks.length, factions: replay.header.factions.length });
+  if (!shots.ok) throw new UserError([`${flags.shots}: this cut cannot be used:`, ...shots.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  const cfg = json(flags.config, 'config') as CommentatorConfig, c = cfg?.commentator;
+  if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "gateway", "model": "anthropic/claude-opus-5.5" }');
+  checkEndpoint(c, 'the writers', false);
+  const secrets: string[] = [];
+  const adapter = adapterFor(c, 'writers', gatewayOf(), secrets), scrub = scrubber(secrets), say: Log = (line) => log(scrub(line));
+  const instructions = [cfg.instructions, flags.instructions].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+  say(`writers' room: ${c.model} writes the lines for ${shots.file.cast!.map((m) => m.name).join(' and ')}…`);
+  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions });
+  for (const d of r.dropped) say(`  dropped: ${d}`);
+  say(`writers' room: ${describeUsage(r.usage, r.usd)}`);
+  writeFileSync(`${flags.out}.writers.json`, JSON.stringify(scrub({ model: c.model, usage: r.usage, usd: r.usd, dropped: r.dropped, error: r.error, transcript: r.transcript }), null, 1));
+  if (!r.file) { say(`writers' room: ${r.error ?? 'no script'}  ->  ${flags.out}.writers.json`); return 1; }
+  writeFileSync(flags.out, JSON.stringify(r.file, null, 1));
+  const lines = r.file.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0), chars = r.file.shots.reduce((n, s) => n + (s.lines ?? []).reduce((m, l) => m + l.text.length, 0), 0);
+  say(`writers' room: ${lines} line(s), ${chars} characters  ->  ${flags.out}`);
+  return 0;
+}
+
 /** Voice a cut's lines (src/commentary/voice.ts): a clip for each line in `--out`, and the voiced shots file there. */
 async function voice(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const [path] = args;
@@ -630,6 +665,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'commentate') return await commentate(rest, flags, log);
     if (cmd === 'render') return await renderCut(rest, flags, log);
     if (cmd === 'voice') return await voice(rest, flags, log);
+    if (cmd === 'script') return await script(rest, flags, log);
     log(USAGE);
     return 1;
   } catch (e) {

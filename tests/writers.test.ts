@@ -1,0 +1,115 @@
+// The writers' room: the prompt, the checks on a script (no spoilers, known notes, the cast), and the call with a
+// stand-in model that gets one chance to mend its faults.
+import { mkdtempSync, readFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import type { NotesFile } from '../src/commentary/notes';
+import type { ShotsFile } from '../src/commentary/shots';
+import { checkScript, coldOpen, writeLines, writersPrompt } from '../src/commentary/writers';
+import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
+import type { Replay } from '../src/replay/format';
+import { parseReplay } from '../src/replay/reader';
+
+const SHA = 'ab'.repeat(32);
+const cast = [{ name: 'Jax', role: 'caller' }, { name: 'Ada', role: 'analyst' }];
+const notes: NotesFile = { version: 1, replay: SHA, author: 'hand', summary: 'Red wins at tick 500.', notes: [
+  { id: 1, tick: 10, kind: 'economy', title: 'Both open with miners', text: 'Each base builds two miners first.', confidence: 'seen', evidence: ['tick 10: red builds a miner'] },
+  { id: 2, tick: 200, endTick: 260, kind: 'combat', title: 'Blue raid fails', text: 'Blue sends two attackers; both die.', confidence: 'seen' },
+  { id: 3, tick: 480, kind: 'turning-point', title: 'Red breaks through', text: 'Red destroys the base.', confidence: 'inferred' },
+] } as NotesFile;
+const shots: ShotsFile = { version: 1, replay: SHA, author: 'hand', title: 'Red rises', shots: [
+  { from: 470, to: 500, speed: 10, camera: { x: 5, y: 5, zoom: 3 }, narration: 'The end.', notes: [3] },
+  { from: 0, to: 199, speed: 100, camera: { fit: 'map' }, narration: '' },
+  { from: 200, to: 260, speed: 20, camera: { fit: { x: 0, y: 0, width: 10, height: 10 } }, view: 1, narration: 'The raid.', notes: [2] },
+] };
+let replay: Replay;
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'writers-test-'));
+  expect(await main(['run', join(__dirname, '..', 'examples/scripted.json'), '--out', dir, '--ticks', '600'], () => {})).toBe(0);
+  replay = parseReplay(new Uint8Array(readFileSync(join(dir, 'match-1.replay.gz'))));
+});
+
+/** A stand-in model that hands in the scripts it is given, one a call, and records what it was asked. */
+function model(...scripts: unknown[]): ModelAdapter & { asked: CompleteRequest[] } {
+  const asked: CompleteRequest[] = [];
+  return { asked, complete: async (req): Promise<Completion> => {
+    asked.push(structuredClone(req));
+    const s = scripts.shift();
+    if (s === undefined) return { content: [{ type: 'text', text: 'I have nothing more.' }], stop: 'end', usage: { input: 1000, output: 10 } };
+    return { content: [{ type: 'tool_use', id: `t${asked.length}`, name: 'write_script', input: s }], stop: 'tool_use', usage: { input: 1000, output: 200 } };
+  } };
+}
+
+describe("the writers' room", () => {
+  it('knows the cold open, and tells the model what each shot may know', () => {
+    expect(coldOpen(shots)).toBe(true);
+    expect(coldOpen({ ...shots, shots: shots.shots.slice(1) })).toBe(false);
+    const p = writersPrompt({ replay, notes, shots, cast });
+    expect(p).toContain('0. Jax: caller\n1. Ada: analyst');
+    expect(p).toContain('Shot 1 (the cold open): ticks 470 to 500 at 10 a second, 3.1 s on screen. Close on (5,5).');
+    expect(p).toContain('Shot 2: ticks 0 to 199 at 100 a second, 2.0 s on screen. The whole map.\n    Notes known by now: 1.');
+    expect(p).toContain('Shot 3: ticks 200 to 260 at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen as faction 1 saw it.');
+    expect(p).toContain('Notes known by now: 1, 2.');
+    expect(p).toContain('[2] tick 200-260, combat, seen: Blue raid fails');
+    expect(p).not.toContain('Red wins at tick 500.'); // the summary gives the result away
+  });
+
+  it('keeps the lines that pass and says what is wrong with the rest', () => {
+    const r = checkScript({ lines: [
+      { shot: 1, speaker: 0, text: '[excited] Look at that!', notes: [3] },      // the cold open may show the end
+      { shot: 2, speaker: 1, text: 'Miners first.', notes: [1] },
+      { shot: 2, speaker: 0, text: 'And red wins it.', notes: [3] },             // a spoiler
+      { shot: 3, speaker: 2, text: 'Who am I?', notes: [] },
+      { shot: 4, speaker: 0, text: 'Nowhere.', notes: [] },
+      { shot: 3, speaker: 0, text: '[sighs]', notes: [] },
+      { shot: 3, speaker: 1, text: 'Gone.', notes: [9] },
+      { shot: 3, speaker: 0, text: 'x'.repeat(301), notes: [] },
+      { shot: 3, speaker: 1, text: 'Both raiders down.', notes: [2, 2] },
+    ] }, shots, notes, cast);
+    expect(r.lines).toEqual([
+      [{ speaker: 0, text: '[excited] Look at that!', notes: [3] }],
+      [{ speaker: 1, text: 'Miners first.', notes: [1] }],
+      [{ speaker: 1, text: 'Both raiders down.', notes: [2] }],
+    ]);
+    expect(r.faults).toEqual([
+      'line 3 (shot 2, "And red wins it."): note 3 is about tick 480, after shot 2 (which reaches tick 199): that gives away what happens later',
+      'line 4 (shot 3, "Who am I?"): speaker must be 0 to 1',
+      'line 5 (shot 4, "Nowhere."): shot must be a shot\'s number, 1 to 3',
+      'line 6 (shot 3, "[sighs]"): text must say something',
+      'line 7 (shot 3, "Gone."): there is no note 9',
+      `line 8 (shot 3, "${'x'.repeat(49)}…"): text is 301 characters; at most 300`,
+    ]);
+    expect(checkScript({}, shots, notes, cast).faults).toEqual(['write_script needs "lines": a list of {shot, speaker, text, notes}']);
+  });
+
+  it('sends a faulty script back once, and keeps the mended one', async () => {
+    const first = { lines: [{ shot: 2, speaker: 0, text: 'Red wins!', notes: [3] }, { shot: 2, speaker: 1, text: 'Miners first.', notes: [1] }] };
+    const second = { lines: [{ shot: 2, speaker: 0, text: 'Here we go.', notes: [] }, { shot: 2, speaker: 1, text: 'Miners first.', notes: [1] }, { shot: 3, speaker: 0, text: 'The raid!', notes: [2] }] };
+    const m = model(first, second);
+    const r = await writeLines({ replay, notes, shots, adapter: m, model: 'anthropic/claude-opus-5.5', cast });
+    expect(m.asked).toHaveLength(2);
+    const back = m.asked[1].messages.at(-1)!.content[0];
+    expect(back).toMatchObject({ type: 'tool_result', id: 't1', isError: true });
+    expect((back as { text: string }).text).toContain('note 3 is about tick 480, after shot 2');
+    expect(r.dropped).toEqual([]);
+    expect(r.file!.cast).toEqual(cast);
+    expect(r.file!.shots.map((s) => s.lines?.map((l) => l.text))).toEqual([undefined, ['Here we go.', 'Miners first.'], ['The raid!']]);
+    expect(r.file!.shots[2]).toMatchObject({ narration: 'The raid.', view: 1 });
+    expect(r.calls).toBe(2);
+    expect(r.usd).toBeCloseTo((2000 * 4 + 400 * 20) / 1e6, 6); // the catalogue price of Opus 5.5
+  });
+
+  it('drops what is still wrong after the second try, and fails with nothing to keep', async () => {
+    const bad = { lines: [{ shot: 2, speaker: 0, text: 'Red wins!', notes: [3] }, { shot: 2, speaker: 1, text: 'Miners.', notes: [1] }] };
+    const r = await writeLines({ replay, notes, shots, adapter: model(bad, bad), model: 'm', cast });
+    expect(r.file!.shots[1].lines).toEqual([{ speaker: 1, text: 'Miners.', notes: [1] }]);
+    expect(r.dropped).toHaveLength(1);
+    expect(r.usd).toBeNull();
+    const none = await writeLines({ replay, notes, shots, adapter: model(), model: 'm', cast });
+    expect(none).toMatchObject({ file: null, error: 'the model did not hand in a script', calls: 2 });
+    const broken: ModelAdapter = { complete: async () => { throw new Error('503 from upstream'); } };
+    expect(await writeLines({ replay, notes, shots, adapter: broken, model: 'm', cast })).toMatchObject({ file: null, error: 'the model could not be called: 503 from upstream' });
+  });
+});
