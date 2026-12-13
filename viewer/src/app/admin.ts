@@ -4,8 +4,9 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ApiError, ROUTES, cancelFixture, createFixture, listFixtures, type Fixture } from './api';
+import { ROUTES, cancelFixture, createFixture, listFixtures, type Fixture } from './api';
 import { $, cssColour, h } from './dom';
+import { open, refused } from './admin-gate';
 import { buildFixture, byDay, fixtureTitle, past, type FixtureField } from './fixtures';
 import type { MapIndex } from './mapdata';
 import { KNOWN_MODELS } from './request';
@@ -16,21 +17,6 @@ const timeText = new Intl.DateTimeFormat(undefined, { hour: '2-digit', minute: '
 const whenText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 
 let sites = new Map<string, number>();
-
-/** The server refused the admin: Cloudflare Access has not signed this visitor in (or the sign-in ran out), or
- *  Access is not set up. The desk is put away and the reason shown; signing in again is a reload, which Access meets. */
-function shut(status: number, message: string): void {
-  $('desk').hidden = true;
-  $('gate').hidden = false;
-  $('gate-text').textContent = status === 401 ? 'Your sign-in has run out, or this page was opened without one. Sign in again to go on.' : `${message.charAt(0).toUpperCase()}${message.slice(1)}.`;
-  $('gate-retry').hidden = status !== 401;
-}
-
-/** A failure of any admin call: a refusal shuts the desk; anything else is returned to show. */
-function refused(e: unknown): string | null {
-  if (e instanceof ApiError && (e.status === 401 || e.status === 403)) { shut(e.status, e.message); return null; }
-  return e instanceof Error ? e.message : 'Something went wrong.';
-}
 
 function card(f: Fixture): HTMLElement {
   const cancel = h('button', { type: 'button', class: 'small', 'aria-label': `Cancel ${fixtureTitle(f)} at ${timeText.format(f.runAt)}` }, 'Cancel');
@@ -67,10 +53,10 @@ async function load(): Promise<void> {
   let fixtures: Fixture[];
   try { fixtures = await listFixtures(); } catch (e) {
     const message = refused(e);
-    if (message) { $('gate').hidden = true; $('desk').hidden = false; say(`Could not load the fixtures. ${message}`, true); }
+    if (message) { open(); say(`Could not load the fixtures. ${message}`, true); }
     return;
   }
-  $('gate').hidden = true; $('desk').hidden = false;
+  open();
   const days = byDay(fixtures), over = past(fixtures);
   say(days.length ? '' : 'Nothing scheduled.');
   $('days').replaceChildren(...days.map((d) => h('section', { class: 'day' }, h('h2', {}, dayText.format(d.fixtures[0].runAt)), h('ul', {}, ...d.fixtures.map(card)))));
@@ -139,7 +125,6 @@ async function loadMaps(): Promise<void> {
   }
 }
 
-$('gate-retry').addEventListener('click', () => { location.reload(); });
 $('add').addEventListener('submit', (e) => { e.preventDefault(); void submit(); });
 $('add-side').addEventListener('click', () => addSide());
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));

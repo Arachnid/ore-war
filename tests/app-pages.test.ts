@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -376,6 +376,78 @@ describe('the admin fixtures desk', () => {
     await expect.poll(() => page.locator('#gate').isVisible()).toBe(true);
     expect(await page.locator('#desk').isHidden()).toBe(true);
     expect(errors).toEqual([]);
+  });
+});
+
+describe('the admin endpoint editor', () => {
+  async function open(): Promise<void> {
+    await page.goto(`${api.url}/admin-endpoints`);
+    await page.waitForSelector('#desk:not([hidden])');
+  }
+
+  it('adds an endpoint with a key it never shows again, and checks the form first', async () => {
+    await open();
+    expect(await page.locator('#state').innerText()).toBe('No endpoints yet.');
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Endpoints');
+    await page.locator('#save').click();
+    expect(await page.locator('#e-name-error').innerText()).toBe('Give it a name.');
+    expect(await page.locator('#e-base-error').isVisible()).toBe(true);
+    await page.locator('#e-name').fill('Local Llama');
+    expect(await page.locator('#e-slug').inputValue()).toBe('local-llama');
+    await page.locator('#e-base').fill('https://llm.example.com/v1/chat/completions');
+    await page.locator('#e-key').fill('sk-secret-1');
+    await page.locator('#save').click();
+    await expect.poll(() => page.locator('#save-state').innerText()).toBe('Saved Local Llama.');
+    expect(api.endpoints[0]).toMatchObject({ slug: 'local-llama', baseUrl: 'https://llm.example.com/v1', key: 'sk-secret-1', enabled: true });
+    const row = page.locator('#rows tr[data-slug="local-llama"]');
+    expect((await row.innerText()).replace(/\s+/g, ' ')).toContain('Local Llama custom-local-llama/<model> https://llm.example.com/v1 Yes On');
+    expect(await page.content()).not.toContain('sk-secret-1');
+    expect(await page.locator('#e-key').inputValue()).toBe('');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-endpoints-desktop.png'), fullPage: true });
+  });
+
+  it('changes, turns off and deletes one, asking twice before it deletes', async () => {
+    api.endpoints = [
+      { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1, key: 'k' },
+      { slug: 'vllm', name: 'vLLM box', baseUrl: 'https://vllm.example.net/openai/v1', enabled: true, hasKey: false, created: 2 },
+    ];
+    await open();
+    const llama = page.locator('#rows tr[data-slug="local-llama"]');
+    await llama.getByRole('button', { name: 'Change Local Llama' }).click();
+    expect(await page.locator('#form-title').textContent()).toBe('Change Local Llama');
+    expect(await page.locator('#e-slug').getAttribute('readonly')).not.toBeNull();
+    await page.locator('#save').click();
+    expect(await page.locator('#save-state').innerText()).toBe('Nothing changed.');
+    await page.locator('#e-name').fill('Llama');
+    await page.locator('#e-remove-key').check();
+    await page.locator('#save').click();
+    await expect.poll(() => page.locator('#save-state').innerText()).toBe('Saved Llama.');
+    expect(api.endpointPatches).toEqual([{ name: 'Llama', key: null }]);
+    expect(await llama.locator('td').nth(1).innerText()).toBe('No');
+    await page.locator('#rows tr[data-slug="vllm"]').getByRole('button', { name: 'Turn off vLLM box' }).click();
+    await expect.poll(() => page.locator('#rows tr[data-slug="vllm"]').getAttribute('class')).toBe('off');
+    expect(api.endpointPatches[1]).toEqual({ enabled: false });
+    const del = page.locator('#rows tr[data-slug="vllm"]').getByRole('button', { name: 'Delete vLLM box' });
+    await del.click();
+    expect(await del.innerText()).toBe('Delete for good');
+    expect(api.endpoints).toHaveLength(2);
+    await del.click();
+    await expect.poll(() => page.locator('#rows tr').count()).toBe(1);
+    expect(api.endpoints.map((e) => e.slug)).toEqual(['local-llama']);
+    expect(errors).toEqual([]);
+  });
+
+  it('fits a phone, and shuts like the fixtures desk when Access refuses', async () => {
+    api.endpoints = [{ slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1, key: 'k' }];
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-endpoints-mobile.png'), fullPage: true });
+    api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
+    await page.reload();
+    await expect.poll(() => page.locator('#gate-text').innerText()).toContain('Sign in again');
+    expect(await page.locator('#desk').isHidden()).toBe(true);
   });
 });
 

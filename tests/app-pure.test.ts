@@ -7,6 +7,7 @@ import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInf
 import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
@@ -417,5 +418,40 @@ describe('admin fixtures', () => {
     expect(errors({ sides: ['opus', ''] }).sides).toContain('the provider first');
     expect(errors({ commentary: 'not a model' }).commentary).toContain("Cloudflare's catalogue");
     expect(Object.keys(errors({ when: '', map: '', ticks: 'x', sides: [], commentary: '!' })).sort()).toEqual(['commentary', 'map', 'sides', 'ticks', 'when']);
+  });
+});
+
+describe('the endpoint editor', () => {
+  const form = (over: Partial<import('../viewer/src/app/endpoints').EndpointForm> = {}) => ({ name: 'Local Llama', slug: 'local-llama', baseUrl: 'https://llm.example.com/v1/', key: '', enabled: true, removeKey: false, ...over });
+  const made = { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1 };
+
+  it('makes a slug from a name', () => {
+    expect(slugFrom('Local Llama 3!')).toBe('local-llama-3');
+    expect(slugFrom('  --Ünïcode  ')).toBe('unicode');
+    expect(slugFrom('x'.repeat(50))).toHaveLength(40);
+    expect(customModel('local-llama', 'llama-4')).toBe('custom-local-llama/llama-4');
+  });
+
+  it('cleans a base address and refuses what the server would', () => {
+    expect(baseUrlOf('https://api.example.com/v1/chat/completions')).toEqual({ url: 'https://api.example.com/v1' });
+    expect(baseUrlOf('http://api.example.com')).toMatch(/https/);
+    expect(baseUrlOf('https://me:pw@api.example.com')).toMatch(/password/);
+    expect(baseUrlOf('https://api.example.com/v1?x=1')).toMatch(/\?/);
+    expect(baseUrlOf('nope')).toMatch(/web address/);
+  });
+
+  it('builds a new endpoint whole, the key only when given', () => {
+    expect(buildEndpoint(form(), null)).toEqual({ create: { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true } });
+    expect(buildEndpoint(form({ key: ' sk-1 ' }), null)).toMatchObject({ create: { key: 'sk-1' } });
+    expect(buildEndpoint(form({ name: ' ', slug: '-bad', baseUrl: '', key: 'has space' }), null)).toEqual({ errors: { name: expect.any(String), slug: expect.any(String), baseUrl: expect.any(String), key: expect.any(String) } });
+  });
+
+  it('sends only what changed, keeping or removing the key', () => {
+    expect(buildEndpoint(form(), made)).toEqual({ update: {} });
+    expect(buildEndpoint(form({ name: 'Llama', enabled: false }), made)).toEqual({ update: { name: 'Llama', enabled: false } });
+    expect(buildEndpoint(form({ key: 'sk-2' }), made)).toEqual({ update: { key: 'sk-2' } });
+    expect(buildEndpoint(form({ removeKey: true }), made)).toEqual({ update: { key: null } });
+    expect(buildEndpoint(form({ removeKey: true }), { ...made, hasKey: false })).toEqual({ update: {} });
+    expect(buildEndpoint(form({ slug: '' }), made)).toEqual({ update: {} });
   });
 });
