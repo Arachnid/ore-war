@@ -25,7 +25,7 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 
 ## Deploying (the owner's steps)
 
-The app is deployed at <https://ore-war.arachnid-857.workers.dev> (first deployed 2026-12-13, by these steps). `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
+The app is deployed at <https://ore-war.arachnid-857.workers.dev> (first deployed 2026-12-13, by these steps). **Merges to `master` now deploy themselves** once CI passes ("Automatic deploys" below); these steps are for a new account, or for deploying a branch by hand. `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
 
 Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. The token needs edit on Workers Scripts, Containers, D1 and R2, and Workers AI (the `AI` binding).
 
@@ -40,7 +40,20 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+
+### Automatic deploys
+
+`.github/workflows/deploy.yml` deploys every push to `master` whose CI run passed: it checks out the commit CI tested, applies new D1 migrations (`wrangler d1 migrations apply ore-war --remote`), builds the viewer, runs `wrangler deploy` (which builds both Container images with the runner's Docker and pushes them), then plays a private scripted match on the live site with `scripts/smoke-hosted.ts` (pages answer, the match reaches `done`, its replay is gzip). A failing step fails the run, which shows on the Actions tab and in GitHub's notifications. One deploy runs at a time and is never cancelled half way; after several merges in a row only the newest waiting one runs. **Run workflow** on the Actions tab deploys a branch without waiting for CI.
+
+What it needs, once:
+
+- An account API token (dashboard, Manage account, Account API tokens, Create token, Custom), for this account only, with **Workers Scripts: Edit** (or the Workers **Editor** role on the `ore-war` Worker), **Containers: Edit** and **D1: Edit**. Deploying a Worker needs no permission on what it is bound to (R2, AI, Artifacts); D1 is for the migrations and Containers for the images. If a deploy fails on a permission, the "Edit Cloudflare Workers" template plus Containers and D1 is the broad fallback.
+- That token as the secret `CLOUDFLARE_API_TOKEN` of the GitHub environment `production` (repository Settings, Environments, `production`, which the first run creates; set its deployment branches to `master` so no other branch's workflow can read it).
+
+The Worker's secrets (`IP_HASH_SALT`, `GATEWAY_ADMIN_TOKEN`) stay as they are: a deploy keeps them, and the workflow never sets one. A migration runs before the Worker that reads it goes live, so a migration must also suit the Worker already running (add columns and tables; never drop or rename one in the same merge as the code that stops using it).
+
+The smoke test runs on its own too: `npx tsx scripts/smoke-hosted.ts https://ore-war.arachnid-857.workers.dev`.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 

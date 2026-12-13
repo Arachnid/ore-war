@@ -24,6 +24,14 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+
+## 2026-12-13: the site deploys itself after CI passes on master
+Merges were deployed by hand from cloud sessions. Now `.github/workflows/deploy.yml` does it (cloud/README.md, "Automatic deploys"). Chosen:
+- **After CI, not on push.** It runs on CI's `workflow_run` for master pushes that passed, and checks out the commit CI tested, so a red master is never deployed. Costs about 4 minutes of waiting per merge.
+- **Migrations first, every time.** `d1 migrations apply --remote` does nothing when none is new. A migration is live before its Worker, so migrations must be additive.
+- **A scripted smoke match after every deploy** (`scripts/smoke-hosted.ts`): free, private, never rated. A failed smoke test does not roll back; it fails the run so someone looks. Revisit with `wrangler rollback` if broken deploys turn out to be common.
+- **The token is a `production` environment secret**, limited to master, so a workflow on another branch cannot read it.
+- **No staging site.** Revisit if a deploy ever breaks a running match.
 ## 2026-12-13: a dev box for good, a branch per match, a debrief (dev box step 4)
 Nick asked for each agent to keep the same repository and machine permanently, to work on a branch per match, and to get a chance at the end of each match to merge into main and update its notes; and for safeguards so that no failed task or call can leave a Container up and billing. Chosen:
 - **"The same machine" is the same disk, not a machine left running.** A Container's disk is lost when it stops, and one left up between matches costs about $1.30 a day per player (standard-2 memory). So a box stops after its match and saves `/home/node` and `/work` to R2 (via `store.internal`, 1 GiB at most); its next start puts them back. Cloudflare's own snapshots (beta) need the `durable_object` scheduling policy and are tied to the image version, which every new OpenCode would break; this can move to them later.
