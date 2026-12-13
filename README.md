@@ -58,6 +58,22 @@ Nothing is rebuilt per batch: the model (`ReplayModel.append`), the timeline (`T
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
+### Shots and the director (M4)
+
+A **shots file** (`<match>.shots.json`) is a directed cut of a match: a title and an ordered list of shots, each a stretch of the replay with a camera, a speed and a line of narration. It is a file of its own beside the replay, which is never rewritten, and it names its replay by the SHA-256 (hex) of the replay's uncompressed bytes. The format, the validator and the timing are in `src/commentary/shots.ts`:
+
+```json
+{ "version": 1, "replay": "<sha-256 hex>", "author": "hand", "title": "The ridge",
+  "shots": [
+    { "from": 0, "to": 299, "speed": 60, "camera": { "fit": "map" }, "narration": "Four bases wake." },
+    { "from": 412, "to": 412, "speed": 0, "holdMs": 4000, "camera": { "follow": 9, "zoom": 2 }, "view": 1, "select": 9, "narration": "Blue never saw this.", "notes": [3] },
+    { "from": 380, "to": 412, "speed": 10, "camera": { "x": 20, "y": 14, "zoom": 3 }, "narration": "Again, slowly." }
+  ] }
+```
+
+`from` and `to` are ticks (`to` may be before an earlier shot's: a replay of a moment). `speed` is ticks per second, 1 to 400, or 0 for a still on `from`. The camera is a fixed cell and zoom, a unit to keep centred (while it lives; where it was last after that, and where it first appears before it is built), the whole map, or a rectangle of cells fitted to the view. `view` is `"truth"` or a faction's number, `select` a unit whose inspector is open, `notes` the ids of notes to show with the shot. A shot is on screen for its ticks at its speed plus `holdMs`, and never less than it takes to read its narration (50 ms a character, 2 seconds at least); the title card comes first and gets the same reading time; the whole cut may be 15 minutes at most. `validateShots(json, { length, factions }?)` gives a clean copy (unknown fields dropped, with a warning each) or a message for each fault; `shotMs`, `shotStarts` and `cutMs` give the timing; `replayDigest(bytes)` in `src/commentary/digest.ts` gives the replay's name.
+
+The viewer plays a cut with `?shots=<url>` beside the usual replay. It checks the file and that it names this replay, and says why on the page if it does not. Then the **director** shows the title card and waits: a bar over the map has **Play/Pause**, **Restart** and a scrubber that goes to the start of a shot (`&play=1` starts at once). While the cut plays it drives the viewer through the controller (tick, speed, camera, view, selection, inspector) and the narration is a caption under the map; while it is paused the explorer is yours, and Play takes it back. The title and narration were written by a model and go on the page as text. `&record=1` is for a recorder: nothing is shown but the map, the caption and the title card, the cut starts by itself, and `window.__cut` is `{ done, shot, ms, total }` at every frame (`total`: the cut's length in milliseconds; `error` instead, if the file was refused). The clock is the `Director` class in `shots.ts`, which has no page in it (`play`, `pause`, `restart`, `seek(shot)`, `seekMs`, `advance(ms)`, and `state` or `at(ms)` for what should be on screen: phase, shot, tick, camera, view, selection, caption, note ids); `viewer/src/director-view.ts` makes the viewer show it, and a script finds it at `__arena.director.director`.
 ### Notes files (M4)
 
 A notes file (`<match>.notes.json`) is commentary on one match: a summary and a list of findings, each tied to a tick or a stretch of ticks and, if it has them, to factions, units and map cells. It is a file of its own beside the replay. The replay is never rewritten, and `arena verify` does not read notes. The format is in [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md), section 3.1, and the types are in `src/commentary/notes.ts`:
