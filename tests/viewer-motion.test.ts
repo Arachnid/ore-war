@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { AIM_HOLD, AIM_RETURN, RECOIL_BLOCKS, RECOIL_TICKS, aimWeight, bearing, recoil, turnBetween, turretBearing } from '../viewer/src/motion';
+import { AIM_HOLD, AIM_RETURN, BUILD_TICKS, DEBRIS_PIECES, DEBRIS_TICKS, RECOIL_BLOCKS, RECOIL_TICKS, aimWeight, bearing, buildIn, debris, glow, recoil, turnBetween, turretBearing } from '../viewer/src/motion';
 
 const deg = (r: number) => (r * 180) / Math.PI, rad = (d: number) => (d * Math.PI) / 180;
 
@@ -47,5 +47,47 @@ describe('turret motion', () => {
     expect(recoil(RECOIL_TICKS)).toBe(0);
     expect(recoil(5)).toBe(0);
     expect(recoil(-0.1)).toBe(0);
+  });
+});
+
+describe('building in, breaking up, glowing', () => {
+  it('a new bot rises from a tenth of its height to all of it, never shrinking on the way', () => {
+    expect(buildIn(-1)).toBeCloseTo(0.1);
+    expect(buildIn(0)).toBeCloseTo(0.1);
+    expect(buildIn(BUILD_TICKS)).toBe(1);
+    expect(buildIn(BUILD_TICKS * 10)).toBe(1);
+    let last = 0;
+    for (let a = 0; a <= BUILD_TICKS; a += 0.25) { expect(buildIn(a)).toBeGreaterThanOrEqual(last); last = buildIn(a); }
+  });
+
+  it('pieces fly out from where the unit stood, come down, and are gone; the same every time for a unit', () => {
+    expect(debris(7, 0, -0.1)).toBeNull();
+    expect(debris(7, 0, DEBRIS_TICKS)).toBeNull();
+    expect(debris(7, DEBRIS_PIECES, 1)).toBeNull();
+    expect(debris(7, -1, 1)).toBeNull();
+    for (let k = 0; k < DEBRIS_PIECES; k++) {
+      const start = debris(7, k, 0)!;
+      expect(start.up).toBe(0);
+      expect(Math.hypot(start.x, start.y)).toBe(0);
+      const mid = debris(7, k, 2)!, end = debris(7, k, DEBRIS_TICKS - 0.01)!;
+      expect(mid.up).toBeGreaterThan(0);
+      expect(end.up).toBeCloseTo(0, 9); // on the ground by the end
+      expect(Math.hypot(end.x, end.y)).toBeGreaterThan(Math.hypot(mid.x, mid.y) - 1e-9);
+      expect(Math.hypot(end.x, end.y)).toBeLessThan(1.5); // they land near where it stood
+      expect(end.size).toBeLessThan(start.size);
+      expect(debris(7, k, 2)).toEqual(mid);
+    }
+    // different units scatter differently
+    expect(debris(8, 0, 3)).not.toEqual(debris(7, 0, 3));
+    // and the pieces go all round, not one way
+    const ways = new Set(Array.from({ length: DEBRIS_PIECES }, (_v, k) => { const p = debris(7, k, 3)!; return `${Math.sign(p.x)},${Math.sign(p.y)}`; }));
+    expect(ways.size).toBeGreaterThanOrEqual(3);
+  });
+
+  it('glowing blocks pulse gently', () => {
+    const seen = Array.from({ length: 200 }, (_v, i) => glow(i * 0.1));
+    expect(Math.min(...seen)).toBeGreaterThanOrEqual(0.75);
+    expect(Math.max(...seen)).toBeLessThanOrEqual(1);
+    expect(Math.max(...seen) - Math.min(...seen)).toBeGreaterThan(0.2);
   });
 });
