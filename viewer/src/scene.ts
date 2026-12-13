@@ -109,6 +109,7 @@ export class Scene {
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
     this.renderer.setClearColor(0x0e1013);
     this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again only when something has moved (see draw)
     const over = document.createElement('canvas');
     over.id = 'map-hud';
     over.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
@@ -475,7 +476,11 @@ export class Scene {
     const now = this.seen = this.sight.now();
     const moved = tick !== this.shown;
     if (moved) this.sync(tick);
-    if (moved || now.faction !== this.applied.faction || now.sight !== this.applied.sight) this.apply(now);
+    const reshow = moved || now.faction !== this.applied.faction || now.sight !== this.applied.sight;
+    if (reshow) this.apply(now);
+    // The sun does not move and nor does the ground: shadows change only as units do, which is while the match
+    // plays or when it is put at another tick or seen through other eyes. Drawing them is half the cost of a frame.
+    if (reshow || playing) this.renderer.shadowMap.needsUpdate = true;
     const mine = now.faction, inView = now.sight && new Set(now.sight.units);
     /** Is this unit drawn in the view shown? (In the truth, every unit is.) */
     const shows = (id: number) => mine === null || !!inView?.has(id);
