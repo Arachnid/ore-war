@@ -19,6 +19,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { modelGate } from '../cloud/src/admin';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
@@ -40,6 +41,8 @@ export interface HostedOptions {
   outDir?: string;
   /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
   runnerEnv?: Record<string, string>;
+  /** The access code a match with a model must carry. Left out: the ADMIN_TOKEN variable; with neither, none is asked for. */
+  adminToken?: string;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -106,7 +109,7 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {}, adminToken = o.adminToken ?? process.env.ADMIN_TOKEN;
   const matches = new Map<string, Match>();
   mkdirSync(outDir, { recursive: true });
 
@@ -264,6 +267,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
+    // On this machine a model match is open unless an access code is set (ADMIN_TOKEN), as the Worker always wants.
+    const refused = modelGate(request, req.headers.authorization ?? null, adminToken, false);
+    if (refused) return fail(res, refused.status, refused.error);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
     const target = new ChildRunner(runnerEnv, log);

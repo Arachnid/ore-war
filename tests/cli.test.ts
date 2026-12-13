@@ -129,6 +129,30 @@ describe('command line', () => {
     } finally { server.close(); }
   });
 
+  it('prep --count runs independent sessions and numbers their files', async () => {
+    let calls = 0;
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => { calls++; res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: 'no' } })); });
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const dir = tmp();
+    const cfg = modelConfig(dir, { model: 'm', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}` });
+    try {
+      expect((await cli('prep', cfg, '--count', '0')).out).toContain('--count must be 1..9');
+      expect((await cli('prep', cfg, '--count', '10')).out).toContain('--count must be 1..9');
+      expect(calls).toBe(0);
+      const r = await withEnv({}, () => cli('prep', cfg, '--count', '2'));
+      expect(r.code).toBe(1); // the fake endpoint refuses every call; the files are written all the same
+      expect(r.out).toContain('a (prep 1 of 2): prep with m');
+      expect(r.out).toContain('a (prep 2 of 2): prep with m');
+      for (const k of [1, 2]) expect(JSON.parse(readFileSync(join(dir, `prep-a-${k}.json`), 'utf8'))).toMatchObject({ version: 1, model: 'm' });
+      expect(existsSync(join(dir, 'prep-a.json'))).toBe(false);
+      expect(existsSync(join(dir, 'prep-a-3.json'))).toBe(false);
+      expect(calls).toBeGreaterThanOrEqual(2);
+    } finally { server.close(); }
+  });
+
   it('explains a bad config and unknown commands', async () => {
     const dir = tmp();
     const cfg = join(dir, 'c.json');

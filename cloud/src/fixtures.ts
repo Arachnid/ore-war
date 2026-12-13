@@ -3,6 +3,7 @@
 // started exactly as `POST /api/matches` starts one, without the per-address rate limit.
 import { type ApiError, type Fixture, type FixtureStatus, type FixturesPage } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
+import { adminGate } from './admin';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
@@ -35,16 +36,6 @@ function fixtureOf(row: Row): Fixture {
     factions: match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
     commentary: match.commentary?.model ?? null, public: row.public === 1, matchId: row.match_id, error: row.error,
   };
-}
-
-/** Why a request is not the admin's, or null when it is. The token is compared by digest, so the time taken says nothing of it. */
-export async function adminProblem(request: Request, env: Env): Promise<{ status: number; error: string } | null> {
-  if (!env.ADMIN_TOKEN) return { status: 403, error: 'this server has no admin token set' };
-  const given = /^Bearer (\S{1,200})$/.exec(request.headers.get('authorization') ?? '')?.[1];
-  if (!given) return { status: 401, error: 'an admin token is needed' };
-  const digest = (text: string) => crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
-  const [a, b] = await Promise.all([digest(given), digest(env.ADMIN_TOKEN)]);
-  return crypto.subtle.timingSafeEqual(a, b) ? null : { status: 401, error: 'the admin token is wrong' };
 }
 
 const upcoming = (env: Env) => env.DB.prepare("SELECT * FROM fixtures WHERE status IN ('scheduled', 'starting') ORDER BY run_at, id LIMIT ?").bind(MAX_SCHEDULED).all<Row>();
@@ -87,7 +78,7 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
     const page: FixturesPage = { fixtures: (await upcoming(env)).results.filter((r) => r.public === 1).map(fixtureOf) };
     return json(page);
   }
-  const problem = await adminProblem(request, env);
+  const problem = adminGate(request.headers.get('authorization'), env.ADMIN_TOKEN);
   if (problem) return fail(problem.status, problem.error, problem.status === 401 ? { 'www-authenticate': 'Bearer' } : {});
   if (path === '/api/admin/fixtures') {
     if (method === 'POST') return schedule(request, env);

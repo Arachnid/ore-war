@@ -38,6 +38,8 @@ export interface Unit {
   partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
   programDesign: number; // design whose program it runs (-1 for none)
   believed: number;      // the program its own base last gave it; all that its owner is told
+  /** What it did in the last tick it acted: 1 a move carried out, 2 a shot that landed. Programs read it with moved() and fired(). */
+  did: number;
   flashTarget: number; flashCount: number; // the bot it is flashing and for how many ticks in a row
   cost: number;
   reflashUntil: number;

@@ -1,14 +1,15 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Fixture, FixturesPage, MatchInfo } from '../../src/server/api';
 import type { Env } from '../src/env';
-import { MAX_AHEAD_MS, adminProblem } from '../src/fixtures';
+import { adminGate } from '../src/admin';
+import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
-import { BASE, E, app, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
+import { ACCESS, BASE, E, app, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
 
 afterEach(cleanUp);
 
 const ENV = E as unknown as Env;
-const ADMIN = { authorization: 'Bearer test-admin-token' };
+const ADMIN = { authorization: `Bearer ${ACCESS}` };
 const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN): Promise<Response> =>
   app.fetch(new Request(`${BASE}${path}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }));
 const scripted = (over: Record<string, unknown> = {}) => matchBody({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }], ...over });
@@ -31,20 +32,20 @@ describe('the admin token', () => {
       const none = await call(method, path, undefined, {});
       expect(none.status).toBe(401);
       expect(none.headers.get('www-authenticate')).toBe('Bearer');
-      expect(await none.json()).toEqual({ error: 'an admin token is needed' });
-      const wrong = await call(method, path, undefined, { authorization: 'Bearer test-admin-tokem' });
+      expect(await none.json()).toEqual({ error: 'the access code is needed' });
+      const wrong = await call(method, path, undefined, { authorization: `Bearer ${ACCESS.slice(0, -1)}x` });
       expect(wrong.status).toBe(401);
-      expect(await wrong.json()).toEqual({ error: 'the admin token is wrong' });
+      expect(await wrong.json()).toEqual({ error: 'the access code is wrong' });
     }
-    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: 'Basic test-admin-token' })).status).toBe(401);
+    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: `Basic ${ACCESS}` })).status).toBe(401);
     expect((await call('GET', '/api/admin/fixtures')).status).toBe(200);
   });
 
   it('refuses everyone on a server with no token set', async () => {
-    const request = new Request(`${BASE}/api/admin/fixtures`, { headers: ADMIN });
-    expect(await adminProblem(request, { ...ENV, ADMIN_TOKEN: undefined })).toEqual({ status: 403, error: 'this server has no admin token set' });
-    expect(await adminProblem(request, { ...ENV, ADMIN_TOKEN: '' })).toMatchObject({ status: 403 });
-    expect(await adminProblem(request, ENV)).toBeNull();
+    expect(adminGate(ADMIN.authorization, undefined)).toEqual({ status: 403, error: 'this server has no access code set' });
+    expect(adminGate(ADMIN.authorization, '')).toMatchObject({ status: 403 });
+    expect(adminGate(ADMIN.authorization, ACCESS)).toBeNull();
+    expect(adminGate(null, ACCESS)).toMatchObject({ status: 401 });
   });
 });
 

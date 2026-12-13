@@ -9,7 +9,7 @@ Nick asked for an admin interface that schedules matches. Nothing scheduled matc
 - **[call]** A fixture is a whole match request and a start time, nothing more: no recurring schedules, no round robin generator and no monthly spend cap yet. Those are in the admin mockup but Nick has not decided them; a queue is what each of them would feed.
 - **[call]** A Cron Trigger every minute starts what is due, at most 4 a run. A due fixture that finds every slot taken waits for the next run, in order, and is never dropped.
 - **[call]** A fixture that cannot start (request refused, runner down) is marked failed with the reason and is not retried: a retry could start a match hours late, and the admin can schedule it again.
-- **[call]** Admin calls carry `Authorization: Bearer <ADMIN_TOKEN>`, the same secret the gateway work uses for model matches. With no token set every admin call is refused: an unset secret must not mean an open admin API.
+- **[call]** Admin calls carry `Authorization: Bearer <ADMIN_TOKEN>`, the same access code a match with a model needs (`cloud/src/admin.ts` checks both). A fixture is not asked for the code again when it starts: scheduling it was the admin's act. With no token set every admin call is refused: an unset secret must not mean an open admin API.
 - **[call]** The list of fixtures to come is public (`GET /api/fixtures`), so the site can show what is on next; a fixture scheduled with `public: false` is left out.
 - **[call]** A started fixture's stop token is thrown away. The wall clock limit still ends a match that runs long.
 - **Revisit:** a stop button for the admin; the local stand-in (`scripts/dev-hosted.ts`) has no fixtures.
@@ -67,6 +67,12 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Why:** each was true in the simulator and unstated, and the prep transcripts show agents unsure of the first two (one kept an antenna "in case").
 - **Left for later pull requests:** failure results from `move()` and `fire()`, a count of living bots for the base, and which rules a one-shot ranking match needs at all.
 
+### Bot API: results a program can act on
+- **Chosen:** `moved()` and `fired()` say whether the move and the shot a bot asked for on its last tick were carried out (actions are settled after every program has run, so the answer comes a tick later). `pathDir` now answers -1 only for "already there" and -2 for "no way over the ground it knows". Replay version 4 (a unit has a new field).
+- **Why:** agents wrote in prep that they could not tell a blocked move from a made one.
+- **Dropped:** a `fleet(slot)` count of a base's living bots was written for this and removed before merging: the base's `fleet()` list (one-shot full-game view) landed first and answers the same need without telling a base of losses out of contact.
+- **Revisit if:** programs need the same result for mine, transfer and tow.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
@@ -103,7 +109,9 @@ Nick's calls: use the AI Gateway API for every model call, with one adapter in t
 - **Hosted commentary** follows: the request names the commentator's model and its budgets, nothing else. The room's second scrubber went with the keys; the runner still scrubs the gateway token from all it writes.
 - **[call]** Ratings: with the gateway a faction is the model it names, so the old "own base URL" exclusion becomes "a `custom-…` model" (a custom endpoint answers as whatever its owner points it at).
 - **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
-- **Open:** the deployed app has no gateway until the Worker gives the Container one (next PR). My plan there: a model match on the hosted app needs an admin secret, because it spends the account's credits; scripted matches stay open.
+- **The hosted app** (second PR): the Container calls `http://ai.internal/v1`, which the Worker answers with its `AI` binding (`cloud/src/ai.ts`, a Containers outbound handler). Nick asked for no second token, and this needs none: the Container holds no credential, and its Internet access is now off.
+- **[call]** A match that spends credits (a model faction, a commentary) needs the server's access code, the Worker secret `ADMIN_TOKEN`, sent as a Bearer token; with no secret set such matches are refused. Scripted matches stay open. Without this anyone who found the address could spend the credits, six matches an hour each up to the 50 dollar cap. The same secret guards the other admin-only calls. **Revisit** when there are accounts.
+- **[call]** The binding's errors do not say who refused, so the handler answers 400 (not retried) when the text looks like a bad request and 502 (retried) otherwise.
 
 ## 2026-12-13: model ratings
 
