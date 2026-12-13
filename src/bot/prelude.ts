@@ -63,7 +63,7 @@ export const BOT_API: ApiFn[] = [
   f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line.'),
   f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
   f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or FUEL from cargo (into its cargo, or a base\'s store), or TANK fuel from your tank into its tank.'),
-  f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
+  f('refuel(amount: i32): i32', 'Fill the tank: from your own base\'s store when next to it (and only from there), otherwise from your own cargo fuel.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
   f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
   f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel * RULES.fuelEnergy} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),

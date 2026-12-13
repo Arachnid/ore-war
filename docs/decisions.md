@@ -31,6 +31,11 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
 - **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
 
+### Rulebook: what the critics found missing
+- **Chosen:** the rulebook now says that listening needs no antenna; that `refuel()` beside the base draws on the base's store only; which of three distance measures each rule uses (straight-line for ranges, the 8 cells around for "next to", N/E/S/W for moving and mining); the order in which a tick's requests are carried out; and that the factory waits while all 8 cells round the base are taken. Words only: no rule changed.
+- **Why:** each was true in the simulator and unstated, and the prep transcripts show agents unsure of the first two (one kept an antenna "in case").
+- **Left for later pull requests:** failure results from `move()` and `fire()`, a count of living bots for the base, and which rules a one-shot ranking match needs at all.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
