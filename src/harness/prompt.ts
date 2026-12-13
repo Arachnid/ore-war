@@ -109,7 +109,7 @@ This wake-up is the only one you get. When your turn ends the match runs to its 
 const maxSolarTx = (R: Rules): number => { let p = 1; while (txFuelCost(p + 1, R) * R.fuelEnergy <= R.capacitor) p++; return p; };
 
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points and nothing else: ore and fuel in store, bots and everything else you own do not count. Survivors with equal base hit points draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and fuel in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,

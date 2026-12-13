@@ -68,6 +68,8 @@ export interface FactionEvent {
 }
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
+  /** Damage this faction's shots have done to other factions' bases: the tiebreak between survivors with equal base hit points. */
+  baseDamage: number;
   /** Bot designs the base holds for its own program to build and reflash from, by slot. Loaded with the base program. */
   blueprints: number[];
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
