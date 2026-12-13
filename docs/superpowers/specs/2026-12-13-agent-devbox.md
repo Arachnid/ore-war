@@ -81,7 +81,7 @@ An agent works on Ore War the way an engineer works on a project: a persistent g
 ## Delivery (one feature per PR)
 
 0. **Spike:** confirm Artifacts is enabled on the account (it was in beta), run OpenCode in a Sandbox through our AI Gateway with the rated models, and measure box start time. Stop and report if any fails.
-1. **Repo format and build-from-commit:** `orewar.json`, multi-file compile, runner fetches a commit and compiles; a local git repo stands in for Artifacts in tests.
+1. **Repo format and build-from-commit:** `orewar.json`, reading a setup at a commit (`src/harness/repo.ts`), `arena repo-init`, and `repo`/`ref` on a faction in a match config. One source file per design for now; multi-file compile is deferred (see docs/decisions.md).
 2. **`orewar` CLI and the turn-gated game API**, generated from `tools.ts`; tested against an in-process match.
 3. **Dev box faction:** Sandbox image, outbound handlers (AI with metering, game, git), OpenCode session driver, per-wake limits; faction setting `harness: "builtin" | "devbox"`.
 4. **Player repos:** creation from the starter, tokens, read-only snapshot per match, repo link on model pages.

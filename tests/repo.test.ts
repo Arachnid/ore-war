@@ -1,0 +1,151 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { Library } from '../src/harness/library';
+import { MANIFEST, RepoError, checkPath, gitSnapshot, prepFromRepo, repoFiles, writeRepo, type RepoSnapshot } from '../src/harness/repo';
+
+const tmp = () => mkdtempSync(join(tmpdir(), 'ore-repo-'));
+const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+/** A commit held in memory: path -> text. */
+const snapshot = (files: Record<string, string>): RepoSnapshot => ({ commit: 'c0ffee'.repeat(7), read: async (p) => files[p] ?? null });
+const manifest = (m: object) => JSON.stringify({ version: 1, base: null, designs: [], ...m });
+const MINER = 'export function tick(): void {}\n';
+
+describe('setups kept in a git repository', () => {
+  it('round-trips the example setup through a repository, and the game compiles it at the commit', async () => {
+    const examples = await Library.withExamples();
+    examples.notes = 'miners first';
+    examples.tests.set('smoke', 'export function run(): void {}');
+    const file = examples.toFile('examples');
+    const dir = tmp();
+    const commit = writeRepo(dir, file);
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(JSON.parse(readFileSync(join(dir, MANIFEST), 'utf8')).base).toBe('base');
+    expect(readFileSync(join(dir, 'NOTES.md'), 'utf8')).toBe('miners first\n');
+
+    const back = await prepFromRepo(gitSnapshot(dir), 'm');
+    expect(back.commit).toBe(commit);
+    expect(back.baseProgram).toBe(file.baseProgram);
+    expect(back.blueprints).toEqual(file.blueprints);
+    expect(back.livery).toEqual(file.livery);
+    expect(back.notes).toBe('miners first\n');
+    expect(back.tests).toEqual([{ name: 'smoke', source: 'export function run(): void {}\n' }]);
+    expect(back.designs.map((d) => [d.name, d.kind, d.parts, d.look])).toEqual(file.designs.map((d) => [d.name, d.kind, d.parts, d.look]));
+    const lib = await Library.fromFile(back);
+    expect([...lib.designs.keys()].sort()).toEqual([...examples.designs.keys()].sort());
+  });
+
+  it('reads the commit asked for, not the working tree, and only what is committed', async () => {
+    const dir = tmp();
+    const first = writeRepo(dir, (await Library.withExamples()).toFile('x'));
+    writeFileSync(join(dir, 'bots/miner.ts'), '// uncommitted\n' + MINER);
+    expect((await prepFromRepo(gitSnapshot(dir), 'm')).designs.find((d) => d.name === 'miner')!.source).not.toContain('uncommitted');
+    git(dir, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qam', 'second');
+    expect((await prepFromRepo(gitSnapshot(dir), 'm')).designs.find((d) => d.name === 'miner')!.source).toContain('uncommitted');
+    expect((await prepFromRepo(gitSnapshot(dir, first), 'm')).commit).toBe(first);
+    expect(() => gitSnapshot(dir, 'no-such-branch')).toThrow(RepoError);
+  });
+
+  it('makes a repository of its own inside another one, never committing to the one around it', () => {
+    const outer = tmp();
+    git(outer, 'init', '-q');
+    const inner = join(outer, 'player');
+    mkdirSync(inner);
+    writeRepo(inner, { version: 1, model: 'm', notes: '', baseProgram: null, designs: [], tests: [] });
+    expect(existsSync(join(inner, '.git'))).toBe(true);
+    expect(() => git(outer, 'rev-parse', 'HEAD')).toThrow();
+  });
+
+  it('writes one file per design, by kind, and leaves out what is empty', () => {
+    const files = repoFiles({ version: 1, model: 'm', notes: '', baseProgram: 'b', designs: [
+      { name: 'b', kind: 'base', parts: null, source: MINER }, { name: 'm', kind: 'bot', parts: { cargo: 1 } as never, source: 'x' },
+    ], tests: [] });
+    expect([...files.keys()].sort()).toEqual(['base/b.ts', 'bots/m.ts', MANIFEST]);
+    expect(files.get('bots/m.ts')).toBe('x\n');
+    const m = JSON.parse(files.get(MANIFEST)!);
+    expect(m.designs).toEqual([{ name: 'b', kind: 'base', source: 'base/b.ts' }, { name: 'm', kind: 'bot', source: 'bots/m.ts', parts: { cargo: 1 } }]);
+    expect(m).not.toHaveProperty('tests');
+    expect(m).not.toHaveProperty('blueprints');
+  });
+
+  it('says what is wrong with a repository the game cannot read', async () => {
+    const bad = async (files: Record<string, string>) => {
+      try { await prepFromRepo(snapshot(files), 'm'); } catch (e) { expect(e).toBeInstanceOf(RepoError); return (e as Error).message; }
+      throw new Error('accepted');
+    };
+    expect(await bad({})).toMatch(/no orewar\.json/);
+    expect(await bad({ [MANIFEST]: '{' })).toMatch(/not valid JSON/);
+    expect(await bad({ [MANIFEST]: '{"version":2}' })).toMatch(/"version": 1/);
+    expect(await bad({ [MANIFEST]: '{"version":1}' })).toMatch(/must list "designs"/);
+    expect(await bad({ [MANIFEST]: manifest({ designs: Array(99).fill({}) }) })).toMatch(/at most/);
+    expect(await bad({ [MANIFEST]: manifest({ designs: [7] }) })).toMatch(/must be an object/);
+    expect(await bad({ [MANIFEST]: manifest({ designs: [{ name: 'a', kind: 'tank', source: 'a.ts' }] }) })).toMatch(/kind must be/);
+    expect(await bad({ [MANIFEST]: manifest({ designs: [{ name: 'a', kind: 'bot', source: 'bots/a.ts' }] }) })).toMatch(/bots\/a\.ts is not in commit c0ffeec0ffee/);
+    expect(await bad({ [MANIFEST]: manifest({ tests: [{ name: 't', source: '../t.ts' }] }) })).toMatch(/not a path in the repository/);
+    expect(await bad({ [MANIFEST]: manifest({ notes: '/etc/passwd' }) })).toMatch(/not a path/);
+  });
+
+  it('accepts a bare manifest: no notes, tests, blueprints or livery', async () => {
+    const p = await prepFromRepo(snapshot({ [MANIFEST]: manifest({ base: 'b', designs: [{ name: 'b', kind: 'base', source: 'b.ts' }] }), 'b.ts': MINER }), 'm');
+    expect(p).toMatchObject({ notes: '', baseProgram: 'b', tests: [], designs: [{ name: 'b', kind: 'base', parts: null, source: MINER }] });
+    expect(p).not.toHaveProperty('blueprints');
+  });
+
+  it('checks paths', () => {
+    for (const ok of ['a.ts', 'bots/a-b_c.ts', 'x/y/z.ts']) expect(checkPath(ok, 'p')).toBe(ok);
+    for (const no of ['', '/a', 'a//b', './a', 'a/../b', '..', '.hidden', 'a b', 7]) expect(() => checkPath(no, 'p')).toThrow(RepoError);
+  });
+});
+
+describe('command line with repositories', () => {
+  async function cli(...argv: string[]): Promise<{ code: number; out: string }> {
+    const lines: string[] = [];
+    const code = await main(argv, (l) => lines.push(l));
+    return { code, out: lines.join('\n') };
+  }
+
+  it('repo-init writes the examples or a prep file, and run plays a faction from its repository', async () => {
+    const dir = tmp();
+    const init = await cli('repo-init', join(dir, 'red'));
+    expect(init.code, init.out).toBe(0);
+    expect(init.out).toMatch(/at commit [0-9a-f]{40}/);
+    const prep = join(dir, 'prep.json');
+    writeFileSync(prep, JSON.stringify({ version: 1, model: 'm', notes: 'n', baseProgram: null, designs: [], tests: [] }));
+    expect((await cli('repo-init', join(dir, 'blue'), '--from', prep)).code).toBe(0);
+    expect(readFileSync(join(dir, 'blue', 'NOTES.md'), 'utf8')).toBe('n\n');
+    expect((await cli('repo-init')).code).toBe(1);
+
+    // A model faction whose gateway refuses every call: the match still runs, from the repository's setup.
+    const server = http.createServer((req, res) => { req.resume(); req.on('end', () => { res.writeHead(401, { 'content-type': 'application/json' }); res.end('{"errors":[{"message":"no"}]}'); }); });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const names = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'AI_GATEWAY_URL'];
+    const before = names.map((n) => process.env[n]);
+    Object.assign(process.env, { CLOUDFLARE_ACCOUNT_ID: 'acct', CLOUDFLARE_API_TOKEN: 'cfat_fake-0123456789abcdef', AI_GATEWAY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/ai/v1` });
+    try {
+      const cfg = join(dir, 'c.json');
+      writeFileSync(cfg, JSON.stringify({ map: join(__dirname, '../maps/faultline.json'), factions: [
+        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-haiku-5.5', repo: 'red' },
+        { name: 'blue', adapter: 'scripted' },
+      ] }));
+      const run = await cli('run', cfg, '--out', join(dir, 'out'), '--ticks', '200');
+      expect(run.code, run.out).toBe(0);
+      expect(run.out).toContain(`red: playing commit ${git(join(dir, 'red'), 'rev-parse', 'HEAD')} of red`);
+
+      writeFileSync(cfg, JSON.stringify({ map: join(__dirname, '../maps/faultline.json'), factions: [
+        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-haiku-5.5', repo: 'red', ref: 'nope' },
+        { name: 'blue', adapter: 'scripted' },
+      ] }));
+      const missing = await cli('run', cfg, '--out', join(dir, 'out'), '--ticks', '200');
+      expect(missing.code).toBe(1);
+      expect(missing.out).toMatch(/no commit "nope"/);
+    } finally {
+      server.close();
+      names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
+    }
+  });
+});
