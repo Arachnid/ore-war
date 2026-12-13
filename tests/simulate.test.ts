@@ -53,10 +53,13 @@ describe('simulateMatch', () => {
       expect(f.baseHp).toBeGreaterThan(0);
       expect(f.eliminatedAt).toBe(-1);
     }
-    expect(r.timeline[0]).toEqual({ tick: 0, sides: [{ ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 600 }, { ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 600 }] });
-    expect(r.timeline[r.timeline.length - 1].tick).toBe(900);
-    expect(r.timeline.length).toBe(HARNESS.simulate.timelineRows + 1);
-    expect(r.timeline.some((row) => row.sides[0].bots > 0)).toBe(true);
+    // The first side's turn updates: one for every wake-up report it would have had, and one at the end.
+    expect(r.wakeInterval).toBe(RULES.wakeInterval);
+    expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
+    expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 9 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 900, the end of the match ===']);
+    expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600 ===', '=== Tick 800 ===', '=== Tick 900, the end of the match ===']);
+    expect(r.updates[0].text[0]).toContain(', 600 hp, 400 ore, 1200 fuel, program: foreman');
+    expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });
 
   it('is the same match for the same seed, and the site chooses the corner', async () => {
@@ -70,7 +73,7 @@ describe('simulateMatch', () => {
   it('queues the opening by hand, with its messages, before the base program builds anything', async () => {
     const lib = await Library.withExamples();
     const r = report(simulateMatch([side(lib, { base: null, blueprints: [], opening: [{ design: 'miner', count: 2 }, { design: 'relay', message: [8, 6] }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 400 }));
-    expect(r.timeline[0].sides[0].queue).toBe(3);
+    expect(r.updates[0].text[0]).toMatch(/Factory queue:\n#  design  progress\n0  miner .*\n1  miner .*\n2  relay /);
     expect(r.factions[0].built).toEqual({ miner: 2, relay: 1 });
     expect(r.factions[1].built).toEqual({});
   });
@@ -96,6 +99,7 @@ describe('simulateMatch', () => {
     const text = describeSimulation(r);
     expect(text).toMatch(/^YOU WON: the opponent's base fell at tick \d+\. The match ran \d+ ticks\./);
     expect(text).toContain('base 0 hp, took');
+    expect(text).toMatch(/=== Tick \d+, the end of the match ===\nFactions still in the match: side \(faction 0\)\n/);
     const lost = describeSimulation({ ...r, places: [1, 0], factions: [r.factions[1], r.factions[0]] });
     expect(lost).toMatch(/^YOU LOST: your base fell at tick/);
   });
@@ -155,7 +159,9 @@ describe('simulateMatch', () => {
     const r = report(simulateMatch([side(lib, { base: 'scrapper', blueprints: [], opening: [{ design: 'sitter', count: 2 }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 200 }));
     expect(r.factions[0].scrapped).toBe(2);
     expect(r.factions[0].alive).toEqual({});
-    expect(describeSimulation(r)).toContain('scrapped: 2;');
+    expect(describeSimulation({ ...r, factions: [r.factions[1], r.factions[0]] })).toContain('scrapped: 2;');
+    // In its own updates the side reads of each one as it happened.
+    expect(describeSimulation(r).match(/tick \d+: unit \d+ scrapped at your base for \d+ ore/g)).toHaveLength(2);
   });
 });
 
@@ -172,11 +178,20 @@ describe('the simulate_match tool', () => {
     const r = await tools.call('simulate_match', { ticks: 500 });
     expect(r.isError).toBeUndefined();
     expect(r.text).toMatch(new RegExp(`^Practice match 1 against examples, seed 1, starting at site 0\\. ${HARNESS.simulate.runs - 1} run\\(s\\) left this session\\.\\n`));
-    expect(r.text).toContain('--- you (you) ---');
-    expect(r.text).toContain('--- opponent (examples) ---');
+    expect(r.text).toContain('--- opponent (examples), the truth at the end ---');
     expect(r.text).toContain('built: 1 relay');                       // the examples' opening
-    expect(r.text).toMatch(/\n500 \| \d+ \d+ \d+ \d+ \d+ \| \d+ \d+ \d+ \d+ \d+$/);
-    expect(r.text.length).toBeLessThan(HARNESS.toolResultChars);
+    expect(r.text).toContain('--- your programs ---\nprogram trouble (ticks): none\n--- the match as your wake-up reports would have shown it, one update every 100 ticks ---\n');
+    expect(r.text).toContain('\n=== Tick 0 ===\n');
+    expect(r.text).toContain('\n\n=== Tick 500, the end of the match ===\n');
+    // The whole match is there, although it is longer than other tools' answers may be.
+    expect(r.text.length).toBeGreaterThan(HARNESS.toolResultChars);
+    expect(r.text).not.toContain('(cut off)');
+    // A longer interval, for a shorter answer.
+    const brief = await tools.call('simulate_match', { ticks: 500, updates_every: 300 });
+    expect(brief.text).toContain('one update every 400 ticks (a woken agent gets one every 100) ---');
+    expect(brief.text).toContain('or the one you asked for.');
+    expect(brief.text.match(/=== Tick \d+/g)).toEqual(['=== Tick 0', '=== Tick 400', '=== Tick 500']);
+    expect(brief.text.length).toBeLessThan(r.text.length);
   });
 
   it('plays a mirror, another setup from the library, and other seeds and sites', async () => {
@@ -186,10 +201,10 @@ describe('the simulate_match tool', () => {
     await lib.save('idle', 'base', null, IDLE);
     const old = await tools.call('simulate_match', { opponent_base: 'idle', opponent_blueprints: ['miner'], ticks: 300, opening: [{ design: 'miner', count: 2 }, { design: 'relay', message: [9, 9] }] });
     expect(old.text).toMatch(/^Practice match 2 against your "idle"/);
-    expect(old.text).toMatch(/--- opponent \(your "idle"\) ---\n[^\n]*\nbuilt: none/);
+    expect(old.text).toMatch(/--- opponent \(your "idle"\), the truth at the end ---\n[^\n]*\nbuilt: none/);
     // Another base and other blueprints for one's own side, without changing what the library starts matches with.
     const other = await tools.call('simulate_match', { base: 'idle', blueprints: [], opponent_base: 'idle', ticks: 50 });
-    expect(other.text).toMatch(/--- you \(you\) ---\n[^\n]*\nbuilt: none/);
+    expect(other.text).toContain(', program: idle\nFactory queue: empty\nYour linked units: none\n');
     expect(lib.baseProgram).toBe('foreman');
     expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
   });
@@ -197,7 +212,9 @@ describe('the simulate_match tool', () => {
   it('uses the practice map and rules it was given', async () => {
     const custom = await prep({ map: SMALL, rules: { buildRate: 1000 } });
     const r = await custom.tools.call('simulate_match', { ticks: 13, opponent: 'mirror' });
-    expect(r.text).toMatch(/\n13 \| \d+ \d+ 3 0 600 \| /);          // a 13-tick match, and three miners already built at the faster rate
+    expect(r.text).toContain('=== Tick 13, the end of the match ===');
+    expect(r.text).toMatch(/Your linked units \(3\):/);          // a 13-tick match, and three miners already built at the faster rate
+    expect(r.text).toContain('Columns x 0..31 left to right');
   });
 
   it('refuses bad arguments without using up a run, and stops at the limit', async () => {
@@ -205,6 +222,7 @@ describe('the simulate_match tool', () => {
     const bad = async (a: Record<string, unknown>) => (await tools.call('simulate_match', a)).text;
     expect(await bad({ ticks: -1 })).toBe('ticks must be a whole number, 0 or more');
     expect(await bad({ seed: 1.5 })).toBe('seed must be a whole number, 0 or more');
+    expect(await bad({ updates_every: 'often' })).toBe('updates_every must be a whole number, 0 or more');
     expect(await bad({ site: 3 })).toBe('not played. site must be 0 or 1');
     expect(await bad({ opponent: 'nobody' })).toBe('opponent must be "examples", "rush" or "mirror"');
     expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 design names');
@@ -234,7 +252,7 @@ describe('the simulate_match tool', () => {
     const lib = new Library();
     await lib.save('sitter', 'bot', BASIC, IDLE);
     const r = await new ToolExecutor(lib).call('simulate_match', { opponent: 'mirror', ticks: 200, opening: [{ design: 'sitter' }] });
-    expect(r.text).toContain('built: 1 sitter');
+    expect(r.text).toMatch(/tick \d+: built unit \d+ \(sitter\)/);
   });
 });
 
@@ -262,8 +280,9 @@ describe('prep with practice matches', () => {
       seen.push((await tools.call('simulate_match', { ticks: 13, opponent: 'mirror' })).text);
     }), 'scripted', { practice: { map: SMALL, rules: { buildRate: 1000 } } });
     expect(told).toContain('try the whole setup with simulate_match');
-    expect(seen[0]).toMatch(/\n13 \| \d+ \d+ 0 0 600 \| /);          // the plain base program builds nothing
-    expect(seen[1]).toMatch(/\n13 \| \d+ \d+ 3 0 600 \| /);          // the foreman has miners out
+    expect(seen[0]).toContain('=== Tick 13, the end of the match ===');
+    expect(seen[0]).not.toContain('Your linked units (3)');          // the idle base built nothing
+    expect(seen[1]).toContain('Your linked units (3)');              // the foreman did, at the faster rate
     expect(file.baseProgram).toBe('foreman');
     let scratch = '';
     await runPrep(new ScriptedAgent(async (o) => { scratch = o.text; }), 'scripted', { examples: false });

@@ -24,6 +24,15 @@
     <h1 id="headline"></h1>
     <ul id="sides" class="score"></ul>
     <p class="links"><a id="watch" class="button primary">Play the match</a><a id="cut" class="button" hidden>Watch the cut</a><a id="replay" class="button" hidden download>Download replay</a></p>
+    <section id="box" hidden aria-labelledby="box-title">
+      <h2 id="box-title">Box score</h2>
+      <table class="standings boxscore">
+        <thead><tr><th scope="col">Side</th><th scope="col" class="num">Base</th><th scope="col" class="num">Bots</th><th scope="col" class="num hm">Built</th><th scope="col" class="num hm">Lost</th><th scope="col" class="num hm">Ore</th></tr></thead>
+        <tbody id="box-rows"></tbody>
+      </table>
+      <h3 class="kicker">Base hit points by tick</h3>
+      <div class="scroll"><svg id="hp" class="graph" role="img"></svg></div>
+    </section>
     <section id="story" hidden aria-labelledby="story-title">
       <h2 id="story-title">How it happened</h2>
       <p id="summary" class="summary"></p>

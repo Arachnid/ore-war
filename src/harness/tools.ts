@@ -25,11 +25,12 @@ export interface Practice { map?: MapFile; rules?: Partial<Rules> }
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm']);
+const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -127,7 +128,8 @@ export class ToolExecutor {
 
   async call(name: string, input: unknown): Promise<ToolResult> {
     const r = await this.dispatch(name, input);
-    if (r.text.length > HARNESS.toolResultChars) r.text = r.text.slice(0, HARNESS.toolResultChars) + '\n… (cut off)';
+    const room = this.tools.find((t) => t.def.name === name)?.maxChars ?? HARNESS.toolResultChars;
+    if (r.text.length > room) r.text = r.text.slice(0, room) + '\n… (cut off)';
     this.log.push({ name, input, result: r.text, ...(r.isError ? { isError: true } : {}) });
     return r;
   }
@@ -194,10 +196,17 @@ export class ToolExecutor {
     return { text: `${said}\nPicture (if you can see images): a close-up, then at map size facing two ways. Team colour shown: ${FACTION_COLOUR_NAMES[team % FACTION_COLOUR_NAMES.length]}${this.link ? '' : ', a stand-in until a match assigns yours'}.`, png };
   }
 
+  /** What is said of a base program just saved or changed, if the base has it: in prep nothing more is needed, in a match it has to be installed again. */
+  private installed(d: SavedDesign): string {
+    if (this.lib.baseProgram !== d.name) return '';
+    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
+  }
+
   /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
   private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
-    const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
+    const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
+      : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
     return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
@@ -216,7 +225,7 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
+          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
           return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
         },
@@ -234,7 +243,7 @@ export class ToolExecutor {
           if (!s.ok) return err(`not saved: "${d.name}" is as it was.\n${s.error}`);
           const now = this.lib.designs.get(d.name)!;
           const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
-          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.`);
+          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.${this.installed(now)}`);
         },
       },
       {
@@ -302,16 +311,18 @@ export class ToolExecutor {
       },
       {
         prepOnly: true,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        // The updates are fitted to recordChars; the rest of the answer is short.
+        maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
             opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
-            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 },
+            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
         run: async (a) => {
           if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this session are used`);
-          for (const k of ['ticks', 'seed', 'site']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
+          for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
           const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
           const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
           if (typeof mine === 'string') return err(mine);
@@ -351,7 +362,7 @@ export class ToolExecutor {
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;
           const left = HARNESS.simulate.runs - this.simulations;
-          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r)}`);
+          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r, { every: a.updates_every as number | undefined })}`);
         },
       },
       {
@@ -363,7 +374,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. The base holds each design as it is saved now: after saving a new version, call this again. During prep this only chooses the program and blueprints your base starts each match with.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'base');
