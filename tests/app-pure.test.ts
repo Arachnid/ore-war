@@ -10,7 +10,7 @@ import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtu
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
-import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
+import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex } from '../viewer/vite.config';
@@ -65,9 +65,9 @@ describe('map picker data', () => {
     expect(maps.map((m) => m.name)).toEqual(readdirSync(join(root, 'maps')).map((f) => f.replace('.json', '')).sort());
   });
   it('turns rows into terrain cells', () => {
-    const m: MapFile = { name: 't', width: 3, height: 2, rows: ['.#~', '~..'], deposits: [{ x: 0, y: 0, kind: 'ore', amount: 5 }], sites: [{ x: 0, y: 0 }, { x: 2, y: 1 }] };
+    const m: MapFile = { name: 't', width: 3, height: 2, rows: ['.#~', '~.^'], deposits: [{ x: 0, y: 0, kind: 'ore', amount: 5 }], sites: [{ x: 0, y: 0 }, { x: 2, y: 1 }] };
     const p = mapPreview(m);
-    expect([...p.cells]).toEqual([GROUND, ROCK, WATER, WATER, GROUND, GROUND]);
+    expect([...p.cells]).toEqual([GROUND, ROCK, WATER, WATER, GROUND, FOREST]);
     expect(p.deposits).toEqual([{ x: 0, y: 0, kind: 'ore' }]);
     expect(p.sites).toEqual(m.sites);
   });

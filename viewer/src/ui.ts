@@ -291,6 +291,8 @@ export class Ui {
     for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '~') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
     g.fillStyle = '#6b7480';
     for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '#') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
+    g.fillStyle = '#2e6b3a'; // forest, as it stands at the start
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '^') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
     return c;
   }
 

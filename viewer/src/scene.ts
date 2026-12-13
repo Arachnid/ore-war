@@ -19,9 +19,10 @@ import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
 import type { Grid } from '../../src/look/types';
-import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
+import { columns, gridMesh, turretSeat, voxelMesh, type MeshData } from './voxels';
 import { biomeOf, type BiomePalette } from './biomes';
 import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
+import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
@@ -86,6 +87,10 @@ export class Scene {
   private biome!: BiomePalette;
   /** The picture of open ground, and its colours with no fog on them. */
   private flat!: { texture: DataTexture; base: Uint8Array; width: number };
+  /** A tree in each forest cell, leaning from a pivot at its foot, and the stump it leaves when felled. */
+  private trees: { cell: number; x: number; y: number; tree: Mesh; stump: Mesh }[] = [];
+  /** Trees and stumps a faction remembers but cannot see now: dimmed as the ground is. */
+  private treeDim = new MeshLambertMaterial({ vertexColors: true, color: new Color(FOG_UNSEEN, FOG_UNSEEN, FOG_UNSEEN) });
   private fogOn = false;
   /** Marks on the ground, under the units; marks in the air among them; marks drawn over everything. */
   private under = new Ink(0.03, false, 1);
@@ -146,6 +151,7 @@ export class Scene {
     this.pieces.castShadow = true;
     this.pieces.setColorAt(0, new Color(0xffffff)); // makes the colours it will be given
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
+    this.plant();
     for (const d of this.model.map.deposits) {
       const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
@@ -289,6 +295,43 @@ export class Scene {
     this.flat = { texture, base: ground.texture, width: tw };
     this.land.add(flat);
     return this.land;
+  }
+
+  /** A tree, and its stump (hidden until it falls), in every forest cell of the map. */
+  private plant(): void {
+    const m = this.model.map, biome = this.biome.name;
+    for (const cell of this.model.treeCells) {
+      const x = cell % m.width, y = Math.floor(cell / m.width);
+      const mesh = (blocks: Map<string, number>) => {
+        const g = new Mesh(geometry(voxelMesh(blocks)).scale(1 / FINE, 1 / FINE, 1 / FINE), this.lit);
+        g.castShadow = true; g.receiveShadow = true;
+        g.position.set(x + 0.5, 0, y + 0.5);
+        g.rotation.order = 'YXZ'; // turned to the way it falls, then leaning over that way
+        g.rotation.y = fallBearing(x, y);
+        this.world.add(g);
+        return g;
+      };
+      const stump = mesh(stumpBlocks(biome, x, y));
+      stump.visible = false;
+      this.trees.push({ cell, x, y, tree: mesh(treeBlocks(biome, x, y)), stump });
+    }
+  }
+
+  /** Each tree as the view shows it at `time`: standing, shaking from a hit, falling, or gone to a stump; in a faction's view, as it was last seen. */
+  private growTrees(tick: number, time: number, sight: SightNow['sight'], truth: boolean): void {
+    for (const t of this.trees) {
+      const now = this.model.tree(t.cell, tick);
+      const seen = truth || !!sight?.visible[t.cell], known = truth ? 1 : sight?.known[t.cell] ?? 0;
+      // In a faction's view a tree it last saw standing still stands; one it has seen gone is a stump; one it never saw is not drawn.
+      const standing = truth || seen ? now.felled === null : known === 2;
+      const falling = seen && now.felled !== null ? fall(time - now.felled) : null;
+      t.tree.visible = (truth || known > 0) && (standing || (!!falling && !falling.gone));
+      t.stump.visible = (truth || known > 0) && !standing && (!falling || falling.gone);
+      t.tree.material = t.stump.material = seen ? this.lit : this.treeDim;
+      t.tree.rotation.x = falling ? falling.tilt : 0;
+      t.tree.position.y = falling ? -falling.sink : 0;
+      t.tree.rotation.z = seen && standing && now.hit !== null ? shake(time - now.hit) : 0;
+    }
   }
 
   private pointer(): void {
@@ -603,6 +646,7 @@ export class Scene {
     this.pieces.count = this.shown3d.pieces = n;
     this.pieces.instanceMatrix.needsUpdate = true;
     if (this.pieces.instanceColor) this.pieces.instanceColor.needsUpdate = true;
+    this.growTrees(tick, time, now.sight, mine === null);
     // a towed wreck trails behind the bot that tows it
     for (const w of this.model.wrecks(tick)) {
       const tow = w.carriedBy ? this.units.get(w.carriedBy) : undefined, s = this.wrecks.get(w.id);

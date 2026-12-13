@@ -41,6 +41,9 @@ export class ReplayModel {
   private depositSteps: { frame: number; amount: number }[][];
   private depositIndex: Map<string, number>;
   private byFrame = new Map<number, ReplayEvent[]>();
+  /** The map's forest cells (y * width + x), and per cell the frames at which its tree was hit and its hit points after. */
+  readonly treeCells: number[] = [];
+  private treeSteps = new Map<number, { frame: number; hp: number }[]>();
   private lastRow = new Map<number, { row: number[]; frame: number }>();
   /** How many of the replay's designs and ticks are indexed. */
   private designsDone = 0;
@@ -52,6 +55,7 @@ export class ReplayModel {
     this.factions = replay.header.factions.map((f, i) => ({ name: f.name, model: f.model, colour: FACTION_COLOURS[i % FACTION_COLOURS.length] }));
     this.depositIndex = new Map(this.map.deposits.map((d, i) => [`${d.x},${d.y}`, i]));
     this.depositSteps = this.map.deposits.map(() => []);
+    this.map.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '^') { this.treeCells.push(y * this.map.width + x); this.treeSteps.set(y * this.map.width + x, []); } });
     this.index();
   }
 
@@ -82,7 +86,17 @@ export class ReplayModel {
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
+      for (const [x, y, hp] of t.trees ?? []) this.treeSteps.get(y * this.map.width + x)?.push({ frame, hp });
     }
+  }
+
+  /** A forest cell's tree at a frame: its hit points (0 once felled), the frame it was last hit (null if never), and the frame it fell (null if standing). */
+  tree(cell: number, frame: number): { hp: number; hit: number | null; felled: number | null } {
+    const steps = this.treeSteps.get(cell);
+    if (!steps) return { hp: 0, hit: null, felled: null };
+    let hp = (this.replay.header.rules as { forestHp?: number }).forestHp ?? 30, hit: number | null = null;
+    for (const s of steps) { if (s.frame > frame) break; hp = s.hp; hit = s.frame; }
+    return { hp, hit, felled: hp <= 0 ? hit : null };
   }
 
   private clamp(i: number): number { return Math.max(0, Math.min(this.length - 1, Math.floor(i))); }
