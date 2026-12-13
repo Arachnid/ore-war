@@ -1,6 +1,7 @@
 // What a program can learn of its own requests a tick later (moved, fired), and a path that does not exist.
 import { describe, expect, it } from 'vitest';
 import type { Match } from '../src/sim/sim';
+import { PARTS } from '../src/config';
 import { IDLE, addDesign, logsOf, open, run, world } from './helpers';
 
 const lines = (m: Match, id: number, n: number) => logsOf(run(m, n), id);
@@ -43,7 +44,7 @@ export function tick(): void {
     const victim = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 7, 3);
     const recs = run(m, 3);
     expect(logsOf(recs, near.id)).toEqual(['0: 0', '1: 1', '2: 1']);
-    expect(victim.hp).toBeLessThan(55);
+    expect(victim.hp).toBeLessThan(PARTS.armour.hp[3]);
     far.x = 12; // it never sees the target, so it never asks
     expect(logsOf(recs, far.id).every((l) => l.endsWith(': 0'))).toBe(true);
     // a target it knows of but cannot reach: asked for, not carried out

@@ -18,7 +18,7 @@ describe('the numbers', () => {
     const w = peakWatts();
     expect(w.drive.slice(1)).toEqual([33.3, 50, 100]);
     expect(w.cpu.slice(1)).toEqual([12.5, 37.5]);
-    expect(w.weapon.slice(1)).toEqual([300, 300]);   // both levels do the same damage, so a shot costs the same
+    expect(w.weapon.slice(1)).toEqual([450, 300]);   // a level 1 shot takes half as much power again: level 2 fires faster on the same plant
     expect(PLANT[1]).toBeLessThan(w.drive[1]);
     expect(PLANT[3]).toBeGreaterThan(w.drive[3]);
     expect(PLANT[3]).toBeLessThan(w.drive[3] + w.cpu[2]); // but not a fast drive and a big cpu together
