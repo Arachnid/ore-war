@@ -2,6 +2,7 @@ import { defineConfig } from 'vitest/config';
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
+    globalSetup: ['tests/global-setup.ts'], // builds the viewer once for every browser test
     testTimeout: 60000,
     hookTimeout: 120000, // set-up hooks play whole matches and build the viewer; CI machines are slow
     pool: 'forks',

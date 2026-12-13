@@ -1,5 +1,4 @@
 // Drives the agent panel in a real browser, on a match played by scripted "models" (tests/fixtures/agent-match.ts).
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,6 +7,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { HOSTILE, agentMatch } from './fixtures/agent-match';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: http.Server, browser: Browser, page: Page, url: string;
@@ -19,7 +19,7 @@ beforeAll(async () => {
   const replay = join(dir, 'agents.replay.gz'), dist = join(dir, 'dist');
   writeFileSync(replay, await agentMatch(400));
   // Built into a folder of its own: other viewer tests build viewer/dist at the same time.
-  execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(readFileSync(replay)); return; }
