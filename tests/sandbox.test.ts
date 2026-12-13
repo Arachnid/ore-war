@@ -60,7 +60,7 @@ export function tick(): void {}`;
     const m = world(open(100, 100));
     for (const src of [TABLE, SPIN]) {
       const id = await addDesign(m, 0, src);
-      expect(m.apply([{ t: 'build', faction: 0, designId: id, initData: [] }])[0].ok).toBe(true);
+      expect(m.apply([{ t: 'build', faction: 0, designId: id }])[0].ok).toBe(true);
     }
     const traps: string[] = [];
     for (let i = 0; i < 60; i++) for (const [, t] of m.tick().traps) traps.push(t);

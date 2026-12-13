@@ -1,20 +1,44 @@
 // Everything the viewer can be told to do. The on-screen controls call only this,
 // so a script (or later, a commentary agent) can drive the viewer the same way.
+import type { FactionSight, Inspection, ResimSource } from './resim-client';
+
+import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
 
 export interface Camera { x: number; y: number; zoom: number } // x, y: the map cell at the centre of the view
-export interface ViewState { tick: number; playing: boolean; speed: number; camera: Camera; selected: number | null }
+/** Whose eyes the map is drawn through: the truth, or one faction (by number) with fog over what it did not know. */
+export type MapView = 'truth' | number;
+export interface ViewState {
+  /** The truth, or one faction's view of the match. Independent of the agent panel's tab. */
+  view: MapView;
+  tick: number; playing: boolean; speed: number; camera: Camera; selected: number | null;
+  /** The memory and source inspector is open (on the selected unit). */
+  inspector: boolean;
+  /** The 1 KB page of memory the inspector shows; null picks one (the first with changes, or with anything in it). */
+  memoryPage: number | null;
+  /** What the timeline leaves out. */
+  timeline: Required<TimelineFilter>;
+}
 type Listener = (s: ViewState) => void;
+/** What the agent panel shows: one faction's wake-ups, or 'dms' for every direct message. */
+export type AgentView = number | 'dms';
+/** `focus`: a tick whose wake-up the panel should open and scroll to; it does so once per showAgent call. */
+export interface AgentPanelState { open: boolean; view: AgentView; focus: number | null }
 
 export class Controller {
   readonly state: ViewState;
   /** Playback position in ticks, with the fraction of the way to the next one while playing. */
   time = 0;
   private listeners = new Set<Listener>();
+  private resim: ResimSource | null = null;
+  private timeline: readonly TimelineEvent[] = [];
+  /** The agent feed panel. Replaced (never mutated) on each change, so a reader can tell a new request from an old one. */
+  agent: AgentPanelState = { open: false, view: 0, focus: null };
 
-  constructor(readonly length: number, camera: Camera) {
-    this.state = { tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null };
+  /** `factions`: how many the replay has, so that setView can refuse one that is not there. */
+  constructor(readonly length: number, camera: Camera, readonly factions = Infinity) {
+    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
@@ -43,6 +67,65 @@ export class Controller {
     this.changed();
   }
   select(unitId: number | null): void { this.state.selected = unitId; this.changed(); }
+  openInspector(on = true): void { this.state.inspector = on; this.changed(); }
+  setMemoryPage(page: number | null): void { this.state.memoryPage = page === null ? null : Math.max(0, Math.min(63, Math.floor(page))); this.changed(); }
+
+  /** Give the controller the re-simulation it inspects with. */
+  attachResim(source: ResimSource): void { this.resim = source; this.changed(); }
+  get resimSource(): ResimSource | null { return this.resim; }
+  /** A unit (or the wreck it left) re-simulated at a frame: by default the selected one, now. Null if neither is there. */
+  inspect(unitId: number | null = this.state.selected, frame: number = this.state.tick): Promise<Inspection | null> {
+    if (!this.resim) return Promise.reject(new Error('re-simulation is not available'));
+    if (unitId === null) return Promise.resolve(null);
+    return this.resim.inspect(Math.max(0, Math.min(this.last(), Math.round(frame))), unitId);
+  }
+
+  /** Draw the map as the truth, or as one faction knew it (see `factionView`). Anything else is ignored. */
+  setView(view: MapView): void {
+    if (view !== 'truth' && !(Number.isInteger(view) && view >= 0 && view < this.factions)) return;
+    if (view === this.state.view) return;
+    this.state.view = view;
+    this.changed();
+  }
+  /** Step through the views: truth, faction 0, faction 1, … and round again (the `v` key). */
+  cycleView(): void {
+    const v = this.state.view, next = v === 'truth' ? 0 : v + 1;
+    this.setView(Number.isFinite(this.factions) && next >= this.factions ? 'truth' : next);
+  }
+  /** What a faction knew and could see at a frame, re-simulated: by default the faction whose view is shown, now.
+   *  Null when the view is the truth and no faction is named. */
+  factionView(faction: MapView = this.state.view, frame: number = this.state.tick): Promise<FactionSight | null> {
+    if (!this.resim) return Promise.reject(new Error('re-simulation is not available'));
+    if (faction === 'truth') return Promise.resolve(null);
+    return this.resim.factionView(Math.max(0, Math.min(this.last(), Math.round(frame))), faction);
+  }
+
+  /** Give the controller the replay's timeline events (see timeline.ts), so it can list and jump to them. */
+  useTimeline(events: readonly TimelineEvent[]): void { this.timeline = events; this.changed(); }
+  /** The timeline's events, filtered by `filter`, or by what the timeline shows now when it is left out. */
+  events(filter: TimelineFilter = this.state.timeline): TimelineEvent[] { return filterEvents(this.timeline, filter); }
+  /** Change what the timeline leaves out; a field left out stays as it was. */
+  setTimelineFilter(f: TimelineFilter): void {
+    this.state.timeline = { hideKinds: [...(f.hideKinds ?? this.state.timeline.hideKinds)], hideFactions: [...(f.hideFactions ?? this.state.timeline.hideFactions)] };
+    this.changed();
+  }
+  /** Pause at an event (or the event with that index), centre on where it happened and select its unit. */
+  jumpToEvent(e: TimelineEvent | number): void {
+    const ev = typeof e === 'number' ? this.timeline[e] : e;
+    if (!ev) return;
+    this.pause();
+    this.goTo(ev.frame);
+    if (ev.x !== undefined && ev.y !== undefined) this.setCamera(ev.x + 0.5, ev.y + 0.5, Math.max(this.state.camera.zoom, 1.5));
+    if (ev.id !== undefined) this.select(ev.id);
+  }
+  /** Open the agent panel on a faction's feed (or 'dms'). With a tick, pause there and bring that tick's wake-up into view. */
+  showAgent(view: AgentView, tick?: number): void {
+    this.agent = { open: true, view, focus: tick ?? null };
+    if (tick === undefined) this.changed();
+    else { this.state.playing = false; this.goTo(tick); }
+  }
+  hideAgent(): void { this.agent = { ...this.agent, open: false, focus: null }; this.changed(); }
+  toggleAgent(): void { if (this.agent.open) this.hideAgent(); else this.showAgent(this.agent.view); }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
   /** Called once per drawn frame with the milliseconds since the last one. */

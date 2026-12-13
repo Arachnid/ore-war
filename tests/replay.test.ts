@@ -31,7 +31,7 @@ async function record(mutate?: (cmds: Command[]) => void): Promise<Uint8Array> {
   r.header(MAP, 42, [{ name: 'a', site: 0, model: 'scripted' }, { name: 'b', site: 1, model: 'scripted' }]);
   const wasm = await wasmOf(ROAMER);
   for (const f of [0, 1]) r.design(m.registerDesign({ faction: f, name: 'roamer', kind: 'bot', parts: { ...BASIC, weapon: 1, sensor: 2 }, source: ROAMER, wasm }));
-  const cmds: Command[] = [0, 1].flatMap((f) => [1, 2, 3].map((): Command => ({ t: 'build', faction: f, designId: f, initData: [f] })));
+  const cmds: Command[] = [0, 1].flatMap((f) => [1, 2, 3].map((): Command => ({ t: 'build', faction: f, designId: f, message: [f] })));
   r.commands(cmds);
   m.apply(cmds);
   for (let i = 0; i < 300; i++) r.tick(m.tick());
@@ -47,7 +47,7 @@ describe('replay file', () => {
     const lines: ReplayLine[] = [
       { k: 'header', version: REPLAY_VERSION, map: MAP, seed: 1, rules: RULES, parts: PARTS as any, factions: [{ name: 'a', site: 0, model: 'm' }] },
       { k: 'design', id: 0, faction: 0, name: 'd', kind: 'bot', parts: BASIC, source: 'x', wasm: 'AAEC' },
-      { k: 'cmd', tick: 0, commands: [{ t: 'build', faction: 0, designId: 0, initData: [1] }] },
+      { k: 'cmd', tick: 0, commands: [{ t: 'build', faction: 0, designId: 0, message: [1] }, { t: 'touch', faction: 0, unitId: 7, message: [2, 3] }] },
       { k: 'wake', tick: 0, faction: 0, observation: { text: 'o' }, transcript: [{ role: 'user' }], commands: [], dms: [{ to: 1, text: 'hi' }], notes: 'n' },
       { k: 'tick', t: 0, units: [[1, 0, 0, 1, 1, 1, 1, 0, 0, 0, 0, 1, 0, 0]], wrecks: [], deposits: [], tx: [[1, 2, -5, 3]], rx: [], touch: [], shots: [], ev: [{ type: 'built', id: 1 }], logs: [[1, 'héllo']], traps: [], steps: [] },
       { k: 'mem', t: 0, id: 1, data: 'AAEC' },

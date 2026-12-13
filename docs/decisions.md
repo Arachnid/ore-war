@@ -2,6 +2,28 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: M3 hosted app
+
+- **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).
+- **No accounts in M3.** A match's creator gets a stop token; keys are per match, in memory only. **Revisit** when spend or abuse needs identities.
+- **One match per Container, single matches only, prep run per match.** A prep cache per model is the obvious follow-up.
+- **PRs are merged to master when CI is green**, since the owner asked for everything on main and to keep going milestone by milestone. Say if you want them held for review.
+
+## 2026-12-13
+
+### A base tells its bots things by touch; per-bot data is gone
+The owner asked: "can we remove the init data mechanism in favor of the base being able to use the existing 'message touching bots' mechanism?" This replaces the "Per-bot data at the dock" decision of 2026-12-12.
+
+- **Removed:** `initLen()`/`initByte()`, the `data` and `firmware_data` arguments of `queue_build` and `reflash`, the `set_data` tool, the data a flash carried, build data in wrecks, captures and the viewer, and `spawnWith` in the test bench. A bot now has its program and nothing else of its own. Firmware is just a design.
+- **Chosen:** an agent has three ways to have its base send a bot a touch packet (up to `RULES.touchBytes` bytes, from the base's true id and faction). `queue_build` with `message`: in the new bot's touch inbox on the first tick its program runs. `reflash` with `message`: the same, on the first tick the reflashed program runs. `touch_send {unit, data}`: to a docked bot, read the next time its program runs (the next tick; for a bot still idle after a reflash, its first tick). All three are recorded commands (`build`/`reflash` with `message`, and `touch`), so replays re-run exactly; the waiting packets are part of the state fingerprint and of snapshots.
+- **A packet is read on the tick it arrives and is gone after it**, as touch always was. Programs copy what they need into variables; the prompt, the API reference and the example relay say so.
+- **Security, told to the agents:** unlike build data, a touch packet can come from anyone standing next to the bot, an enemy included. `touchFrom()` and `touchFaction()` are truthful, so a program must check them. The example relay takes its post only from its own faction (its base, or a bot of its own side); it does not insist on the base, because a program can learn its base's id only by seeing it with `scan()`, and a relay built onto a corner cell with a level-1 sensor would not.
+- **The base's one touch per tick** is a limit on its program. Packets the agent orders are in addition, with no limit of their own beyond the agent's tool calls: a bot handed several in one tick gets them all, the base program's first, then the agent's in the order sent. Nothing is dropped.
+- **A flashed bot is told nothing.** The flasher's program can `touchSend` to it once it runs.
+- **Test bench:** `sendTouch(from, to, data)` hands a unit a packet as if another unit had sent it (adjacent or not), so a test can give orders from its base and try a stranger's.
+- **Replays:** `REPLAY_VERSION` is 2 and the reader refuses any other version. Old replays cannot be re-run under the new rules.
+- **Revisit if:** agents never check the sender and it is too easy to redirect bots (add a `baseId()` call to make the check cheap; today a program finds its base's id with `scan()` while docked); agents flood a bot with packets (cap packets per bot per wake-up); a packet ordered for a bot that an enemy flashes during its reflash idle should be dropped (today it waits and reaches the new program, marked as from the old base); or a touch packet should last more than one tick.
+
 ## 2026-12-13 (solar as a per-bot power budget)
 
 The owner asked for: solar gives limited power to the bot it is on and never fuel for other bots; a solar bot cannot max out movement, compute and other modules together; energy in watts; solar supplies a fixed amount and fuel makes up the difference. (In the first live match one side fed its base from nine parked solar bots and never needed a well.)
@@ -23,8 +45,7 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **Revisit if:** live games starve again (raise home well rates on the map), or nobody contests the middle (lower home rates).
 
 ### Per-bot data at the dock
-- **Chosen:** `reflash` takes `data` (new initByte() bytes for the bot itself; left out, it keeps its data). New tool `set_data` swaps a docked bot's data without restarting its program or wiping memory.
-- **Why:** one design can be sent out again with new orders. `set_data` is for programs that re-read their data; `reflash` with the same design is a clean restart.
+- Replaced on 2026-12-13: see "A base tells its bots things by touch" above. (It was: `reflash` takes `data`, and `set_data` swaps a docked bot's data.)
 
 ### Tick-cap ranking (open question from the proof of concept)
 - **Chosen:** at the cap, survivors are ranked by base hit points only; equal hit points is a draw. Stockpiles count for nothing. Series points: one per faction placed strictly below you.
@@ -66,3 +87,17 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 
 ### Live evaluation not run
 - This environment has no `ANTHROPIC_API_KEY` or other model key, so no live match was played and none of the $25 budget was spent. All balance numbers come from the scripted baseline. The first thing to do with a key: one two-player match on `faultline` (for example two Opus factions, `examples/duel.json` with `anthropic` adapters, 3,000 to 6,000 ticks) to see whether agents now attack and contest the wells.
+
+### M2 timeline
+- **[call]** Shots at a base are one mark per burst: shots at the same base no more than 100 ticks apart (`BURST_GAP` in `viewer/src/timeline.ts`). The mark spans the burst and says how many shots, the damage and who fired.
+- **[call]** First contact between two factions is the first tick a unit of one stood within sight of a unit of the other at the positions the tick record holds: inside its sensor radius (a base's sight for a base) with no mountain between, the simulator's own test. Whether the seeing unit was linked, so whether its faction was told, does not count; it is the fact, not what the agents knew.
+- **[call]** Marks are coloured by the faction the event happened to (the loser of a bot, the owner of a base hit, the faction that seized or hauled in); the faction filter tests that faction, except a contact, shown while either side is. Six rows (agents, contact, flashing, hauling, bases hit, bots destroyed) with a destroyed base drawn across all of them; one mark per pixel per row. Bots built and scrapped are not marked.
+- **Revisit:** the filter lives in the controller's state (`state.timeline`) so a commentary script can set it; it is not in the page's link.
+
+### M2 per-faction view
+- **[call]** The view is built by the harness's own `FactionView`, not a copy of its logic: the re-simulation keeps one per faction and calls `track` after every tick, as a match does, and snapshots them beside the match snapshots. A test compares the result with all 48 recorded wake-up reports of a four-faction match (linked units, out-of-contact rows, units and wrecks in sight, deposits, cells known). Cost: the full run of a 6,000-tick duel goes from 2.5 to 2.9 seconds. Two things follow. `FactionView` keeps its place in the faction's event list in a private field, which `src/replay/faction.ts` reads and sets through a cast rather than change the harness while it was being reworked; a `snapshot()`/`restore()` pair on `FactionView` would be cleaner. And `observe.ts` imports `pngjs` (Node only), so the viewer's bundle swaps in a stand-in (`viewer/vite.config.ts`); moving `FactionView` into a file of its own would remove the need.
+- **[call]** An own bot out of contact is drawn where `FactionView` has it: the later of its last radio contact and its last sighting by the base or a linked bot, which is what the report says. That is not always `lastLinked`. A bot in sight but out of contact is drawn live. Ghosts of bots since destroyed or seized stay, as they do in the report.
+- **[call]** Radio in a faction's view: rings only for its own units in contact; what the base heard is a tick beside the base towards the bearing, because that is all a receiver learns. Other factions' rings are never drawn, even from a unit in sight. Signals heard by its bots (not the base) are not shown.
+- **[call]** Only the map and the minimap change. The unit panel, event list, timeline, inspector and agent panel stay the truth; a hidden unit cannot be clicked, but one selected before the switch (or by a script) still shows its true details in the panel.
+- **[call]** A view more than 20 frames from the tick shown is not drawn (fog only, "re-simulating…"). During playback the viewer asks ahead in runs of up to 64 frames, and the worker puts requests before its background hash check (which waits until 250 ms have passed without one).
+- **Revisit:** shots, blasts and radio in the last few frames are filtered by the current frame's view, not the view at the frame they happened; the faction view's `frame`/`tick` in ghosts and deposits are simulator tick counts (as in the report), one more than the viewer's frame number.

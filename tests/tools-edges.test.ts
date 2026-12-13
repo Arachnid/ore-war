@@ -94,29 +94,28 @@ describe('tools: match commands', () => {
     expect(m.state.factions[0].queue).toHaveLength(1);
   });
 
-  it('firmware_data needs firmware, and firmware must be a bot design with valid data', async () => {
+  it('firmware must be a bot design, and a message valid bytes', async () => {
     const { tools } = await linked();
-    expect((await tools.call('queue_build', { design: 'miner', firmware_data: [1] })).text).toMatch(/firmware_data needs firmware/);
     expect((await tools.call('queue_build', { design: 'miner', firmware: 'base' })).text).toMatch(/base design/);
-    expect((await tools.call('queue_build', { design: 'miner', firmware: 'relay', firmware_data: [256] })).text).toMatch(/firmware_data must be/);
+    expect((await tools.call('queue_build', { design: 'miner', firmware: 'relay', message: [256] })).text).toMatch(/message must be/);
     expect(tools.commands).toEqual([]);
   });
 
-  it('reflash, set_data and scrap check their unit and data arguments', async () => {
+  it('reflash, touch_send and scrap check their unit and byte arguments', async () => {
     const { m, tools } = await linked();
     const d = await addDesign(m, 0, IDLE);
     const bot = m.spawn(0, d, 3, 3);
     expect((await tools.call('reflash', { unit: 'x', design: 'miner' })).text).toBe('unit must be a unit id');
     expect((await tools.call('reflash', { unit: bot.id, design: 'ghost' })).text).toMatch(/no design named/);
-    expect((await tools.call('reflash', { unit: bot.id, design: 'miner', data: 'abc' })).text).toMatch(/data must be an array/);
-    expect((await tools.call('reflash', { unit: bot.id, design: 'miner', firmware_data: [1] })).text).toMatch(/firmware_data needs firmware/);
-    expect((await tools.call('set_data', { unit: 1.2, data: [] })).text).toBe('unit must be a unit id');
-    expect((await tools.call('set_data', { unit: bot.id, data: Array(257).fill(0) })).text).toMatch(/data must be an array of at most 256/);
-    expect((await tools.call('set_data', { unit: 9999, data: [] })).text).toMatch(/not one of your bots/);
+    expect((await tools.call('reflash', { unit: bot.id, design: 'miner', message: 'abc' })).text).toMatch(/message must be an array/);
+    expect((await tools.call('reflash', { unit: bot.id, design: 'miner', firmware: 'base' })).text).toMatch(/base design/);
+    expect((await tools.call('touch_send', { unit: 1.2, data: [] })).text).toBe('unit must be a unit id');
+    expect((await tools.call('touch_send', { unit: bot.id, data: Array(257).fill(0) })).text).toMatch(/data must be an array of at most 256/);
+    expect((await tools.call('touch_send', { unit: 9999, data: [] })).text).toMatch(/not one of your bots/);
     expect((await tools.call('scrap', { unit: 'x' })).text).toBe('unit must be a unit id');
     expect((await tools.call('scrap', { unit: m.state.factions[0].baseId })).text).toMatch(/not one of your bots/);
     expect(tools.commands).toEqual([]);
-    expect((await tools.call('set_data', { unit: bot.id, data: [] })).text).toBe(`unit ${bot.id} has 0 bytes of new data`);
+    expect((await tools.call('touch_send', { unit: bot.id, data: [] })).text).toBe(`your base will hand unit ${bot.id} these 0 bytes the next time its program runs`);
   });
 
   it('set_base_program during a match refuses unknown or bot designs and installs base designs', async () => {
@@ -172,10 +171,9 @@ describe('tools: match commands', () => {
     const end = await tools.call('read_memory', { unit: bot.id, offset: 65530, length: 100 });
     expect(end.text).toMatch(/bytes 65530\.\.65535 of 65536/);
     const memory = new Uint8Array(64);
-    m.state.factions[0].captures.push({ id: 5, fromFaction: 1, designId: d, partsDesign: d, firmware: d, firmwareData: [], memory, globals: [], initData: [], tick: 1 });
+    m.state.factions[0].captures.push({ id: 5, fromFaction: 1, designId: d, partsDesign: d, firmware: d, memory, globals: [], tick: 1 });
     expect((await tools.call('read_capture', { id: 5, offset: 1.5 })).text).toMatch(/offset and length/);
     const cap = (await tools.call('read_capture', { id: 5 })).text;
-    expect(cap).toMatch(/built with data: none/);
     expect(cap).toMatch(/--- variables \(module level\) ---\nnone/);
   });
 
@@ -183,7 +181,7 @@ describe('tools: match commands', () => {
     const { m, tools } = await linked();
     const d = await addDesign(m, 1, IDLE);
     const globals = Array.from({ length: 65 }, (_x, i) => [`v${i}`, String(i)] as [string, string]);
-    m.state.factions[0].captures.push({ id: 9, fromFaction: 1, designId: d, partsDesign: d, firmware: d, firmwareData: [], memory: new Uint8Array(8), globals, initData: [], tick: 1 });
+    m.state.factions[0].captures.push({ id: 9, fromFaction: 1, designId: d, partsDesign: d, firmware: d, memory: new Uint8Array(8), globals, tick: 1 });
     const t = (await tools.call('read_capture', { id: 9, length: 8 })).text;
     expect(t).toContain('v59 = 59');
     expect(t).not.toContain('v60 = 60');
