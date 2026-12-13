@@ -37,6 +37,8 @@ const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
 
 /** What the map is drawing, as data: for tests and scripts. */
 export interface Drawn {
+  /** The tick the map last drew. */
+  tick: number;
   view: 'truth' | number; fog: boolean; waiting: boolean; lag: number;
   units: number[]; hiddenUnits: number[]; wrecks: number[];
   ghosts: { id: number; x: number; y: number }[];
@@ -572,7 +574,7 @@ export class Scene {
   drawn(): Drawn {
     const ids = (visible: boolean) => [...this.units].filter(([, s]) => s.box.visible === visible).map(([id]) => id).sort((a, b) => a - b);
     return {
-      view: this.ctl.state.view, fog: this.fogOn, waiting: this.seen.waiting, lag: this.seen.lag,
+      tick: this.shown, view: this.ctl.state.view, fog: this.fogOn, waiting: this.seen.waiting, lag: this.seen.lag,
       units: ids(true), hiddenUnits: ids(false),
       wrecks: [...this.wrecks].filter(([, s]) => s.visible).map(([id]) => id).sort((a, b) => a - b),
       ghosts: [...this.ghosts].map(([id, s]) => ({ id, x: s.x, y: s.y })).sort((a, b) => a.id - b.id),
