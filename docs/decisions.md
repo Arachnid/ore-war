@@ -11,6 +11,10 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Why a list:** a rename and the like only compile together, and each compile is a tool call out of the agent's budget.
 - **Revisit:** it edits designs only, not saved tests (a test is run by sending it, so there is nothing to save a resend of).
 
+### `set_parts`: change part levels without the source
+- **Chosen:** `set_parts` takes a design name and only the parts to change (`{ "cargo": 2 }`); the rest keep their levels. Nothing is compiled: the program is kept as it is. The answer gives the old and new cost and the new figures. The look is read again, so a design that loses its weapon loses its turret. Offered in prep and in matches.
+- **Why partial:** the complaint was having to resend everything to change one level. A full parts list works too.
+
 ## 2026-12-13: model ratings
 
 Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.
