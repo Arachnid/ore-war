@@ -43,6 +43,13 @@ export interface WakeLine {
   /** Tokens this wake-up used, when a model was called. */
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
 }
+/** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
+ *  and how it ended. Written after the end line; nothing in it changes the match. */
+export interface DebriefLine {
+  k: 'debrief'; faction: number; transcript: unknown[];
+  usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+  error?: string; late?: boolean;
+}
 export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
@@ -50,12 +57,14 @@ export interface HashLine { k: 'hash'; t: number; h: string }
  *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
  *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
 export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
-export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
+export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine | DebriefLine;
 
 export interface Replay {
   header: HeaderLine; designs: DesignLine[]; cmds: CmdLine[]; wakes: WakeLine[];
   ticks: TickLine[]; mems: MemLine[]; hashes: HashLine[]; end?: EndLine;
   styles: StyleLine[];
+  /** Dev-box debriefs, after the end (none in older replays). */
+  debriefs?: DebriefLine[];
 }
 
 export function b64encode(bytes: Uint8Array): string {

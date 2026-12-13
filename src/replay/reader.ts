@@ -39,6 +39,7 @@ export function addLine(r: Replay, line: ReplayLine): void {
     case 'mem': r.mems.push(line); break;
     case 'hash': r.hashes.push(line); break;
     case 'end': r.end = line; break;
+    case 'debrief': (r.debriefs ??= []).push(line); break;
     default: throw new Error('this file is not a replay (unknown line kind)');
   }
 }

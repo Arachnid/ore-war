@@ -22,6 +22,10 @@ export interface OutsideAgentOptions {
   budgets: Pick<Budgets, 'toolCallsPerWake'>;
   /** Wall-clock limit of one turn. */
   turnMs: number;
+  /** When the game ends the turn (end_turn, or the command budget spent), how long the harness is given to finish what
+   *  it is doing before it is stopped: long enough for the command that ended it to return its answer, so the agent
+   *  sees "turn ended" rather than its command cut off. Default 0. */
+  endGraceMs?: number;
   /** The rules (the built-in loop's system prompt). Sent ahead of the first wake-up's report, and served to `orewar rules`. */
   system?: string;
 }
@@ -34,7 +38,13 @@ export class OutsideAgent implements Agent {
   async wake(obs: Observation, tools: Toolbox): Promise<WakeRecord> {
     const stop = new AbortController();
     const why = { reason: '' };
-    const over = (reason: string) => { if (!stop.signal.aborted) { why.reason = reason; stop.abort(reason); } };
+    let grace: ReturnType<typeof setTimeout> | undefined;
+    const over = (reason: string) => {
+      if (stop.signal.aborted || (why.reason && reason !== 'time')) return;
+      why.reason = reason;
+      if (reason === 'game' && this.o.endGraceMs) grace = setTimeout(() => stop.abort(reason), this.o.endGraceMs);
+      else stop.abort(reason);
+    };
     const timer = setTimeout(() => over('time'), this.o.turnMs);
     this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
     let r: HarnessTurn;
@@ -43,7 +53,7 @@ export class OutsideAgent implements Agent {
     this.woken = true;
     try { r = await this.o.harness.turn(prompt, stop.signal); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
-    finally { clearTimeout(timer); this.o.slot.close(); }
+    finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); }
     const calls = this.o.slot.calls;
     // A harness stopped by the game has not failed: its turn was simply over.
     const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}` : undefined;

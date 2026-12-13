@@ -100,6 +100,27 @@ describe('agents outside the process', () => {
     expect(w.skipped).toBeUndefined();
   });
 
+  it('gives the harness a moment to finish the command that ended the turn before stopping it', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    const seen: boolean[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, endGraceMs: 150, harness: harness(async (_p, signal) => {
+      await sh(slot, 'end');
+      seen.push(signal.aborted);
+      await new Promise<void>((ok) => signal.addEventListener('abort', () => ok(), { once: true }));
+      seen.push(signal.aborted);
+    }) });
+    const t0 = Date.now();
+    await agent.wake(obs, tools);
+    expect(seen).toEqual([false, true]);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    // A harness that finishes by itself within the grace is not kept waiting for it.
+    const quick = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, endGraceMs: 10_000, harness: harness(async () => { await sh(slot, 'end'); }) });
+    const t1 = Date.now();
+    await quick.wake(obs, fakeTools());
+    expect(Date.now() - t1).toBeLessThan(5_000);
+  });
+
   it('ends the turn when the agent ends it, and refuses what comes after', async () => {
     const slot = door.slot();
     const tools = fakeTools();
