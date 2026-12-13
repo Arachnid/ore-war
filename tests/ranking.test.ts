@@ -34,6 +34,31 @@ describe('placings at the tick cap', () => {
     expect(m.ranking()).toEqual([1, 2, 0]);
   });
 
+  it('survivors level on hit points are split by the damage their shots did to other bases', async () => {
+    const m = world(open(20, 10), { rules: { tickCap: 12 }, sites: THREE });
+    const SHOOT = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BASE) { fire(seenId(i)); break; } }`;
+    const gun = await addDesign(m, 1, SHOOT, { weapon: 2 });
+    const own = await addDesign(m, 2, SHOOT, { weapon: 2 });
+    m.spawn(1, gun, 3, 1, 50);    // faction 1 shoots faction 0's base at (1,1)
+    m.spawn(2, own, 16, 1, 50);   // faction 2 shoots its own base at (18,1): that earns nothing
+    run(m, 12);
+    const [f0, f1, f2] = m.state.factions;
+    expect(f1.baseDamage).toBeGreaterThan(0);
+    expect(f1.baseDamage).toBe(m.rules.base.hp - m.unit(f0.baseId)!.hp);
+    expect(f0.baseDamage).toBe(0);
+    expect(f2.baseDamage).toBe(0);
+    m.unit(f2.baseId)!.hp = m.rules.base.hp; // put 1 and 2 level on hit points: only what 1 dealt separates them
+    expect(m.placings()).toEqual([2, 0, 1]);
+  });
+
+  it('hit points still come before damage dealt', async () => {
+    const m = world(open(20, 10), { rules: { tickCap: 2 }, sites: THREE });
+    m.state.factions[0].baseDamage = 300;
+    m.unit(m.state.factions[0].baseId)!.hp = 50;
+    run(m, 2);
+    expect(m.placings()).toEqual([2, 0, 0]);
+  });
+
   it('places count the factions strictly ahead: two drawn for first leave the next third', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: FOUR });
     m.unit(m.state.factions[2].baseId)!.hp = Math.floor(m.rules.base.hp / 2);

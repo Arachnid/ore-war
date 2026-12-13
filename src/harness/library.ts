@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { HARNESS, RULES, designCost, validateParts, type Parts } from '../config';
+import { HARNESS, PART_NAMES, RULES, designCost, validateParts, type Parts } from '../config';
 import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
 import type { Usage } from './spend';
@@ -73,6 +73,27 @@ export class Library {
     const r = repairLook(look, 'bot', d.parts.weapon > 0);
     this.designs.set(d.name, { ...d, look: r.look });
     return { ok: true, warnings: r.warnings };
+  }
+
+  /**
+   * Change part levels of a saved bot design and nothing else: `parts` names the parts to change, and the rest stay.
+   * The program is not compiled again. The design becomes a new version, as when it is saved again.
+   */
+  setParts(name: unknown, parts: unknown): { ok: true; changed: string[]; was: number; warnings: string[] } | { ok: false; error: string } {
+    const d = typeof name === 'string' ? this.designs.get(name) : undefined;
+    if (!d) return { ok: false, error: `no design named "${String(name)}" in your library. Saved: ${[...this.designs.keys()].join(', ') || 'none'}` };
+    if (!d.parts) return { ok: false, error: `"${d.name}" is a base program, which has no parts` };
+    if (!parts || typeof parts !== 'object' || Array.isArray(parts) || !Object.keys(parts).length) return { ok: false, error: 'parts must be an object naming at least one part and its new level, like { "cargo": 2 }' };
+    for (const k of Object.keys(parts)) if (!(PART_NAMES as readonly string[]).includes(k)) return { ok: false, error: `unknown part "${k}". Parts: ${PART_NAMES.join(', ')}` };
+    const next = { ...d.parts, ...(parts as Partial<Parts>) };
+    const bad = validateParts(next);
+    if (bad) return { ok: false, error: bad };
+    const changed = PART_NAMES.filter((n) => next[n] !== d.parts![n]).map((n) => `${n} ${d.parts![n]} to ${next[n]}`);
+    if (!changed.length) return { ok: true, changed, was: d.cost, warnings: [] };
+    // The look is read again in case the design gained or lost a weapon, and with it the turret.
+    const r = repairLook(d.look, 'bot', next.weapon > 0);
+    this.designs.set(d.name, { ...d, parts: next, cost: designCost(next), look: r.look });
+    return { ok: true, changed, was: d.cost, warnings: r.warnings };
   }
 
   /** Set any of the faction's colours and its base look (`{ primary, accent, base }`); what is left out, or unusable, stays as it is. */

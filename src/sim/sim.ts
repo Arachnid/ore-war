@@ -107,7 +107,7 @@ export class Match {
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
-      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, blueprints: [], queue: [], captures: [], heard: [], events: [] };
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, blueprints: [], queue: [], captures: [], heard: [], events: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
       const s = this.map.sites[f.site];
@@ -460,6 +460,7 @@ export class Match {
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
       this.draw(u, st.weaponFuel * R.stepsPerFuel);
       damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
+      if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += st.weaponDamage;
       rec.shots.push([u.id, v.id, st.weaponDamage]);
     }
     for (const [id, dmg] of damage) {
@@ -608,7 +609,8 @@ export class Match {
   }
 
   /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
-   *  Survivors come first, by base hit points alone; nothing they own counts, and equal hit points is a draw.
+   *  Survivors come first, by base hit points, then by the damage their shots did to other factions' bases; nothing they
+   *  own counts, and survivors equal on both draw.
    *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
   placings(): number[] {
     const fs = this.state.factions;
@@ -617,7 +619,7 @@ export class Match {
     const better = (a: number, b: number): number => {
       const fa = fs[a], fb = fs[b];
       if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
-      return fa.alive ? hp(a) - hp(b) : fa.eliminatedAt - fb.eliminatedAt;
+      return fa.alive ? hp(a) - hp(b) || fa.baseDamage - fb.baseDamage : fa.eliminatedAt - fb.eliminatedAt;
     };
     return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
   }
