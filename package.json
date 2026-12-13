@@ -7,6 +7,7 @@
     "test": "vitest run",
     "arena": "tsx src/cli.ts",
     "serve": "tsx src/server/main.ts",
+    "dev:hosted": "npm run build:viewer && tsx scripts/dev-hosted.ts",
     "build:viewer": "vite build viewer",
     "typecheck": "tsc --noEmit",
     "coverage": "vitest run --coverage",

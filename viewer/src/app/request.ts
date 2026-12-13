@@ -1,6 +1,8 @@
 // The setup form's values, checked the way the server will check them, and turned into the request it takes.
 import { HARNESS, RULES } from '../../../src/config';
 import { PRICES } from '../../../src/harness/spend';
+import { SPEND_CAPS } from '../../../src/server/api';
+import { LIMITS as RUNNER } from '../../../src/server/protocol';
 import type { Adapter, FactionRequest, MatchRequest } from './api';
 
 /** One faction as typed: every field as the text in its input. */
@@ -12,11 +14,11 @@ export interface FieldError { field: string; message: string }
 export const LIMITS = {
   minFactions: 2,
   minTicks: RULES.wakeInterval,
-  maxTicks: 9000, // the spec's limit for hosted matches
+  maxTicks: RUNNER.tickCap,
   defaultTicks: 3000,
-  maxSpendUsd: 100,
-  defaultSpendUsd: 5,
-  nameChars: 24, modelChars: 100, keyChars: 400, urlChars: 300,
+  maxSpendUsd: SPEND_CAPS.maxUsd,
+  defaultSpendUsd: SPEND_CAPS.defaultUsd,
+  nameChars: 24, modelChars: 100, minKeyChars: 8, keyChars: 400, urlChars: 300,
   maxSeed: 0xffffffff,
 };
 export const KNOWN_MODELS = Object.keys(PRICES);
@@ -63,21 +65,21 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
     const at = `factions.${i}`, who = `Faction ${i + 1}`;
     const name = f.name.trim();
     if (!name) bad(`${at}.name`, `${who}: give it a name.`);
-    else if (name.length > LIMITS.nameChars || !/^[\p{L}\p{N}][\p{L}\p{N} _.-]*$/u.test(name)) bad(`${at}.name`, `${who}: the name can be up to ${LIMITS.nameChars} letters, digits, spaces, dots, dashes or underscores, starting with a letter or digit.`);
+    else if (name.length > LIMITS.nameChars || !/^[A-Za-z0-9][A-Za-z0-9 _-]*$/.test(name)) bad(`${at}.name`, `${who}: the name can be up to ${LIMITS.nameChars} unaccented letters, digits, spaces, dashes or underscores, starting with a letter or digit.`);
     else if (seen.has(name.toLowerCase())) bad(`${at}.name`, `${who}: another faction is already called "${name}".`);
     seen.add(name.toLowerCase());
     if (!isModel(f)) return;
     const model = f.model.trim();
     if (!model) bad(`${at}.model`, `${who}: say which model plays, for example ${KNOWN_MODELS[0]}.`);
-    else if (model.length > LIMITS.modelChars || /\s/.test(model)) bad(`${at}.model`, `${who}: a model name has no spaces and at most ${LIMITS.modelChars} characters.`);
+    else if (model.length > LIMITS.modelChars || !/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/.test(model)) bad(`${at}.model`, `${who}: a model name is at most ${LIMITS.modelChars} letters, digits and . _ : / @ - with no spaces.`);
     const url = f.adapter === 'openai' ? f.baseUrl.trim() : '';
     if (url) {
       const why = url.length > LIMITS.urlChars ? `is longer than ${LIMITS.urlChars} characters` : baseUrlProblem(url);
       if (why) bad(`${at}.baseUrl`, `${who}: the base URL ${why}.`);
     }
     const key = f.apiKey.trim();
-    if (!key) { if (f.adapter === 'anthropic' || !url) bad(`${at}.apiKey`, `${who}: enter the API key for this model.`); }
-    else if (key.length > LIMITS.keyChars || /\s/.test(key)) bad(`${at}.apiKey`, `${who}: an API key has no spaces and at most ${LIMITS.keyChars} characters.`);
+    if (!key) bad(`${at}.apiKey`, `${who}: enter the API key for this model.`);
+    else if (!/^[\x21-\x7e]+$/.test(key) || key.length < LIMITS.minKeyChars || key.length > LIMITS.keyChars) bad(`${at}.apiKey`, `${who}: an API key is ${LIMITS.minKeyChars} to ${LIMITS.keyChars} characters with no spaces.`);
   });
 
   const ticks = whole(form.tickCap);

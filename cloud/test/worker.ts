@@ -4,7 +4,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import type { D1Migration } from 'cloudflare:test';
 import type { Env } from '../src/env';
-import type { MatchRequest, RunnerEvent } from '../src/protocol';
+import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 import type { RunnerTarget } from '../src/runner';
 
 export { default } from '../src/worker';
