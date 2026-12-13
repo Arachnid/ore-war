@@ -1,7 +1,9 @@
 // Read-only view of a replay for the viewer: what is where at any frame.
 import type { Parts } from '../../src/config';
 import { FACTION_COLOURS } from '../../src/palette';
-import type { DesignLine, Replay, ReplayLine, TickLine } from '../../src/replay/format';
+import { defaultLook } from '../../src/look/defaults';
+import { DEFAULT_LIVERY, type Livery, type Look } from '../../src/look/types';
+import type { DesignLine, Replay, ReplayLine, StyleLine, TickLine } from '../../src/replay/format';
 import { addLine } from '../../src/replay/reader';
 
 export interface UnitView {
@@ -152,6 +154,17 @@ export class ReplayModel {
     }
   }
   design(id: number): DesignLine | undefined { return this.designs.get(id); }
+  /** How bots built from a design are drawn: the look its agent gave it, or the default for its parts. */
+  lookOf(designId: number): Look {
+    const d = this.designs.get(designId);
+    return d?.look ?? defaultLook(d?.kind === 'base' ? null : d?.parts ?? null);
+  }
+  /** How a faction is drawn at a tick (left out: at the end of what is loaded). A replay from before looks gives the defaults. */
+  factionStyle(faction: number, tick = Infinity): { livery: Livery; team: number; baseLook: Look } {
+    let found: StyleLine | undefined;
+    for (const s of this.replay.styles) if (s.faction === faction && s.tick <= tick) found = s;
+    return { livery: found?.livery ?? { ...DEFAULT_LIVERY }, team: found?.team ?? FACTION_COLOURS[faction % FACTION_COLOURS.length], baseLook: found?.baseLook ?? defaultLook(null) };
+  }
   radioRange(u: UnitView): number {
     return u.parts ? (this.replay.header.parts as PartTable).antenna.range[u.parts.antenna] : this.replay.header.rules.base.radioRange;
   }
