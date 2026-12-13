@@ -15,7 +15,9 @@ export default defineConfig({
       reportsDirectory: 'coverage',
       // Each a little below the measured figure, rounded down to a multiple of 5.
       // Raise them as coverage grows; never lower one without saying why in the commit.
-      thresholds: { lines: 95, statements: 95, functions: 90, branches: 85 },
+      // CI runs the suite in shards (`npm run coverage:shard`), each covering only part of src/, so a shard
+      // holds no thresholds: `npm run coverage:merge` holds them over all the shards together.
+      thresholds: process.env.ORE_WAR_SHARD ? undefined : { lines: 95, statements: 95, functions: 90, branches: 85 },
     },
   },
 });
