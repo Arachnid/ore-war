@@ -1,7 +1,6 @@
 // Director mode in a real browser: a cut of a short scripted match plays through the built viewer, shot by shot,
 // with its title card and captions; the controls work; a recording hides them and reports its progress; and a
 // shots file that is wrong, or for another replay, is refused.
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +13,7 @@ import { replayDigest } from '../src/commentary/digest';
 import { Director, cutMs, titleMs, type Shot, type ShotsFile } from '../src/commentary/shots';
 import { parseReplay } from '../src/replay/reader';
 import { ReplayModel } from '../viewer/src/model';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: http.Server, browser: Browser, page: Page, url: string, model: ReplayModel;
@@ -68,7 +68,7 @@ beforeAll(async () => {
   cuts.set('broken.json', '{"version": 1, ');
 
   // Built into a folder of its own: other viewer tests build viewer/dist at the same time.
-  execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
