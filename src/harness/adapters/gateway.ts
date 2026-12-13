@@ -52,11 +52,15 @@ export function gatewayFromEnv(env: Record<string, string | undefined>): Gateway
 
 const isCompat = (url: string): boolean => url.startsWith(`${COMPAT}/`);
 
+/** Models that go to the gateway's own address rather than the REST API. The REST API does not know custom
+ *  providers; and it drops Anthropic's cache_control marks, so an Anthropic model gets no cache hits there and a prep
+ *  costs about five times as much (checked 2026-12-13: 0 cached tokens on REST, the whole prompt on compat). */
+const viaCompat = (model: string): boolean => model.startsWith('custom-') || model.startsWith('anthropic/');
+
 /** Where one model's calls go on this gateway, and the headers that go with every one. */
 export function gatewayRoute(g: GatewayConfig, model: string, metadata?: Record<string, string | number>): { url: string; headers: Record<string, string> } {
   const tags = metadata ? Object.entries(metadata).slice(0, 5) : []; // the gateway takes five entries at most
-  // The REST API does not know custom providers; the gateway's own address does.
-  const url = (g.url ?? (model.startsWith('custom-') ? `${COMPAT}/${g.accountId}/${g.gateway}/compat` : `${REST}/${g.accountId}/ai/v1`)).replace(/\/+$/, '');
+  const url = (g.url ?? (viaCompat(model) ? `${COMPAT}/${g.accountId}/${g.gateway}/compat` : `${REST}/${g.accountId}/ai/v1`)).replace(/\/+$/, '');
   return {
     url,
     headers: {

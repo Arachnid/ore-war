@@ -3,6 +3,7 @@ import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMa
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
@@ -361,6 +362,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return asAdmin(request, env, () => createMatch(request, env, true));
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
+  if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);

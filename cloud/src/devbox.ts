@@ -144,9 +144,10 @@ const refuse = (status: number, message: string) => new Response(message, { stat
 /** The box's model calls: to this account's gateway only, with the Worker's token in place of the stand-in. */
 export async function gatewayFetch(request: Request, env: DevBoxEnv, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
-  const mine = `/v1/${env.CLOUDFLARE_ACCOUNT_ID}/${env.AI_GATEWAY_ID || 'default'}/`;
+  // OpenCode's gateway provider posts to the gateway itself (its universal endpoint); a provider's own route is below it.
+  const mine = `/v1/${env.CLOUDFLARE_ACCOUNT_ID}/${env.AI_GATEWAY_ID || 'default'}`;
   if (!env.GATEWAY_ADMIN_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) return refuse(503, 'model calls from dev boxes are not set up on this server');
-  if (!url.pathname.startsWith(mine)) return refuse(403, `only ${mine} is served`);
+  if (url.pathname !== mine && !url.pathname.startsWith(`${mine}/`)) return refuse(403, `only ${mine} is served`);
   const headers = new Headers(request.headers);
   headers.set('cf-aig-authorization', `Bearer ${env.GATEWAY_ADMIN_TOKEN}`);
   headers.delete('authorization');

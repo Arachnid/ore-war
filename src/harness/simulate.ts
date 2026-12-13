@@ -35,8 +35,15 @@ export interface SimOptions {
  *  relay sent out a few steps towards the middle of the map, as the example base expects. */
 export function exampleSide(designs: ReadonlyMap<string, SavedDesign>, blueprints: string[], map: MapFile, site: number): Omit<SimSide, 'name'> {
   const home = map.sites[site] ?? map.sites[0];
-  const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: relayPost(home, map) }] };
+}
+
+/** Where the example relay goes: four steps from home towards the middle of the map on each axis. The middle of a
+ *  map with an even side lies between two cells, so a base on either of them steps away from its own one: comparing
+ *  with `width >> 1` instead sent a base one cell above the middle line down and its half-turn twin nowhere. */
+export function relayPost(home: { x: number; y: number }, map: { width: number; height: number }): [number, number] {
+  const step = (from: number, size: number) => from + Math.sign(size - 1 - 2 * from) * 4;
+  return [step(home.x, map.width), step(home.y, map.height)];
 }
 
 export interface SimFaction {

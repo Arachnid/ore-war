@@ -649,7 +649,8 @@ export class Scene {
       // It follows its target while the target lives, and stays on where it was once it is gone.
       const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
       if (at) fired.set(from, { frame: f, at });
-    }
+    } // and on the tree it shot (one shot a tick, so a bot is in shots or in chops, never both)
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, x, y] of this.model.frame(f).chops ?? []) fired.set(from, { frame: f, at: { x: x + 0.5, y: y + 0.5 } });
     for (const [id, s] of this.units) {
       if (!s.turret) continue;
       const front = -s.turn.rotation.y, shot = fired.get(id), age = shot ? time - shot.frame : 0;
@@ -748,9 +749,14 @@ export class Scene {
       const age = time - f;
       if (age > SHOT_TICKS) continue;
       const fade = 1 - age / SHOT_TICKS;
-      for (const [from, to] of this.model.frame(f).shots) {
-        const a = this.where(from, f), b = this.where(to, f);
-        if (!a || !b || !shows(to)) continue;
+      // Shots at units, then shots at trees: a tree's cell shows when the faction sees it.
+      const lines: { from: number; b: { x: number; y: number } | null; seen: boolean }[] = [];
+      for (const [from, to] of this.model.frame(f).shots) lines.push({ from, b: this.where(to, f), seen: shows(to) });
+      for (const [from, x, y] of this.model.frame(f).chops ?? [])
+        lines.push({ from, b: { x: x + 0.5, y: y + 0.5 }, seen: mine === null || !!now.sight?.visible[y * this.model.map.width + x] });
+      for (const { from, b, seen } of lines) {
+        const a = this.where(from, f);
+        if (!a || !b || !seen) continue;
         // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
         if (!shows(from)) { air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade); continue; }
         const len = Math.hypot(b.x - a.x, b.y - a.y) || 1; // a flash at the muzzle, half a cell out towards the target
