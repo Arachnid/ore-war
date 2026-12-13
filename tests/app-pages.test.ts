@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cannedMatches, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedRatings, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -23,7 +23,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null;
   api.posts.length = 0; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -41,9 +41,72 @@ const openForm = async () => { await page.goto(`${api.url}/new`); await page.wai
 const faction = (n: number) => page.locator('fieldset.faction').nth(n - 1);
 const summary = () => page.locator('#errors-list li').allInnerTexts();
 
+describe('home', () => {
+  it('shows the standings best first, what is on air, and the latest results with the winner in bold', async () => {
+    api.pageSize = 24;
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(rows).toEqual(['1 claude-opus-5-5 1104 ±212 3-1-0 4', '2 claude-sonnet-5-5 1010 ±240 1-1-2 4', '3 scripted 962 ±198 0-0-2 2']);
+    expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    await page.waitForSelector('#results a');
+    const onair = page.locator('#onair');
+    expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
+    expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR claude-opus-5-5 v claude-opus-5-5 tick 1,200 / 6,000 · highlands Watch live');
+    expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    // The match of the day leads the page, above the standings: the newest finished match, its map drawn.
+    expect(await page.locator('#motd-link').innerText()).toBe('claude-opus-5-5 beat claude-sonnet-5-5');
+    expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#motd-cut').isHidden()).toBe(true);
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#brand svg').count()).toBe(1);
+    expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/favicon\.svg$/);
+    expect(await page.locator('#results a').count()).toBeGreaterThan(0);
+    expect(await page.locator('#results a').count()).toBeLessThanOrEqual(5);
+    expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('Standings');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-home-desktop.png'), fullPage: true });
+  });
+
+  it('fits a phone: no sideways scroll, the matches column hidden', async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    await page.waitForSelector('#results a');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(await page.locator('#standings thead th.hm').isHidden()).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
+  });
+
+  it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
+    api.ratings = []; api.matches = []; api.running = [];
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated matches yet.');
+    await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
+    expect(await page.locator('#standings').isHidden()).toBe(true);
+    expect(await page.locator('#onair').isHidden()).toBe(true);
+    expect(await page.locator('#motd').isHidden()).toBe(true);
+  });
+
+  it('reports a failed load and loads again on request', async () => {
+    api.ratingsError = 'the database is asleep'; api.listError = 'no list today';
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#standings-state [role="alert"]').innerText()).toBe('Could not load the standings. the database is asleep');
+    await expect.poll(() => page.locator('#results-state [role="alert"]').innerText()).toBe('Could not load matches. no list today');
+    api.ratingsError = null; api.listError = null;
+    await page.locator('#standings-state button').click();
+    await page.locator('#results-state button').click();
+    await page.waitForSelector('#standings-rows tr');
+    await page.waitForSelector('#results a');
+    expect(await page.locator('#standings-state').isHidden()).toBe(true);
+  });
+});
+
 describe('gallery', () => {
   it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').count()).toBe(3);
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual([fakeId(107), fakeId(106), fakeId(105)]);
@@ -71,7 +134,7 @@ describe('gallery', () => {
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
     api.running[0].commentary = { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null };
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#matches article.match');
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
@@ -89,7 +152,7 @@ describe('gallery', () => {
   });
 
   it('lists running matches apart from the finished ones', async () => {
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#running article.match');
     expect(await rowsOf('#running').count()).toBe(1);
     expect(await rowsOf('#running').first().innerText()).toMatch(/highlands[\s\S]*Running now/);
@@ -101,7 +164,7 @@ describe('gallery', () => {
   });
 
   it('pages through older matches until there are no more', async () => {
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#matches article.match');
     const more = page.locator('#more');
     expect(await more.isVisible()).toBe(true);
@@ -120,7 +183,7 @@ describe('gallery', () => {
 
   it('shows names from the server as text, never as HTML', async () => {
     api.pageSize = 10;
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#matches article.match');
     const odd = page.locator(`article.match[data-id="${fakeId(103)}"]`);
     expect(await odd.locator('.name').first().innerText()).toBe('<img src=x onerror="window.__xss=1">');
@@ -131,7 +194,7 @@ describe('gallery', () => {
 
   it('has an empty state that leads to a new match', async () => {
     api.matches = []; api.running = [];
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#state a');
     expect(await page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
     expect(await rowsOf('#matches').count()).toBe(0);
@@ -143,7 +206,7 @@ describe('gallery', () => {
 
   it('has an error state that can be retried', async () => {
     api.listError = 'the index is <i>unavailable</i>';
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#state button');
     expect(await page.locator('#state [role="alert"]').innerText()).toBe('Could not load matches. the index is <i>unavailable</i>');
     expect(await page.locator('#state i').count()).toBe(0);
@@ -155,7 +218,7 @@ describe('gallery', () => {
 
   it('fits a phone', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${api.url}/`);
+    await page.goto(`${api.url}/matches`);
     await page.waitForSelector('#matches article.match');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-gallery-mobile.png'), fullPage: true });

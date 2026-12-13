@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { warmCompiler } from '../bot/compile';
 import type { Lookup } from './net';
 import { LIMITS, type ErrorReply, type HealthReply, type MatchAccepted, type RunnerEvent } from './protocol';
 import { Runner, type RunnerOptions } from './runner';
@@ -132,5 +133,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env, log: (line: str
   const allowPrivate = env.RUNNER_ALLOW_PRIVATE === '1';
   const s = await serve(port, { allowPrivate, log }, env.HOST || '0.0.0.0');
   log(`ore war runner listening on port ${s.port}${allowPrivate ? ' (RUNNER_ALLOW_PRIVATE=1: model endpoints may be private addresses; for testing only)' : ''}`);
+  // The first match should not wait for the compiler to load. A match that starts sooner waits for this same load.
+  const began = Date.now();
+  void warmCompiler().then((ok) => log(ok ? `compiler ready after ${Date.now() - began} ms` : 'the compiler could not be started'));
   return s.server;
 }

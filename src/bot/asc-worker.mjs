@@ -19,3 +19,6 @@ parentPort.on('message', async ({ id, text, flags }) => {
     parentPort.postMessage({ id, stderr, error: String(e?.message ?? e) });
   }
 });
+
+// Loading the compiler is the slow part of starting this worker: the limit on a compile is counted from here.
+parentPort.postMessage({ ready: true });

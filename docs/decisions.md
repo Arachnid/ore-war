@@ -12,6 +12,14 @@ The owner asked for the critics' recommendations to be acted on. Code in `src/ha
 - **Chosen: a pair needs 20 games over two maps, both sites, to count towards a rating** (`SERIES.minGames`, `minMaps`).
 - **Chosen: on a four-site map the two setups take sites 0 and 1** (adjacent corners on `highlands` and `ridge-four`). **Revisit if** a two-site map list grows: prefer maps made for two.
 - **Not done here:** games run one after another on one core (a few minutes a pair); no replay is saved per game (a game can be re-run from its map, seed and site).
+## 2026-12-13: design-editing tools
+
+From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
+
+### `edit_design`: change part of a saved source
+- **Chosen:** `edit_design` takes a design name and a list of edits, each `{ old_string, new_string, replace_all? }`. They are made in order, the result is compiled once and saved under the same name with its parts and look. All or nothing: if an edit does not apply or the result does not compile, the design is unchanged. `old_string` must be found exactly once unless `replace_all` is set; when it is found more often the answer gives the line numbers. At most 20 edits a call. Offered in prep and in matches.
+- **Why a list:** a rename and the like only compile together, and each compile is a tool call out of the agent's budget.
+- **Revisit:** it edits designs only, not saved tests (a test is run by sending it, so there is nothing to save a resend of).
 
 ## 2026-12-13: model ratings
 

@@ -33,8 +33,9 @@ export default defineConfig({
   plugins: [mapsIndexPlugin()],
   build: {
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
-    // Three pages: the viewer (index.html), the gallery (served at /) and the setup form (served at /new).
-    rollupOptions: { input: { index: here('./index.html'), gallery: here('./gallery.html'), new: here('./new.html') } },
+    // Four pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches)
+    // and the setup form (served at /new).
+    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), new: here('./new.html') } },
   },
   server: { fs: { allow: ['..'] } },
 });

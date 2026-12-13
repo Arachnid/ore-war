@@ -3,8 +3,8 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, createMatch, listMatches, stopMatch, type MatchRequest } from '../viewer/src/app/api';
-import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { LIMITS, baseUrlProblem, buildRequest, estimate, estimateNote, redacted, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -278,5 +278,43 @@ describe('the stop token store', () => {
     const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
     expect(() => { saveStopToken('m1', 't', broken); forgetStopToken('m1', broken); }).not.toThrow();
     expect(stopTokenFor('m1', broken)).toBeNull();
+  });
+});
+
+describe('a result in words', () => {
+  const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'anthropic' : 'scripted', model, place }) as MatchInfo['factions'][number];
+  it('names models, or factions when the models are the same', () => {
+    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'a and scripted drew', winners: [] });
+    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'a beat b, c and scripted', winners: ['a'] });
+  });
+  it('is empty without a result', () => {
+    expect(resultWords([f('red', 'a', null), f('blue', 'b', 0)])).toEqual({ text: '', winners: [] });
+    expect(resultWords([])).toEqual({ text: '', winners: [] });
+    expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
+  });
+  it('adds the map, the length and a shared model', () => {
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all a');
+    expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
+    expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
+  });
+});
+
+describe('the standings request', () => {
+  it('reads the table and refuses an answer that is not one', async () => {
+    const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
+  });
+});
+
+describe('the match of the day', () => {
+  const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
+  it('is the newest finished match with a cut, or else the newest finished one', () => {
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s')])?.id).toBe('c');
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
+    expect(matchOfTheDay([])).toBeNull();
   });
 });
