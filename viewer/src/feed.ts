@@ -181,49 +181,100 @@ export function diffLines(before: string, after: string, limit = 250_000): DiffL
   return out;
 }
 
-/** Every faction's wake-ups and every direct message, indexed for playback. */
+/** Every faction's wake-ups and every direct message, indexed for playback. Reads the replay it is given, and
+ *  `update()` takes in the wake-ups and designs added to that replay since (a match in progress): the cost is
+ *  that of the new ones, and the result is the same as reading the whole replay at once. */
 export class AgentFeed {
   readonly factions: number;
-  private lists: WakeEntry[][];
+  private lists: WakeEntry[][] = [];
   readonly dms: Dm[] = [];
+  /** Goes up whenever `update` finds something new. */
+  version = 0;
+  private designs = new Map<number, string>();
+  private designsDone = 0;
+  private wakesDone = 0;
+  private lastTick = -Infinity;
+  private totals: Usage[] = [];
+  private prevNotes: string[] = [];
+  /** Per recipient: messages not yet shown to it, in the order of `dms`. */
+  private unread: Dm[][] = [];
 
-  constructor(replay: Replay) {
-    const header = replay.header;
-    this.factions = header.factions.length;
-    const designs = new Map(replay.designs.map((d) => [d.id, d.name]));
-    const design = (id: number) => designs.get(id) ?? `design ${id}`;
-    const byFaction: WakeLine[][] = header.factions.map(() => []);
-    for (const w of replay.wakes) byFaction[w.faction]?.push(w);
-    for (const list of byFaction) list.sort((x, y) => x.tick - y.tick); // stable: the replay's order within a tick
+  constructor(private replay: Replay) {
+    this.factions = replay.header.factions.length;
+    this.reset();
+    this.update();
+  }
 
-    this.lists = byFaction.map((wakes, f) => {
-      const price = PRICES[header.factions[f].model];
-      const total = noUsage();
-      let prevNotes = '';
-      return wakes.map((w, index) => {
-        addUsage(total, w.usage);
-        const before = prevNotes;
-        prevNotes = w.notes ?? '';
-        const sent = (w.dms ?? []).map((d) => ({ tick: w.tick, from: f, to: d.to, text: d.text }));
-        this.dms.push(...sent);
-        let items: FeedItem[] | undefined, diff: DiffLine[] | null | undefined;
-        const entry: WakeEntry = {
-          index, tick: w.tick, faction: f, observation: w.observation ?? { text: '' }, ...(w.skipped ? { skipped: w.skipped } : {}),
-          commands: (w.commands ?? []).map((c) => commandText(c, design)),
-          dmsSent: sent, dmsReceived: [], notes: w.notes ?? '', notesChanged: (w.notes ?? '') !== before,
-          ...(w.usage ? { usage: w.usage } : {}), cost: w.usage ? usd(w.usage, price) : null,
-          total: { usage: { ...total }, cost: total.calls ? usd(total, price) : null },
-          get items() { return (items ??= transcriptItems(w.transcript ?? [], w.observation?.text ?? '')); },
-          get notesDiff() { return diff === undefined ? (diff = diffLines(before, w.notes ?? '')) : diff; },
-        };
-        return entry;
-      });
-    });
+  private reset(): void {
+    const n = this.factions;
+    this.lists = Array.from({ length: n }, () => []);
+    this.dms.length = 0;
+    this.totals = Array.from({ length: n }, noUsage);
+    this.prevNotes = Array.from({ length: n }, () => '');
+    this.unread = Array.from({ length: n }, () => []);
+    this.wakesDone = 0;
+    this.lastTick = -Infinity;
+  }
+
+  /** Take in what the replay has gained since the last call. Returns whether there was anything. */
+  update(): boolean {
+    const { designs, wakes } = this.replay;
+    if (this.designsDone === designs.length && this.wakesDone === wakes.length) return false;
+    for (; this.designsDone < designs.length; this.designsDone++) this.designs.set(designs[this.designsDone].id, designs[this.designsDone].name);
+    // A replay lists wake-ups in tick order. One that does not is read as a whole, in tick order (stable: the
+    // replay's order within a tick).
+    let ordered = true, last = this.lastTick;
+    for (let i = this.wakesDone; i < wakes.length && ordered; i++) { ordered = wakes[i].tick >= last; last = wakes[i].tick; }
+    if (ordered) for (; this.wakesDone < wakes.length; this.wakesDone++) this.add(wakes[this.wakesDone]);
+    else {
+      this.reset();
+      for (const w of [...wakes].sort((x, y) => x.tick - y.tick)) this.add(w);
+      this.wakesDone = wakes.length;
+    }
+    this.version++;
+    return true;
+  }
+
+  /** One more wake-up, at a tick no earlier than any before it. */
+  private add(w: WakeLine): void {
+    this.lastTick = w.tick;
+    const f = w.faction, list = this.lists[f];
+    if (!list) return;
+    const price = PRICES[this.replay.header.factions[f].model], total = this.totals[f];
+    addUsage(total, w.usage);
+    const before = this.prevNotes[f];
+    this.prevNotes[f] = w.notes ?? '';
+    const sent: Dm[] = (w.dms ?? []).map((d) => ({ tick: w.tick, from: f, to: d.to, text: d.text }));
+    for (const d of sent) {
+      // Kept in order of tick, then sender (stable); nearly always that is the end.
+      let i = this.dms.length;
+      while (i > 0 && (this.dms[i - 1].tick > d.tick || (this.dms[i - 1].tick === d.tick && this.dms[i - 1].from > d.from))) i--;
+      this.dms.splice(i, 0, d);
+    }
+    const design = (id: number) => this.designs.get(id) ?? `design ${id}`;
+    let items: FeedItem[] | undefined, diff: DiffLine[] | null | undefined;
+    const entry: WakeEntry = {
+      index: list.length, tick: w.tick, faction: f, observation: w.observation ?? { text: '' }, ...(w.skipped ? { skipped: w.skipped } : {}),
+      commands: (w.commands ?? []).map((c) => commandText(c, design)),
+      dmsSent: sent, dmsReceived: [], notes: w.notes ?? '', notesChanged: (w.notes ?? '') !== before,
+      ...(w.usage ? { usage: w.usage } : {}), cost: w.usage ? usd(w.usage, price) : null,
+      total: { usage: { ...total }, cost: total.calls ? usd(total, price) : null },
+      get items() { return (items ??= transcriptItems(w.transcript ?? [], w.observation?.text ?? '')); },
+      get notesDiff() { return diff === undefined ? (diff = diffLines(before, w.notes ?? '')) : diff; },
+    };
+    list.push(entry);
     // A message is read at the recipient's first wake-up after it was sent that was not lost (a lost one shows it again).
-    this.dms.sort((x, y) => x.tick - y.tick || x.from - y.from);
-    for (const d of this.dms) {
-      const at = this.lists[d.to]?.find((e) => e.tick > d.tick && !e.skipped);
-      if (at) { d.read = at.tick; at.dmsReceived.push(d); }
+    if (!entry.skipped) {
+      const waiting = this.unread[f], still: Dm[] = [];
+      for (const d of waiting) { if (d.tick < w.tick) { d.read = w.tick; entry.dmsReceived.push(d); } else still.push(d); }
+      this.unread[f] = still;
+    }
+    for (const d of sent) {
+      const q = this.unread[d.to];
+      if (!q) continue;
+      let i = q.length;
+      while (i > 0 && (q[i - 1].tick > d.tick || (q[i - 1].tick === d.tick && q[i - 1].from > d.from))) i--;
+      q.splice(i, 0, d);
     }
   }
 

@@ -20,6 +20,25 @@ export interface ViewState {
   /** What the timeline leaves out. */
   timeline: Required<TimelineFilter>;
 }
+/** A match that is being followed while it runs (see live.ts). `controller.live` is null for a replay opened from a file. */
+export interface LiveState {
+  /** 'connecting' until the source says anything; then the runner's phase. Once 'done' the viewer is the plain explorer. */
+  phase: 'connecting' | 'prep' | 'running' | 'done' | 'failed';
+  /** The tick the runner has reached and the most it will run, as it last said. */
+  tick: number; tickCap: number;
+  /** List-price spend so far in US dollars, per faction (null where it is not known). */
+  spend: (number | null)[];
+  /** Playback keeps to the newest tick, playing through each batch as it arrives. */
+  following: boolean;
+  /** Why the match failed, or the last thing the connection reported; null when there is nothing. */
+  error: string | null;
+  /** The connection to the source is up (false while it is being re-made). */
+  connected: boolean;
+}
+/** While following, playback is never slower than this many times normal speed... */
+const FOLLOW_MIN_SPEED = 1;
+/** ...and fast enough to make up the ticks it is behind in about this many seconds, so a batch is played, not jumped. */
+const FOLLOW_CATCH_UP_SECONDS = 2;
 type Listener = (s: ViewState) => void;
 /** What the agent panel shows: one faction's wake-ups, or 'dms' for every direct message. */
 export type AgentView = number | 'dms';
@@ -36,26 +55,37 @@ export class Controller {
   /** The agent feed panel. Replaced (never mutated) on each change, so a reader can tell a new request from an old one. */
   agent: AgentPanelState = { open: false, view: 0, focus: null };
 
+  /** A match in progress, or null. Replaced (never mutated) on each change. */
+  live: LiveState | null = null;
+  /** Frames so far. Fixed for a replay from a file; grows (`setLength`) while a match is followed. */
+  length: number;
+
   /** `factions`: how many the replay has, so that setView can refuse one that is not there. */
-  constructor(readonly length: number, camera: Camera, readonly factions = Infinity) {
+  constructor(length: number, camera: Camera, readonly factions = Infinity) {
+    this.length = length;
     this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
   private last(): number { return Math.max(0, this.length - 1); }
 
+  /** Go to a frame. In a live match this stops following, and with it playback (see `follow`). */
   goTo(tick: number): void {
+    if (this.live?.following) { this.live = { ...this.live, following: false }; this.state.playing = false; }
     this.state.tick = Math.max(0, Math.min(this.last(), Math.round(tick)));
     this.time = this.state.tick;
     this.changed();
   }
   step(by: number): void { this.pause(); this.goTo(this.state.tick + by); }
   play(): void {
+    // At the newest tick of a match still running there is nothing to play but what comes next.
+    if (this.live && this.liveOpen() && this.state.tick >= this.last()) { this.follow(true); return; }
     if (this.state.tick >= this.last()) { this.state.tick = 0; this.time = 0; }
     this.state.playing = true;
     this.changed();
   }
   pause(): void {
+    if (this.live?.following) this.live = { ...this.live, following: false };
     this.state.playing = false;
     this.time = this.state.tick;
     this.changed();
@@ -69,6 +99,30 @@ export class Controller {
   select(unitId: number | null): void { this.state.selected = unitId; this.changed(); }
   openInspector(on = true): void { this.state.inspector = on; this.changed(); }
   setMemoryPage(page: number | null): void { this.state.memoryPage = page === null ? null : Math.max(0, Math.min(63, Math.floor(page))); this.changed(); }
+
+  /** More ticks have arrived: the last frame moves. Where playback stands does not change. */
+  setLength(length: number): void {
+    if (length === this.length) return;
+    this.length = length;
+    this.changed();
+  }
+  /** Say that this is a match in progress, or change what is known of it (phase, spend and so on). */
+  setLive(live: Partial<LiveState>): void {
+    this.live = { phase: 'connecting', tick: 0, tickCap: 0, spend: [], following: false, error: null, connected: false, ...this.live, ...live };
+    this.changed();
+  }
+  private liveOpen(): boolean { return !!this.live && this.live.phase !== 'done' && this.live.phase !== 'failed'; }
+  /** Follow a live match: play up to the newest tick and stay with it as more arrive (the End key). Going
+   *  anywhere else (scrubbing, stepping, jumping to an event, pausing) stops following. Once the match is over
+   *  this is no more than going to the last tick. */
+  follow(on = true): void {
+    if (!this.live || !this.liveOpen()) { if (on) { this.pause(); this.goTo(this.last()); } return; }
+    if (on === this.live.following) return;
+    this.live = { ...this.live, following: on };
+    this.state.playing = on;
+    if (!on) this.time = this.state.tick;
+    this.changed();
+  }
 
   /** Give the controller the re-simulation it inspects with. */
   attachResim(source: ResimSource): void { this.resim = source; this.changed(); }
@@ -131,9 +185,28 @@ export class Controller {
   /** Called once per drawn frame with the milliseconds since the last one. */
   advance(ms: number): void {
     if (!this.state.playing) return;
+    const live = this.live, last = this.last(), before = this.state.tick;
+    if (live?.following) {
+      // Play towards the newest tick: at least at normal speed, faster the further behind, and wait there.
+      const behind = last - this.time;
+      const rate = Math.max(TICKS_PER_SECOND * Math.max(FOLLOW_MIN_SPEED, this.state.speed), behind / FOLLOW_CATCH_UP_SECONDS);
+      this.time = Math.min(last, this.time + (ms / 1000) * rate);
+      this.state.tick = Math.floor(this.time + 1e-9);
+      if (this.time >= last && !this.liveOpen()) { // the match ended and playback has reached its end
+        this.live = { ...live, following: false };
+        this.state.playing = false;
+        this.changed();
+      } else if (this.state.tick !== before) this.changed();
+      return;
+    }
     this.time += (ms / 1000) * TICKS_PER_SECOND * this.state.speed;
-    const before = this.state.tick;
-    if (this.time >= this.last()) { this.time = this.last(); this.state.tick = this.last(); this.state.playing = false; this.changed(); return; }
+    if (this.time >= last) {
+      this.time = last; this.state.tick = last;
+      // Playing into the newest tick of a match still running: stay with it.
+      if (live && this.liveOpen()) this.live = { ...live, following: true }; else this.state.playing = false;
+      this.changed();
+      return;
+    }
     this.state.tick = Math.floor(this.time + 1e-9);
     if (this.state.tick !== before) this.changed();
   }

@@ -38,7 +38,7 @@ export class TimelineView {
 
   /** Redraw the marks if the filter or the size changed, and move the playhead. */
   update(): void {
-    const w = this.canvas.clientWidth, key = `${w}|${JSON.stringify(this.ctl.state.timeline)}`;
+    const w = this.canvas.clientWidth, key = `${w}|${this.model.version}|${JSON.stringify(this.ctl.state.timeline)}`; // the version: a live match grows
     if (key !== this.drawnFor) { this.drawnFor = key; this.draw(); this.syncMenu(); }
     this.head.style.left = `${frameToX(this.ctl.state.tick, this.model.length, w, PAD)}px`;
   }

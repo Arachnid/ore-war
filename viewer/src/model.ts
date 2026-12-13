@@ -1,7 +1,8 @@
 // Read-only view of a replay for the viewer: what is where at any frame.
 import type { Parts } from '../../src/config';
 import { FACTION_COLOURS } from '../../src/palette';
-import type { DesignLine, Replay, TickLine } from '../../src/replay/format';
+import type { DesignLine, Replay, ReplayLine, TickLine } from '../../src/replay/format';
+import { addLine } from '../../src/replay/reader';
 
 export interface UnitView {
   id: number; kind: 'bot' | 'base'; faction: number; x: number; y: number;
@@ -25,27 +26,51 @@ const LOOK_BACK = 600; // frames searched for a unit's recent lines
 
 const NONE: readonly ReplayEvent[] = [];
 
+/** Built from a whole replay, or from the start of one and then `append`ed to as a match in progress sends more
+ *  lines: both go through the same indexing, and what a query answers depends only on the lines so far. */
 export class ReplayModel {
-  readonly length: number;
   readonly map: Replay['header']['map'];
   readonly factions: { name: string; model: string; colour: number }[];
   readonly events: ReplayEvent[] = [];
+  /** Goes up each time lines are appended: something that shows the model can tell that it has grown. */
+  version = 0;
   private designs = new Map<number, DesignLine>();
   /** Per deposit: the frames at which its amount changed, and the amount from that frame on. */
   private depositSteps: { frame: number; amount: number }[][];
+  private depositIndex: Map<string, number>;
   private byFrame = new Map<number, ReplayEvent[]>();
   private lastRow = new Map<number, { row: number[]; frame: number }>();
+  /** How many of the replay's designs and ticks are indexed. */
+  private designsDone = 0;
+  private ticksDone = 0;
 
+  /** `replay` is kept, and `append` adds to it. */
   constructor(readonly replay: Replay) {
-    this.length = replay.ticks.length;
     this.map = replay.header.map;
     this.factions = replay.header.factions.map((f, i) => ({ name: f.name, model: f.model, colour: FACTION_COLOURS[i % FACTION_COLOURS.length] }));
-    for (const d of replay.designs) this.designs.set(d.id, d);
-    const index = new Map(this.map.deposits.map((d, i) => [`${d.x},${d.y}`, i]));
+    this.depositIndex = new Map(this.map.deposits.map((d, i) => [`${d.x},${d.y}`, i]));
     this.depositSteps = this.map.deposits.map(() => []);
-    replay.ticks.forEach((t, frame) => {
+    this.index();
+  }
+
+  /** Frames so far: one per recorded tick. */
+  get length(): number { return this.replay.ticks.length; }
+
+  /** Add the lines that come next in file order. The cost is that of the new lines alone. */
+  append(lines: readonly ReplayLine[]): void {
+    for (const line of lines) addLine(this.replay, line);
+    this.index();
+    this.version++;
+  }
+
+  /** Index the designs and ticks the replay holds that are not indexed yet. */
+  private index(): void {
+    const { designs, ticks } = this.replay;
+    for (; this.designsDone < designs.length; this.designsDone++) this.designs.set(designs[this.designsDone].id, designs[this.designsDone]);
+    for (; this.ticksDone < ticks.length; this.ticksDone++) {
+      const frame = this.ticksDone, t = ticks[frame];
       for (const [x, y, amount] of t.deposits) {
-        const i = index.get(`${x},${y}`);
+        const i = this.depositIndex.get(`${x},${y}`);
         if (i !== undefined) this.depositSteps[i].push({ frame, amount });
       }
       for (const e of t.ev) {
@@ -55,7 +80,7 @@ export class ReplayModel {
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
-    });
+    }
   }
 
   private clamp(i: number): number { return Math.max(0, Math.min(this.length - 1, Math.floor(i))); }
