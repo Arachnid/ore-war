@@ -1,16 +1,16 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { cutPath, matchPath, watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
+export type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -56,6 +56,27 @@ export async function getModelRating(name: string, doFetch: Fetch = theFetch): P
   const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
   if (!page || !page.model || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
   return page;
+}
+
+// The admin calls carry no secret of their own: the admin pages sit behind Cloudflare Access, whose sign-in rides
+// along with requests to this site. A 401 means that sign-in is missing or has run out.
+
+/** Every fixture, for the admin: those to come, then the latest that are over. */
+export async function listFixtures(doFetch: Fetch = theFetch): Promise<Fixture[]> {
+  const page = await json<FixturesPage>(doFetch, ADMIN_FIXTURES_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.fixtures)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.fixtures;
+}
+
+export function createFixture(body: CreateFixtureBody, doFetch: Fetch = theFetch): Promise<Fixture> {
+  return json<Fixture>(doFetch, ADMIN_FIXTURES_PATH, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+}
+
+/** Cancels a fixture that has not started. */
+export async function cancelFixture(id: string, doFetch: Fetch = theFetch): Promise<void> {
+  let res: Response;
+  try { res = await doFetch(adminFixturePath(encodeURIComponent(id)), { method: 'DELETE', headers: { accept: 'application/json' } }); } catch { throw new ApiError('Could not reach the server. Check your connection and try again.', 0); }
+  if (!res.ok) throw await failure(res);
 }
 
 /** One match as the API has it. A match that does not exist is a 404. */

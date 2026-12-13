@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.codes.length = 0; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -230,6 +230,115 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such match.');
     expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
     expect(await page.locator('#report').isHidden()).toBe(true);
+  });
+});
+
+describe('the admin fixtures desk', () => {
+  const at = (days: number, hour: number): number => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
+  const fixture = (n: number, over: Partial<import('../src/server/api').Fixture> = {}): import('../src/server/api').Fixture => ({
+    id: fakeId(900 + n), created: Date.now(), runAt: at(1, 14), status: 'scheduled', map: 'faultline', tickCap: null, public: true, matchId: null, error: null, commentary: null,
+    factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-sonnet-5.5' }], ...over,
+  });
+  async function open(): Promise<void> {
+    await page.goto(`${api.url}/admin`);
+    await page.waitForSelector('#desk:not([hidden])');
+  }
+
+  it('holds no secret: it opens when the server lets it, and says why when the server does not', async () => {
+    await open();
+    expect(await page.locator('#state').innerText()).toBe('Nothing scheduled.');
+    expect(await page.locator('#past-none').isVisible()).toBe(true);
+    expect(await page.locator('input[type="password"]').count()).toBe(0);
+    expect(await page.evaluate(() => sessionStorage.length + localStorage.length)).toBe(0);
+    // Cloudflare Access did not sign this visitor in: nothing of the desk is shown, and signing in again is a reload.
+    api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
+    await page.reload();
+    await expect.poll(() => page.locator('#gate-text').innerText()).toContain('Sign in again');
+    expect(await page.locator('#desk').isHidden()).toBe(true);
+    api.adminRefusal = null;
+    await page.locator('#gate-retry').click();
+    await page.waitForSelector('#desk:not([hidden])');
+    // Access not set up on the server: the server's words, and no button that could not help.
+    api.adminRefusal = { status: 403, error: 'the admin interface is switched off on this server (Cloudflare Access is not set up)' };
+    await page.reload();
+    await expect.poll(() => page.locator('#gate-text').innerText()).toBe('The admin interface is switched off on this server (Cloudflare Access is not set up).');
+    expect(await page.locator('#gate-retry').isHidden()).toBe(true);
+    expect(await page.locator('#desk').isHidden()).toBe(true);
+  });
+
+  it('shows the fixtures by day, cancels one, and lists what became of the others', async () => {
+    api.fixtures = [
+      fixture(1), fixture(2, { runAt: at(1, 9), factions: [{ name: 'red', adapter: 'scripted', model: null }, { name: 'blue', adapter: 'gateway', model: 'openai/gpt-5.5' }], tickCap: 3000, commentary: 'anthropic/claude-opus-5.5' }),
+      fixture(3, { runAt: at(2, 20), map: 'ridge-four', factions: ['red', 'blue', 'amber', 'green'].map((name) => ({ name, adapter: 'scripted' as const, model: null })) }),
+      fixture(4, { runAt: at(-1, 12), status: 'started', matchId: fakeId(107) }),
+      fixture(5, { runAt: at(-1, 15), status: 'failed', error: 'the runner did not start: <b>503</b>' }),
+    ];
+    await open();
+    expect(await page.locator('.day').count()).toBe(2);
+    const first = (await page.locator('.day').first().locator('.fx').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(first[0]).toMatch(/^09:00( AM)? scripted v gpt-5\.5 faultline · 3,000 ticks · commentary Cancel$/);
+    expect(first[1]).toMatch(/claude-opus-5\.5 v claude-sonnet-5\.5 faultline Cancel$/);
+    expect(await page.locator('.day').nth(1).locator('.fx').innerText()).toContain('4-way: scripted, scripted, scripted, scripted');
+    const past = (await page.locator('#past li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(past[0]).toContain('the runner did not start: <b>503</b> FAILED');
+    expect(past[1]).toContain('STARTED');
+    expect(await page.locator('#past a').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#past a').count()).toBe(1);
+    await page.screenshot({ path: join(root, 'out/app-admin-desktop.png'), fullPage: true });
+
+    await page.locator('.day').first().locator('button').first().click();
+    await expect.poll(() => page.locator('.day .fx').count()).toBe(2);
+    expect(api.fixtures.find((f) => f.id === fakeId(902))!.status).toBe('cancelled');
+    expect(await page.locator('#past li').count()).toBe(3);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-admin-mobile.png'), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+
+  it('schedules a match from the form, and says what is wrong before asking the server', async () => {
+    await open();
+    await page.locator('#schedule').click();
+    expect(await page.locator('#f-when-error').innerText()).toBe('Say when it starts.');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('f-when');
+    expect(api.fixturePosts).toEqual([]);
+    const when = new Date(at(3, 18)), pad = (n: number) => String(n).padStart(2, '0');
+    await page.locator('#f-when').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
+    await page.locator('#f-ticks').fill('abc');
+    await page.locator('#sides input').first().fill('opus');
+    await page.locator('#schedule').click();
+    expect(await page.locator('#f-when-error').isHidden()).toBe(true);
+    expect(await page.locator('#f-ticks-error').innerText()).toContain('A whole number from');
+    expect(await page.locator('#sides-error').innerText()).toContain('the provider first');
+    await page.locator('#f-ticks').fill('3000');
+    await page.locator('#sides input').first().fill('anthropic/claude-opus-5.5');
+    await page.locator('#add-side').click();
+    await page.locator('#add-side').click();
+    expect(await page.locator('#sides input').count()).toBe(4);
+    await page.locator('#sides .side').nth(2).locator('button').click();
+    expect(await page.locator('#sides input').count()).toBe(3);
+    await page.locator('#schedule').click();
+    expect(await page.locator('#sides-error').innerText()).toBe('This map has room for 2 sides.');
+    await page.locator('#sides .side').nth(2).locator('button').click();
+    await page.locator('#f-commentary').fill('anthropic/claude-sonnet-5.5');
+    await page.locator('#schedule').click();
+    await expect.poll(() => page.locator('#add-state').innerText()).toContain('Scheduled for');
+    expect(api.fixturePosts).toEqual([{
+      runAt: when.getTime(),
+      match: { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'scripted' }], rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } },
+    }]);
+    expect(await page.locator('.day .fx').innerText()).toContain('claude-opus-5.5 v scripted');
+    // The server's own refusal is shown as it is.
+    api.createError = 'rules.tickCap: at most 2000';
+    await page.locator('#schedule').click();
+    await expect.poll(() => page.locator('#add-state').innerText()).toBe('Not scheduled. rules.tickCap: at most 2000');
+    // A sign-in that runs out while the desk is open shuts it.
+    api.createError = null; api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
+    await page.locator('#schedule').click();
+    await expect.poll(() => page.locator('#gate').isVisible()).toBe(true);
+    expect(await page.locator('#desk').isHidden()).toBe(true);
+    expect(errors).toEqual([]);
   });
 });
 
