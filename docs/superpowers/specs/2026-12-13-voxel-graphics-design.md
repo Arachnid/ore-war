@@ -93,7 +93,7 @@ The reader is forgiving. Every repair is reported back to the agent as a short w
 - Rows too short are padded with empty cells; too long are cut. Missing rows are empty; extra rows are dropped.
 - An unknown letter becomes `P`. A height out of range is clamped.
 - Where colour and height disagree, colour wins: a coloured cell with height 0 gets height 1; an empty cell gets height 0.
-- Fewer than 4 `T` cells: the `A` cells become `T`; if there are none, the highest cells do, until there are 4. (My call.)
+- Fewer than 4 `T` cells: the `A` cells become `T`; if there are none, the highest cells do, until there are 4. (My call.) A model too small to hold 4 becomes team colour all over.
 - A weapon with no usable turret gets the game's default turret. A turret on an unarmed design is ignored. `pivot_row` and `mount_row` out of range are clamped.
 - A livery colour that is not a hex colour, or is too dark to see on the ground, is replaced by the default or lightened. (Threshold is the builder's.)
 - A look that is absent, not an object, or empty after repair: the design gets a default look generated from its parts, the voxel successors of today's three placeholder classes.
