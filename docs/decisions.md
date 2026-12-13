@@ -2,6 +2,26 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13 (first live evaluation)
+
+One live match, run as the entry below asked: two Claude Opus 5.5 factions (effort medium, vision on) on `faultline`, seed 7, 3,000 ticks, `examples/live-duel.json`. Nothing in the rules was changed; these are findings, and the choices they point to are the owner's.
+
+### What happened
+- **Result:** a draw at the cap, both bases on 400 of 400. No shot hit a base. The replay verifies.
+- **Cost:** $4.31 in all ($1.32 prep, $2.99 the match; 86 model calls and about 40,000 output tokens in the match). From tick 1,900 both agents mostly just ended their turn.
+- **Attacks:** one-sided. Blue raided red's pocket three times (ticks 350, 1,150 and 1,550 to 1,800) with six raiders, killed seven bots and lost five to red's guards. Red never left its pocket. Neither agent ever saw the other's base; blue's notes at tick 1,900 read "Attack futile -> TURTLE for 400hp draw/win".
+- **Wells:** barely contested. Red held the north pass well with a relay and haulers from tick 600 until blue killed them (the well dipped once, 750 to 487). Blue never used a pass well, nobody used the south one, and only 480 of the centre's 4,000 ore was mined.
+- **Deadlocks:** no movement deadlock. The stalls were fuel: red's base tank was empty from tick 1,000 to the end with a full home well 4 cells away, and three blue miners sat dry by their base for 1,000 ticks. Miner programs overran their step budget 6,582 times.
+- **Worked as designed:** red towed a blue wreck home, read its radio key and recall code, and built jammers that sent blue's own recall order. Both sides used per-bot data and reflash with data throughout.
+
+### Solar makes the wells optional
+- **Found:** blue built nine 65-ore bots with a solar panel that park by the base and transfer their fuel into it. A panel gives about 33 fuel per 100 ticks, more than a home well (30) and with nothing to defend. Blue ended with 1,456 fuel in store and never needed a well; red ended up building solar guards too.
+- **Not changed.** Options: raise the panel's cost (40 ore) or `solarInterval` (3), or stop a bot giving fuel to a base unless it mined it.
+
+### A draw is free and the enemy base is hard to find
+- **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
+- **Not changed.** Options: tell agents the other base's position on two-faction maps, score a draw below a narrow loss's opposite (for example 0 for a draw, 1 for any win, as now, but rank series ties by damage dealt to bases), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
+
 ## 2026-12-12 (overnight session after the proof of concept)
 
 The owner asked for: a two-player map, slowly regenerating fuel with contested fuel nodes, init data for bots at the dock, a Cloudflare milestone before the commentator, and progress on the first full milestone, without waiting for answers.
@@ -53,5 +73,5 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - CI on GitHub Actions: type check, then tests with coverage thresholds (statements 95, branches 85, functions 90, lines 95). Raise them as coverage grows.
 - This work is one pull request against `poc`, not `master`, so the proof of concept can be reviewed and merged first.
 
-### Live evaluation not run
+### Live evaluation not run (run on 2026-12-13, see above)
 - This environment has no `ANTHROPIC_API_KEY` or other model key, so no live match was played and none of the $25 budget was spent. All balance numbers come from the scripted baseline. The first thing to do with a key: one two-player match on `faultline` (for example two Opus factions, `examples/duel.json` with `anthropic` adapters, 3,000 to 6,000 ticks) to see whether agents now attack and contest the wells.
