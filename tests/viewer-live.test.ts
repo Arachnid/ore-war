@@ -20,13 +20,14 @@ import { handle } from '../viewer/src/resim-protocol';
 import { TimelineBuilder, timelineEvents } from '../viewer/src/timeline';
 import { agentMatch } from './fixtures/agent-match';
 
-let scripted: ReplayLine[], agents: ReplayLine[];
+let scripted: ReplayLine[], agents: ReplayLine[], lateDesign: ReplayLine[];
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-live-'));
   // Long enough for first contacts, bots destroyed and a burst of shots at a base.
   expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2200'], () => {})).toBe(0);
   scripted = parseReplayLines(readFileSync(join(out, 'match-1.replay.gz')));
   agents = parseReplayLines(await agentMatch(400)); // wake-ups with transcripts, notes, direct messages and a failed call
+  lateDesign = parseReplayLines(await agentMatch(400, 3)); // and a design first saved and built at tick 300
 });
 
 const header = (lines: readonly ReplayLine[]) => lines.find((l): l is HeaderLine => l.k === 'header')!;
@@ -245,7 +246,7 @@ describe('reading lines', () => {
 
 describe('re-simulation of a match in progress', () => {
   it('checks every hash and answers as a whole-file engine does, when the lines come one at a time', () => {
-    for (const lines of [agents, scripted.slice(0, scripted.findIndex((l) => l.k === 'tick' && l.t === 700))]) {
+    for (const lines of [agents, lateDesign, scripted.slice(0, scripted.findIndex((l) => l.k === 'tick' && l.t === 700))]) {
       const full = new Resim(replayFromLines(lines));
       const live = new Resim(emptyReplay(header(lines)));
       expect(live.length).toBe(0);
@@ -259,8 +260,8 @@ describe('re-simulation of a match in progress', () => {
       expect(got.checked).toBe(want.checked);
       expect(got.checked).toBeGreaterThan(2);
       expect(got.mismatches).toEqual([]);
-      // Snapshots taken before the later designs arrived are still good: going back uses them.
-      expect(lines.findIndex((l) => l.k === 'design' && l.id > 0 && lines.indexOf(l) > lines.findIndex((x) => x.k === 'tick' && x.t === 250))).toBeGreaterThan(0);
+      // Snapshots taken before a later design arrived are still good: going back uses them.
+      if (lines === lateDesign) expect(lines.findIndex((l) => l.k === 'design' && l.name === 'digger')).toBeGreaterThan(lines.findIndex((x) => x.k === 'tick' && x.t === 250));
       const unit = full.seekTick(150).state.units.find((u) => u.kind === 'bot')!.id;
       for (const frame of [149, 5, full.length - 1, 320]) {
         expect(live.inspect(frame, unit)).toEqual(full.inspect(frame, unit));
