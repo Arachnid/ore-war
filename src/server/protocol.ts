@@ -4,14 +4,14 @@ import type { Budgets } from '../config';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
-export type AdapterName = 'anthropic' | 'openai' | 'scripted';
+/** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. */
+export type AdapterName = 'gateway' | 'scripted';
 
 export interface FactionRequest {
   name: string;
   adapter: AdapterName;
-  model?: string; baseUrl?: string;
-  /** Used in memory only; never logged, stored, or written to a replay. */
-  apiKey?: string;
+  /** The model's name in Cloudflare's catalogue ("anthropic/claude-opus-5.5"), or "custom-{slug}/{model}". */
+  model?: string;
   vision?: boolean; effort?: string;
 }
 export interface MatchRequest {

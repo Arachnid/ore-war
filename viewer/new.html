@@ -17,14 +17,13 @@
 </header>
 <main id="main">
   <h1>New match</h1>
-  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction uses your own API key and your provider bills you for it.</p>
+  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction is called through this site's AI Gateway, which pays for it; no key is asked for.</p>
 
   <div id="errors" hidden tabindex="-1" role="alert" aria-labelledby="errors-title">
     <h2 id="errors-title">This match cannot start yet</h2>
     <ul id="errors-list"></ul>
   </div>
 
-  <!-- method="post" so that a submit before the script loads can never put a key in the address -->
   <form id="setup" method="post" action="/api/matches" novalidate autocomplete="off">
     <fieldset id="map-field" aria-describedby="map-error">
       <legend>Map</legend>
@@ -43,7 +42,7 @@
         <span class="note" id="factions-note" role="status"></span>
       </div>
       <p class="error" id="factions-error" hidden></p>
-      <p class="keynote" id="key-note"><b>What happens to your API key.</b> It is sent once, in the body of this request, over an encrypted connection. The server holds it in memory for this match only, uses it to call the model you named, and drops it when the match ends. It is never stored, never logged, and never written to the replay. This page does not keep it either: it is not put in the address, in browser storage or in the console, and the field is cleared when the match starts.</p>
+      <p class="keynote" id="key-note"><b>Who pays for a model.</b> Models are called through the Cloudflare AI Gateway of whoever runs this site and are paid for from its credits. The spend cap below is what stops a match that costs too much.</p>
     </fieldset>
 
     <fieldset>

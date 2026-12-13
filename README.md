@@ -104,9 +104,9 @@ A script reads `controller.notes` (`{file, chosen, marks, open}`) and calls `con
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
 
 - `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
-- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, keys, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (its name in the AI Gateway catalogue, such as `anthropic/claude-opus-5.5`, and vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
 
-An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+The form takes no API key: models are called through the server's AI Gateway and paid for from its credits. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
 
 The watch address is `/m/<id>` (`watchPath` in `src/server/api.ts`). The API's shapes are declared once, in `src/server/api.ts` beside the runner's `src/server/protocol.ts`; the pages, the viewer, the Worker and the test servers all import them.
 
@@ -139,7 +139,7 @@ A counterfactual re-runs up to 300 ticks from a chosen tick with some transmissi
 `arena commentate` gives a model one finished match to study and has it write the two commentary files: notes, and a cut for the director to play.
 
 ```sh
-export ANTHROPIC_EVAL_API_KEY=...
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...   # see "Playing with models"
 npm run arena -- commentate out/duel/match-1.replay.gz --config examples/commentator.json
 npm run arena -- view out/duel/match-1.replay.gz      # then drop match-1.notes.json on the page
 ```
@@ -148,13 +148,13 @@ The config names the model the way a match config names a faction's, and may cha
 
 ```json
 {
-  "commentator": { "adapter": "anthropic", "model": "claude-opus-5-5", "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY", "vision": false },
+  "commentator": { "adapter": "gateway", "model": "anthropic/claude-opus-5.5", "vision": false },
   "budgets": { "toolCalls": 200, "outputTokens": 150000, "maxUsd": 15, "contextTokens": 150000 },
   "instructions": "optional extra text for the prompt"
 }
 ```
 
-`adapter` is `anthropic` or `openai` (with `baseUrl` for any server that speaks that protocol); `effort`, `thinking`, `timeoutMs` and `price` work as they do for a faction. The commentator works from text alone, so `vision` must be false or left out. `--instructions` adds text to the prompt for one run.
+`adapter` is `gateway`; `model`, `baseUrl`, `apiKeyEnv`, `effort`, `timeoutMs` and `price` work as they do for a faction. The commentator works from text alone, so `vision` must be false or left out. `--instructions` adds text to the prompt for one run.
 
 It writes three files, named after the replay (`match-1.replay.gz` gives `match-1.…`):
 
@@ -170,7 +170,7 @@ Its prompt (`src/commentary/prompt.ts`) includes the rules text the players were
 
 Budgets, with their defaults (in `src/config.ts`, under `HARNESS.commentary`): 200 tool calls, 150,000 output tokens, $15 of spend (applied only when the model's price is known), and a conversation of 150,000 tokens, past which the oldest part is dropped while the notes and shots written so far are kept. The command exits 0 when the model called `finish`. If a budget runs out first, or the model cannot be reached twice in a row, whatever valid notes and shots exist are still written, the report says `"finished": false` with the reason, and the command exits 1. If there is nothing to keep, only the report is written.
 
-The API key is read from the environment variable the config names. It is never written to any of the three files or printed: everything written and logged passes the same scrubber that keeps keys out of replays.
+The gateway token (or the key of an endpoint of your own) is read from the environment. It is never written to any of the three files or printed: everything written and logged passes the same scrubber that keeps keys out of replays.
 
 From code: `runCommentary({ replay, adapter, model, budgets?, instructions?, secrets?, onProgress? })` in `src/commentary/commentator.ts` returns `{ notes, shots, finished, stoppedBecause, usage, usd, transcript, … }`.
 
@@ -193,25 +193,36 @@ Copy `examples/models.json` and edit it. Each faction has:
 | Field | Meaning |
 |---|---|
 | `name` | Faction name. |
-| `adapter` | `anthropic`, `openai` (any server that speaks the OpenAI chat-completions protocol), or `scripted` (the built-in baseline, no model). |
-| `model` | Model name as the endpoint knows it. |
-| `baseUrl` | Endpoint URL. Optional for `anthropic`; defaults to `https://api.openai.com/v1` for `openai`. |
-| `apiKeyEnv` | Name of the environment variable that holds the key. Keys are never read from the config file and never written to a replay. |
+| `adapter` | `gateway` (a model, called through Cloudflare AI Gateway) or `scripted` (the built-in baseline, no model). |
+| `model` | The model's name in the [AI Gateway catalogue](https://developers.cloudflare.com/ai-gateway/usage/rest-api/), maker first: `anthropic/claude-opus-5.5`, `openai/gpt-5.5`, `@cf/…` for Workers AI. |
+| `baseUrl` | Only to skip the gateway: the URL of a server of your own that speaks the chat-completions protocol (a local model, say). `model` is then whatever that server calls it. |
+| `apiKeyEnv` | With `baseUrl` only: the name of the environment variable that holds that server's key, if it wants one. Keys are never read from the config file and never written to a replay. |
 | `vision` | `true` sends the map image as well as the table. |
 | `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
-| `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
-| `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
-| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. Claude Opus 5.5 and Sonnet 5.5 have built-in prices. |
+| `effort` | `low`, `medium` or `high`, sent as `reasoning_effort`. Left out by default: some models refuse it together with tools. |
+| `maxTokensParam` | With `baseUrl` only: `max_tokens` for servers that do not know `max_completion_tokens`. |
+| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5` and `anthropic/claude-fable-5` have built-in prices. |
 
 Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
 
 Top-level settings: `map`, `seed`, `series`, `out`, `rules` (overrides for `RULES` in `src/config.ts`, for example `{"tickCap": 3000}`), `budgets` (`toolCallsPerWake`, `outputTokensPerWake`, `maxTokensPerCall`, `contextTokens`), `prep` (`toolCalls`, `outputTokens`), `recordImages`.
 
+Every model call is one request in the chat-completions shape to the gateway's REST API (`src/harness/adapters/gateway.ts`, `chat.ts`), paid for from the Cloudflare account's AI Gateway credits (Unified Billing), so there are no provider keys. Set where the gateway is:
+
+| Variable | Meaning |
+|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account. |
+| `CLOUDFLARE_API_TOKEN` | A token for it with **Workers AI Read** and AI Gateway access. |
+| `AI_GATEWAY_ID` | The gateway to log and bill under. Default `default`. |
+| `AI_GATEWAY_URL` | Instead of the account: the base URL of something that serves `/chat/completions` in the gateway's place (the hosted app's Worker, a test stand-in). The token is then optional. |
+
+Each call is tagged for the gateway's logs with what made it (`app`, and the faction or the match). The system prompt and the conversation so far are marked for prompt caching, which the gateway passes on to makers that need the marks.
+
 Then:
 
 ```sh
-export ANTHROPIC_API_KEY=...        # whatever names your config uses
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 npm run arena -- prep my-config.json
 npm run arena -- run my-config.json
 ```
@@ -273,15 +284,15 @@ The types are in `src/server/protocol.ts`, which imports nothing from Node. Thre
 
 A faction with a model runs its prep session first, all of them side by side, with the usual prep budget; scripted factions need none.
 
-What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
+What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter (`gateway` or `scripted`), and for a model its `model` (a catalogue name) and optionally `vision` and `effort`. `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
 
-Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+A request carries no key and no endpoint. The service calls models through the AI Gateway named in its environment (the variables under "Playing with models") and logs which at start; with none set it plays scripted factions only and answers `503` to a request with a model. The gateway token goes to the gateway and nowhere else: not to an event, the replay, a log line or an error message. The service itself has no login, and a model match spends the account's credits: run it where only its caller can reach it.
 
 Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
 
 ```sh
 docker build -t ore-war-runner .           # Node 22, the service as an unprivileged user, no viewer or test tools
-docker run --rm -p 8080:8080 --memory 2g ore-war-runner
+docker run --rm -p 8080:8080 --memory 2g -e CLOUDFLARE_ACCOUNT_ID -e CLOUDFLARE_API_TOKEN ore-war-runner
 ```
 
 ## The hosted app on your machine
@@ -290,11 +301,11 @@ docker run --rm -p 8080:8080 --memory 2g ore-war-runner
 npm run dev:hosted        # builds the pages, then serves http://127.0.0.1:8787/   (PORT=9000 to change)
 ```
 
-This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no key needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. Finished replays are kept in `out/hosted/`; the list of matches is in memory and is gone when the server stops.
+This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no gateway needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. Finished replays are kept in `out/hosted/`; the list of matches is in memory and is gone when the server stops.
 
-It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. To play a model served on your own machine, start it with `RUNNER_ALLOW_PRIVATE=1 npm run dev:hosted` and post the request yourself (`curl`), because the setup form only takes public https endpoints, as the hosted app must.
+It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. Model factions work when the gateway variables are set where you start it; the runners inherit them.
 
-`tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the key checked absent from everything the browser received, the replay, the stored files and the logs.
+`tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the gateway token checked absent from everything the browser received, the replay, the stored files and the logs.
 
 ## Hosted on Cloudflare
 

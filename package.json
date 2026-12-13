@@ -15,7 +15,6 @@
     "typecheck:cloud": "tsc --noEmit -p cloud"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "assemblyscript": "^0.28.21",
     "fflate": "^0.8.4",
     "pngjs": "^7.0.0"

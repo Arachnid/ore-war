@@ -2,13 +2,13 @@
 // relays to watching browsers, and when the match ends saves the replay to R2 and the result to D1.
 //
 // What is kept, and where:
-//  - `meta` (one small JSON row): who plays, where the match is, limits. Never an API key or a base URL.
+//  - `meta` (one small JSON row): who plays, where the match is, limits.
 //  - `events`: every `lines` event from the runner, the latest `status`, and `error` events, by sequence number.
 //    Bounded by ROOM_BUFFER_MAX_BYTES: past that the oldest `lines` go, and a joiner who needs them is sent a
 //    `gap` message pointing at the replay so far. Deleted LIVE_TAIL_S after the match is over (the replay is in R2
 //    by then); until then a watcher who lost its connection near the end can still be sent the tail.
-//  - In memory only: the API keys (to scrub them from anything relayed, should the runner ever leak one) and
-//    the stream reader. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
+//  - In memory only: the stream reader. No key ever reaches the room: models are paid for by the account's AI
+//    Gateway. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { replayPath, type GapMessage, type MatchInfo, type MatchStatus } from '../../src/server/api';
@@ -46,7 +46,6 @@ const PART_CHARS = 400_000;   // a stored row stays well under the 2 MB row limi
 const REPLAY_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 150_000;
 const FINALIZE_ATTEMPTS = 3;
-const REDACTED = '[redacted]';
 
 export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
 
@@ -63,7 +62,6 @@ export class MatchRoom extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private readonly limits: Limits;
   private client: RunnerClient | undefined;
-  private secrets: string[] = [];
   private starting = false;
   private pumping = false;
   private finalizing: Promise<void> | undefined;
@@ -95,7 +93,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   // ---- Calls from the Worker ----
 
-  /** Starts the runner and hands it the request. The request (with its keys) is used here and not kept. */
+  /** Starts the runner and hands it the request. */
   async start(init: RoomInit): Promise<StartResult> {
     if (this.meta) return { ok: false, status: 409, error: 'this match already exists' };
     const { request } = init;
@@ -108,7 +106,6 @@ export class MatchRoom extends DurableObject<Env> {
       error: null, finished: null, replayKey: null, stopRequested: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
     };
     this.save();
-    this.secrets = request.factions.map((f) => f.apiKey ?? '').filter((k) => k.length >= 8);
     this.starting = true;
     await this.schedule();
     try {
@@ -119,12 +116,11 @@ export class MatchRoom extends DurableObject<Env> {
         // The runner refused the request (unknown map, a base URL it will not call...). Nothing happened: forget the room.
         await this.runner(init.id).shutdown().catch(() => {});
         this.meta = undefined;
-        this.secrets = [];
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
-        return { ok: false, status: 400, error: this.scrub(e.message) };
+        return { ok: false, status: 400, error: e.message };
       }
-      const error = `the runner did not start: ${this.scrub(messageOf(e))}`;
+      const error = `the runner did not start: ${messageOf(e)}`;
       await this.finalize('failed', error);
       return { ok: false, status: 502, error };
     }
@@ -251,16 +247,11 @@ export class MatchRoom extends DurableObject<Env> {
 
   // ---- The runner's stream ----
 
-  private scrub(text: string): string {
-    for (const secret of this.secrets) if (text.includes(secret)) text = text.split(secret).join(REDACTED);
-    return text;
-  }
-
   /** Stores and relays one event. Returns false for one already seen. */
   private handle(event: RunnerEvent): boolean {
     const m = this.meta!;
     if (event.seq <= m.lastSeq) return false;
-    const data = this.scrub(JSON.stringify(event));
+    const data = JSON.stringify(event);
     const line0 = m.lines;
     if (event.type === 'lines') {
       m.lines += event.lines.length;
@@ -270,7 +261,7 @@ export class MatchRoom extends DurableObject<Env> {
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
           line.factions.forEach((f: { model?: unknown }, i: number) => {
-            if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = this.scrub(f.model).slice(0, 120);
+            if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
           });
         }
       }
@@ -278,7 +269,7 @@ export class MatchRoom extends DurableObject<Env> {
       m.phase = event.phase;
       if (typeof event.tick === 'number') m.tick = Math.max(m.tick, event.tick);
       if (typeof event.tickCap === 'number') m.tickCap = event.tickCap;
-      if (Array.isArray(event.spend)) m.spend = JSON.parse(this.scrub(JSON.stringify(event.spend))) as FactionSpend[];
+      if (Array.isArray(event.spend)) m.spend = event.spend as FactionSpend[];
       if (typeof event.spendUsd === 'number') m.spendUsd = event.spendUsd;
       if (event.result) {
         if (typeof event.result.ticks === 'number') m.tick = Math.max(m.tick, event.result.ticks);
@@ -286,7 +277,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       this.dropStatus();
     } else if (typeof event.message === 'string') {
-      m.error = this.scrub(event.message).slice(0, 300);
+      m.error = event.message.slice(0, 300);
     }
     this.store(event.seq, event.type, line0, data);
     m.lastSeq = event.seq;
@@ -330,7 +321,7 @@ export class MatchRoom extends DurableObject<Env> {
   private ensurePump(): void {
     if (this.pumping || this.meta?.state !== 'live') return;
     this.pumping = true;
-    this.ctx.waitUntil(this.pump().catch((e) => console.error(`room ${this.meta?.id}: reader stopped: ${this.scrub(messageOf(e))}`)).finally(() => { this.pumping = false; }));
+    this.ctx.waitUntil(this.pump().catch((e) => console.error(`room ${this.meta?.id}: reader stopped: ${messageOf(e)}`)).finally(() => { this.pumping = false; }));
   }
 
   /** Reads the runner's events until the match is over, reconnecting from the last sequence number seen. */
@@ -357,7 +348,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (m.state !== 'live') return;
       failures = progressed ? 1 : failures + 1;
       if (gone || failures > this.limits.runnerRetries) {
-        await this.finalize('failed', `lost the runner: ${this.scrub(reason)}`);
+        await this.finalize('failed', `lost the runner: ${reason}`);
         return;
       }
       await sleep(this.limits.runnerRetryMs * Math.min(failures, 5));
@@ -378,7 +369,7 @@ export class MatchRoom extends DurableObject<Env> {
       m.state = 'finishing';
       m.outcome = wanted;
       m.finished = Date.now();
-      if (why) m.error = this.scrub(why).slice(0, 300);
+      if (why) m.error = why.slice(0, 300);
     }
     m.attempts++;
     this.save();
@@ -407,7 +398,7 @@ export class MatchRoom extends DurableObject<Env> {
         }
         if (outcome === 'done') {
           outcome = m.outcome = 'failed';
-          m.error = `the replay could not be saved: ${this.scrub(messageOf(e))}`;
+          m.error = `the replay could not be saved: ${messageOf(e)}`;
         }
       }
     }
@@ -442,7 +433,6 @@ export class MatchRoom extends DurableObject<Env> {
     m.state = outcome;
     m.purgeAt = Date.now() + this.limits.liveTailMs;
     this.save();
-    this.secrets = [];
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));

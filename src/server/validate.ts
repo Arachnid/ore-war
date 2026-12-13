@@ -5,10 +5,10 @@ import { RULES, type Budgets } from '../config';
 import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
 import type { MapFile } from '../sim/types';
-import { baseUrlProblem, type Lookup } from './net';
+import { MODEL_ID } from '../harness/adapters/gateway';
 import { LIMITS, type FactionRequest, type MatchRequest } from './protocol';
 
-/** A request the runner will not serve. The message goes to the caller; it never holds a key. */
+/** A request the runner will not serve. The message goes to the caller. */
 export class RequestError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
@@ -21,17 +21,21 @@ export interface ValidMatch {
   factions: FactionRequest[];
   spendCapUsd?: number;
 }
-export interface ValidateOptions { mapsDir: string; allowPrivate: boolean; lookup?: Lookup; maxBudgets?: Budgets }
+export interface ValidateOptions {
+  mapsDir: string; maxBudgets?: Budgets;
+  /** Whether the runner has a gateway to call models through. Without one only scripted factions can play. */
+  models: boolean;
+}
 
 const isObject = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): void {
   for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${what}: "${k.slice(0, 40)}" is not a setting this server accepts (it takes ${allowed.join(', ')})`);
 }
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'none'];
-const FACTION_KEYS = ['name', 'adapter', 'model', 'baseUrl', 'apiKey', 'vision', 'effort'];
+const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort'];
 const BUDGET_KEYS = Object.keys(DEFAULT_BUDGETS) as (keyof Budgets)[];
 
-export async function validateMatchRequest(body: unknown, o: ValidateOptions): Promise<ValidMatch> {
+export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMatch {
   if (!isObject(body)) return bad('the request body must be a JSON object');
   onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd'], 'request');
 
@@ -80,26 +84,18 @@ export async function validateMatchRequest(body: unknown, o: ValidateOptions): P
     if (typeof f.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(f.name)) return bad(`${what}.name: must be 1 to 24 letters, digits, spaces, "_" or "-"`);
     if (names.has(f.name.toLowerCase())) return bad(`${what}.name: two factions are called "${f.name}"`);
     names.add(f.name.toLowerCase());
-    if (f.adapter !== 'scripted' && f.adapter !== 'openai' && f.adapter !== 'anthropic') return bad(`${what}.adapter: must be "scripted", "openai" or "anthropic"`);
+    if (f.adapter !== 'scripted' && f.adapter !== 'gateway') return bad(`${what}.adapter: must be "scripted" or "gateway"`);
     if (f.adapter === 'scripted') {
       for (const k of FACTION_KEYS.slice(2)) if (f[k] !== undefined) return bad(`${what}.${k}: a scripted faction has no ${k}`);
       factions.push({ name: f.name, adapter: 'scripted' });
       continue;
     }
-    if (typeof f.model !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,99}$/.test(f.model)) return bad(`${what}.model: a model faction needs the model's name (up to 100 letters, digits and . _ : / @ -)`);
-    // Printable and without spaces: it goes into a request header as it is.
-    if (typeof f.apiKey !== 'string' || !/^[\x21-\x7e]{8,512}$/.test(f.apiKey)) return bad(`${what}.apiKey: a model faction needs its API key (8 to 512 printable characters, no spaces)`);
+    if (typeof f.model !== 'string' || !MODEL_ID.test(f.model)) return bad(`${what}.model: a model faction needs the model's name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5"`);
+    if (!o.models) throw new RequestError(503, 'this server has no AI Gateway set, so only scripted factions can play here');
     if (f.vision !== undefined && typeof f.vision !== 'boolean') return bad(`${what}.vision: must be true or false`);
-    if (f.effort !== undefined && f.adapter !== 'anthropic') return bad(`${what}.effort: only the anthropic adapter takes an effort`);
     if (f.effort !== undefined && (typeof f.effort !== 'string' || !EFFORTS.includes(f.effort))) return bad(`${what}.effort: must be one of ${EFFORTS.join(', ')}`);
-    if (f.baseUrl !== undefined) {
-      if (typeof f.baseUrl !== 'string' || f.baseUrl.length > 500) return bad(`${what}.baseUrl: must be a URL`);
-      const problem = await baseUrlProblem(f.baseUrl, o);
-      if (problem) return bad(`${what}.baseUrl: ${problem}`);
-    }
     factions.push({
-      name: f.name, adapter: f.adapter, model: f.model, apiKey: f.apiKey,
-      ...(f.baseUrl !== undefined ? { baseUrl: f.baseUrl as string } : {}), ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
+      name: f.name, adapter: f.adapter, model: f.model, ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
     });
   }
   try { loadMap(map, factions.length); } catch (e) { return bad(`map: ${(e as Error).message}`); }

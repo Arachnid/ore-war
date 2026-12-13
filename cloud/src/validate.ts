@@ -9,7 +9,7 @@ export class BadRequest extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-const ADAPTERS: readonly Adapter[] = ['anthropic', 'openai', 'scripted'];
+const ADAPTERS: readonly Adapter[] = ['gateway', 'scripted'];
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
@@ -23,43 +23,16 @@ function text(v: unknown, where: string, max: number, pattern?: RegExp): string 
   return v;
 }
 
-/** https only, and no host that is obviously private: the runner must not be pointed at internal services.
- *  The runner applies the full rule (it resolves names); this refuses the plain cases early. */
-export function checkBaseUrl(raw: string, where: string): string {
-  let url: URL;
-  try { url = new URL(raw); } catch { throw new BadRequest(`${where}: not a URL`); }
-  if (url.protocol !== 'https:') throw new BadRequest(`${where}: must be https`);
-  if (url.username || url.password) throw new BadRequest(`${where}: must not carry credentials`);
-  const host = url.hostname.toLowerCase().replace(/^\[|\]$/g, '');
-  const privateName = host === 'localhost' || !host.includes('.') && !host.includes(':')
-    || /\.(localhost|local|internal|lan|home|intranet|corp)$/.test(host);
-  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
-  let privateAddress = host.includes(':'); // every IPv6 literal: public model endpoints have names
-  if (v4) {
-    const [a, b] = [Number(v4[1]), Number(v4[2])];
-    privateAddress = a === 0 || a === 10 || a === 127 || a >= 224 || (a === 100 && b >= 64 && b <= 127)
-      || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 192 && b === 0)
-      || (a === 198 && (b === 18 || b === 19));
-  }
-  if (privateName || privateAddress) throw new BadRequest(`${where}: must be a public host`);
-  return raw;
-}
-
-function faction(v: unknown, i: number, allowPrivate: boolean): FactionRequest {
+function faction(v: unknown, i: number): FactionRequest {
   const where = `factions[${i}]`;
   if (!isObject(v)) throw new BadRequest(`${where}: must be an object`);
-  onlyKeys(v, ['name', 'adapter', 'model', 'baseUrl', 'apiKey', 'vision', 'effort'], where);
+  onlyKeys(v, ['name', 'adapter', 'model', 'vision', 'effort'], where);
   const out: FactionRequest = {
     name: text(v.name, `${where}.name`, 40, /^[^\u0000-\u001f\u007f]+$/),
     adapter: text(v.adapter, `${where}.adapter`, 20) as Adapter,
   };
   if (!ADAPTERS.includes(out.adapter)) throw new BadRequest(`${where}.adapter: must be one of ${ADAPTERS.join(', ')}`);
   if (v.model !== undefined) out.model = text(v.model, `${where}.model`, 120, /^[\w.:\/@-]+$/);
-  if (v.baseUrl !== undefined) {
-    out.baseUrl = text(v.baseUrl, `${where}.baseUrl`, 300);
-    if (!allowPrivate) checkBaseUrl(out.baseUrl, `${where}.baseUrl`);
-  }
-  if (v.apiKey !== undefined) out.apiKey = text(v.apiKey, `${where}.apiKey`, 400, /^[\x21-\x7e]+$/);
   if (v.vision !== undefined) {
     if (typeof v.vision !== 'boolean') throw new BadRequest(`${where}.vision: must be true or false`);
     out.vision = v.vision;
@@ -69,9 +42,8 @@ function faction(v: unknown, i: number, allowPrivate: boolean): FactionRequest {
   return out;
 }
 
-/** The request for the runner (rebuilt field by field, so nothing unexpected passes through) and the gallery flag.
- *  `allowPrivate` leaves the base URLs to the runner: only for the local stand-in, whose runner is told the same. */
-export function validateCreate(body: unknown, limits: Limits, allowPrivate = false): { request: MatchRequest & { seed: number; spendCapUsd: number }; isPublic: boolean } {
+/** The request for the runner (rebuilt field by field, so nothing unexpected passes through) and the gallery flag. */
+export function validateCreate(body: unknown, limits: Limits): { request: MatchRequest & { seed: number; spendCapUsd: number }; isPublic: boolean } {
   if (!isObject(body)) throw new BadRequest('the body must be a JSON object');
   onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'public'], 'match');
   const map = text(body.map, 'map', 64, /^[a-z0-9][a-z0-9-]*$/);
@@ -109,7 +81,7 @@ export function validateCreate(body: unknown, limits: Limits, allowPrivate = fal
   if (!Array.isArray(body.factions) || body.factions.length < 2 || body.factions.length > limits.maxFactions) {
     throw new BadRequest(`factions: must be a list of 2 to ${limits.maxFactions}`);
   }
-  const factions = body.factions.map((f, i) => faction(f, i, allowPrivate));
+  const factions = body.factions.map((f, i) => faction(f, i));
   if (new Set(factions.map((f) => f.name)).size !== factions.length) throw new BadRequest('factions: names must differ');
 
   let spendCapUsd = limits.defaultSpendCapUsd;

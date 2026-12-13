@@ -2,6 +2,20 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: model calls through Cloudflare AI Gateway
+
+Nick's calls: use the AI Gateway API for every model call, with one adapter in the code; pay from Unified Billing credits, so no provider keys; and build a way to manage custom endpoints in the app (a later PR).
+
+- **One adapter.** `src/harness/adapters/chat.ts` speaks chat completions; `gateway.ts` decides where to send it. The Anthropic adapter and its SDK are gone. A config's `adapter` is `gateway` or `scripted`; the old names are refused with a message that says what to write instead.
+- **The route** is the REST API, `POST /accounts/{id}/ai/v1/chat/completions`, with the Cloudflare token. Models are named as the catalogue names them (`anthropic/claude-opus-5.5`). Checked live: tool calls, token counts and prompt caching all work for Anthropic and OpenAI models. The gateway's `/compat` route is used only for `custom-…` models (custom providers), the one place the docs give for them.
+- **Lost with the Anthropic adapter:** the server-side refusal fallback, and thinking blocks carried back verbatim between turns. Neither has a chat-completions equivalent.
+- **[call]** Cache marks (`cache_control`) go on the system prompt and the last message of every gateway call. Anthropic needs them (the second call of a probe read 2,000 of 2,600 tokens from cache); OpenAI models ignore them and cache on their own.
+- **[call]** `effort` is not sent unless a config sets it. `openai/gpt-5.5` refuses `reasoning_effort` together with tools on this route, and a default that breaks one maker is worse than none.
+- **[call]** `baseUrl` stays, on the command line only, to call a server of your own directly (a local model), with `apiKeyEnv` if it wants a key. The hosted API refuses both fields, so the runner no longer needs its private-address guard (`src/server/net.ts`, removed).
+- **[call]** Prices are the catalogue's list prices under the catalogue names; the gateway reports no cost per call. The old `claude-opus-5-5` and `claude-sonnet-5-5` entries stay so old replays and reports still price.
+- **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
+- **Open:** the deployed app has no gateway until the Worker gives the Container one (next PR). My plan there: a model match on the hosted app needs an admin secret, because it spends the account's credits; scripted matches stay open.
+
 ## 2026-12-13: voxel graphics, units designed by the agents
 
 Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/2026-12-13-voxel-graphics-design.md`](superpowers/specs/2026-12-13-voxel-graphics-design.md).

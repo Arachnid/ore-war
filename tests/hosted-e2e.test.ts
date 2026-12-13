@@ -1,6 +1,6 @@
 // The hosted app end to end, on the local stand-in for the Worker (scripts/dev-hosted.ts): the real pages in a real
 // browser, the real API shapes, real runner processes. Set up a match, watch it live, stop it, find it in the
-// gallery, open its replay; and a model faction whose key must reach nothing but the model endpoint.
+// gallery, open its replay; and a model faction, whose gateway token must reach nothing but the gateway.
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -20,8 +20,8 @@ const KEY = 'sk-fake-E2E-0123456789-must-not-leak';
 let hosted: Hosted, browser: Browser, model: { url: string; calls: number; close(): void };
 const logs: string[] = [];
 
-/** A stand-in for an OpenAI-compatible endpoint that takes its time and repeats the key it was sent, as text the
- *  agent will "say": the worst an endpoint can do to a scrubber. */
+/** A stand-in for the AI Gateway that takes its time and repeats the token it was sent, as text the agent will
+ *  "say": the worst an endpoint can do to a scrubber. */
 async function standIn(delayMs: number) {
   const out = { url: '', calls: 0, close: () => { server.closeAllConnections(); server.close(); } };
   const server = http.createServer((req, res) => {
@@ -45,7 +45,7 @@ beforeAll(async () => {
   // slow CI machine once lost that race (the match ended by itself, not 'stop-requested'). 1,200 ms leaves half a minute.
   model = await standIn(1200);
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
-  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
+  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), runnerEnv: { AI_GATEWAY_URL: model.url, CLOUDFLARE_API_TOKEN: KEY }, keepLinesEvents: 3, log: (l) => logs.push(l) });
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
 }, 120_000);
@@ -134,26 +134,18 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await context.close();
   }, 180_000);
 
-  it('a model faction: live with ticks arriving, a late joiner, stopped by its creator; the key reaches nothing', async () => {
+  it('a model faction: live with ticks arriving, a late joiner, stopped by its creator; the gateway token reaches nothing', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const w = await watchedPage(context), page = w.page;
-    // The form only takes public https endpoints, as the hosted app must; the test's model server is on this machine,
-    // so the address is swapped on the way out. Everything else, the key included, goes as the form sent it.
     let posted = '';
-    await page.route('**/api/matches', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
-      posted = route.request().postData()!;
-      await route.continue({ postData: posted.replace('https://models.example.com/v1', model.url) });
-    });
+    page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/matches')) posted = r.postData() ?? ''; });
     await page.goto(`${hosted.url}/new`);
     await page.waitForSelector('#maps input[name="map"]');
     const red = faction(page, 1);
-    await red.locator('[data-f="adapter"]').selectOption('openai');
-    await red.locator('[data-f="model"]').fill('stand-in-model');
-    await red.locator('[data-f="baseUrl"]').fill('https://models.example.com/v1');
-    await red.locator('[data-f="apiKey"]').fill(KEY);
+    await red.locator('[data-f="adapter"]').selectOption('gateway');
+    await red.locator('[data-f="model"]').fill('lab/stand-in-model');
     const id = await fillAndStart(page, 9000); // long enough that it is still running when it is stopped
-    expect(JSON.parse(posted).factions[0]).toEqual({ name: 'red', adapter: 'openai', model: 'stand-in-model', baseUrl: 'https://models.example.com/v1', apiKey: KEY, vision: false });
+    expect(JSON.parse(posted).factions[0]).toEqual({ name: 'red', adapter: 'gateway', model: 'lab/stand-in-model', vision: false });
 
     // Live: the mark says so, the creator has a Stop button, and the tick count climbs.
     await page.waitForSelector('#live[data-phase="running"]', { timeout: 90_000 });
@@ -192,16 +184,16 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // The replay verifies, and holds what the agent said with the key scrubbed out of it.
     const bytes = new Uint8Array(await (await fetch(`${hosted.url}/api/matches/${id}/replay`)).arrayBuffer());
     const replay = parseReplay(bytes);
-    expect(replay.header.factions.map((f) => f.model)).toEqual(['stand-in-model', 'scripted']);
+    expect(replay.header.factions.map((f) => f.model)).toEqual(['lab/stand-in-model', 'scripted']);
     expect(JSON.stringify(replay.wakes[0])).toContain('My key is Bearer [key]');
     expect(await verifyReplay(replay)).toMatchObject({ ok: true });
     expect(model.calls).toBeGreaterThan(3);
 
-    // The key: in the one request that carried it, and in nothing that came back, was stored, or was logged.
+    // The token: only ever in the runner, and in nothing that reached a browser, was stored, or was logged.
     await page.goto(`${hosted.url}/m/${id}`); // the finished match again, as a replay, so the browser fetches that too
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
     const marker = 'E2E-0123456789';
-    expect(posted).toContain(KEY);
+    expect(posted).not.toContain(marker);
     for (const tab of [w, other]) {
       const seen = await tab.everything();
       expect(seen.length).toBeGreaterThan(100_000);

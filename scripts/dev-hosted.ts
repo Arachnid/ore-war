@@ -8,7 +8,8 @@
 // index of matches is in memory and gone when this stops.
 //
 // What it is not: it has no rate limit, no accounts and no protection beyond listening on 127.0.0.1 only; nothing
-// here is meant to face the internet. RUNNER_ALLOW_PRIVATE=1 lets model endpoints be plain http on this machine.
+// here is meant to face the internet. Model factions need an AI Gateway in the environment (CLOUDFLARE_ACCOUNT_ID
+// and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -35,8 +36,8 @@ export interface HostedOptions {
   dist?: string;
   /** Where finished replays go. Default: out/hosted. */
   outDir?: string;
-  /** Let model endpoints be http and on private addresses (the runners get RUNNER_ALLOW_PRIVATE=1). */
-  allowPrivate?: boolean;
+  /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
+  runnerEnv?: Record<string, string>;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -50,13 +51,13 @@ export interface Hosted { url: string; port: number; outDir: string; close(): Pr
 class ChildRunner implements RunnerTarget {
   private child: ChildProcess | null = null;
   private base = '';
-  constructor(private allowPrivate: boolean, private log: (line: string) => void) {}
+  constructor(private runnerEnv: Record<string, string>, private log: (line: string) => void) {}
 
   boot(): Promise<void> {
     return new Promise((ok, fail) => {
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
         cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, PORT: '0', HOST: '127.0.0.1', RUNNER_ALLOW_PRIVATE: this.allowPrivate ? '1' : '' },
+        env: { ...process.env, ...this.runnerEnv, PORT: '0', HOST: '127.0.0.1' },
       });
       this.child = child;
       let text = '';
@@ -98,7 +99,7 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), allowPrivate = !!o.allowPrivate;
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
   const matches = new Map<string, Match>();
   mkdirSync(outDir, { recursive: true });
 
@@ -202,10 +203,10 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The API ----
 
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits, allowPrivate);
+    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
-    const target = new ChildRunner(allowPrivate, log);
+    const target = new ChildRunner(runnerEnv, log);
     const m: Match = {
       info: {
         id, status: 'starting', created: Date.now(), finished: null, map: request.map, seed: request.seed, ticks: 0, tickCap: request.rules?.tickCap ?? null,
@@ -337,10 +338,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!existsSync(join(ROOT, 'viewer', 'dist', 'gallery.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
-  const allowPrivate = process.env.RUNNER_ALLOW_PRIVATE === '1';
-  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, allowPrivate, log: console.log }).then((h) => {
+  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, log: console.log }).then((h) => {
     console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);
-    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.${allowPrivate ? ' Model endpoints may be private addresses (RUNNER_ALLOW_PRIVATE=1).' : ''}`);
+    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.`);
     const stop = () => { void h.close().then(() => process.exit(0)); };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
   });
