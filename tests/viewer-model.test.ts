@@ -187,9 +187,27 @@ describe('controller', () => {
     c.select(null);
     expect(c.state.selected).toBeNull();
     c.setCamera(3, 4, 1000);
-    expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8 });
+    expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8, yaw: 0, tilt: 58 });
     c.setCamera(3, 4, 0);
     expect(c.state.camera.zoom).toBe(0.1);
+  });
+
+  it('turns and tilts the camera: the angle wraps round, the tilt is held within limits, and moving keeps both', () => {
+    const c = make();
+    let changes = 0;
+    c.onChange(() => changes++);
+    c.setAngle(45, 30);
+    expect(c.state.camera).toEqual({ x: 24, y: 24, zoom: 1, yaw: 45, tilt: 30 });
+    expect(changes).toBe(1);
+    c.setCamera(5, 6, 2);
+    expect(c.state.camera).toEqual({ x: 5, y: 6, zoom: 2, yaw: 45, tilt: 30 });
+    c.setAngle(190);
+    expect(c.state.camera).toMatchObject({ yaw: -170, tilt: 30 });
+    c.setAngle(-190, 500);
+    expect(c.state.camera).toMatchObject({ yaw: 170, tilt: 89 });
+    c.setAngle(720, -5);
+    expect(c.state.camera).toMatchObject({ yaw: 0, tilt: 20 });
+    expect(new Controller(10, { x: 0, y: 0, zoom: 1, yaw: 90 }).state.camera).toEqual({ x: 0, y: 0, zoom: 1, yaw: 90, tilt: 58 });
   });
 
   it('a listener can stop listening', () => {

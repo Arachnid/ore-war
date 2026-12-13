@@ -150,7 +150,7 @@ describe('terrain', () => {
     m.spawn(0, gun, 3, 5); const behindRock = m.spawn(1, idle, 5, 5);
     const hp = overWater.hp;
     run(m, 1);
-    expect(overWater.hp).toBe(hp - 3);
+    expect(overWater.hp).toBe(hp - 5);
     expect(behindRock.hp).toBe(hp);
     const walker = m.spawn(0, await addDesign(m, 0, `export function tick(): void { move(E); }`), 3, 2);
     rows[2] = '....~...................';
@@ -216,7 +216,7 @@ describe('combat and wrecks', () => {
     m.spawn(0, gun, 19, 6); const far = m.spawn(1, idle, 22, 6);
     const hp = near.hp;
     const recs = run(m, 1);
-    expect(near.hp).toBe(hp - 3);
+    expect(near.hp).toBe(hp - 5);
     expect(hidden.hp).toBe(hp);
     expect(far.hp).toBe(hp);
     expect(recs[0].shots.length).toBe(1);

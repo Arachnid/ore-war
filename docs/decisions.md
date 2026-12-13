@@ -8,7 +8,7 @@ The owner asked to evaluate removing fuel and giving a second resource another j
 
 ### Power: a plant and a battery on every bot
 - **Chosen:** fuel, tanks, the solar panel and its capacitor, refuelling, tank transfers and the base's fuel store are gone. Every bot has a `plant` (30/60/120 W, ore 0/20/50) and a `battery` (600/1,500/3,000 Wt, ore 5/15/30), both required at level 1 or above. The plant fills the battery each tick; moving (100 Wt a step), thinking (1 Wt per 160 steps), shooting (200/300 Wt), transmitting (25 Wt times ceil(p*p/48)) and flashing (40 W) draw on it. A bot is built with a full battery. A base needs no power.
-- **Why these numbers:** plants straddle what the drives draw at full speed (33/50/100 W), so a small plant cruises but cannot chase and shoot together, and a battery buys a burst: a full level 1 battery is three level 1 shots, or six steps of sprint on a fast drive. Level 1 of the plant is free so the cheapest bot costs what it did. Radio and flashing were re-priced so that a level 1 battery can pay for them (at the old prices a full-range transmission or a flash cost more than it holds).
+- **Why these numbers:** plants straddle what the drives draw at full speed (33/50/100 W), so a small plant cruises but cannot chase and shoot together, and a battery buys a burst: a full level 1 battery is two shots (a shot is 300 Wt at either weapon level, since both now do 5 damage), or six steps of sprint on a fast drive. Level 1 of the plant is free so the cheapest bot costs what it did. Radio and flashing were re-priced so that a level 1 battery can pay for them (at the old prices a full-range transmission or a flash cost more than it holds).
 - **No thinking on zero power (the owner's rule):** each tick a program gets the steps its battery can pay for, up to the cpu's budget, and none if it holds nothing. The old 25% "dry" rate is gone. The plant charges before the program runs, so a drained bot wakes with one tick's charge and recovers if it does little.
 - **Gone with fuel:** dry bots, and so towing a live bot to another base and the `consumed` event. Wrecks are still towed and captured. Replays are version 5; older ones are refused.
 - **Revisit:** all the numbers after live matches; whether a base should need power; whether an empty-battery bot should be easier to capture, now that it cannot be towed.
@@ -45,6 +45,13 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Knock-on:** the examples cost more (raider 165 to 185, fighter 180 to 205). The rush still beats the foreman 12 to 4 on faultline (16 games, 4,000 ticks, median end tick 2,493), so base hit points stay at 600.
 - **Not settled by this:** on narrow ground fewer, tougher bots do better than on an open field, and anything charged per bot (a tank of fuel today) favours the top level. The fuel replacement may put a crystal price on armour 2 and 3; if it does, re-run the table.
 - **Revisit if:** agents all settle on one level again.
+
+### Weapon 1: 30 ore for 3 damage becomes 25 ore for 5 damage, still range 2
+- **Why it was never worth taking:** weapon 2 had more damage (5 against 3), more range (3 against 2) and less fuel a point of damage, for 30 ore more on a bot that costs about 170. It won 20 of 20 at equal ore at either size.
+- **Chosen:** the two levels hit alike, and level 2 buys reach. At equal ore weapon 1 wins 10 of 20 small fights (2 to 5 bots a side) to weapon 2's 8; massed (8 to 20 a side) weapon 2 wins 20 of 20, because its second rank can fire over its first. Against a base, which does not move, weapon 1 is the cheaper damage.
+- **Tried and dropped:** the critics' 20 ore with damage left at 3 (lost 0 to 20), 20 ore for 4 damage (2 to 16), 20 ore for 5 damage (won 18 to 2: too cheap). Slowing weapon 2 would have changed how long the rush example takes and needed a new rule; a price did not.
+- **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
+- **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
 
 ## 2026-12-13: base hit points retuned against the rush
 
@@ -193,6 +200,13 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **[call]** Agent preview pictures stay with the software rasteriser: the same blocks and colours from a similar angle, not the same pixels as the match.
 - **Tests:** the block mesher and the ink are tested without a browser; the browser tests of the 2D map all still pass, changed in one line (which reached into PixiJS for the fog layer), and one new test covers what is 3D: perspective, the ground under the pointer when dragging and zooming, and a unit drawn with its ring.
 - **Revisit if:** frame rate suffers on big maps with hundreds of units (share one instanced mesh per design), or the page's size matters (the viewer's script is about 190 kB gzipped with three.js in it).
+
+### A camera that turns and tilts (step 8)
+- **Chosen:** the camera's state gains `yaw` (degrees round the point it looks at; 0 looks north from the south, 90 looks east from the west; kept to -180..180) and `tilt` (degrees above the ground, 20 to 89, 58 to start). `setCamera(x, y, zoom)` keeps the angle and `setAngle(yaw, tilt)` keeps the point and zoom, so everything that moved the camera before still works and leaves the angle alone.
+- **Controls:** drag with the right button, or Shift and the left, to turn (across) and tilt (up and down); Q and E turn by 15 degrees, R and T tilt by 8; Shift+N puts north at the top again and fits the map. A link can open turned: `?yaw=45&tilt=35`.
+- **[call]** Tilt stops at 20 degrees: lower, and the far edge of the view runs off to the horizon, where the minimap's outline of the view and "fit" stop meaning much. It stops at 89 so that "up the page" is always defined.
+- **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
+- **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).

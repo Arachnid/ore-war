@@ -135,7 +135,7 @@ How the viewer uses it (`viewer/src/scene.ts`):
 - Marks that lie on the ground (radio rings, shots, the edge of sight, selection, note highlights) are flat "ink" redrawn each frame (`viewer/src/ink.ts`).
 - Fog is in the ground's own colours, not a layer over it: a layer above blocks of different heights would slide against them as the camera tilts.
 - Bars, badges and unit numbers are drawn on a 2D canvas over the map, each where its unit is on the screen, so they stay crisp and the same size at any angle.
-- The camera's state is still a point on the ground and a zoom; zoom 1 is 32 screen pixels to a cell at the middle of the view. Orbit and tilt are added to that state in their own step.
+- The camera's state is a point on the ground, a zoom (zoom 1 is 32 screen pixels to a cell at the middle of the view), and since step 8 a yaw and a tilt in degrees.
 - The agents' preview pictures are still drawn by the software rasteriser of step 2. They show the same blocks in the same colours from a similar angle, not the same pixels as the match.
 
 PixiJS is gone from the viewer.

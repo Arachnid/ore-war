@@ -21,8 +21,8 @@ import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
-/** How far the camera is raised above the ground, and how wide it sees (degrees). */
-const TILT = 58, FOV = 24;
+/** How wide the camera sees, in degrees: narrow, so that the far side of the map is not much smaller than the near. */
+const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
 const SUB = 2; // terrain blocks to a cell, each way
 const GROUND = 0x2b3038, ROCK = 0x78828e, ROCK_SIDE = 0x59616b, WATER = 0x1f4f7a, EARTH = 0x1c1f24;
@@ -176,13 +176,14 @@ export class Scene {
     this.place();
   }
 
-  /** Put the camera where the controller says: looking at a point on the ground, from the south and above. */
+  /** Put the camera where the controller says: looking at a point on the ground from above, from the south unless it has been turned. */
   private place(c: Camera = this.ctl.state.camera): void {
-    const t = (TILT * Math.PI) / 180, dist = this.screen.height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL * c.zoom);
-    this.eye.position.set(c.x, Math.sin(t) * dist, c.y + Math.cos(t) * dist);
+    const t = (c.tilt * Math.PI) / 180, yaw = (c.yaw * Math.PI) / 180, dist = this.screen.height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL * c.zoom);
+    this.eye.position.set(c.x - Math.sin(yaw) * Math.cos(t) * dist, Math.sin(t) * dist, c.y + Math.cos(yaw) * Math.cos(t) * dist);
+    this.eye.up.set(Math.sin(yaw), 0.001, -Math.cos(yaw)).normalize(); // so that looking straight down has a top of the screen too
     this.eye.lookAt(c.x, 0, c.y);
     this.eye.near = Math.max(0.05, dist * 0.05);
-    this.eye.far = dist * 6 + 50;
+    this.eye.far = dist * 12 + 100;
     this.eye.updateProjectionMatrix();
     this.eye.updateMatrixWorld();
   }
@@ -191,14 +192,16 @@ export class Scene {
   fitZoom(): number { return this.fitBox(this.model.map.width, this.model.map.height); }
   /**
    * The zoom at which a part of the map so many cells across and down fits the view when the camera looks at its
-   * middle, with a little room to spare. The camera is taken as it stands, from the south at 58 degrees: the near
-   * edge is the one drawn largest, so it is the near edge that has to fit, and the tilt squeezes the depth.
+   * middle, with a little room to spare. The camera is taken as it stands: turned, the part is wider or deeper
+   * across the view; tilted, its depth is squeezed, and its near edge is the one drawn largest, so it is the near
+   * edge that has to fit.
    */
   fitBox(cols: number, rows: number): number {
-    const { width, height } = this.screen, t = (TILT * Math.PI) / 180, room = 0.94;
+    const { width, height } = this.screen, c = this.ctl.state.camera, t = (c.tilt * Math.PI) / 180, yaw = (c.yaw * Math.PI) / 180, room = 0.94;
+    const across = Math.abs(cols * Math.cos(yaw)) + Math.abs(rows * Math.sin(yaw)), deep = Math.abs(cols * Math.sin(yaw)) + Math.abs(rows * Math.cos(yaw));
     const reach = height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL); // how far off the camera is at zoom 1, in cells
-    const near = (rows / 2) * Math.cos(t); // how much nearer the near edge is than the middle
-    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (cols * CELL * reach + width * room * near), (height * room * reach) / (rows * Math.sin(t) * CELL * reach + height * room * near)));
+    const near = (deep / 2) * Math.cos(t); // how much nearer the near edge is than the middle
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (across * CELL * reach + width * room * near), (height * room * reach) / (deep * Math.sin(t) * CELL * reach + height * room * near)));
   }
 
   /** Where a point of the world is on the map's part of the page, in CSS pixels from its top left. */
@@ -268,7 +271,7 @@ export class Scene {
 
   private pointer(): void {
     const el = this.canvas;
-    let down: { x: number; y: number; at: { x: number; y: number }; moved: boolean } | null = null;
+    let down: { x: number; y: number; at: { x: number; y: number }; moved: boolean; turn: { yaw: number; tilt: number } | null } | null = null;
     /** Move the camera so that a point of the ground is under a point of the page. */
     const hold = (at: { x: number; y: number }, px: number, py: number, zoom: number) => {
       const c = this.ctl.state.camera;
@@ -277,14 +280,17 @@ export class Scene {
       this.ctl.setCamera(c.x + at.x - now.x, c.y + at.y - now.y, zoom);
     };
     el.addEventListener('pointerdown', (e) => {
-      down = { x: e.clientX, y: e.clientY, at: this.cellAt(e.clientX, e.clientY), moved: false };
+      // The right button, or Shift with the left, turns and tilts the camera; the left alone moves the ground.
+      const c = this.ctl.state.camera, turn = e.button === 2 || e.shiftKey ? { yaw: c.yaw, tilt: c.tilt } : null;
+      down = { x: e.clientX, y: e.clientY, at: this.cellAt(e.clientX, e.clientY), moved: false, turn };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
       if (!down) return;
       if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return;
       down.moved = true;
-      hold(down.at, e.clientX, e.clientY, this.ctl.state.camera.zoom);
+      if (down.turn) this.ctl.setAngle(down.turn.yaw + (e.clientX - down.x) * 0.4, down.turn.tilt + (e.clientY - down.y) * 0.3);
+      else hold(down.at, e.clientX, e.clientY, this.ctl.state.camera.zoom);
     });
     el.addEventListener('pointerup', (e) => {
       const was = down;
@@ -293,6 +299,7 @@ export class Scene {
       this.ctl.select(this.pick(e.clientX, e.clientY));
     });
     el.addEventListener('pointercancel', () => { down = null; });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       const zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.ctl.state.camera.zoom * Math.exp(-e.deltaY * 0.0015)));
@@ -608,12 +615,13 @@ export class Scene {
     g.font = `700 ${Math.round(7 * k)}px ui-monospace, Menlo, Consolas, monospace`;
     g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round';
     const text = (s: string, x: number, y: number, fill: string) => { g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(s, x, y); g.fillStyle = fill; g.fillText(s, x, y); };
+    const yaw = (camera.yaw * Math.PI) / 180, near = { x: Math.sin(yaw), y: Math.cos(yaw) }; // the way along the ground towards the camera
     const inside = (p: { x: number; y: number }) => p.x > -50 && p.y > -50 && p.x < this.screen.width + 50 && p.y < this.screen.height + 50;
     for (const s of this.units.values()) {
       if (!s.box.visible) continue;
       const u = s.view, isBase = u.kind === 'base', b = s.box.position;
       const foot = this.project(b.x, 0, b.z), head = this.project(b.x, s.height * s.box.scale.x, b.z);
-      const below = this.project(b.x, 0, b.z + BOT_SIZE * 0.62 * s.box.scale.x).y; // just clear of its ring
+      const below = this.project(b.x - near.x * BOT_SIZE * 0.62 * s.box.scale.x, 0, b.z + near.y * BOT_SIZE * 0.62 * s.box.scale.x).y; // just clear of its ring
       if (!inside(foot)) continue;
       const w = (isBase ? 40 : 22) * k, top = head.y - 9 * k;
       if (isBase || u.hp < u.maxHp || u.id === selected) {
@@ -635,7 +643,7 @@ export class Scene {
       if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
-      const foot = this.project(s.x + 0.5, 0, s.y + 0.5 + 0.47 * big);
+      const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
       if (inside(foot)) text(`${id}?`, foot.x, foot.y + 1, css(GHOST));
     }
   }

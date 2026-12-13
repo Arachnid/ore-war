@@ -1,4 +1,4 @@
-// arena prep | run | rate | publish | view | verify | commentate | render
+// arena prep | run | rate | revise | publish | view | verify | commentate | render
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -13,7 +13,8 @@ import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
-import { runPrep } from './harness/prep';
+import { runPrep, runRevision } from './harness/prep';
+import { revisionBrief } from './harness/revise';
 import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
 import { SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
 import { systemPrompt } from './harness/prompt';
@@ -84,6 +85,10 @@ const USAGE = `Usage:
                                                                      play prepared setups against each other over many
                                                                      seeds, both sites and every map, with no model
                                                                      calls; writes series.json and series.md
+  arena revise <config.json> <faction> --series <series.json config> --entry <setup id> [--results <file>] [--out <file>]
+                                                                     the revision round: the faction's model reads how
+                                                                     that setup did in the played series, practises
+                                                                     against the setups it met, and saves a new prep file
   arena publish <out/series.json> --to <https://site> [--token-env <NAME>]
                                                                      add a played series to a hosted site, where its
                                                                      pairs count towards the model ratings; the owner's
@@ -273,9 +278,8 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   return failed ? 1 : 0;
 }
 
-/** A rated series (src/harness/rate.ts): every pair of setups from different models, over the whole schedule. */
-async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
-  const path = args[0];
+/** Reads a series config (`arena rate`, `arena revise`): its maps, and every setup with the prep file it came from. */
+async function loadedSeries(path: string | undefined, flags: Record<string, string>, log: Log) {
   if (!path) throw new UserError(USAGE);
   if (!existsSync(path)) throw new UserError(`no such config file: ${path}`);
   let cfg: RateConfig;
@@ -300,6 +304,8 @@ async function rate(args: string[], flags: Record<string, string>, log: Log): Pr
   const sameModel = flags['same-model'] !== undefined ? flags['same-model'] !== 'false' : !!cfg.sameModel;
   if (!Array.isArray(cfg.entries) || !cfg.entries.length) throw new UserError('config: "entries" must list each model with its prep files: [{ "model": "...", "preps": ["prep-a.json"] }]');
   const entries: SeriesEntry[] = [];
+  /** For each entry that came from a prep file: the file and the library read from it. */
+  const preps = new Map<string, { file: string; lib: Library }>();
   const models = new Set<string>();
   for (const e of cfg.entries) {
     if (!e || typeof e.model !== 'string' || !e.model) throw new UserError('config: every entry needs a model');
@@ -316,10 +322,17 @@ async function rate(args: string[], flags: Record<string, string>, log: Log): Pr
       try { lib = await Library.fromFile(JSON.parse(bytes.toString('utf8')) as PrepFile); } catch (err) { throw new UserError(`${file}: ${(err as Error).message}`); }
       if (!lib.baseProgram) log(`${id} (${basename(file)}) has no base program: its base will build nothing`);
       entries.push(prepEntry(lib, { id, model: e.model, prep: basename(file), hash: createHash('sha256').update(bytes).digest('hex') }));
+      preps.set(id, { file, lib });
     }
   }
-  if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
   const out = resolve(flags.out ?? (cfg.out ? resolve(dir, cfg.out) : join(dir, 'out')));
+  return { cfg, maps, entries, preps, seeds, ticks, firstSeed, sameModel, out };
+}
+
+/** A rated series (src/harness/rate.ts): every pair of setups from different models, over the whole schedule. */
+async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const { cfg, maps, entries, seeds, ticks, firstSeed, sameModel, out } = await loadedSeries(args[0], flags, log);
+  if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
   const options = { maps, seeds, firstSeed, rules: cfg.rules, ...(ticks === undefined ? {} : { ticks }), sameModel };
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   let series;
@@ -336,6 +349,61 @@ async function rate(args: string[], flags: Record<string, string>, log: Log): Pr
   if (series.pairs.some((p) => !qualifies(p))) log(`note: too few games or maps for a rating: a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites`);
   log(`series: ${series.pairs.length} pair(s), ${series.games} games each  ->  ${join(out, 'series.json')}, ${join(out, 'series.md')}`);
   return 0;
+}
+
+/** `prep-red.json` -> `prep-red.r2.json` -> `prep-red.r3.json`: the file a revision of a prep is saved as. */
+export function revisedPath(path: string): string {
+  const ext = extname(path), stem = path.slice(0, path.length - ext.length);
+  const round = /^(.*)\.r(\d+)$/.exec(stem);
+  return round ? `${round[1]}.r${Number(round[2]) + 1}${ext}` : `${stem}.r2${ext}`;
+}
+
+/** The revision round (src/harness/revise.ts): one model reads how one of its setups did in a played series and
+ *  saves a changed one. */
+async function revise(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  if (!args[0] || !args[1] || !flags.series || !flags.entry) throw new UserError('usage: arena revise <config.json> <faction> --series <series-config.json> --entry <setup id> [--results <series.json>] [--out <prep file>]');
+  const { cfg, dir } = loaded(args[0], {});
+  const f = cfg.factions.find((x) => x.name === args[1]);
+  if (!f || f.adapter === 'scripted') throw new UserError(`no model faction called "${args[1]}" in the config`);
+  const quiet: Log = () => {};
+  const s = await loadedSeries(flags.series, {}, quiet);
+  const results = resolve(flags.results ?? join(s.out, 'series.json'));
+  if (!existsSync(results)) throw new UserError(`no series results at ${results}. Play the series first: arena rate ${flags.series}`);
+  let series;
+  try { series = parseSeries(JSON.parse(readFileSync(results, 'utf8'))); } catch (e) { throw new UserError(`${results} is not a series file: ${(e as Error).message}`); }
+  const mine = s.preps.get(flags.entry), entry = s.entries.find((e) => e.id === flags.entry);
+  if (!mine || !entry) throw new UserError(`--entry must be a setup of the series that came from a prep file. It has: ${[...s.preps.keys()].join(', ') || 'none'}`);
+  // The results must be of these very files: a prep changed since the series was played would be shown another setup's games.
+  for (const e of series.entries) {
+    const now = s.entries.find((x) => x.id === e.id);
+    if (!now || now.hash !== e.hash) throw new UserError(`${results} was not played from the prep files the config lists now (setup "${e.id}" ${now ? 'has changed' : 'is not in the config'}). Play the series again first.`);
+  }
+  if (f.model !== entry.model) log(`note: "${flags.entry}" was prepared by ${entry.model}; it is being revised by ${f.model}`);
+  let brief;
+  try { brief = revisionBrief({ series, id: flags.entry, entries: new Map(s.entries.map((e) => [e.id, e])), maps: new Map(s.maps.map((m) => [m.name, m])), lib: mine.lib }); }
+  catch (e) { throw new UserError((e as Error).message); }
+  let practice: MapFile | undefined;
+  if (cfg.practiceMap !== undefined) {
+    const path = resolve(dir, String(cfg.practiceMap));
+    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
+    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+  }
+  const P = { ...HARNESS.prep, ...cfg.prep };
+  const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
+  const secrets: string[] = [];
+  const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" revision`, gatewayOf(), secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: true }), model: f.model!, vision: !!f.vision, budgets });
+  log(`${flags.entry}: revision with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens), against ${brief.rivals.length} setup(s) it met…`);
+  let file = await runRevision(agent, f.model!, mine.lib.toFile(entry.model), brief.text, { map: practice, rules: cfg.rules, rivals: brief.rivals });
+  // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
+  if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
+  const path = resolve(flags.out ?? revisedPath(mine.file));
+  mkdirSync(dirname(path), { recursive: true });
+  writePrep(path, { ...file, model: f.model! });
+  if (file.skipped) log(`${flags.entry}: the revision did not finish: ${file.skipped}`);
+  log(`${flags.entry}: ${file.designs.length} design(s), base program ${file.baseProgram ?? 'none'}  ->  ${path}`);
+  if (file.usage) log(`${flags.entry}: the revision used ${describeUsage(file.usage, usd(file.usage, f.price ?? PRICES[f.model ?? '']))}`);
+  log(`To play the next round, list ${basename(path)} in place of ${basename(mine.file)} in a series config, with another "seed".`);
+  return file.skipped ? 1 : 0;
 }
 
 /** Send a series file to a hosted site (`POST /api/series`), where its rated pairs count towards the model ratings. */
@@ -474,6 +542,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'prep') return await prep(rest, flags, log);
     if (cmd === 'rate') return await rate(rest, flags, log);
     if (cmd === 'publish') return await publish(rest, flags, log);
+    if (cmd === 'revise') return await revise(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);

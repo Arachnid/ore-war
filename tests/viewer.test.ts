@@ -331,6 +331,52 @@ describe('viewer', () => {
     await arena(`a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
   });
 
+  it('the camera turns and tilts: by link, by the right button, by keys; and what it shows follows', async () => {
+    await arena(`a.controller.pause(); a.controller.goTo(300); a.controller.setView('truth'); a.controller.select(null); a.controller.setAngle(0, 58); a.controller.setCamera(20.5, 20.5, 2);`);
+    const of = (x: number, y: number) => arena<{ x: number; y: number }>(`return a.scene.screenOf(${x}, ${y});`);
+    const mid = await of(20, 20);
+    expect((await of(20, 15)).y).toBeLessThan(mid.y); // north is up the page
+    expect((await of(25, 20)).x).toBeGreaterThan(mid.x);
+    // from the west, looking east: east is up the page and north is to the left
+    await arena(`a.controller.setAngle(90);`);
+    expect((await of(20, 20)).x).toBeCloseTo(mid.x, 6);
+    expect((await of(20, 20)).y).toBeCloseTo(mid.y, 6);
+    expect((await of(25, 20)).y).toBeLessThan(mid.y);
+    expect((await of(20, 15)).x).toBeLessThan(mid.x);
+    expect((await arena<{ x: number; y: number }>(`return a.scene.cellAt(${(await of(23, 18)).x}, ${(await of(23, 18)).y});`)).x).toBeCloseTo(23.5, 3);
+    // straight down, the map is flat on the page again: a cell is as deep as it is wide
+    await arena(`a.controller.setAngle(0, 89);`);
+    expect((await of(20, 21)).y - mid.y).toBeCloseTo(64, -1);
+    await arena(`a.controller.setAngle(0, 30);`);
+    expect((await of(20, 21)).y - mid.y).toBeLessThan(40);
+    // the right button turns (across) and tilts (up and down); the ground point in the middle stays
+    await arena(`a.controller.setAngle(0, 58);`);
+    await page.mouse.move(mid.x + 50, mid.y);
+    await page.mouse.down({ button: 'right' }); await page.mouse.move(mid.x + 150, mid.y - 40, { steps: 4 }); await page.mouse.up({ button: 'right' });
+    let cam = await arena<{ x: number; y: number; yaw: number; tilt: number }>(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ x: 20.5, y: 20.5 });
+    expect(cam.yaw).toBeCloseTo(40, 0);
+    expect(cam.tilt).toBeCloseTo(46, 0);
+    expect(await arena(`return a.controller.state.selected;`)).toBeNull();
+    // keys: Q and E turn, R and T tilt, Shift+N puts north back at the top and fits the map
+    await page.keyboard.press('e'); await page.keyboard.press('e'); await page.keyboard.press('q'); await page.keyboard.press('r');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam.yaw).toBeCloseTo(55, 0);
+    expect(cam.tilt).toBeCloseTo(54, 0);
+    // the minimap's outline of the view has turned with it
+    const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
+    expect(view[0].y).toBeLessThan(view[1].y - 1);
+    await page.keyboard.press('Shift+N');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ yaw: 0, tilt: 58, x: 24, y: 24 });
+    // a link can open turned
+    const p = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await p.goto(url + '?t=100&x=10&y=12&zoom=2&yaw=-30&tilt=35');
+    await p.waitForFunction(() => (window as any).__arena?.ready === true);
+    expect(await p.evaluate(() => (window as any).__arena.controller.state.camera)).toEqual({ x: 10, y: 12, zoom: 2, yaw: -30, tilt: 35 });
+    await p.close();
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {

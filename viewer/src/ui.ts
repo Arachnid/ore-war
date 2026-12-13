@@ -3,7 +3,7 @@
 // the page as text, never as HTML.
 import { COLOURS } from '../../src/palette';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
-import type { Controller } from './controller';
+import { TILT_DEFAULT, type Controller } from './controller';
 import { Inspector } from './inspector';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import { type Scene } from './scene';
@@ -86,6 +86,9 @@ export class Ui {
     else if (e.key === 'Home') this.ctl.step(-this.model.length);
     else if (e.key === 'End') this.ctl.follow(true); // the last tick; in a live match, stay with the newest
     else if (e.key === 'f') this.fit();
+    else if (e.key === 'q' || e.key === 'e') this.ctl.setAngle(this.ctl.state.camera.yaw + (e.key === 'q' ? -15 : 15));
+    else if (e.key === 'r' || e.key === 't') this.ctl.setAngle(this.ctl.state.camera.yaw, this.ctl.state.camera.tilt + (e.key === 'r' ? 8 : -8));
+    else if (e.key === 'N') { this.ctl.setAngle(0, TILT_DEFAULT); this.fit(); }
     else if (e.key === 'i') this.ctl.openInspector(!this.ctl.state.inspector);
     else if (e.key === 'v') this.ctl.cycleView();
     else if (e.key === 'Escape') this.ctl.select(null);
@@ -97,7 +100,7 @@ export class Ui {
   flush(): void {
     if (!this.dirty) return;
     this.dirty = false;
-    const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom}`;
+    const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom},${s.camera.yaw},${s.camera.tilt}`;
     const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected;
     $('play').textContent = s.playing ? 'Pause' : 'Play';
     for (const b of $('speeds').children) b.classList.toggle('on', Number((b as HTMLElement).dataset.speed) === s.speed);
@@ -214,7 +217,7 @@ export class Ui {
     const { tick, selected } = this.ctl.state, panel = $('panel');
     if (selected === null) {
       panel.replaceChildren(
-        h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom. Space plays and pauses; the arrow keys step one tick (with Shift, fifty).'),
+        h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom; drag with the right button (or Shift) to turn and tilt it, or use Q E and R T; Shift+N puts north back at the top. Space plays and pauses; the arrow keys step one tick (with Shift, fifty).'),
         h('div', { class: 'legend' },
           h('span', {}, h('i', { style: `background:${css(COLOURS.ore)}` }), 'ore'),
           h('span', {}, h('i', { style: `background:${css(COLOURS.crystal)}` }), 'crystal'),
