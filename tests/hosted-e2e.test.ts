@@ -146,8 +146,11 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await expect.poll(async () => (await info(id)).status, { timeout: 120_000 }).toBe('done');
 
     // The gallery lists it, with places counted for people, and its link opens the explorer on the saved replay.
-    const listed = (await gallery()).matches.find((m) => m.id === id)!;
-    expect(listed).toMatchObject({ status: 'done', map: 'faultline', ticks: 1500, tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
+    // It runs to the cap, or ends sooner if a base falls first: the seed is new for each match.
+    const listed = (await gallery()).matches.find((m) => m.id === id)!, ticks = listed.ticks;
+    expect(listed).toMatchObject({ status: 'done', map: 'faultline', tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
+    expect(ticks).toBeGreaterThan(0);
+    expect(ticks).toBeLessThanOrEqual(1500);
     expect(listed.factions.map((f) => f.model)).toEqual(['scripted', 'scripted']);
     // The ratings: served here as by the Worker. A single match does not count: only rated series do.
     expect(listed.rated).toBe(false);
@@ -158,14 +161,14 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.goto(`${hosted.url}/matches`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(/faultline .*red scripted \d\w\w=? blue scripted \d\w\w=? .*1,500 \/ 1,500 .*\$0\.00/);
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red scripted \\d\\w\\w=? blue scripted \\d\\w\\w=? .*${ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
     expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
     await page.waitForURL(`${hosted.url}/m/${id}`);
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
-    expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, 1500]);
-    await page.evaluate(() => (window as any).__arena.controller.goTo(1499));
+    expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, ticks]);
+    await page.evaluate((t) => (window as any).__arena.controller.goTo(t - 1), ticks);
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#live').isHidden()).toBe(true);
     await page.screenshot({ path: join(root, 'out/hosted-replay.png') });
@@ -174,7 +177,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const bytes = new Uint8Array(await (await fetch(`${hosted.url}/api/matches/${id}/replay`)).arrayBuffer());
     expect(Buffer.from(bytes).equals(readFileSync(join(hosted.outDir, `${id}.replay.gz`)))).toBe(true);
     const replay = parseReplay(bytes);
-    expect(replay.end).toMatchObject({ tick: 1500 });
+    expect(replay.end).toMatchObject({ tick: ticks });
     expect(await verifyReplay(replay)).toMatchObject({ ok: true });
     expect(w.broken).toEqual([]); // every page, script and map loaded, under /m/ too
     await context.close();
