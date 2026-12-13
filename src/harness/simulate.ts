@@ -97,6 +97,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
     for (const u of m.state.units) owner.set(u.id, u.faction);
     const names = new Map<number, string>();
     for (const u of m.state.units) names.set(u.id, nameOf(u.id));
+    const heardBefore = m.state.factions.map((f) => f.logs.length);
     const rec = m.tick();
     view.track(m);
     for (const e of rec.ev) {
@@ -123,9 +124,15 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       bump(f.traps, `${who}: ${kind}`);
       if (why !== 'budget' && f.trapSamples.length < S.samples) f.trapSamples.push(`t${rec.t} ${who} (unit ${id}): ${why}`);
     }
+    // Lines that reached the faction's side are in its turn updates. The rest were written out of radio contact:
+    // no report carries them, so the first few are kept for the agent to debug by.
+    const heard = m.state.factions.map((f, i) => f.logs.slice(heardBefore[i]).map((l) => `${l.id}:${l.text}`));
     for (const [id, text] of rec.logs) {
       const fi = owner.get(id) ?? m.unit(id)?.faction;
-      if (fi !== undefined && factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
+      if (fi === undefined) continue;
+      const at = heard[fi].indexOf(`${id}:${text}`);
+      if (at >= 0) heard[fi].splice(at, 1);
+      else if (factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
     }
   }
   for (const l of logs) l.step(m, true);
@@ -175,7 +182,7 @@ export function describeSimulation(r: SimReport, o: { every?: number; chars?: nu
   out.push(`program trouble (ticks): ${counts(me.traps)}`);
   for (const t of me.trapSamples) out.push(`  ${t}`);
   for (const t of me.stopped) out.push(`  never ran again: ${t}`);
-  if (me.logs.length) out.push(`first log lines of your units:`, ...me.logs.map((l) => `  ${l}`));
+  if (me.logs.length) out.push(`first log lines your bots wrote out of radio contact (these reach no report; the lines of your base and of bots in contact are in the updates below):`, ...me.logs.map((l) => `  ${l}`));
   const u = chooseUpdates(r, o);
   out.push(`--- the match as your wake-up reports would have shown it, one update every ${u.every} ticks${u.every === r.wakeInterval ? '' : ` (a woken agent gets one every ${r.wakeInterval})`} ---`);
   out.push(UPDATES_KEY + (u.every === r.wakeInterval ? '' : ` Each update covers everything since the one before. This is the shortest interval at which the whole match fits here${o.every === undefined ? '' : ', or the one you asked for'}.`));
