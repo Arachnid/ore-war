@@ -75,7 +75,7 @@ A bot is a set of parts chosen by the agent, plus a program. Parts cost ore. The
 | Part | Effect |
 |---|---|
 | Drive | Movement speed |
-| Power plant | Engine: cheap, strong, burns fuel from a tank. Solar panel: costs more ore, gives a weak free trickle, enough to crawl and transmit occasionally |
+| Power plant | Engine: cheap, strong, burns fuel from a tank. Solar panel: costs more ore, gives its own bot a fixed 20 W (never fuel: it cannot be transferred), enough to crawl or think or transmit occasionally, not all at once |
 | Tank | Fuel capacity |
 | Armour | Hit points |
 | Weapon | Short range, needs line of sight, costs fuel per shot |
