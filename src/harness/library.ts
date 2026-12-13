@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { HARNESS, designCost, validateParts, type Parts } from '../config';
+import { HARNESS, RULES, designCost, validateParts, type Parts } from '../config';
 import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
 import type { Usage } from './spend';
@@ -10,6 +10,8 @@ export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts 
 export interface PrepFile {
   version: 1; model: string; notes: string; baseProgram: string | null;
   designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string }[];
+  /** Bot designs the base starts each match holding, for its own program to build from, by slot. */
+  blueprints?: string[];
   tests: { name: string; source: string }[];
   /** Tokens the prep session used. */
   usage?: Usage;
@@ -22,6 +24,8 @@ export class Library {
   readonly designs = new Map<string, SavedDesign>();
   readonly tests = new Map<string, string>();
   baseProgram: string | null = null;
+  /** Names of the bot designs the base holds for its own program, by slot. A name whose design is gone or is no bot design is dropped when used. */
+  blueprints: string[] = [];
   notes = '';
 
   async save(name: unknown, kind: unknown, parts: unknown, source: unknown): Promise<{ ok: true; cost: number } | { ok: false; error: string }> {
@@ -42,6 +46,7 @@ export class Library {
   toFile(model: string): PrepFile {
     return {
       version: 1, model, notes: this.notes, baseProgram: this.baseProgram,
+      ...(this.blueprints.length ? { blueprints: [...this.blueprints] } : {}),
       designs: [...this.designs.values()].map(({ name, kind, parts, source }) => ({ name, kind, parts, source })),
       tests: [...this.tests].map(([name, source]) => ({ name, source })),
     };
@@ -58,6 +63,7 @@ export class Library {
     for (const t of file.tests ?? []) lib.tests.set(String(t.name), String(t.source));
     lib.notes = String(file.notes ?? '').slice(0, HARNESS.notesChars);
     lib.baseProgram = file.baseProgram && lib.designs.get(file.baseProgram)?.kind === 'base' ? file.baseProgram : null;
+    lib.blueprints = (Array.isArray(file.blueprints) ? file.blueprints : []).filter((n) => lib.designs.get(n)?.kind === 'bot').slice(0, RULES.blueprintMax);
     return lib;
   }
 
@@ -69,6 +75,7 @@ export class Library {
       if (!r.ok) throw new Error(`example "${e.name}" does not compile: ${r.error}`);
     }
     lib.baseProgram = 'base';
+    lib.blueprints = EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name);
     return lib;
   }
 }

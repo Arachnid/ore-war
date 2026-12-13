@@ -149,7 +149,7 @@ export function commandText(c: Command, design: (id: number) => string): string 
   switch (c.t) {
     case 'build': return `build ${design(c.designId)}${message(c.message)}${fw(c)}`;
     case 'cancel': return `cancel build queue item ${c.index}`;
-    case 'baseProgram': return `run ${design(c.designId)} on the base`;
+    case 'baseProgram': return `run ${design(c.designId)} on the base` + (c.blueprints ? ` with blueprints ${c.blueprints.map(design).join(', ') || 'none'}` : '');
     case 'reflash': return `reflash #${c.unitId} with ${design(c.designId)}${message(c.message)}${fw(c)}`;
     case 'touch': return `touch-send [${c.message.join(', ')}] to #${c.unitId}`;
     case 'scrap': return `scrap #${c.unitId}`;

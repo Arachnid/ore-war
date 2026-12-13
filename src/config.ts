@@ -5,6 +5,8 @@ export const RULES = {
   channels: 8,
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
+  blueprintMax: 16,        // bot designs a base can hold for its own program to build from
+  baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
   // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
   base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },

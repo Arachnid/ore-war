@@ -157,14 +157,15 @@ export class ToolExecutor {
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.`);
           const s = designStats(d.parts);
+          const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
           return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.');
+            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale);
         },
       },
       {
         def: { name: 'list_designs', description: 'List your saved designs and tests.', schema: obj({}) },
         run: () => ok([...this.lib.designs.values()].map((d) => `${d.name} (${d.kind}${d.parts ? `, ${d.cost} ore, parts ${JSON.stringify(d.parts)}` : ''})`).join('\n') +
-          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
+          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
       },
       {
         def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test. A long source comes a page at a time: pass from_line for the next page.', schema: obj({ name: STR, from_line: INT }, ['name']) },
@@ -199,13 +200,25 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: 'Run a saved base design on your base, from the next tick. Its memory starts empty. During prep this only chooses the program your base starts each match with.', schema: obj({ design: STR }, ['design']) },
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. The base holds each design as it is saved now: after saving a new version, call this again. During prep this only chooses the program and blueprints your base starts each match with.`,
+          schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'base');
           if (typeof d === 'string') return err(d);
-          if (this.link) { const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d) }); if (bad) return bad; }
+          let prints: SavedDesign[] | undefined;
+          if (a.blueprints !== undefined) {
+            if (!Array.isArray(a.blueprints) || a.blueprints.length > RULES.blueprintMax) return err(`blueprints must be a list of at most ${RULES.blueprintMax} saved bot designs`);
+            prints = [];
+            for (const name of a.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
+          }
+          if (this.link) {
+            const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d), ...(prints ? { blueprints: prints.map((b) => this.idOf(b)) } : {}) });
+            if (bad) return bad;
+          }
           this.lib.baseProgram = d.name;
-          return ok(`base program is now "${d.name}"`);
+          if (prints) this.lib.blueprints = prints.map((b) => b.name);
+          const held = this.lib.blueprints;
+          return ok(`base program is now "${d.name}". Blueprints: ${held.length ? held.map((n, i) => `${i} ${n}`).join(', ') : 'none (its program cannot build or reflash)'}`);
         },
       },
       {

@@ -2,6 +2,19 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: one-shot play
+
+The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
+
+### A base program can run the factory and the dock
+- **Chosen:** `set_base_program` takes `blueprints`, up to `RULES.blueprintMax` (16) saved bot designs, and the base program refers to them by position. New base-only calls: `build(slot, firmware, ptr, len)` (helpers `buildBot`, `buildBotWith`), `cancelBuild(index)`, `reflash(target, slot, firmware, ptr, len)` (helpers `reflashBot`, `reflashBotWith`), `scrap(target)`, and to decide with: `blueprints()`, `blueprintCost(slot)`, `queueLen()`, `seenSlot(i)`. They follow the rules of the agent's tools of the same names, including the touch message for a bot's first tick.
+- **Slots, not names:** a program names a design by a small integer, which costs nothing at run time; strings are expensive in a bot program. The list travels with the base program in one command, so a replay re-runs exactly and nothing new is recorded per build: a base's orders follow from the simulation.
+- **They are actions:** one of each kind per tick, carried out after every program has run and before anything else acts, in the order scrap, reflash, cancel, build. A bot scrapped or reflashed by its base does nothing more that tick.
+- **A base holds a design as it was saved when given.** Saving a new version does not change what the base builds until `set_base_program` is called again; `save_design` says so. This matches bots, which keep their program until reflashed.
+- **A base's `build()` is refused while the queue holds `RULES.baseQueueMax` (8)**, so a program that asks every tick cannot grow the queue without limit. The agent's `queue_build` is not limited by it.
+- **Prep:** the blueprints chosen in prep are saved in the prep file and given to the base with its program at the start of each match. The example library starts with blueprints miner, relay, raider and gains `foreman`, a base program that builds miners and then raiders by itself. The default base program is still `base`, so scripted baselines play as before.
+- **Revisit if:** agents want the base to know more about its fleet than `seenSlot` on docked bots gives (a count of living bots per blueprint would be the next call), or the queue limit gets in the way.
+
 ## 2026-12-13: M3 hosted app
 
 - **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).

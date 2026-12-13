@@ -97,7 +97,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         side.tools.beginWake();
         const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision });
         // Each match starts with the base program chosen in prep.
-        if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram });
+        if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') });
         let record: WakeRecord;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
