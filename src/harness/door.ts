@@ -6,7 +6,8 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
-import { COMMIT, RepoError, designFromRepo, type RepoSnapshot } from './repo';
+import { Library } from './library';
+import { COMMIT, RepoError, designFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
 export type RepoReader = (commit: string) => RepoSnapshot;
@@ -17,8 +18,18 @@ const OFF_THE_RECORD = new Set(['edit_design', 'set_parts', 'set_look']);
 /** save_design for a faction whose designs come from its repository. */
 const SAVE_FROM_REPO: ToolDef = {
   name: 'save_design',
-  description: 'Compile and save a design from your repository into your library for this match, replacing any design of that name: its entry in orewar.json (kind, parts, look, source file) and its source file, as they are at commit `commit` on your match branch. `orewar save_design --name <design>` fills in commit with your branch head, after checking that orewar.json and the source file have no uncommitted changes, and pushes the branch first: only committed, pushed work can play. The design records the commit, the file and its blob hash. Returns compile errors, or the ore cost.',
+  description: 'Compile and save a design from your repository into your library for this match, replacing any design of that name: its entry in orewar.json (kind, parts, look, slots for a base, source file) and its source file, as they are at commit `commit` on your match branch. `orewar save_design --name <design>` fills in commit with your branch head, after checking that orewar.json and the source file have no uncommitted changes, and pushes the branch first: only committed, pushed work can play. The design records the commit, the file and its blob hash. Returns compile errors, or the ore cost.',
   schema: { type: 'object', properties: { name: { type: 'string', description: 'the design\'s name in orewar.json' }, commit: { type: 'string', description: 'the full commit id to read it at (filled in by orewar)' } }, required: ['name', 'commit'] },
+};
+
+/** simulate_match for a faction that plays from its repository: the setup it plays as yours is orewar.json at a commit. */
+const simulateFromRepo = (d: ToolDef): ToolDef => {
+  const schema = d.schema as { properties: Record<string, unknown>; required?: string[] };
+  return {
+    ...d,
+    description: `${d.description} Here "your setup" is your repository's: orewar.json and its source files at commit \`commit\` on your match branch (\`orewar simulate_match\` fills in your branch head, after checking they are all committed, and pushes it), so commit a change before you try it. base, blueprints and opponent_base name designs in that orewar.json.`,
+    schema: { ...schema, properties: { ...schema.properties, commit: { type: 'string', description: 'the full commit id to play your setup at (filled in by orewar)' } } },
+  };
 };
 
 export interface DoorReply { status: number; text: string; isError?: boolean }
@@ -47,7 +58,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'simulate_match' ? simulateFromRepo(d) : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -65,6 +76,7 @@ export class DoorSlot {
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
   private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<{ text: string; isError?: boolean }> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
+    if (name === 'simulate_match') return this.simulate(tools, repo, input);
     if (name !== 'save_design') return tools.call(name, input);
     const a = (input ?? {}) as Record<string, unknown>;
     const extra = Object.keys(a).filter((k) => k !== 'name' && k !== 'commit');
@@ -75,8 +87,20 @@ export class DoorSlot {
     try { d = await designFromRepo(repo(a.commit), a.name); } catch (e) {
       return { isError: true, text: `not saved: ${e instanceof RepoError ? e.message : `the repository could not be read: ${(e as Error).message}`}` };
     }
-    const r = await tools.call('save_design', { name: d.name, kind: d.kind, source: d.source, ...(d.kind === 'bot' ? { parts: d.parts, look: d.look ?? null } : {}) }, { origin: d.origin });
+    const r = await tools.call('save_design', { name: d.name, kind: d.kind, source: d.source, ...(d.kind === 'bot' ? { parts: d.parts, look: d.look ?? null } : { slots: d.slots ?? [] }) }, { origin: d.origin });
     return r.isError ? r : { text: `${d.origin.path} at ${d.origin.commit.slice(0, 12)}: ${r.text}` };
+  }
+
+  /** simulate_match with the repository's setup at a commit as yours. */
+  private async simulate(tools: Toolbox, repo: RepoReader, input: unknown): Promise<{ text: string; isError?: boolean }> {
+    const { commit, ...rest } = (input ?? {}) as Record<string, unknown>;
+    if (typeof commit !== 'string' || !COMMIT.test(commit)) return { isError: true, text: 'not played: commit must be a full commit id (40 hex digits); `orewar simulate_match` fills it in' };
+    let library: Library;
+    try { library = await Library.fromFile(await prepFromRepo(repo(commit), 'practice')); } catch (e) {
+      return { isError: true, text: `not played: your setup at ${commit.slice(0, 12)} cannot be used: ${e instanceof RepoError ? e.message : (e as Error).message}` };
+    }
+    const r = await tools.call('simulate_match', rest, { library });
+    return r.isError ? r : { text: `Your setup at ${commit.slice(0, 12)}. ${r.text}` };
   }
 }
 

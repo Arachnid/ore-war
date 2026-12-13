@@ -13,7 +13,7 @@ export interface PrepFile {
   version: 1; model: string; notes: string; baseProgram: string | null;
   /** The git commit this setup was read from (src/harness/repo.ts), when it came from a repository. */
   commit?: string;
-  designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; look?: Look; origin?: DesignOrigin }[];
+  designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; look?: Look; origin?: DesignOrigin; slots?: string[] }[];
   /** The faction's colours and the look of its base; left out while they are the defaults. */
   livery?: Livery;
   baseLook?: Look;

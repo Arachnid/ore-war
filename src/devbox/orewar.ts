@@ -76,18 +76,17 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
  * is kept). Throws, saying what to do, if any of that is not so.
  */
 export function pushedHead(cwd: string, design: string | null, branch?: string): string {
+  // design null: the whole setup (orewar.json and every source it names) must be committed.
   const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
   try { git('rev-parse', '--show-toplevel'); } catch { throw new Error(`${cwd} is not in your repository: cd to it (/work) first`); }
   const on = git('branch', '--show-current');
   if (branch && on !== branch) throw new Error(`you are on ${on ? `branch ${on}` : 'no branch'}; this match plays from ${branch}. git checkout ${branch} (and merge or cherry-pick what you need) first`);
   const files = ['orewar.json'];
-  if (design) {
-    try {
-      const m = JSON.parse(git('show', 'HEAD:orewar.json')) as { designs?: { name?: string; source?: string }[] };
-      const src = m.designs?.find((d) => d?.name === design)?.source;
-      if (typeof src === 'string') files.push(src);
-    } catch { /* the game says what is wrong with orewar.json */ }
-  }
+  // One design's source, or with no design named (a practice match of the whole setup) every design's.
+  try {
+    const m = JSON.parse(git('show', 'HEAD:orewar.json')) as { designs?: { name?: string; source?: string }[] };
+    for (const d of m.designs ?? []) if (typeof d?.source === 'string' && (!design || d.name === design)) files.push(d.source);
+  } catch { /* the game says what is wrong with orewar.json */ }
   const dirty = git('status', '--porcelain', '--', ...files.map((f) => `:(top)${f}`));
   if (dirty) throw new Error(`these have changes that are not committed, and only committed work can play:\n${dirty}\ngit add them and git commit, then run this again`);
   try { git('push', '-q', 'origin', 'HEAD'); } catch (e) { throw new Error(`could not push ${on}: ${String((e as { stderr?: string }).stderr ?? (e as Error).message).trim().slice(0, 300)}`); }

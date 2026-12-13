@@ -13,6 +13,17 @@ export interface SavedDesign {
   name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number; look: Look | null;
   /** Where it was read from, when it came out of a repository; dropped once it is changed by anything else. */
   origin?: DesignOrigin;
+  /** A base program's blueprint slots: the bot design it expects at each place of its blueprint list, from 0. Its
+   *  program builds by number, so set_base_program refuses a list that puts something else there. */
+  slots?: string[];
+}
+
+/** What is wrong with running base program `base` with these blueprints, by its slots; null when nothing is. */
+export function slotProblem(base: SavedDesign | undefined, blueprints: readonly string[]): string | null {
+  const slots = base?.slots;
+  if (!base || !slots?.length) return null;
+  const wrong = slots.map((want, i) => (blueprints[i] === want ? null : `slot ${i} should be "${want}", ${blueprints[i] === undefined ? 'but it is empty' : `not "${blueprints[i]}"`}`)).filter((s) => s);
+  return wrong.length ? `"${base.name}" builds by slot number and expects blueprints ${slots.map((s, i) => `${i} ${s}`).join(', ')}: ${wrong.join('; ')}. Give blueprints in that order (more may follow), or save the base with other slots` : null;
 }
 
 export type { PrepFile } from './prep-file';
@@ -36,12 +47,16 @@ export class Library {
    * `look`: left out, the design keeps the look it has; null returns it to the default; anything else is read
    * forgivingly, and what had to be repaired comes back as warnings. A look never stops a design being saved.
    */
-  async save(name: unknown, kind: unknown, parts: unknown, source: unknown, look?: unknown, origin?: DesignOrigin): Promise<{ ok: true; cost: number; warnings: string[] } | { ok: false; error: string }> {
+  async save(name: unknown, kind: unknown, parts: unknown, source: unknown, look?: unknown, origin?: DesignOrigin, slots?: unknown): Promise<{ ok: true; cost: number; warnings: string[] } | { ok: false; error: string }> {
     if (typeof name !== 'string' || !NAME.test(name)) return { ok: false, error: 'name must be 1-24 letters, digits, "_" or "-", starting with a letter' };
     if (kind !== 'bot' && kind !== 'base') return { ok: false, error: 'kind must be "bot" or "base"' };
     if (typeof source !== 'string' || !source.trim()) return { ok: false, error: 'source must be the program text' };
     if (source.length > HARNESS.sourceChars) return { ok: false, error: `source is limited to ${HARNESS.sourceChars} characters` };
     if (kind === 'bot') { const bad = validateParts(parts as Parts); if (bad) return { ok: false, error: bad }; }
+    if (slots !== undefined && slots !== null) {
+      if (kind !== 'base') return { ok: false, error: 'slots: only a base program has blueprint slots' };
+      if (!Array.isArray(slots) || slots.length > RULES.blueprintMax || !slots.every((s) => typeof s === 'string' && NAME.test(s))) return { ok: false, error: `slots must be a list of at most ${RULES.blueprintMax} bot design names, the one expected at each blueprint slot from 0` };
+    }
     if (!this.designs.has(name) && this.designs.size >= HARNESS.maxDesigns) return { ok: false, error: `the library holds at most ${HARNESS.maxDesigns} designs` };
     const c = await compileProgram(source);
     if (!c.ok) return { ok: false, error: c.errors };
@@ -51,7 +66,9 @@ export class Library {
     if (!p) { if (look !== undefined && look !== null) warnings = ['look: a base program has none; set the look of your base with set_livery']; }
     // A kept look is read again in case the new parts gained or lost a weapon, and with it the turret.
     else ({ look: kept, warnings } = repairLook(look === undefined ? this.designs.get(name)?.look : look, 'bot', p.weapon > 0));
-    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept, ...(origin ? { origin: { ...origin } } : {}) });
+    // Left out, a base keeps the slots it had; [] clears them.
+    const kept_slots = slots === undefined || slots === null ? (kind === 'base' ? this.designs.get(name)?.slots : undefined) : (slots as string[]);
+    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept, ...(origin ? { origin: { ...origin } } : {}), ...(kept_slots?.length ? { slots: [...kept_slots] } : {}) });
     return { ok: true, cost, warnings };
   }
 
@@ -116,7 +133,7 @@ export class Library {
     return {
       version: 1, model, notes: this.notes, baseProgram: this.baseProgram,
       ...(this.blueprints.length ? { blueprints: [...this.blueprints] } : {}),
-      designs: [...this.designs.values()].map(({ name, kind, parts, source, look }) => ({ name, kind, parts, source, ...(look ? { look } : {}) })),
+      designs: [...this.designs.values()].map(({ name, kind, parts, source, look, slots }) => ({ name, kind, parts, source, ...(look ? { look } : {}), ...(slots?.length ? { slots: [...slots] } : {}) })),
       ...(this.defaultLivery() ? {} : { livery: { ...this.livery } }), ...(this.baseLook ? { baseLook: this.baseLook } : {}),
       tests: [...this.tests].map(([name, source]) => ({ name, source })),
     };
@@ -127,7 +144,7 @@ export class Library {
     if (!file || file.version !== 1 || !Array.isArray(file.designs)) throw new Error('not a prep file this version understands');
     const lib = new Library();
     for (const d of file.designs) {
-      const r = await lib.save(d.name, d.kind, d.parts, d.source, d.kind === 'bot' ? d.look : undefined, d.origin);
+      const r = await lib.save(d.name, d.kind, d.parts, d.source, d.kind === 'bot' ? d.look : undefined, d.origin, d.kind === 'base' ? d.slots : undefined);
       if (!r.ok) throw new Error(`prep file: design "${d.name}" was rejected: ${r.error}`);
     }
     for (const t of file.tests ?? []) lib.tests.set(String(t.name), String(t.source));
@@ -142,7 +159,7 @@ export class Library {
   static async withExamples(): Promise<Library> {
     const lib = new Library();
     for (const e of EXAMPLES) {
-      const r = await lib.save(e.name, e.kind, e.parts, e.source);
+      const r = await lib.save(e.name, e.kind, e.parts, e.source, undefined, undefined, e.slots);
       if (!r.ok) throw new Error(`example "${e.name}" does not compile: ${r.error}`);
     }
     for (const [name, look] of Object.entries(EXAMPLE_LOOKS)) lib.setLook(name, look);

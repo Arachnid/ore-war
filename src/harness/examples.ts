@@ -2,7 +2,7 @@
 // the scripted agent plays with them unchanged.
 import type { Parts } from '../config';
 
-export interface Example { name: string; kind: 'bot' | 'base'; parts: Parts | null; about: string; source: string }
+export interface Example { name: string; kind: 'bot' | 'base'; parts: Parts | null; about: string; source: string; /** A base program's blueprint slots (see SavedDesign.slots). */ slots?: string[] }
 
 /** Shared by every example that talks on the radio. Sixteen bits of payload, sixteen bits of tag. */
 const SIGNING = `
@@ -354,6 +354,6 @@ export const EXAMPLES: Example[] = [
   { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon and enemy alert.', parts: null, source: BASE },
-  { name: 'foreman', kind: 'base', about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
-  { name: 'rusher', kind: 'base', about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and crystal last.', parts: null, source: RUSHER },
+  { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
+  { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and crystal last.', parts: null, source: RUSHER },
 ];
