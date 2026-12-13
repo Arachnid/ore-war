@@ -139,13 +139,15 @@ function attemptMap(o: MapGenOptions, attempt: number): MapFile | null {
   }
   smooth(c, ROCK); smooth(c, WATER);
   if (hasRiver) paintRiver(c, rng);
+  paintDivide(c, rng, sites);
   // Clear room round each site.
   for (const [sx, sy] of sites) disc(c, sx, sy, SITE_CLEAR, LAND);
 
   connect(c, sites);
   const deposits = placeDeposits(c, sites, pick);
   if (!deposits) return null;
-  addForests(c, sites, deposits, profile.forest);
+  const gates = addGates(c, sites, deposits);
+  addForests(c, sites, deposits, Math.max(0, profile.forest), gates);
   if (!checkMap(c, sites, deposits)) return null;
 
   const rows: string[] = [];
@@ -185,6 +187,33 @@ function paintRiver(c: Ctx, rng: Rng) {
   if (c.factions === 4) disc(c, cx, cy, 2.5 + r() * 2, WATER);
   const [fx, fy] = cells[Math.floor(cells.length * (0.3 + 0.35 * r()))];
   disc(c, fx, fy, 2, LAND);
+}
+
+/** A ridge on the line where neighbouring sites are equally far, broken by a few passes up to three cells wide, so
+ *  that the ways between bases go through passes (which gates of forest can close). One arm is painted, from the
+ *  middle of the map outwards; its copies make the rest. */
+function paintDivide(c: Ctx, rng: Rng, sites: [number, number][]) {
+  const { W, H } = c;
+  const r = () => rng.next() / 4294967296;
+  const cx = (W - 1) / 2, cy = (H - 1) / 2;
+  const [[ax, ay], [bx, by]] = sites;
+  let ux: number, uy: number;
+  if (c.factions === 2) { ux = -(by - ay); uy = bx - ax; } else { ux = (ax + bx) / 2 - cx; uy = (ay + by) / 2 - cy; }
+  const len = Math.hypot(ux, uy); ux /= len; uy /= len;
+  const reach = Math.hypot(W, H) / 2, start = c.factions === 4 ? 4 : 0;
+  const phase = r() * 10, bend = 1 + r() * 2;
+  const along: [number, number, number][] = [];
+  for (let t = start; t < reach; t += 0.5) {
+    const off = Math.sin(phase + t / (4 + bend)) * bend;
+    along.push([cx + ux * t - uy * off, cy + uy * t + ux * off, t]);
+  }
+  for (const [x, y] of along) disc(c, x, y, 1.1, ROCK);
+  // Passes: two or three on the arm (on a two-faction map the copy adds as many again), one near the middle.
+  const passes = [start + 2 + r() * 4, reach * (0.35 + r() * 0.15), reach * (0.6 + r() * 0.2)].slice(0, 2 + rng.below(2));
+  for (const t of passes) {
+    const [x, y] = along[Math.min(along.length - 1, Math.max(0, Math.round((t - start) * 2)))];
+    disc(c, x, y, 1.6, LAND);
+  }
 }
 
 /** Two passes of a cellular rule over one kind of cell: it stays where 4 or more of its 8 neighbours are the same
@@ -331,7 +360,141 @@ function placeDeposits(c: Ctx, sites: [number, number][], pick: (lo: number, hi:
 }
 
 /** Plants about `share` of the open ground with forest, in groves by rock and water, never cutting anything off. */
-function addForests(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], share: number) {
+// ---------------------------------------------------------------- gates: belts of forest across passes
+//
+// The rule the sample maps follow (scripts/forests.py add_gates), with the same numbers: nothing needs felling to
+// play, but felling pays. A belt (up to GATE_WIDTH cells across a pass, in every symmetric copy) is planted where it
+// lengthens a way between sites, or to a deposit the sites share, by GATE_GAIN or more steps; it never lengthens a
+// site's way to its own deposits (or to its three nearest) or to another site's by less than nothing, and it keeps
+// every way within GATE_DETOUR of its length with no trees at all. By symmetry the ways from site 0 stand for all.
+const GATES = 3, GATE_WIDTH = 4, GATE_DETOUR = 0.6, GATE_GAIN = 6, HOME_RANGE = 16, GATE_CLEAR = 6;
+
+interface Route { kind: 'site' | 'home' | 'shared'; target: number; deposit: boolean }
+
+/** Steps from site 0 to each route's target over open ground, around deposits; -1 if it cannot get there. */
+function routeLengths(c: Ctx, sites: [number, number][], blocked: Set<number>, routes: Route[], parent?: Int32Array): number[] {
+  const { W, H, grid } = c;
+  const d = walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[0][0], sites[0][1], parent);
+  return routes.map((r) => (r.deposit ? stepsTo(W, H, d, r.target) : d[r.target]));
+}
+
+/** Steps to a deposit's cell: to its nearest reachable side, plus one. */
+function stepsTo(W: number, H: number, d: Int32Array, target: number): number {
+  const x = target % W, y = (target - x) / W;
+  let best = -1;
+  for (const [dx, dy] of STEPS) {
+    const nx = x + dx, ny = y + dy;
+    if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+    const v = d[ny * W + nx];
+    if (v >= 0 && (best < 0 || v + 1 < best)) best = v + 1;
+  }
+  return best;
+}
+
+/** `walk`, also noting each cell's parent on a shortest way when asked. */
+function walkFrom(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array): Int32Array {
+  const d = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H);
+  let head = 0, tail = 0;
+  d[sy * W + sx] = 0; q[tail++] = sy * W + sx;
+  if (parent) parent.fill(-1);
+  while (head < tail) {
+    const i = q[head++], x = i % W, y = (i - x) / W;
+    for (const [dx, dy] of STEPS) {
+      const nx = x + dx, ny = y + dy, j = ny * W + nx;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || d[j] >= 0 || !open(j)) continue;
+      d[j] = d[i] + 1; q[tail++] = j;
+      if (parent) parent[j] = i;
+    }
+  }
+  return d;
+}
+
+/** The ways that matter, from site 0: to each other site, and to each deposit, which is its own ("home") when it is
+ *  within HOME_RANGE steps and no other site is nearer, or is one of its three nearest; otherwise shared. */
+function gateRoutes(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): Route[] {
+  const { W, H, grid } = c;
+  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
+  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y));
+  const routes: Route[] = sites.slice(1).map(([x, y]) => ({ kind: 'site' as const, target: y * W + x, deposit: false }));
+  const mine = deposits.map((d) => stepsTo(W, H, dist[0], d.y * W + d.x));
+  const nearest = new Set([...mine.keys()].sort((a, b) => mine[a] - mine[b]).slice(0, 3));
+  deposits.forEach((d, k) => {
+    const n = mine[k], others = dist.slice(1).map((dd) => stepsTo(W, H, dd, d.y * W + d.x)).filter((v) => v >= 0);
+    const home = nearest.has(k) || (n >= 0 && n <= HOME_RANGE && others.every((v) => n <= v));
+    routes.push({ kind: home ? 'home' : 'shared', target: d.y * W + d.x, deposit: true });
+  });
+  return routes;
+}
+
+/** Plants up to GATES belts; returns the cells planted. */
+function addGates(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): number {
+  const { W, H, grid } = c;
+  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
+  const routes = gateRoutes(c, sites, deposits);
+  const before = routeLengths(c, sites, blocked, routes);
+  const allowed = (x: number, y: number) => grid[y * W + x] === LAND && !blocked.has(y * W + x)
+    && sites.every(([sx, sy]) => Math.hypot(sx - x, sy - y) >= GATE_CLEAR)
+    && deposits.every((d) => Math.max(Math.abs(d.x - x), Math.abs(d.y - y)) >= 2);
+  const openAt = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && grid[y * W + x] === LAND && !blocked.has(y * W + x);
+  let planted = 0, open = 0;
+  for (let i = 0; i < W * H; i++) if (grid[i] === LAND && !blocked.has(i)) open++;
+  const parent = new Int32Array(W * H);
+  for (let g = 0; g < GATES; g++) {
+    const now = routeLengths(c, sites, blocked, routes, parent);
+    // Passes on the present shortest ways: at each cell of a way, the line of open ground across it, if it is
+    // closed at both ends within GATE_WIDTH cells.
+    const candidates = new Map<string, number[]>();
+    for (const r of routes) {
+      if (r.kind === 'home') continue;
+      let cell = r.target;
+      if (r.deposit) { // start from the side the way arrives at
+        const x = cell % W, y = (cell - x) / W;
+        const sides = STEPS.map(([dx, dy]) => [x + dx, y + dy]).filter(([nx, ny]) => openAt(nx, ny) && (parent[ny * W + nx] >= 0));
+        if (!sides.length) continue;
+        cell = sides[0][1] * W + sides[0][0];
+      }
+      while (cell >= 0 && parent[cell] >= 0) {
+        const p = parent[cell], x = cell % W, y = (cell - x) / W, px = p % W;
+        const [ax, ay] = px !== x ? [0, 1] : [1, 0]; // across the way
+        const line = [cell];
+        for (const sign of [1, -1]) {
+          let lx = x, ly = y;
+          while (line.length <= GATE_WIDTH) {
+            lx += sign * ax; ly += sign * ay;
+            if (!openAt(lx, ly)) break;
+            line.push(ly * W + lx);
+          }
+        }
+        if (line.length <= GATE_WIDTH) {
+          const cells = [...new Set(line.flatMap((i) => c.orbit(i % W, Math.floor(i / W)).map(([ox, oy]) => oy * W + ox)))].sort((a, b) => a - b);
+          candidates.set(cells.join(','), cells);
+        }
+        cell = p;
+      }
+    }
+    let best: { score: number; cells: number[] } | null = null;
+    for (const cells of candidates.values()) {
+      if (!cells.every((i) => allowed(i % W, Math.floor(i / W)))) continue;
+      for (const i of cells) grid[i] = TREE;
+      const after = routeLengths(c, sites, blocked, routes);
+      const shut = reachable(c, sites, deposits) < open - planted - cells.length - MAX_BEHIND_TREES;
+      for (const i of cells) grid[i] = LAND;
+      if (shut || after.some((a) => a < 0)) continue; // cut something off
+      if (routes.some((r, k) => r.kind === 'home' && after[k] !== now[k])) continue; // own deposits stay as near
+      if (after.some((a, k) => a > before[k] * (1 + GATE_DETOUR))) continue; // going round costs too much
+      if (routes.some((r, k) => r.kind === 'site' && after[k] < now[k])) continue;
+      if (Math.max(...after.map((a, k) => a - now[k])) < GATE_GAIN) continue;
+      const score = after.reduce((sum, a, k) => sum + a - now[k], 0) / cells.length;
+      if (!best || score > best.score) best = { score, cells };
+    }
+    if (!best) break;
+    for (const i of best.cells) grid[i] = TREE;
+    planted += best.cells.length;
+  }
+  return planted;
+}
+
+function addForests(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], share: number, already = 0) {
   const { W, H, grid, seed } = c;
   const allowed = (x: number, y: number) => grid[y * W + x] === LAND
     && sites.every(([sx, sy]) => Math.hypot(sx - x, sy - y) >= 5)
@@ -362,13 +525,18 @@ function addForests(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]
   ranked.sort((a, b) => b.score - a.score);
   let open = 0;
   for (let i = 0; i < W * H; i++) if (grid[i] === LAND) open++;
-  let planted = 0;
-  const walkable = open - deposits.length;
+  let planted = already;
+  const walkable = open - deposits.length + already;
+  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
+  const routes = gateRoutes(c, sites, deposits).filter((r) => r.kind === 'home');
+  const home = routeLengths(c, sites, blocked, routes);
   for (const { cells } of ranked) {
     if (planted >= share * open) break;
     for (const [x, y] of cells) grid[y * W + x] = TREE;
     // Keep every site and deposit in reach, and shut no more than a few cells of open ground behind trees.
-    if (reachable(c, sites, deposits) >= walkable - planted - cells.length - MAX_BEHIND_TREES) planted += cells.length;
+    // and leave a site's own deposits as near as they were.
+    if (reachable(c, sites, deposits) >= walkable - planted - cells.length - MAX_BEHIND_TREES
+      && routeLengths(c, sites, blocked, routes).every((v, k) => v === home[k])) planted += cells.length;
     else for (const [x, y] of cells) grid[y * W + x] = LAND;
   }
 }
@@ -411,6 +579,8 @@ export interface MapSurvey {
   siteToSite: number; siteToSiteFelled: number;
   /** Open cells the first site can reach only by felling trees, and open cells it cannot reach at all. */
   cutOffByTrees: number; cutOffOpen: number;
+  /** Each site's three nearest deposits (with every tree felled) are as near with the trees standing. */
+  nearestKept: boolean;
   /** Deposits that felling every tree brings 4 or more steps nearer the first site. */
   nearerFelled: number;
   share: { rock: number; water: number; forest: number };
@@ -451,6 +621,11 @@ export function surveyMap(m: MapFile): MapSurvey {
     return { nearestOre: nearest('ore'), nearestCrystal: nearest('crystal'), deposits: dists.map((x) => `${x.dep.kind}${x.dep.amount}:${x.steps}`).sort().join(' ') };
   });
   const fair = siteProfiles.every((p) => p.deposits === siteProfiles[0].deposits);
+  const nearestKept = m.sites.every((s) => {
+    const a = walk(W, H, standing, s.x, s.y), b = walk(W, H, felled, s.x, s.y);
+    const near = m.deposits.map((dep) => ({ felled: toDeposit(b, dep), standing: toDeposit(a, dep) })).sort((x, y) => x.felled - y.felled).slice(0, 3);
+    return near.every((n) => n.felled === n.standing);
+  });
 
   const s0 = m.sites[0];
   const d = walk(W, H, standing, s0.x, s0.y), df = walk(W, H, felled, s0.x, s0.y);
@@ -468,7 +643,7 @@ export function surveyMap(m: MapFile): MapSurvey {
     unreachableSites: others.filter((s) => d[s.y * W + s.x] < 0).length,
     unreachableDeposits: m.deposits.filter((dep) => toDeposit(d, dep) < 0).length,
     siteToSite: nearest(d), siteToSiteFelled: nearest(df),
-    cutOffByTrees, cutOffOpen,
+    cutOffByTrees, cutOffOpen, nearestKept,
     nearerFelled: m.deposits.filter((dep) => { const a = toDeposit(d, dep), b = toDeposit(df, dep); return a >= 0 && b >= 0 && a - b >= 4; }).length,
     share: { rock: rock / (W * H), water: water / (W * H), forest: forest / (W * H) },
     orePerSite: total('ore'), crystalPerSite: total('crystal'),
