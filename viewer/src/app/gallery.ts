@@ -1,15 +1,16 @@
 // The gallery: finished matches, newest first, a page at a time; matches still running, when the API lists them.
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
-import { ROUTES, listMatches, type MatchSummary } from './api';
+import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
 import { matchDate, placeLabels, spendLabel, ticksLabel } from './format';
 
 const whenText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const STATUS: Record<string, string> = { prep: 'Writing programs', running: 'Running now', failed: 'Failed' };
+const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', failed: 'Failed' };
+const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running';
 
-function card(m: MatchSummary): HTMLElement {
-  const live = m.status === 'prep' || m.status === 'running';
+function card(m: MatchInfo): HTMLElement {
+  const live = isLive(m);
   const date = matchDate(m);
   const factions = Array.isArray(m.factions) ? m.factions : [];
   const places = placeLabels(factions.map((f) => f.place));
@@ -52,8 +53,7 @@ async function load(first: boolean): Promise<void> {
   if (first) show('loading'); else show('none');
   try {
     const page = await listMatches(first ? null : cursor);
-    const live = [...(page.running ?? []), ...page.matches.filter((m) => m.status === 'prep' || m.status === 'running')];
-    const finished = page.matches.filter((m) => m.status !== 'prep' && m.status !== 'running');
+    const live = page.running ?? [], finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;
       running.replaceChildren(...live.map(card));

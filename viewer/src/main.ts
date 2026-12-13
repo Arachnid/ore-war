@@ -4,7 +4,8 @@ import { Controller } from './controller';
 import { openCut, type CutHost } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
-import { LiveView, liveText } from './live-view';
+import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
@@ -47,7 +48,7 @@ async function start(bytes: Uint8Array): Promise<void> {
 
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
  *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had. */
-function follow(source: LiveSource, fallback?: string): void {
+function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null): void {
   let opened = false, failures = 0, connected = false;
   source.onConnection((up) => { connected ||= up; });
   source.onError((_m, fatal) => {
@@ -59,17 +60,21 @@ function follow(source: LiveSource, fallback?: string): void {
     void load(fallback);
   });
   new LiveSession(source, {
-    onChange: (s) => { if (!opened) { const { head, detail } = liveText(s.state); say(`${head} · ${detail}${s.state.phase === 'done' ? ' · no ticks were recorded' : ''}`); } },
+    onChange: (s) => {
+      if (opened) return;
+      const { head, detail } = liveText(s.state), over = s.state.phase === 'done' || s.state.phase === 'failed';
+      say(`${head} · ${detail}${s.state.phase === 'done' ? ' · no ticks were recorded' : ''}`, over ? undefined : stop ?? undefined);
+    },
     onReady: (session) => {
       opened = true;
       const model = session.model!, { header } = model.replay;
       // The re-simulation starts from the lines so far, in this same turn, and the session sends it the rest.
-      void explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), { header, part: resimPart([...model.replay.designs, ...model.replay.cmds, ...model.replay.hashes, ...model.replay.ticks]) }), session);
+      void explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), { header, part: resimPart([...model.replay.designs, ...model.replay.cmds, ...model.replay.hashes, ...model.replay.ticks]) }), session, stop);
     },
   });
 }
 
-async function explore(model: ReplayModel, worker: () => WorkerResim, session?: LiveSession): Promise<void> {
+async function explore(model: ReplayModel, worker: () => WorkerResim, session?: LiveSession, stop: HTMLElement | null = null): Promise<void> {
   message.hidden = true;
 
   const controller = new Controller(model.length, { x: model.map.width / 2, y: model.map.height / 2, zoom: 1 }, model.factions.length);
@@ -84,7 +89,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const ui = new Ui(model, controller, scene);
   if (!session) controller.useTimeline(timelineEvents(model));
   const timeline = new TimelineView(model, controller);
-  new LiveView(controller, model.factions.map((f) => f.name));
+  new LiveView(controller, model.factions.map((f) => f.name), stop);
   ui.fit();
   scene.app.ticker.add(() => ui.flush());
   const feed = session?.feed ?? new AgentFeed(model.replay);
@@ -124,16 +129,32 @@ async function load(url: string): Promise<void> {
   } catch { askForFile('No replay came with this page.'); }
 }
 
-// ?match=<id> (or a page at /m/<id>) follows a hosted match over the API on this origin; ?live=<replay-url>&rate=
-// plays a recorded replay as if it were live (rate: ticks a second; batch: ticks per message; prep: milliseconds
-// of prep phase; hold: stop feeding at that tick until __arena.live.source.resume()). Otherwise ?replay=<url>.
+/** A hosted match, by id: the explorer on its replay if it is over, or else following it live. */
+async function watch(id: string): Promise<void> {
+  say('LIVE · connecting…');
+  let info: MatchInfo | null = null;
+  try {
+    const res = await fetch(matchPath(encodeURIComponent(id)), { cache: 'no-store' });
+    if (res.status === 404) { say('There is no match at this address.'); return; }
+    if (res.ok) info = await res.json() as MatchInfo;
+  } catch { /* the stream below says so if the server cannot be reached */ }
+  if (info?.status === 'done' || info?.status === 'failed') {
+    if (info.replayUrl) return load(info.replayUrl);
+    say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
+    return;
+  }
+  // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
+  const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
+  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id));
+}
+
+// A page at /m/<id> (or ?match=<id>) is a hosted match on this origin; ?live=<replay-url>&rate= plays a recorded
+// replay as if it were live (rate: ticks a second; batch: ticks per message; prep: milliseconds of prep phase;
+// hold: stop feeding at that tick until __arena.live.source.resume()). Otherwise ?replay=<url>.
 const match = params.get('match') ?? /^\/m\/([^/]+)\/?$/.exec(location.pathname)?.[1] ?? null;
 const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
-if (match) {
-  const api = `${location.host}/api/matches/${encodeURIComponent(match)}`;
-  say('LIVE · connecting…');
-  follow(new SocketSource(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${api}/live`), `${location.protocol}//${api}/replay`);
-} else if (params.get('live')) {
+if (match) void watch(match);
+else if (params.get('live')) {
   say('LIVE · connecting…');
   DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold') })
     .then((source) => follow(source), () => askForFile('That replay could not be fetched.'));

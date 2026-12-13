@@ -31,6 +31,8 @@
       "class_name": "RunnerContainer",
       "image": "../Dockerfile",
       "image_build_context": "..",
+      // The runner peaks near 1.75 GiB (the compiler takes most of it), so it needs 2 GiB or more: `basic` (1 GiB) is
+      // too small. standard-1 is half a vCPU and 4 GiB; standard-2 is 1 vCPU and 6 GiB, if wake-ups are slow.
       "instance_type": "standard-1",
       "max_instances": 4,
       // A deploy replaces running Containers; give a match in progress this long (seconds) to finish first.

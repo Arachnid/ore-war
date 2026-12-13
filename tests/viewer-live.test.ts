@@ -12,7 +12,7 @@ import { addLine, emptyReplay, parseReplayLines, replayFromLines } from '../src/
 import { Resim, resimPart } from '../src/replay/resim';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
 import { AgentFeed } from '../viewer/src/feed';
-import { DevSource, LiveSession, SocketSource, replayEvents, spendOf, type RunnerEvent, type SocketLike } from '../viewer/src/live';
+import { DevSource, LiveSession, SocketSource, replayEvents, type RunnerEvent, type SocketLike } from '../viewer/src/live';
 import { liveText } from '../viewer/src/live-view';
 import { ReplayModel } from '../viewer/src/model';
 import { LocalResim } from '../viewer/src/resim-client';
@@ -20,13 +20,14 @@ import { handle } from '../viewer/src/resim-protocol';
 import { TimelineBuilder, timelineEvents } from '../viewer/src/timeline';
 import { agentMatch } from './fixtures/agent-match';
 
-let scripted: ReplayLine[], agents: ReplayLine[];
+let scripted: ReplayLine[], agents: ReplayLine[], lateDesign: ReplayLine[];
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-live-'));
   // Long enough for first contacts, bots destroyed and a burst of shots at a base.
   expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2200'], () => {})).toBe(0);
   scripted = parseReplayLines(readFileSync(join(out, 'match-1.replay.gz')));
   agents = parseReplayLines(await agentMatch(400)); // wake-ups with transcripts, notes, direct messages and a failed call
+  lateDesign = parseReplayLines(await agentMatch(400, 3)); // and a design first saved and built at tick 300
 });
 
 const header = (lines: readonly ReplayLine[]) => lines.find((l): l is HeaderLine => l.k === 'header')!;
@@ -245,7 +246,7 @@ describe('reading lines', () => {
 
 describe('re-simulation of a match in progress', () => {
   it('checks every hash and answers as a whole-file engine does, when the lines come one at a time', () => {
-    for (const lines of [agents, scripted.slice(0, scripted.findIndex((l) => l.k === 'tick' && l.t === 700))]) {
+    for (const lines of [agents, lateDesign, scripted.slice(0, scripted.findIndex((l) => l.k === 'tick' && l.t === 700))]) {
       const full = new Resim(replayFromLines(lines));
       const live = new Resim(emptyReplay(header(lines)));
       expect(live.length).toBe(0);
@@ -259,8 +260,8 @@ describe('re-simulation of a match in progress', () => {
       expect(got.checked).toBe(want.checked);
       expect(got.checked).toBeGreaterThan(2);
       expect(got.mismatches).toEqual([]);
-      // Snapshots taken before the later designs arrived are still good: going back uses them.
-      expect(lines.findIndex((l) => l.k === 'design' && l.id > 0 && lines.indexOf(l) > lines.findIndex((x) => x.k === 'tick' && x.t === 250))).toBeGreaterThan(0);
+      // Snapshots taken before a later design arrived are still good: going back uses them.
+      if (lines === lateDesign) expect(lines.findIndex((l) => l.k === 'design' && l.name === 'digger')).toBeGreaterThan(lines.findIndex((x) => x.k === 'tick' && x.t === 250));
       const unit = full.seekTick(150).state.units.find((u) => u.kind === 'bot')!.id;
       for (const frame of [149, 5, full.length - 1, 320]) {
         expect(live.inspect(frame, unit)).toEqual(full.inspect(frame, unit));
@@ -320,7 +321,7 @@ describe('the recorded-replay source', () => {
 
   it('turns a replay into the events a runner would send: prep, batches that end on a tick, done', () => {
     const events = replayEvents(agents, 25);
-    expect(events.map((e) => e.seq)).toEqual(events.map((_e, i) => i));
+    expect(events.map((e) => e.seq)).toEqual(events.map((_e, i) => i + 1)); // counted from 1, as the runner counts
     expect(events[0]).toMatchObject({ type: 'status', phase: 'prep', tick: 0, tickCap: header(agents).rules.tickCap });
     expect(events[events.length - 1]).toMatchObject({ type: 'status', phase: 'done', tick: 400 });
     const sent = events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
@@ -331,7 +332,7 @@ describe('the recorded-replay source', () => {
     for (const e of lineEvents.slice(1)) expect(['tick', 'wake', 'cmd', 'design']).toContain(e.lines[0].k);
     const statuses = events.filter((e) => e.type === 'status') as Extract<RunnerEvent, { type: 'status' }>[];
     expect(statuses.map((s) => s.tick)).toEqual([0, ...lineEvents.map((_e, i) => (i + 1) * 25), 400]);
-    expect(spendOf(statuses[statuses.length - 1].spend)).toHaveLength(header(agents).factions.length);
+    expect(statuses[statuses.length - 1].spend.map((s) => s.name)).toEqual(header(agents).factions.map((f) => f.name));
   });
 
   it('feeds a session at the chosen rate; the session ends as the file read whole', () => {
@@ -414,14 +415,14 @@ describe('the WebSocket source', () => {
     last().open();
     expect(session.state.connected).toBe(true);
     for (const e of events.slice(0, 4)) last().send(e);
-    last().send('not json'); last().send('null'); last().send({ seq: 2, type: 'lines', lines: [{ k: 'tick' }] }); // noise and a repeat
-    expect(source.seq).toBe(3);
+    last().send('not json'); last().send('null'); last().send({ seq: 3, type: 'lines', lines: [{ k: 'tick' }] }); // noise and a repeat
+    expect(source.seq).toBe(4);
     last().drop();
     expect(session.state).toMatchObject({ connected: false, error: 'the connection was lost; trying again', phase: 'running' });
     vi.advanceTimersByTime(99);
     expect(FakeSocket.made).toHaveLength(1);
     vi.advanceTimersByTime(1);
-    expect(last().url).toBe('ws://host/api/matches/abc/live?from=3');
+    expect(last().url).toBe('ws://host/api/matches/abc/live?from=5'); // the first one wanted, as the server reads it
     last().drop(); // never opened: wait twice as long
     vi.advanceTimersByTime(199);
     expect(FakeSocket.made).toHaveLength(2);
@@ -441,16 +442,57 @@ describe('the WebSocket source', () => {
     expect(picture(session.model!, session.timeline!.events(), session.feed!)).toEqual(whole(agents));
   });
 
+  it('fills a gap from the replay so far, then carries on with the stream, each line once', async () => {
+    const events = replayEvents(agents, 100);
+    const lineEvents = events.filter((e) => e.type === 'lines');
+    // The server has let go of everything before the third batch of lines.
+    const from = lineEvents[2].seq, line = lineEvents[0].lines.length + lineEvents[1].lines.length;
+    const asked: string[] = [];
+    let give!: (bytes: Uint8Array) => void;
+    const fetchReplay = (url: string) => { asked.push(url); return new Promise<Uint8Array>((ok) => { give = ok; }); };
+    const source = new SocketSource('ws://host/api/matches/abc/live', { connect, retryMs: 100, fetchReplay });
+    const got: ReplayLine[] = [];
+    source.onLines((l) => got.push(...l));
+    const session = new LiveSession(source);
+    await new Promise((ok) => setTimeout(ok, 5));
+    last().open();
+    last().send({ type: 'gap', from, line, replayUrl: '/api/matches/abc/replay' });
+    const rest = events.filter((e) => e.seq >= from);
+    for (const e of rest.slice(0, 3)) last().send(e); // these arrive while the replay is being fetched
+    expect(asked).toEqual(['/api/matches/abc/replay']);
+    expect(got).toEqual([]);
+    // The replay so far has more than the gap needs (the runner is ahead of the stream): only the missing lines are used.
+    give(new TextEncoder().encode(agents.slice(0, line + 40).map((l) => JSON.stringify(l)).join('\n')));
+    await new Promise((ok) => setTimeout(ok, 5));
+    expect(got).toEqual(agents.slice(0, line + rest.slice(0, 3).flatMap((e) => (e.type === 'lines' ? e.lines : [])).length));
+    for (const e of rest.slice(3)) last().send(e);
+    expect(got).toEqual(agents);
+    expect(session.state.phase).toBe('done');
+    expect(picture(session.model!, session.timeline!.events(), session.feed!)).toEqual(whole(agents));
+
+    // A replay that cannot be had: said plainly, and nothing more comes.
+    const errors: string[] = [];
+    const broken = new SocketSource('ws://host/live', { connect, fetchReplay: async () => { throw new Error('503'); } });
+    broken.onError((m, fatal) => errors.push(`${m}${fatal ? ' (fatal)' : ''}`));
+    await new Promise((ok) => setTimeout(ok, 5));
+    last().open();
+    last().send({ type: 'gap', from: 9, line: 500, replayUrl: '/r' });
+    await new Promise((ok) => setTimeout(ok, 5));
+    expect(errors).toEqual(['the earlier part of this match could not be loaded; reload the page to try again (fatal)']);
+    expect(last().closed).toBe(true);
+  });
+
   it('passes on the runner\'s error and its failed status, and gives up when told to', () => {
     vi.useFakeTimers();
     const source = new SocketSource('ws://host/live?x=1', { connect, retryMs: 10, giveUpAfter: 2 });
     const session = new LiveSession(source);
     vi.advanceTimersByTime(0);
     last().open();
-    last().send({ seq: 0, type: 'status', phase: 'prep', tick: 0, tickCap: 900, spend: [{ usd: 0.5 }, 2, 'x', { cost: 1 }] });
-    expect(session.state).toMatchObject({ phase: 'prep', tickCap: 900, spend: [0.5, 2, null, 1] });
-    last().send({ seq: 1, type: 'error', message: 'the model endpoint refused the key' });
-    last().send({ seq: 2, type: 'status', phase: 'failed', tick: 0, tickCap: 900, spend: [] });
+    const usage = { calls: 1, input: 1, cacheRead: 0, cacheWrite: 0, output: 1 };
+    last().send({ seq: 1, type: 'status', phase: 'prep', tick: 0, tickCap: 900, spend: [{ name: 'red', model: 'm', usage, usd: 0.5 }, { name: 'blue', model: 'x', usage, usd: null }], spendUsd: 0.5 });
+    expect(session.state).toMatchObject({ phase: 'prep', tickCap: 900, spend: [0.5, null] });
+    last().send({ seq: 2, type: 'error', message: 'a warning', fatal: false });
+    last().send({ seq: 3, type: 'status', phase: 'failed', tick: 0, tickCap: 900, spend: [], spendUsd: 0, message: 'the model endpoint refused the key' });
     expect(session.state).toMatchObject({ phase: 'failed', error: 'the model endpoint refused the key' });
     expect(last().closed).toBe(true);
     expect(liveText(session.state)).toEqual({ head: 'FAILED', detail: 'the model endpoint refused the key' });
@@ -459,7 +501,7 @@ describe('the WebSocket source', () => {
     const never = new SocketSource('ws://host/live?x=1', { connect: (u) => { if (fatal.length) throw new Error('refused'); return connect(u); }, retryMs: 10, giveUpAfter: 2 });
     never.onError((_m, f) => fatal.push(f));
     vi.advanceTimersByTime(0);
-    last().send({ seq: 7, type: 'status', phase: 'running', tick: 1, tickCap: 2, spend: null });
+    last().send({ seq: 7, type: 'status', phase: 'running', tick: 1, tickCap: 2, spend: [], spendUsd: 0 });
     last().drop();
     vi.advanceTimersByTime(10);
     expect(fatal).toEqual([false, true]);

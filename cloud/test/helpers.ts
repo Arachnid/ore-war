@@ -1,5 +1,5 @@
 import { env, exports } from 'cloudflare:workers';
-import type { CreateMatchResponse, MatchInfo } from '../src/protocol';
+import type { CreateMatchResponse, MatchInfo } from '../../src/server/api';
 import type { TestEnv } from './worker';
 
 export const E = env as unknown as TestEnv;

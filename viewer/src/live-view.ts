@@ -1,11 +1,15 @@
 // What the page shows of a match in progress: a LIVE mark with the phase, the tick the runner has reached and
 // what the agents have spent, and a button that follows the newest tick. Reads `controller.live`; acts only
 // through the controller. Its elements and their styles are made here, so the page itself does not change.
+import { stopMatch } from './app/api';
+import { forgetStopToken, stopTokenFor } from './app/stop-token';
 import type { Controller, LiveState } from './controller';
 
 const STYLE = `
   #live { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); font-size: 11px; color: var(--dim); white-space: nowrap; }
-  #live[hidden], #follow[hidden] { display: none; }
+  #live[hidden], #follow[hidden], #stop[hidden] { display: none; }
+  #stop { align-self: center; margin: 0 10px; padding: 3px 10px; background: #3a1f1f; border: 1px solid #f87171; border-radius: 3px; color: #fecaca; cursor: pointer; white-space: nowrap; }
+  #stop:disabled { opacity: 0.6; cursor: default; }
   #live b { font-size: 12px; letter-spacing: 0.12em; color: #f87171; }
   #live b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: live-pulse 1.4s ease-in-out infinite; }
   #live.over b { color: var(--dim); } #live.over b::before { animation: none; }
@@ -38,7 +42,8 @@ export class LiveView {
   private button = document.createElement('button');
   private shown = '';
 
-  constructor(private ctl: Controller, private factions: readonly string[]) {
+  /** `stop`: the creator's Stop button (see stopButton), shown beside the mark while the match is live. */
+  constructor(private ctl: Controller, private factions: readonly string[], private stop: HTMLElement | null = null) {
     const style = document.createElement('style');
     style.textContent = STYLE;
     document.head.append(style);
@@ -46,6 +51,7 @@ export class LiveView {
     this.box.setAttribute('role', 'status');
     this.box.append(this.head, this.detail);
     document.getElementById('brand')!.after(this.box);
+    if (stop) this.box.after(stop);
     this.button.id = 'follow'; this.button.hidden = true;
     this.button.textContent = 'Live';
     this.button.addEventListener('click', () => ctl.follow(!ctl.live?.following));
@@ -62,6 +68,7 @@ export class LiveView {
     this.box.hidden = !live;
     const open = !!live && live.phase !== 'done' && live.phase !== 'failed';
     this.button.hidden = !open;
+    if (this.stop) this.stop.hidden = !open;
     if (!live) return;
     const { head, detail } = liveText(live);
     this.head.textContent = head; this.detail.textContent = detail;
@@ -73,4 +80,21 @@ export class LiveView {
     this.button.title = live.following ? 'Following the newest tick; scrub back or pause to stop' : 'Go to the newest tick and stay with it (End)';
     this.button.setAttribute('aria-pressed', String(live.following));
   }
+}
+
+/** The Stop button for a hosted match, for the tab that created it: null when this tab holds no stop token for it
+ *  (the setup page keeps the token in sessionStorage). Stopping ends the match at its next wake-up; the replay is kept. */
+export function stopButton(id: string): HTMLButtonElement | null {
+  const token = stopTokenFor(id);
+  if (!token) return null;
+  const button = document.createElement('button');
+  button.id = 'stop';
+  const idle = () => { button.disabled = false; button.textContent = 'Stop match'; };
+  idle();
+  button.title = 'End this match at its next wake-up. The replay is kept.';
+  button.addEventListener('click', () => {
+    button.disabled = true; button.textContent = 'Stopping…';
+    stopMatch(id, token).then(() => forgetStopToken(id), (e: unknown) => { idle(); button.title = `The match was not stopped. ${e instanceof Error ? e.message : ''}`; });
+  });
+  return button;
 }

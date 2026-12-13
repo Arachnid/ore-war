@@ -1,6 +1,6 @@
 // The room's view of the runner: four calls and a shutdown. The real client speaks the runner's HTTP API to
 // the Container's Durable Object; tests bind a fake runner in its place (or hand the room another RunnerClient).
-import type { MatchRequest, RunnerEvent } from './protocol';
+import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 
 export interface RunnerClient {
   /** Boots the runner if needed and starts the match. The request carries the API keys; it is not kept. */
@@ -45,14 +45,14 @@ async function errorText(response: Response): Promise<string> {
 /** Parses a Server-Sent Events body into runner events. The sequence number is the `id:` field (or `seq` in the
  *  data), the type is the `event:` field (or `type` in the data), the rest is the JSON data. */
 export async function* parseSse(body: ReadableStream<Uint8Array>): AsyncGenerator<RunnerEvent> {
-  const reader = body.pipeThrough(new TextDecoderStream()).getReader();
+  const reader = body.getReader(), decoder = new TextDecoder();
   let buffer = '';
   let id: string | undefined, event: string | undefined, data: string[] = [];
   try {
     for (;;) {
       const { done, value } = await reader.read();
       if (done) return;
-      buffer += value;
+      buffer += decoder.decode(value, { stream: true });
       let nl: number;
       while ((nl = buffer.indexOf('\n')) >= 0) {
         const line = buffer.slice(0, nl).replace(/\r$/, '');
