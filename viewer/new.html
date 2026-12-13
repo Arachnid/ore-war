@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Ore War: new match</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the form</a>
+<header id="top">
+  <a id="brand" href="/" data-route="gallery"><b>ORE WAR</b><span>strategy played by models</span></a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="gallery">Matches</a>
+    <a class="button primary" href="/new" data-route="new" aria-current="page">New match</a>
+  </nav>
+</header>
+<main id="main">
+  <h1>New match</h1>
+  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction uses your own API key and your provider bills you for it.</p>
+
+  <div id="errors" hidden tabindex="-1" role="alert" aria-labelledby="errors-title">
+    <h2 id="errors-title">This match cannot start yet</h2>
+    <ul id="errors-list"></ul>
+  </div>
+
+  <!-- method="post" so that a submit before the script loads can never put a key in the address -->
+  <form id="setup" method="post" action="/api/matches" novalidate autocomplete="off">
+    <fieldset id="map-field" aria-describedby="map-error">
+      <legend>Map</legend>
+      <div id="maps" class="maps" role="radiogroup" aria-label="Map"><p class="note" id="maps-loading">Loading maps…</p></div>
+      <ul class="legend" aria-hidden="true">
+        <li><i style="--c:#59616b"></i>rock</li><li><i style="--c:#1f4f7a"></i>water</li><li><i style="--c:#d98a3d"></i>ore</li><li><i style="--c:#4cc3d9"></i>fuel well</li><li><i style="--c:#e5484d"></i>base sites</li>
+      </ul>
+      <p class="error" id="map-error" hidden></p>
+    </fieldset>
+
+    <fieldset id="factions-field" aria-describedby="factions-note factions-error">
+      <legend>Factions</legend>
+      <div id="factions"></div>
+      <div class="row">
+        <button type="button" id="add-faction">Add a faction</button>
+        <span class="note" id="factions-note" role="status"></span>
+      </div>
+      <p class="error" id="factions-error" hidden></p>
+      <p class="keynote" id="key-note"><b>What happens to your API key.</b> It is sent once, in the body of this request, over an encrypted connection. The server holds it in memory for this match only, uses it to call the model you named, and drops it when the match ends. It is never stored, never logged, and never written to the replay. This page does not keep it either: it is not put in the address, in browser storage or in the console, and the field is cleared when the match starts.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Limits</legend>
+      <div class="grid">
+        <div class="field">
+          <label for="tick-cap">Tick cap</label>
+          <input type="text" inputmode="numeric" id="tick-cap" name="tickCap" value="3000" aria-describedby="tick-cap-hint tick-cap-error" required>
+          <p class="hint" id="tick-cap-hint">The match ends at this tick if no faction has won. At most 9000.</p>
+          <p class="error" id="tick-cap-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="spend-cap">Spend cap, US dollars</label>
+          <input type="text" inputmode="decimal" id="spend-cap" name="spendCapUsd" value="5" aria-describedby="spend-cap-hint spend-cap-error">
+          <p class="hint" id="spend-cap-hint">All factions together, at list prices. At most 100.</p>
+          <p class="error" id="spend-cap-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="seed">Seed (optional)</label>
+          <input type="text" inputmode="numeric" id="seed" name="seed" value="" aria-describedby="seed-hint seed-error">
+          <p class="hint" id="seed-hint">Leave empty for a random one.</p>
+          <p class="error" id="seed-error" hidden></p>
+        </div>
+      </div>
+      <ul id="estimate" aria-label="What this match may cost" aria-live="polite"></ul>
+    </fieldset>
+
+    <div class="actions">
+      <button type="submit" class="primary" id="start">Start the match</button>
+      <span class="note" id="progress" role="status"></span>
+    </div>
+  </form>
+
+  <section id="done" hidden tabindex="-1" aria-labelledby="done-title">
+    <h2 id="done-title">The match has started</h2>
+    <dl>
+      <dt>Watch it at</dt>
+      <dd><a id="watch-link" href="/"></a></dd>
+      <dt>Stop token</dt>
+      <dd><code id="stop-token"></code> <button type="button" class="small" id="copy-token">Copy</button> <span class="note" id="copied" role="status"></span></dd>
+    </dl>
+    <p id="keep-note"><b>Keep this token.</b> It is the only way to stop this match early, and it is not shown again. This browser tab remembers it until you close the tab, so the watch page here can offer Stop; nobody else can stop the match.</p>
+    <p id="no-token-note" hidden>The server gave no stop token, so this match runs to its tick cap or spend cap.</p>
+    <div class="actions"><a class="button primary" id="watch-go" href="/">Watch the match</a><a class="button" href="/" data-route="gallery">Back to matches</a></div>
+  </section>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript to set up a match.</p></noscript>
+<script type="module" src="/src/app/new.ts"></script>
+</body>
+</html>

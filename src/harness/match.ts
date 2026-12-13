@@ -2,7 +2,7 @@ import { HARNESS, RULES, type Budgets, type Rules } from '../config';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { Command, MapFile } from '../sim/types';
-import { b64encode, type WakeLine } from '../replay/format';
+import { b64encode, type ReplayLine, type WakeLine } from '../replay/format';
 import { MatchRecorder } from '../replay/record';
 import { ReplayWriter } from '../replay/writer';
 import type { Agent, WakeRecord } from './agent';
@@ -33,6 +33,13 @@ export interface MatchSetup {
   examples?: boolean;
   /** Called at every wake-up. `snapshot` returns the replay so far, for saving a long match as it goes. */
   onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
+  /** Told of every replay line as it is written, in file order. For streaming a match as it runs. */
+  onLine?: (line: ReplayLine) => void;
+  /** Asked at every wake-up after the first. A reason ends the match there, before anyone is woken: the replay
+   *  ends at that tick with the reason in its end line, and verifies like any other. */
+  shouldStop?: () => string | false | undefined;
+  /** Called after every tick. A promise is waited for, which lets a server answer requests during a long match. */
+  onTick?: (tick: number) => void | Promise<void>;
 }
 export interface MatchResult {
   replay: Uint8Array;
@@ -40,7 +47,9 @@ export interface MatchResult {
   ranking: number[];
   /** Each faction's place, 0 best; factions that drew share a place. See Match.placings. */
   places: number[];
-  ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[] }
+  ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[];
+  /** Why the match was stopped early, if `shouldStop` ended it. */
+  stopped?: string }
 
 export const DEFAULT_BUDGETS: Budgets = {
   toolCallsPerWake: HARNESS.toolCallsPerWake, outputTokensPerWake: HARNESS.outputTokensPerWake,
@@ -52,7 +61,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const budgets = { ...DEFAULT_BUDGETS, ...setup.budgets };
   const names = setup.factions.map((f) => f.name);
   const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules: setup.rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
-  const writer = new ReplayWriter();
+  const writer = new ReplayWriter(setup.onLine);
   const rec = new MatchRecorder(writer, match);
   rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })));
 
@@ -74,11 +83,14 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied }), agent: f.makeAgent(system) };
   }));
 
-  let skipped = 0, started = false;
+  let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());
   while (!match.finished()) {
     const tick = match.state.tick;
     if (tick % match.rules.wakeInterval === 0) {
+      // Never at tick 0: a replay with no ticks has nothing to verify.
+      stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
+      if (stopped) break;
       applied.length = 0;
       const awake = sides.filter((_s, i) => match.state.factions[i].alive);
       const reports = await Promise.all(awake.map(async (side) => {
@@ -111,9 +123,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     }
     rec.tick(match.tick());
     for (const side of sides) side.view.track(match);
+    const wait = setup.onTick?.(match.state.tick);
+    if (wait) await wait;
   }
-  rec.end();
-  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage };
+  rec.end(stopped);
+  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, ...(stopped ? { stopped } : {}) };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
