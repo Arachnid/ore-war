@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { RULES, type Budgets } from '../config';
 import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
+import { generateMap, parseRandomMapName } from '../sim/mapgen';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
 import { LIMITS, type CommentaryCaps, type CommentaryRequest, type FactionRequest } from './protocol';
@@ -77,10 +78,11 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
 
   // The map is a name, never a path: only letters, digits, "-" and "_" get as far as the file system.
   const named = typeof body.map === 'string' ? /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(\.json)?$/.exec(body.map) : null;
-  if (!named) return bad('map: must be the name of a map in maps/, such as "faultline"');
+  if (!named) return bad('map: must be the name of a map in maps/, such as "faultline", or of a random map, such as "random-2p-17"');
   const mapPath = join(o.mapsDir, `${named[1]}.json`);
-  if (!existsSync(mapPath)) return bad(`map: there is no map called "${named[1]}"`);
-  const map = JSON.parse(readFileSync(mapPath, 'utf8')) as MapFile;
+  const random = parseRandomMapName(named[1]);
+  if (!random && !existsSync(mapPath)) return bad(`map: there is no map called "${named[1]}"`);
+  const map = random ? generateMap(random) : JSON.parse(readFileSync(mapPath, 'utf8')) as MapFile;
 
   const seed = body.seed === undefined ? Math.floor(Math.random() * 0x7fffffff) + 1 : body.seed;
   if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return bad('seed: must be a whole number from 0 to 4294967295');
