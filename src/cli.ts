@@ -180,8 +180,9 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     const key = keyOf(f);
     const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
-    if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
+    let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+    // An endpoint may echo the key in its error, and the transcript holds whatever the model and its tools said.
+    if (key.length >= 4) file = JSON.parse(JSON.stringify(file).split(JSON.stringify(key).slice(1, -1)).join('[key]')) as typeof file;
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });
     writePrep(path, file);
