@@ -49,7 +49,7 @@ export class Ui {
     }
     $('source-close').addEventListener('click', () => $<HTMLDialogElement>('source').close());
     window.addEventListener('keydown', (e) => this.key(e));
-    window.addEventListener('resize', () => { this.marks(); this.dirty = true; });
+    window.addEventListener('resize', () => { this.dirty = true; });
 
     this.scale = Math.min(176 / model.map.width, 178 / model.map.height);
     this.terrain = this.miniTerrain();
@@ -60,7 +60,6 @@ export class Ui {
     };
     mini.addEventListener('pointerdown', (e) => { mini.setPointerCapture(e.pointerId); jump(e); });
     mini.addEventListener('pointermove', (e) => { if (e.buttons & 1) jump(e); });
-    this.marks();
     this.inspector = new Inspector(model, ctl);
   }
 
@@ -276,20 +275,5 @@ export class Ui {
     const { width, height } = this.scene.app.screen, w = width / (CELL * camera.zoom), hgt = height / (CELL * camera.zoom);
     g.strokeStyle = '#ffffff'; g.lineWidth = 1;
     g.strokeRect(Math.round((camera.x - w / 2) * s) + 0.5, Math.round((camera.y - hgt / 2) * s) + 0.5, Math.round(w * s), Math.round(hgt * s));
-  }
-
-  /** Ticks on the timeline where a unit was lost (short) or a faction eliminated (tall). */
-  private marks(): void {
-    const c = $<HTMLCanvasElement>('marks'), w = c.clientWidth, hgt = c.clientHeight, dpr = window.devicePixelRatio || 1;
-    c.width = Math.max(1, Math.round(w * dpr)); c.height = Math.max(1, Math.round(hgt * dpr));
-    const g = c.getContext('2d')!, pad = 8, span = Math.max(1, this.model.length - 1);
-    g.scale(dpr, dpr);
-    for (const e of this.model.events) {
-      if (e.type !== 'died' && e.type !== 'eliminated') continue;
-      const x = pad + (e.frame / span) * (w - 2 * pad), tall = e.type === 'eliminated';
-      g.fillStyle = css(this.model.factions[e.faction ?? -1]?.colour ?? 0xffffff);
-      g.globalAlpha = tall ? 1 : 0.7;
-      g.fillRect(Math.round(x), tall ? 0 : hgt - 7, tall ? 2 : 1, tall ? hgt : 7);
-    }
   }
 }

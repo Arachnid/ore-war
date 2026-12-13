@@ -3,6 +3,8 @@ import { Controller } from './controller';
 import { ReplayModel } from './model';
 import { LocalResim, WorkerResim, type ResimSource } from './resim-client';
 import { Scene } from './scene';
+import { timelineEvents } from './timeline';
+import { TimelineView } from './timeline-view';
 import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
@@ -42,6 +44,8 @@ async function start(bytes: Uint8Array): Promise<void> {
   const scene = new Scene(model, controller);
   await scene.init(document.getElementById('map') as HTMLCanvasElement, document.getElementById('stage')!);
   const ui = new Ui(model, controller, scene);
+  controller.useTimeline(timelineEvents(model));
+  const timeline = new TimelineView(model, controller);
   ui.fit();
   scene.app.ticker.add(() => ui.flush());
 
@@ -56,7 +60,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (params.get('inspect') === '1') controller.openInspector(true);
   ui.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, ready: true };
 }
 
 async function load(): Promise<void> {

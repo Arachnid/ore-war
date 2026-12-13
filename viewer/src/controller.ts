@@ -2,6 +2,7 @@
 // so a script (or later, a commentary agent) can drive the viewer the same way.
 import type { Inspection, ResimSource } from './resim-client';
 
+import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
 
@@ -12,6 +13,8 @@ export interface ViewState {
   inspector: boolean;
   /** The 1 KB page of memory the inspector shows; null picks one (the first with changes, or with anything in it). */
   memoryPage: number | null;
+  /** What the timeline leaves out. */
+  timeline: Required<TimelineFilter>;
 }
 type Listener = (s: ViewState) => void;
 
@@ -21,9 +24,10 @@ export class Controller {
   time = 0;
   private listeners = new Set<Listener>();
   private resim: ResimSource | null = null;
+  private timeline: readonly TimelineEvent[] = [];
 
   constructor(readonly length: number, camera: Camera) {
-    this.state = { tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null };
+    this.state = { tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
@@ -65,6 +69,24 @@ export class Controller {
     return this.resim.inspect(Math.max(0, Math.min(this.last(), Math.round(frame))), unitId);
   }
 
+  /** Give the controller the replay's timeline events (see timeline.ts), so it can list and jump to them. */
+  useTimeline(events: readonly TimelineEvent[]): void { this.timeline = events; this.changed(); }
+  /** The timeline's events, filtered by `filter`, or by what the timeline shows now when it is left out. */
+  events(filter: TimelineFilter = this.state.timeline): TimelineEvent[] { return filterEvents(this.timeline, filter); }
+  /** Change what the timeline leaves out; a field left out stays as it was. */
+  setTimelineFilter(f: TimelineFilter): void {
+    this.state.timeline = { hideKinds: [...(f.hideKinds ?? this.state.timeline.hideKinds)], hideFactions: [...(f.hideFactions ?? this.state.timeline.hideFactions)] };
+    this.changed();
+  }
+  /** Pause at an event (or the event with that index), centre on where it happened and select its unit. */
+  jumpToEvent(e: TimelineEvent | number): void {
+    const ev = typeof e === 'number' ? this.timeline[e] : e;
+    if (!ev) return;
+    this.pause();
+    this.goTo(ev.frame);
+    if (ev.x !== undefined && ev.y !== undefined) this.setCamera(ev.x + 0.5, ev.y + 0.5, Math.max(this.state.camera.zoom, 1.5));
+    if (ev.id !== undefined) this.select(ev.id);
+  }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
   /** Called once per drawn frame with the milliseconds since the last one. */

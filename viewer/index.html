@@ -43,9 +43,21 @@
   #transport button:hover { background: #343c47; }
   #transport button.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
   #play { min-width: 64px !important; font-weight: 700; }
-  #timeline { position: relative; flex: 1; height: 28px; }
-  #marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
-  #scrub { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; background: transparent; accent-color: var(--accent); }
+  #timeline { position: relative; flex: 1; height: 64px; }
+  #marks { position: absolute; left: 0; top: 2px; width: 100%; display: block; } /* height: set by timeline-view.ts */
+  #scrub { position: absolute; left: 0; bottom: 0; width: 100%; height: 18px; margin: 0; background: transparent; accent-color: var(--accent); }
+  #tl-head { position: absolute; top: 0; width: 1px; margin-left: -0.5px; background: var(--accent); pointer-events: none; }
+  #tl-tip { position: absolute; bottom: calc(100% + 4px); z-index: 10; max-width: 560px; background: rgba(14, 16, 19, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; pointer-events: none; white-space: nowrap; }
+  #tl-tip[hidden], #tl-menu[hidden] { display: none; }
+  #tl-tip div { overflow: hidden; text-overflow: ellipsis; }
+  #tl-tip i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--c); }
+  #tl-tip .t { color: var(--dim); display: inline-block; min-width: 3.6em; }
+  #tl-tip .more { color: var(--dim); }
+  #tl-wrap { position: relative; }
+  #tl-menu { position: absolute; bottom: calc(100% + 6px); right: 0; z-index: 10; background: #12151a; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 6px 10px; min-width: 190px; }
+  #tl-menu h3 { margin: 4px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  #tl-menu label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
+  #tl-menu label i { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; }
   #tick { min-width: 104px; text-align: right; }
   #speeds { display: flex; gap: 3px; }
 
@@ -134,7 +146,8 @@
     <button id="back" title="Back one tick (Left arrow)" aria-label="Back one tick">◀</button>
     <button id="play" title="Play or pause (Space)">Play</button>
     <button id="fwd" title="Forward one tick (Right arrow)" aria-label="Forward one tick">▶</button>
-    <div id="timeline"><canvas id="marks"></canvas><input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Tick"></div>
+    <div id="timeline"><canvas id="marks" aria-label="Events: click a mark to go there"></canvas><div id="tl-head"></div><input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Tick"><div id="tl-tip" hidden></div></div>
+    <div id="tl-wrap"><button id="tl-filter" title="Choose which events the timeline marks">Events</button><div id="tl-menu" hidden></div></div>
     <div id="tick" class="mono">0 / 0</div>
     <div id="speeds" role="group" aria-label="Speed"></div>
     <button id="fit" title="Show the whole map">Fit</button>
