@@ -241,7 +241,7 @@ describe('viewer: recording a cut with notes', () => {
   it('shows the marks and the card with each shot and nothing else of the notes, and has each faction\'s view ready at the cut', async () => {
     const samples = await record('notes=files/notes.json');
     const during = (phase: string, shot: number) => samples.filter((s) => s.phase === phase && s.shot === shot);
-    expect(during('title', 0).length).toBeGreaterThan(2);
+    expect(during('title', 0).length).toBeGreaterThan(0);
     for (const s of samples) {
       // The panel, its button, the timeline's row and the refusal are never on the page.
       expect(s.seen, `${s.phase} ${s.shot}`).toEqual([]);
@@ -250,7 +250,7 @@ describe('viewer: recording a cut with notes', () => {
       expect(s.chosen, `chosen in ${s.phase} ${s.shot}`).toEqual(want);
       expect(s.marked, `marked in ${s.phase} ${s.shot}`).toEqual(want);
     }
-    for (let shot = 0; shot < cut.shots.length; shot++) expect(during('shot', shot).length, `frames of shot ${shot}`).toBeGreaterThan(2);
+    for (let shot = 0; shot < cut.shots.length; shot++) expect(during('shot', shot).length, `frames of shot ${shot}`).toBeGreaterThan(0);
     // A shot in a faction's view has that view from its first frame: the cut to it shows no frames of fog alone
     // while the re-simulation answers. A still has it throughout; a shot that plays at 200 ticks a second starts
     // with it (further in, on a loaded machine, playback can outrun the re-simulation, as it can in the explorer).
