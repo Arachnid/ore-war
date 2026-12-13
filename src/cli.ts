@@ -33,6 +33,7 @@ import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
 import { loadMap } from './sim/map';
+import { generateMap, parseRandomMapName } from './sim/mapgen';
 import type { MapFile } from './sim/types';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -128,10 +129,9 @@ function loaded(path: string, flags: Record<string, string>) {
   let cfg: ArenaConfig;
   try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
   const dir = dirname(resolve(path));
-  if (typeof cfg.map !== 'string') throw new UserError('config: "map" must be the path of a map file');
+  if (typeof cfg.map !== 'string') throw new UserError('config: "map" must be the path of a map file or a random map\'s name, such as "random-2p-17"');
   const mapPath = resolve(dir, cfg.map);
-  if (!existsSync(mapPath)) throw new UserError(`no such map file: ${mapPath}`);
-  const map: MapFile = JSON.parse(readFileSync(mapPath, 'utf8'));
+  const map = readMapRef(dir, cfg.map, 'map');
   if (!Array.isArray(cfg.factions) || cfg.factions.length < 2) throw new UserError('config: a match needs at least two factions');
   const names = new Set<string>();
   for (const f of cfg.factions) {
@@ -289,8 +289,8 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   let practice: MapFile | undefined;
   if (cfg.practiceMap !== undefined) {
     const path = resolve(dir, String(cfg.practiceMap));
-    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
-    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+    practice = readMapRef(dir, String(cfg.practiceMap), 'practice map');
+    try { loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
   }
   mkdirSync(out, { recursive: true });
   // --count n: n independent sessions per model, saved as prep-<name>-1.json … -n.json. One prep is one sample of
@@ -320,6 +320,18 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   return failed ? 1 : 0;
 }
 
+/** A map named in a config: the path of a map file, or a random map's name ("random-2p-17", "random-4p-9-frost")
+ *  when no file of that name is there. Throws a UserError naming `what` if it is neither. */
+function readMapRef(dir: string, ref: string, what: string): MapFile {
+  const path = resolve(dir, ref);
+  if (!existsSync(path)) {
+    const random = parseRandomMapName(ref);
+    if (random) return generateMap(random);
+    throw new UserError(`no such ${what} file: ${path}`);
+  }
+  try { return JSON.parse(readFileSync(path, 'utf8')) as MapFile; } catch (e) { throw new UserError(`${what} ${path}: ${(e as Error).message}`); }
+}
+
 /** Reads a series config (`arena rate`, `arena revise`): its maps, and every setup with the prep file it came from. */
 async function loadedSeries(path: string | undefined, flags: Record<string, string>, log: Log) {
   if (!path) throw new UserError(USAGE);
@@ -329,9 +341,8 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
   const dir = dirname(resolve(path));
   if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
   const maps = cfg.maps.map((m) => {
-    const file = resolve(dir, m);
-    if (!existsSync(file)) throw new UserError(`no such map file: ${file}`);
-    try { const map = JSON.parse(readFileSync(file, 'utf8')) as MapFile; loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
+    const file = resolve(dir, m), map = readMapRef(dir, m, 'map');
+    try { loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
   });
   if (new Set(maps.map((m) => m.name)).size !== maps.length) throw new UserError('config: two maps have the same name');
   const whole = (v: unknown, what: string, min: number): number | undefined => {
@@ -427,8 +438,8 @@ async function revise(args: string[], flags: Record<string, string>, log: Log): 
   let practice: MapFile | undefined;
   if (cfg.practiceMap !== undefined) {
     const path = resolve(dir, String(cfg.practiceMap));
-    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
-    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+    practice = readMapRef(dir, String(cfg.practiceMap), 'practice map');
+    try { loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
   }
   const P = { ...HARNESS.prep, ...cfg.prep };
   const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };

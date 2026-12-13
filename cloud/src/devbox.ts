@@ -2,7 +2,7 @@
 // when it next starts, so from match to match the agent finds the machine as it left it; its repository lives in
 // Artifacts. Each match it is on a branch of its own, made from main. The box has no internet. Four hosts are
 // answered here instead, so it holds no secret:
-//   gateway.ai.cloudflare.com  its model calls (HTTPS, intercepted), sent on with the Worker's gateway token
+//   ai.internal                its model calls, made with the Worker's AI binding as the runner's are (ai.ts)
 //   game.internal              its `orewar` commands, to the runner's door for its current match
 //   git.internal               the player's repository in Artifacts, with a short-lived token added
 //   store.internal             where its disk is saved (R2)
@@ -15,6 +15,7 @@
 import { Container, type OutboundHandlerContext } from '@cloudflare/containers';
 import { prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
 import type { PrepFile } from '../../src/harness/prep-file';
+import { AI_HOST, aiFetch } from './ai';
 import type { Env } from './env';
 
 export const BOX_PORT = 4096;
@@ -22,7 +23,6 @@ export const BOX_HOST = 'box.internal';
 export const GAME_HOST = 'game.internal';
 export const GIT_HOST = 'git.internal';
 export const STORE_HOST = 'store.internal';
-export const GATEWAY_HOST = 'gateway.ai.cloudflare.com';
 /** How long a stopped box may take to save its disk before it is killed. */
 export const KILL_AFTER_S = 300;
 /** The most a saved disk may weigh. */
@@ -32,7 +32,7 @@ export const PLAYERS = 'players';
 
 /** What a box needs to know about its current match, kept in its Durable Object for its outbound handlers. `deadline`
  *  (ms since the epoch): when it is stopped whatever is going on; 0 once the match has let it go. */
-export interface BoxConfig { matchId: string; repo: string; token: string; branch: string; deadline: number }
+export interface BoxConfig { matchId: string; repo: string; model: string; token: string; branch: string; deadline: number }
 
 /** The Artifacts binding, declared as loosely as this file uses it. */
 export interface ArtifactsRepo {
@@ -45,7 +45,7 @@ export interface ArtifactsNamespace {
   get(name: string): Promise<ArtifactsRepo>;
   create(name: string, opts?: { description?: string; setDefaultBranch?: string }): Promise<unknown>;
 }
-export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; REPLAYS?: R2Bucket; GATEWAY_ADMIN_TOKEN?: string; CLOUDFLARE_ACCOUNT_ID?: string; AI_GATEWAY_ID?: string }
+export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; REPLAYS?: R2Bucket }
 
 /** A player's repository name: its model, made safe. One repository per model. */
 export const repoName = (model: string): string => model.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'player';
@@ -59,7 +59,6 @@ export const diskKey = (repo: string): string => `devbox/${repo}/home.tgz`;
 export class DevBox extends Container<Env> {
   defaultPort = BOX_PORT;
   enableInternet = false;
-  interceptHttps = true;
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     // Idle for this long, it is stopped. Requests in flight hold this off, which is why there is a deadline as well.
@@ -79,14 +78,9 @@ export class DevBox extends Container<Env> {
     // Before anything that can hang: however this goes, the box is stopped at the deadline.
     await this.schedule(new Date(cfg.deadline), 'deadline', cfg.matchId);
     if (this.running) await this.stopAndWait();
-    const env = this.env as unknown as DevBoxEnv;
     await this.startAndWaitForPorts({
       ports: BOX_PORT,
-      startOptions: { envVars: {
-        OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch,
-        // OpenCode's gateway provider: the real token is put in on the way out, so the box gets a stand-in.
-        CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID ?? '', CLOUDFLARE_GATEWAY_ID: env.AI_GATEWAY_ID || 'default', CLOUDFLARE_API_TOKEN: 'set-by-the-worker',
-      } },
+      startOptions: { envVars: { OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model } },
       cancellationOptions: { instanceGetTimeoutMS: 90_000, portReadyTimeoutMS: 120_000 },
     });
   }
@@ -141,17 +135,15 @@ async function configOf(env: Env, ctx: OutboundHandlerContext): Promise<BoxConfi
 }
 const refuse = (status: number, message: string) => new Response(message, { status });
 
-/** The box's model calls: to this account's gateway only, with the Worker's token in place of the stand-in. */
-export async function gatewayFetch(request: Request, env: DevBoxEnv, fetcher: typeof fetch = fetch): Promise<Response> {
-  const url = new URL(request.url);
-  // OpenCode's gateway provider posts to the gateway itself (its universal endpoint); a provider's own route is below it.
-  const mine = `/v1/${env.CLOUDFLARE_ACCOUNT_ID}/${env.AI_GATEWAY_ID || 'default'}`;
-  if (!env.GATEWAY_ADMIN_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) return refuse(503, 'model calls from dev boxes are not set up on this server');
-  if (url.pathname !== mine && !url.pathname.startsWith(`${mine}/`)) return refuse(403, `only ${mine} is served`);
+/** The box's model calls: chat completions for its own model only, made with the Worker's AI binding and tagged with
+ *  the match and the player in the gateway's log. */
+export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig, 'matchId' | 'repo' | 'model'>): Promise<Response> {
+  let body: unknown;
+  try { body = await request.clone().json(); } catch { body = null; }
+  if (body && typeof body === 'object' && (body as { model?: unknown }).model !== cfg.model) return refuse(403, `this box may call ${cfg.model} only`);
   const headers = new Headers(request.headers);
-  headers.set('cf-aig-authorization', `Bearer ${env.GATEWAY_ADMIN_TOKEN}`);
-  headers.delete('authorization');
-  return fetcher(new Request(`https://${GATEWAY_HOST}${url.pathname}${url.search}`, { method: request.method, headers, body: request.body, redirect: 'manual', ...(request.body ? { duplex: 'half' } : {}) } as RequestInit));
+  headers.set('cf-aig-metadata', JSON.stringify({ app: 'ore-war', match: cfg.matchId, player: cfg.repo, via: 'devbox' }));
+  return aiFetch(new Request(request, { headers }), env);
 }
 
 /** The player's repository: git's smart HTTP to Artifacts, with a token minted for this request. */
@@ -183,7 +175,7 @@ export async function storeFetch(request: Request, bucket: R2Bucket | undefined,
 }
 
 DevBox.outboundByHost = {
-  [GATEWAY_HOST]: (request, env) => gatewayFetch(request, env as unknown as DevBoxEnv),
+  [AI_HOST]: async (request, env, ctx) => modelFetch(request, env as Env, await configOf(env as Env, ctx)),
   [GAME_HOST]: async (request, env, ctx) => {
     const e = env as Env, cfg = await configOf(e, ctx);
     const url = new URL(request.url);
@@ -231,7 +223,7 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   }
   const branch = matchBranch(o.matchId);
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
-  await box.boot({ matchId: o.matchId, repo, token: o.token, branch, deadline: o.deadline });
+  await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
   return { url: `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`, branch, setup: await prepFromRepo(artifactsSnapshot(handle, 'main'), o.model) };
 }
 
