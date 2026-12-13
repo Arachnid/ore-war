@@ -133,6 +133,8 @@ export const HARNESS = {
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
+  // the single wake-up of a one-shot match: everything the agent will ever do in it
+  oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },

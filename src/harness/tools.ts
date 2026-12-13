@@ -13,12 +13,16 @@ export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
   /** Every command sent to the game this wake-up, by any faction, in the order it was applied. Shared between factions. */
   applied?: Command[];
+  /** A one-shot match: there is no later wake-up, so nothing that waits for one (direct messages) is offered. */
+  oneShot?: boolean;
 }
 export interface ToolResult { text: string; isError?: boolean }
 type Args = Record<string, unknown>;
 interface Tool { def: ToolDef; matchOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
+/** Tools with no use when no agent is ever woken again. */
+const ONE_SHOT_HIDES = new Set(['send_dm']);
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string): ToolResult => ({ text });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -80,7 +84,7 @@ export class ToolExecutor {
   }
 
   /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  defs(): ToolDef[] { return this.tools.filter((t) => this.link || !t.matchOnly).map((t) => t.def); }
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link || !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
 
   beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
 
@@ -95,6 +99,7 @@ export class ToolExecutor {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
+    if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
     const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
     for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);

@@ -15,6 +15,15 @@ The owner asked for a one-shot mode for cheap evaluations: the agent is woken on
 - **Prep:** the blueprints chosen in prep are saved in the prep file and given to the base with its program at the start of each match. The example library starts with blueprints miner, relay, raider and gains `foreman`, a base program that builds miners and then raiders by itself. The default base program is still `base`, so scripted baselines play as before.
 - **Revisit if:** agents want the base to know more about its fleet than `seenSlot` on docked bots gives (a count of living bots per blueprint would be the next call), or the queue limit gets in the way.
 
+### One-shot matches
+- **Chosen:** `oneShot: true` in a match config (or `--one-shot true|false` on `arena run`) wakes every agent once, at tick 0, and then runs the match to its end with no model calls. It is the same tick-0 wake-up as an ordinary match, so the agent sees the map size, its base and what the base can see, has its prep library, and can still queue an opening by hand. After that the base program and the bots are the faction.
+- **Budgets:** the one wake-up gets `HARNESS.oneShot` (40 tool calls, 60,000 output tokens, the same as prep) unless the config's `budgets` says otherwise. An ordinary match gives 12 calls and 12,000 tokens at each of its wake-ups, so a 3,000-tick one-shot match costs roughly what three or four ordinary wake-ups do instead of thirty.
+- **Told to the agents:** the rules text describes the single wake-up; a "One-shot play" section says the base program has to run the faction; the report says it is the only one. `send_dm` is not offered, since no agent is woken to read a message. With `oneShot` in the config, `arena prep` tells the model its matches will be one-shot, so it prepares a base program that plays alone.
+- **Scripted baseline:** in a one-shot match a scripted faction sets the `foreman` base program and queues its relay, then nothing. `examples/one-shot.json` is two of them on faultline.
+- **Replays:** the header carries `oneShot: true`; nothing else changes, and they verify as before. Progress callbacks and the in-progress replay file still come every wake interval.
+- **Not done:** the hosted app does not offer one-shot yet (its request format and budget limits would need the setting); no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
+- **Revisit if:** one-shot results rank models differently from ordinary matches in ways that look like prompt artefacts, or agents spend the whole turn rewriting instead of adapting (shrink the budget).
+
 ## 2026-12-13: M3 hosted app
 
 - **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).

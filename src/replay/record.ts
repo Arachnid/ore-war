@@ -10,8 +10,8 @@ export class MatchRecorder {
   private hashed = -1;
   constructor(private w: ReplayWriter, private m: Match) {}
 
-  header(map: MapFile, seed: number, factions: { name: string; site: number; model: string; instructions?: string }[]): void {
-    this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: PARTS, factions });
+  header(map: MapFile, seed: number, factions: { name: string; site: number; model: string; instructions?: string }[], oneShot = false): void {
+    this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: PARTS, factions, ...(oneShot ? { oneShot: true } : {}) });
   }
   design(id: number): void {
     const d = this.m.designs[id];

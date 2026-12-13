@@ -31,7 +31,10 @@ export interface MatchSetup {
   recordImages?: boolean;
   /** False: a faction with no prep file starts with an empty library, and prompts carry no example designs. */
   examples?: boolean;
-  /** Called at every wake-up. `snapshot` returns the replay so far, for saving a long match as it goes. */
+  /** One-shot: every agent is woken once, at tick 0, and the match then runs to its end with no agent involved.
+   *  The budgets default to ONE_SHOT_BUDGETS; a faction's base program has to do the rest. */
+  oneShot?: boolean;
+  /** Called at every wake-up (in a one-shot match, every wake interval all the same). `snapshot` returns the replay so far, for saving a long match as it goes. */
   onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
   /** Told of every replay line as it is written, in file order. For streaming a match as it runs. */
   onLine?: (line: ReplayLine) => void;
@@ -56,14 +59,18 @@ export const DEFAULT_BUDGETS: Budgets = {
   maxTokensPerCall: HARNESS.maxTokensPerCall, contextTokens: HARNESS.contextTokens,
 };
 
+/** For the one wake-up of a one-shot match. */
+export const ONE_SHOT_BUDGETS: Budgets = { ...DEFAULT_BUDGETS, toolCallsPerWake: HARNESS.oneShot.toolCalls, outputTokensPerWake: HARNESS.oneShot.outputTokens };
+
 export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const n = setup.factions.length;
-  const budgets = { ...DEFAULT_BUDGETS, ...setup.budgets };
+  const oneShot = !!setup.oneShot;
+  const budgets = { ...(oneShot ? ONE_SHOT_BUDGETS : DEFAULT_BUDGETS), ...setup.budgets };
   const names = setup.factions.map((f) => f.name);
   const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules: setup.rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
   const writer = new ReplayWriter(setup.onLine);
   const rec = new MatchRecorder(writer, match);
-  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })));
+  rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })), oneShot);
 
   const secrets = (setup.secrets ?? []).filter((s) => s.length >= 4);
   const scrub = <T>(v: T): T => {
@@ -79,23 +86,26 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const examples = f.examples ?? setup.examples ?? true;
     const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
-    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples });
-    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied }), agent: f.makeAgent(system) };
+    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot });
+    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot }), agent: f.makeAgent(system) };
   }));
 
   let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());
   while (!match.finished()) {
     const tick = match.state.tick;
-    if (tick % match.rules.wakeInterval === 0) {
-      // Never at tick 0: a replay with no ticks has nothing to verify.
-      stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
-      if (stopped) break;
+    const due = tick % match.rules.wakeInterval === 0;
+    // Never at tick 0: a replay with no ticks has nothing to verify.
+    if (due) stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
+    if (stopped) break;
+    // One-shot: nobody is woken after tick 0, but whoever is watching still hears of progress.
+    if (due && oneShot && tick > 0) setup.onProgress?.(tick, () => writer.bytes());
+    else if (due) {
       applied.length = 0;
       const awake = sides.filter((_s, i) => match.state.factions[i].alive);
       const reports = await Promise.all(awake.map(async (side) => {
         side.tools.beginWake();
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot });
         // Each match starts with the base program chosen in prep.
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') });
         let record: WakeRecord;
