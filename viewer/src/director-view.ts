@@ -146,13 +146,18 @@ export class DirectorView {
     this.notes.destroy();
   }
 
+  /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
+   *  or a script sees every stretch of the cut drawn however slowly the machine draws; the next frame shows it. */
+  pass(ms: number): void { if (this.director.playing) this.director.advance(ms); }
+
   /** Once per drawn frame: move the cut on by the time that has passed and make the viewer show it. */
   private frame(): void {
     const now = performance.now(), passed = now - this.lastFrameAt, was = this.director.playing;
     this.lastFrameAt = now;
     if (this.startBy !== null && ((!this.warming && !this.scene.sight.now().waiting) || now >= this.startBy)) { this.startBy = null; this.director.play(); }
     // A recording keeps to the clock whatever a frame took, so that it ends when it should.
-    else if (was) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
+    // (With the clock in hand, `?clock=hand`, drawn frames move nothing: see `pass`.)
+    else if (was && !this.ctl.handClock) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
@@ -191,6 +196,7 @@ export class DirectorView {
       if (ctl.state.speed !== rate) ctl.setSpeed(rate);
       if (!ctl.state.playing) { ctl.goTo(s.tick); ctl.play(); }
       ctl.time = s.time - step;
+      if (ctl.handClock) { ctl.time = s.time; ctl.pass(0); } // no frame will move the controller on: put it there now
     } else {
       if (ctl.state.playing) ctl.pause();
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
