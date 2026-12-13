@@ -1,13 +1,15 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designStats, RULES } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designStats, RULES, type Rules } from '../config';
+import { practiceMap } from './practice';
+import { describeSimulation, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
-import type { Command, Unit } from '../sim/types';
+import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
-import type { Library, SavedDesign } from './library';
+import { Library, type SavedDesign } from './library';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -16,9 +18,11 @@ export interface MatchLink {
   /** A one-shot match: there is no later wake-up, so nothing that waits for one (direct messages) is offered. */
   oneShot?: boolean;
 }
+/** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
+export interface Practice { map?: MapFile; rules?: Partial<Rules> }
 export interface ToolResult { text: string; isError?: boolean }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
@@ -69,7 +73,11 @@ export class ToolExecutor {
   private registered = new Map<string, { id: number; design: SavedDesign }>();
   private tools: Tool[];
 
-  constructor(readonly lib: Library, private link?: MatchLink) { this.tools = this.build(); }
+  /** simulate_match runs so far this session. */
+  private simulations = 0;
+  private examples?: Promise<Library>;
+
+  constructor(readonly lib: Library, private link?: MatchLink, private practice: Practice = {}) { this.tools = this.build(); }
 
   /** The message and firmware arguments of queue_build and reflash, checked and turned into command fields. */
   private extras(a: Args): { cmd: { message?: number[]; firmware?: number }; said: string } | ToolResult {
@@ -84,7 +92,7 @@ export class ToolExecutor {
   }
 
   /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  defs(): ToolDef[] { return this.tools.filter((t) => (this.link || !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? !t.prepOnly : !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
 
   beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
 
@@ -99,6 +107,7 @@ export class ToolExecutor {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
+    if (tool.prepOnly && this.link) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
     const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
@@ -194,6 +203,57 @@ export class ToolExecutor {
           this.lib.tests.set(a.name.slice(0, 40), a.source);
           const body = [r.passed ? 'PASSED' : 'FAILED', ...r.failures.map((f) => `failed: ${f}`), ...(r.error ? [`error: ${r.error}`] : []), ...(r.output.length ? ['output:', ...r.output] : [])].join('\n');
           return r.passed ? ok(body) : err(body);
+        },
+      },
+      {
+        prepOnly: true,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+          schema: obj({
+            base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
+            opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 },
+          }) },
+        run: async (a) => {
+          if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this session are used`);
+          for (const k of ['ticks', 'seed', 'site']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
+          const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
+          const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
+          if (typeof mine === 'string') return err(mine);
+          if (a.base !== undefined && typeof a.base !== 'string') return err('base must be the name of a saved base design');
+          const opening: SimSide['opening'] = [];
+          if (a.opening !== undefined) {
+            if (!Array.isArray(a.opening) || a.opening.length > HARNESS.buildCountMax) return err(`opening must be a list of at most ${HARNESS.buildCountMax} builds`);
+            for (const o of a.opening as Args[]) {
+              if (!o || typeof o.design !== 'string') return err('opening: every build needs a design');
+              const count = o.count === undefined ? 1 : o.count;
+              if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return err(`opening: count must be 1..${HARNESS.buildCountMax}`);
+              const message = bytesArg(o, 'message');
+              if (typeof message === 'string') return err(`opening: ${message}`);
+              opening.push({ design: o.design, count: count as number, ...(message ? { message } : {}) });
+            }
+          }
+          const me: SimSide = { name: 'you', designs: this.lib.designs, base: (a.base as string | undefined) ?? this.lib.baseProgram, blueprints: mine, opening };
+          const map = this.practice.map ?? practiceMap();
+          const site = (a.site as number | undefined) ?? 0;
+          let them: SimSide;
+          if (a.opponent_base !== undefined || a.opponent_blueprints !== undefined) {
+            if (typeof a.opponent_base !== 'string') return err('opponent_base must be the name of a saved base design (opponent_blueprints goes with it)');
+            const theirs = names(a.opponent_blueprints, 'opponent_blueprints');
+            if (typeof theirs === 'string') return err(theirs);
+            them = { name: `your "${a.opponent_base}"`, designs: this.lib.designs, base: a.opponent_base, blueprints: theirs };
+          } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
+          else if (a.opponent === undefined || a.opponent === 'examples') {
+            const ex = await (this.examples ??= Library.withExamples());
+            const home = map.sites[1 - site] ?? map.sites[0];
+            const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+            them = { name: 'examples', designs: ex.designs, base: 'foreman', blueprints: ex.blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+          } else return err('opponent must be "examples" or "mirror"');
+          const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
+          if ('error' in r) return err(`not played. ${r.error}`);
+          this.simulations++;
+          const left = HARNESS.simulate.runs - this.simulations;
+          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r)}`);
         },
       },
       {
