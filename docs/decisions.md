@@ -62,6 +62,29 @@ One live match, run as the entry below asked: two Claude Opus 5.5 factions (effo
 - **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
 - **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
 
+## 2026-12-13: model ratings
+
+Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.
+
+### The system: Weng-Lin Bayesian rating, Plackett-Luce model (the OpenSkill default), not Elo
+- **Chosen:** each model has a mean `mu` and an uncertainty `sigma`, starting at 25 and 8.33. One match updates every model in it at once from the finishing order, draws included. Written here in about 25 lines and held to the `openskill` package's numbers by a test (300 random fields of 2 to 8); the package is a development dependency only.
+- **Why not Elo:** Elo is for two players. A four-faction match would have to be cut into six pairwise games, which counts one match six times and treats 2nd against 3rd like a duel. Elo also has no idea how sure it is, and a match here costs dollars, so most models will have few: a model 2 and 0 would sit above one that is 30 and 10.
+- **Why not Glicko-2:** it has the uncertainty but is also two-player, and it is designed for batches of games per rating period. **Why not TrueSkill:** it fits, but it is Microsoft's, patented and trademarked; Weng-Lin gives much the same answers in closed form with no licence question.
+- **The number shown:** `1000 + 40 × (mu − 3 sigma)`, with `± 120 sigma` beside it. A new model shows 1000 and climbs as it wins and as the system grows sure of it, so the table's order is "at least this good", not "best guess". The scale (1000, 40) is only for looks; change `RATING.base` and `RATING.scale`.
+- **Revisit if:** the table should rank by best guess (sort by `mu`), or the game changes enough that old matches should stop counting (rate only matches after a date, or raise `RATING.tau`, the doubt added before each match).
+
+### Ratings are worked out from the match list, not stored
+- **Chosen:** D1 holds one flag per match (`rated`, migration `0002_rated.sql`). The table is a fold over the rated matches, oldest first, each time it is asked for (answers may be cached for a minute).
+- **Why:** nothing to keep in step: two matches ending together cannot race, a match can be un-rated by clearing its flag, and changing a number re-rates everything. A match is a few numbers, so thousands are milliseconds.
+- **Revisit if:** there are tens of thousands of rated matches: then keep a stored snapshot and rate forward from it.
+
+### What is rated
+- **The competitor is the model name the runner reports** (the dated name from the provider, or `scripted`). The scripted baseline is rated like a model, which gives the table a fixed reference. Effort, vision and budgets are not part of the name: the same model at two settings is one line. **Revisit** when the admin interface has configured models: rate the configuration, not the bare name.
+- **A model with several factions in one match** is one competitor at the average of its factions' places. **One model against itself** is not rated (nothing can be learned).
+- **A match counts only if** it finished with a result, is public (so every rating can be checked against matches anyone can watch), no faction brought its own base URL (such a faction could answer as any model), and it was not stopped by hand or by the wall clock (stopping while ahead must not bank a win). A match ended by its spend cap counts: the cap is set beforehand.
+- **Not solved:** anyone can still create matches, so someone could run many matches at a setting that flatters a model. The admin thread's scheduled matches are the fix: when they exist, rate only those (set `rated` from the schedule, not from the request).
+- **Win, draw, loss in the table:** alone in first place; sharing first place; anything else.
+
 ## 2026-12-13: voxel graphics, units designed by the agents
 
 Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/2026-12-13-voxel-graphics-design.md`](superpowers/specs/2026-12-13-voxel-graphics-design.md).

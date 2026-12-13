@@ -131,6 +131,7 @@ export const HARNESS = {
   sourceChars: 40_000,
   maxDesigns: 24,
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
+  compilerStartMs: 180_000, // how long the compiler itself may take to load, before any compile is timed (30 s on half a vCPU)
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
   // simulate_match in prep: full practice matches with nobody awake. runs is per prep session.
