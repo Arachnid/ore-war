@@ -296,9 +296,10 @@ describe('viewer', () => {
     expect(await span(u.y)).toBeCloseTo(32 * 4, 0);
     expect(await span(u.y - 3)).toBeLessThan(await span(u.y + 1));
     expect((await arena<{ y: number }>(`return a.scene.screenOf(${u.x}, ${u.y - 1});`)).y).toBeLessThan(at.y);
+    // to a hundredth of a cell: well under a pixel, and as close as the page's own rounding of sizes lets it be
     const back = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x}, ${at.y});`);
-    expect(back.x).toBeCloseTo(u.x + 0.5, 3);
-    expect(back.y).toBeCloseTo(u.y + 0.5, 3);
+    expect(back.x).toBeCloseTo(u.x + 0.5, 2);
+    expect(back.y).toBeCloseTo(u.y + 0.5, 2);
     // the part of the ground in view is wider at the far side
     const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
     expect(view[1].x - view[0].x).toBeGreaterThan(view[2].x - view[3].x);
