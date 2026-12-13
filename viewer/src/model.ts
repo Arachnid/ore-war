@@ -21,7 +21,7 @@ export interface Standing { name: string; model: string; colour: number; alive: 
 export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
-export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null }
+export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null; partsDesign: number }
 
 interface PartTable { armour: { hp: number[] }; battery: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
 const LOOK_BACK = 600; // frames searched for a unit's recent lines
@@ -135,7 +135,7 @@ export class ReplayModel {
     const last = this.lastRow.get(id);
     if (!last) return undefined;
     const v = this.view(last.row);
-    return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame, parts: v.parts };
+    return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame, parts: v.parts, partsDesign: v.partsDesign };
   }
   /** An event in words for the feed, or null for one that is not worth a line. */
   eventText(e: ReplayEvent): string | null {

@@ -159,7 +159,7 @@ describe('faction views of a recorded match', () => {
   let replay: Replay;
   beforeAll(async () => {
     const out = mkdtempSync(join(tmpdir(), 'arena-faction-'));
-    expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '1300'], () => {})).toBe(0);
+    expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '1700'], () => {})).toBe(0);
     replay = parseReplay(readFileSync(join(out, 'match-1.replay.gz')));
   });
 
@@ -207,7 +207,7 @@ describe('faction views of a recorded match', () => {
       remembered += sight.deposits.filter((d) => !d.inSight).length;
     }
     // The match has each of the cases in it, so the comparisons above were not empty.
-    expect(wakes).toBe(48);
+    expect(wakes).toBe(64);
     expect(inSightUnlinked).toBeGreaterThanOrEqual(0);
     expect(ghosts).toBeGreaterThan(0);
     expect(foes).toBeGreaterThan(0);
@@ -243,8 +243,8 @@ describe('faction views of a recorded match', () => {
     expect(one).toMatchObject({ kind: 'result', id: 1, ok: true });
     const list = (x: typeof one) => (x.kind === 'result' && x.ok ? (x.value as FactionSight[]) : []);
     expect(list(one).map((s) => [s.frame, s.faction])).toEqual([[500, 1]]);
-    const run = handle(r, { id: 2, op: 'factionView', frame: 1290, faction: 0, count: 500 });
-    expect(list(run).map((s) => s.frame)).toEqual([1290, 1291, 1292, 1293, 1294, 1295, 1296, 1297, 1298, 1299]);
+    const run = handle(r, { id: 2, op: 'factionView', frame: 1690, faction: 0, count: 500 });
+    expect(list(run).map((s) => s.frame)).toEqual([1690, 1691, 1692, 1693, 1694, 1695, 1696, 1697, 1698, 1699]);
     expect(list(handle(r, { id: 3, op: 'factionView', frame: 0, faction: 0, count: 500 }))).toHaveLength(MAX_VIEWS);
     if (run.kind === 'result' && run.ok) expect(run.transfer).toHaveLength(20);
     expect(handle(r, { id: 4, op: 'factionView', frame: 5, faction: 9 })).toMatchObject({ ok: false, error: expect.stringMatching(/no faction 9/) });

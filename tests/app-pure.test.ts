@@ -224,7 +224,13 @@ describe('the API client', () => {
     expect(url).toBe('/api/matches');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual(req);
+    expect(new Headers(init.headers).get('authorization')).toBeNull();
     await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
+    // The server's access code goes in the header, and nowhere else.
+    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, 'the-code');
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer the-code');
+    expect(url + String(init.body)).not.toContain('the-code');
+    await expect(createMatch(req, answer(401, { error: 'the access code is wrong' }))).rejects.toThrow('the access code is wrong');
   });
   it('turns failures into messages that can be shown', async () => {
     const req: MatchRequest = { map: 'x', factions: [] };

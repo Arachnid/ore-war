@@ -1,7 +1,9 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
+import { matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
+import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { modelGate } from './admin';
 import { limitsOf, type Env, type Limits } from './env';
 import { commentaryInfo } from './room';
 import { MATCH_ID as ID, pagePath } from './routes';
@@ -76,6 +78,10 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
     return fail(429, 'too many matches created from this address; try again later', { 'retry-after': String(wait) });
   }
   await env.DB.prepare('INSERT INTO creations (ip_hash, at) VALUES (?, ?)').bind(ipHash, now).run();
+
+  // After the rate limit, so guesses at the access code are counted too.
+  const refused = modelGate(match, request.headers.get('authorization'), env.ADMIN_TOKEN, true);
+  if (refused) return fail(refused.status, refused.error);
 
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
@@ -205,8 +211,15 @@ async function gallery(request: Request, env: Env): Promise<Response> {
 /** The ratings, worked out afresh from the rated matches: a few numbers per match, so thousands of rows are quick.
  *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
 async function ratings(env: Env): Promise<Ratings> {
-  const rows = (await env.DB.prepare("SELECT id, finished, factions FROM matches WHERE rated = 1 AND status = 'done' ORDER BY finished, id").all<{ id: string; finished: number; factions: string }>()).results;
-  return rateAll(rows.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })));
+  const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string } & SeriesRow>([
+    env.DB.prepare("SELECT id, finished, factions FROM matches WHERE rated = 1 AND status = 'done' ORDER BY finished, id"),
+    env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
+  ]);
+  return rateAll([
+    ...matches.results.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })),
+    // A series counts from the moment it was added, each of its rated pairs as one result.
+    ...series.results.flatMap((row) => seriesMatches(row.id, row.created, JSON.parse(row.summary) as SeriesSummary)),
+  ]);
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
 
@@ -227,6 +240,60 @@ async function matchRatings(env: Env, id: string): Promise<Response> {
   return json(matchRatingsPage(await ratings(env), id), 200, RATINGS_CACHE);
 }
 
+// ---- Rated series (src/server/series.ts) ----
+
+interface SeriesRow { id: string; created: number; summary: string }
+const seriesInfo = (row: SeriesRow): SeriesInfo => ({ id: row.id, created: row.created, summary: JSON.parse(row.summary) as SeriesSummary, fileUrl: seriesFilePath(row.id) });
+const seriesKey = (id: string): string => `series/${id}.json`;
+
+/** Whether the request carries the owner's secret. With no secret set, nobody is the owner. */
+export function isAdmin(request: Request, env: Env): boolean {
+  const given = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
+  return !!env.ADMIN_TOKEN && !!given && sameText(given, env.ADMIN_TOKEN);
+}
+
+async function createSeries(request: Request, env: Env): Promise<Response> {
+  if (!isAdmin(request, env)) return fail(403, 'adding a series needs the owner\'s token');
+  let file: SeriesFile;
+  try { file = parseSeries(await readLimitedJson(request, SERIES_LIMITS.bytes)); }
+  catch (e) { if (e instanceof BadRequest) throw e; return fail(400, (e as Error).message); }
+  const id = newId(), summary = summaryOf(file);
+  // The file first: a row always has its file.
+  await env.REPLAYS.put(seriesKey(id), JSON.stringify(file), { httpMetadata: { contentType: 'application/json' } });
+  await env.DB.prepare('INSERT INTO series (id, created, summary, file_key) VALUES (?, ?, ?, ?)').bind(id, Date.now(), JSON.stringify(summary), seriesKey(id)).run();
+  return json({ id, url: seriesPath(id), rated: summary.pairs.filter((p) => p.rated).length } satisfies CreateSeriesResponse, 201);
+}
+
+async function seriesApi(request: Request, env: Env, path: string): Promise<Response> {
+  const method = request.method;
+  if (path === '/api/series') {
+    if (method === 'POST') return createSeries(request, env);
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
+    const rows = (await env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created DESC, id LIMIT 50').all<SeriesRow>()).results;
+    return json({ series: rows.map(seriesInfo) } satisfies SeriesListPage, 200, RATINGS_CACHE);
+  }
+  const found = /^\/api\/series\/([^/]+)(\/[a-z]+)?$/.exec(path);
+  if (!found) return fail(404, 'not found');
+  const [, id, action] = found;
+  const row = SERIES_ID.test(id) ? await env.DB.prepare('SELECT id, created, summary FROM series WHERE id = ?').bind(id).first<SeriesRow>() : null;
+  if (!row) return fail(404, 'no such series');
+  if (action === undefined && method === 'DELETE') {
+    if (!isAdmin(request, env)) return fail(403, 'removing a series needs the owner\'s token');
+    // The row first: the ratings stop counting it at once, and a file without a row is only clutter.
+    await env.DB.prepare('DELETE FROM series WHERE id = ?').bind(id).run();
+    await env.REPLAYS.delete(seriesKey(id));
+    return json({ ok: true });
+  }
+  if (method !== 'GET') return fail(405, 'method not allowed', { allow: action === undefined ? 'GET, DELETE' : 'GET' });
+  if (action === undefined) return json(seriesInfo(row), 200, RATINGS_CACHE);
+  if (action === '/ratings') return json(seriesRatingsPage(await ratings(env), id) satisfies MatchRatingsPage, 200, RATINGS_CACHE);
+  if (action === '/file') {
+    const file = await env.REPLAYS.get(seriesKey(id));
+    return file ? new Response(file.body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' } }) : fail(404, 'the file is gone');
+  }
+  return fail(404, 'not found');
+}
+
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/matches') {
@@ -235,6 +302,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return fail(405, 'method not allowed', { allow: 'GET, POST' });
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
+  if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(request, env, path);
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;

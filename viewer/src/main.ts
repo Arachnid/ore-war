@@ -141,10 +141,10 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const timeline = new TimelineView(model, controller);
   new LiveView(controller, model.factions.map((f) => f.name), stop);
   ui.fit();
-  scene.app.ticker.add(() => ui.flush());
+  scene.onFrame(() => ui.flush());
   const feed = session?.feed ?? new AgentFeed(model.replay);
   const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
-  scene.app.ticker.add(() => agents.flush());
+  scene.onFrame(() => agents.flush());
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);
   if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);

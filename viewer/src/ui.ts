@@ -6,9 +6,8 @@ import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import type { Controller } from './controller';
 import { Inspector } from './inspector';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
-import type { Scene } from './scene';
+import { type Scene } from './scene';
 import type { SightNow } from './sight';
-import { CELL } from './sprites';
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
@@ -319,8 +318,11 @@ export class Ui {
       g.fillRect((u.x + 0.5) * s - size / 2, (u.y + 0.5) * s - size / 2, size, size);
       if (u.id === selected) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect((u.x + 0.5) * s - size / 2 - 1.5, (u.y + 0.5) * s - size / 2 - 1.5, size + 3, size + 3); }
     }
-    const { width, height } = this.scene.app.screen, w = width / (CELL * camera.zoom), hgt = height / (CELL * camera.zoom);
+    // The part of the ground in view: wider at the far side, as the camera looks across the map from above.
     g.strokeStyle = '#ffffff'; g.lineWidth = 1;
-    g.strokeRect(Math.round((camera.x - w / 2) * s) + 0.5, Math.round((camera.y - hgt / 2) * s) + 0.5, Math.round(w * s), Math.round(hgt * s));
+    g.beginPath();
+    for (const p of this.scene.viewOnGround()) g.lineTo(Math.round(p.x * s) + 0.5, Math.round(p.y * s) + 0.5);
+    g.closePath();
+    g.stroke();
   }
 }

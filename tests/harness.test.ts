@@ -152,7 +152,7 @@ describe('tools', () => {
     expect(parts.text).toMatch(/parts\.weapon must be 0\.\.2/);
     const good = await tools.call('save_design', { name: 'x', kind: 'bot', parts: BASIC, source: IDLE });
     expect(good.isError).toBeUndefined();
-    expect(good.text).toMatch(/cost 60 ore/);
+    expect(good.text).toMatch(/cost 75 ore/);
   });
 
   it('rejects arguments of the wrong shape', async () => {

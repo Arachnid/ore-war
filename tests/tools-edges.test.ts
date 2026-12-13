@@ -20,7 +20,7 @@ describe('tools: library and notes', () => {
     await tools.call('set_base_program', { design: 'h' });
     lib.tests.set('t', 'x');
     const t = (await tools.call('list_designs', {})).text;
-    expect(t).toMatch(/^w \(bot, 60 ore, parts \{/);
+    expect(t).toMatch(/^w \(bot, 75 ore, parts \{/);
     expect(t).toContain('h (base)');
     expect(t).toContain('base program at match start: h');
     expect(t).toContain('tests: t');

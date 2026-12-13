@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
+import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main, serveViewer } from '../src/cli';
 import { viewerDist } from './viewer-build';
@@ -30,6 +31,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); server?.close(); });
 
 const tick = () => page.evaluate(() => (window as any).__arena.controller.state.tick as number);
+const arena = <T>(body: string) => page.evaluate(`(() => { const a = window.__arena; ${body} })()`) as Promise<T>;
 
 describe('viewer', () => {
   it('shows the factions and starts at the first tick', async () => {
@@ -204,7 +206,6 @@ describe('viewer', () => {
   });
 
   it('switches between the truth and a faction\'s view: fog, and nothing drawn that the faction could not see', async () => {
-    const arena = <T>(body: string) => page.evaluate(`(() => { const a = window.__arena; ${body} })()`) as Promise<T>;
     const settled = () => page.waitForFunction(() => {
       const a = (window as any).__arena, now = a.sight.now(), d = a.scene.drawn();
       return !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
@@ -230,7 +231,7 @@ describe('viewer', () => {
         far: units.filter((u) => u.faction !== 0 && own.every((o) => Math.hypot(o.x - u.x, o.y - u.y) > reach)).map((u) => u.id),
         base: own.find((u) => u.kind === 'base').id, mine: own.filter((u) => u.linked).map((u) => u.id),
         depositsTruth: a.model.deposits(550).filter((x) => x.amount > 0).length,
-        fogChild: a.scene.app.stage.children[0].children.some((c) => c.label === 'fog' && c.visible),
+        fogChild: a.scene.drawn().fog,
       };`);
     expect(facts.far.length).toBeGreaterThan(3);
     for (const id of facts.far) { expect(d.hiddenUnits).toContain(id); expect(d.units).not.toContain(id); }
@@ -281,6 +282,53 @@ describe('viewer', () => {
     expect(await arena(`return [a.controller.state.view, a.controller.agent.view, a.controller.agent.open];`)).toEqual([1, 0, true]);
     await settled();
     expect((await arena<any>(`return a.scene.drawn();`)).fog).toBe(true);
+  });
+
+  it('draws the map in 3D: block models on the ground, seen from above and to the south', async () => {
+    await arena(`a.controller.pause(); a.controller.goTo(300); a.controller.setView('truth'); a.controller.select(null);`);
+    const u = await arena<{ id: number; x: number; y: number; colour: number }>(`const u = a.model.units(300).find((x) => x.kind === 'bot'); a.controller.setCamera(u.x + 0.5, u.y + 0.5, 4); return { id: u.id, x: u.x, y: u.y, colour: a.model.factions[u.faction].colour };`);
+    await page.waitForTimeout(300);
+    // the middle of the view is the cell asked for; a cell further north is higher up the page, and drawn smaller
+    const at = await arena<{ x: number; y: number }>(`return a.scene.screenOf(${u.x}, ${u.y});`), stage = (await page.locator('#stage').boundingBox())!;
+    expect(at.x).toBeCloseTo(stage.x + stage.width / 2, 0);
+    expect(at.y).toBeCloseTo(stage.y + stage.height / 2, 0);
+    const span = (y: number) => arena<number>(`return a.scene.screenOf(${u.x + 1}, ${y}).x - a.scene.screenOf(${u.x}, ${y}).x;`);
+    expect(await span(u.y)).toBeCloseTo(32 * 4, 0);
+    expect(await span(u.y - 3)).toBeLessThan(await span(u.y + 1));
+    expect((await arena<{ y: number }>(`return a.scene.screenOf(${u.x}, ${u.y - 1});`)).y).toBeLessThan(at.y);
+    // to a hundredth of a cell: well under a pixel, and as close as the page's own rounding of sizes lets it be
+    const back = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x}, ${at.y});`);
+    expect(back.x).toBeCloseTo(u.x + 0.5, 2);
+    expect(back.y).toBeCloseTo(u.y + 0.5, 2);
+    // the part of the ground in view is wider at the far side
+    const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
+    expect(view[1].x - view[0].x).toBeGreaterThan(view[2].x - view[3].x);
+    expect(view[0].y).toBeLessThan(u.y);
+    expect(view[3].y).toBeGreaterThan(u.y);
+    // the unit stands there: its team's ring on the ground round it, and a model of many colours in the ring
+    const png = PNG.sync.read(await page.screenshot({ clip: { x: at.x - 80, y: at.y - 80, width: 160, height: 160 } }));
+    const team = [(u.colour >> 16) & 255, (u.colour >> 8) & 255, u.colour & 255], seen = new Set<number>();
+    let ring = 0;
+    for (let i = 0; i < png.data.length; i += 4) {
+      if (Math.abs(png.data[i] - team[0]) + Math.abs(png.data[i + 1] - team[1]) + Math.abs(png.data[i + 2] - team[2]) < 60) ring++;
+      seen.add(((png.data[i] >> 5) << 6) | ((png.data[i + 1] >> 5) << 3) | (png.data[i + 2] >> 5));
+    }
+    expect(ring).toBeGreaterThan(150);
+    expect(seen.size).toBeGreaterThan(8);
+    expect(await arena(`return a.scene.drawnAt(${u.id});`)).toMatchObject({ x: u.x + 0.5, y: u.y + 0.5 });
+    // dragging moves the ground with the pointer, and the wheel zooms about it
+    await page.mouse.move(at.x + 100, at.y + 60);
+    const held = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 100}, ${at.y + 60});`);
+    await page.mouse.down(); await page.mouse.move(at.x + 20, at.y + 10, { steps: 4 }); await page.mouse.up();
+    const after = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 20}, ${at.y + 10});`);
+    expect(after.x).toBeCloseTo(held.x, 2);
+    expect(after.y).toBeCloseTo(held.y, 2);
+    await page.mouse.wheel(0, -300);
+    expect((await arena<{ zoom: number }>(`return a.controller.state.camera;`)).zoom).toBeGreaterThan(4);
+    const zoomed = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 20}, ${at.y + 10});`);
+    expect(zoomed.x).toBeCloseTo(held.x, 2);
+    expect(zoomed.y).toBeCloseTo(held.y, 2);
+    await arena(`a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });
