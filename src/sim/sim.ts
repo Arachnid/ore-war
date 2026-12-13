@@ -133,6 +133,11 @@ export class Match {
     return base;
   }
 
+  /** Asked of every transmission and touch packet a unit sends, at the tick the record shows it (`state.tick`), with
+   *  its sender and its channel (radio) or receiver (touch). True: nobody receives it. The sender has still paid and
+   *  the tick record still shows it sent. Never set in play: only the analyst's counterfactual re-runs set it
+   *  (src/commentary/analyst.ts). Not part of a snapshot or of the state hash. */
+  drop: ((kind: 'tx' | 'touch', from: number, channelOrTo: number) => boolean) | null = null;
   /** A transmission from no unit, heard next tick. Only the test bench uses this. */
   injectTx(tx: Tx): void { this.injected.push(tx); }
   /** Hand a unit a touch packet as if unit `from` had sent it, wherever that stands: read the next time the
@@ -336,7 +341,8 @@ export class Match {
       const ordered = this.orders.get(u.id);
       if (ordered) {
         const box = this.touchIn.get(u.id);
-        if (box) box.push(...ordered); else this.touchIn.set(u.id, ordered);
+        const kept = this.drop ? ordered.filter((p) => !this.drop!('touch', p.from, u.id)) : ordered;
+        if (box) box.push(...kept); else if (kept.length) this.touchIn.set(u.id, kept);
         for (const p of ordered) rec.touch.push([p.from, u.id, p.bytes.length]);
         this.orders.delete(u.id);
       }
@@ -473,7 +479,7 @@ export class Match {
       const cost = txFuelCost(power, R);
       if (!this.canPay(u, cost)) continue;
       this.draw(u, cost * R.stepsPerFuel);
-      txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
+      if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
     }
     for (const u of acting) {
@@ -481,10 +487,11 @@ export class Match {
       if (!p || !this.here(u)) continue;
       const v = this.byId.get(p[0]);
       if (!v || v === u || !this.adjacent(u, v)) continue;
+      rec.touch.push([u.id, v.id, p[1].length]);
+      if (this.drop?.('touch', u.id, v.id)) continue;
       let box = this.touchIn.get(v.id);
       if (!box) this.touchIn.set(v.id, (box = []));
       box.push({ from: u.id, faction: u.faction, bytes: p[1] });
-      rec.touch.push([u.id, v.id, p[1].length]);
     }
     // Deaths.
     for (const u of [...s.units]) {
