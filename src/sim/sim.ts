@@ -440,6 +440,7 @@ export class Match {
       if (dist2(u.x, u.y, x, y) > st.weaponRange * st.weaponRange || !lineOfSight(this.notWall, u.x, u.y, x, y)) continue;
       this.draw(u, this.perWt(st.weaponEnergy));
       chopped.set(c, (chopped.get(c) ?? 0) + st.weaponDamage);
+      (rec.chops ??= []).push([u.id, x, y, st.weaponDamage]);
       u.did |= 2;
     }
     for (const u of acting) {
