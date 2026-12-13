@@ -18,7 +18,8 @@ import { REPLAY_VERSION } from '../src/replay/format';
 import { runTest } from '../src/bench/testbench';
 import { addDesign, BASIC, IDLE, logsOf, open, run, tell, wasmOf, world } from './helpers';
 
-const DMG = PARTS.weapon.damage[1], SHOT = PARTS.weapon.energy[1], FULL = PARTS.battery.capacity[1];
+// Level 2 fires on 300 Wt, so two shots fit in a level 1 battery.
+const DMG = PARTS.weapon.damage[2], SHOT = PARTS.weapon.energy[2], FULL = PARTS.battery.capacity[1];
 const at = (m: Match, x: number, y: number) => y * m.map.width + x;
 /** `rows` with a '^' put in at each (x, y). */
 const plant = (rows: string[], ...cells: [number, number][]) => {
@@ -75,7 +76,7 @@ describe('forest rules', () => {
 
   it('fireAt on a forest cell in range takes the weapon\'s damage from it, costs a shot\'s energy and counts as fired', async () => {
     const m = world(plant(open(10, 8), [5, 3]));
-    const bot = m.spawn(0, await addDesign(m, 0, feller(5, 3), { weapon: 1 }), 3, 3);
+    const bot = m.spawn(0, await addDesign(m, 0, feller(5, 3), { weapon: 2 }), 3, 3);
     const recs = run(m, 2);
     expect(recs[0].trees).toEqual([[5, 3, RULES.forestHp - DMG]]);
     expect(m.map.forest[at(m, 5, 3)]).toBe(RULES.forestHp - 2 * DMG);
@@ -127,7 +128,7 @@ describe('forest rules', () => {
   it('two bots shooting one tree in a tick add their damage, and it falls once, in one record', async () => {
     const m = world(plant(open(10, 8), [4, 3], [4, 4]));
     m.map.forest[at(m, 4, 3)] = DMG + 1;
-    const a = await addDesign(m, 0, feller(4, 3), { weapon: 1 }), b = await addDesign(m, 0, feller(4, 4), { weapon: 1 });
+    const a = await addDesign(m, 0, feller(4, 3), { weapon: 2 }), b = await addDesign(m, 0, feller(4, 4), { weapon: 2 });
     m.spawn(0, a, 3, 3); m.spawn(0, a, 5, 3);
     m.spawn(0, b, 3, 4); m.spawn(0, b, 5, 4);
     const recs = run(m, 2);
@@ -249,7 +250,7 @@ describe('forest in the rulebook and the reports', () => {
 describe('forest in the test bench', () => {
   it('plants a tree, and reads its hit points as bots shoot it', async () => {
     const src = feller(5, 3);
-    const designs = [{ name: 'axe', kind: 'bot' as const, parts: { ...BASIC, weapon: 1 }, source: src, wasm: await wasmOf(src) }];
+    const designs = [{ name: 'axe', kind: 'bot' as const, parts: { ...BASIC, weapon: 2 }, source: src, wasm: await wasmOf(src) }];
     const r = await runTest(`export function run(): void {
       world(10, 8); forest(5, 3);
       check(forestHp(5, 3) == ${RULES.forestHp}, 'planted'); check(forestHp(4, 3) == 0, 'open');
