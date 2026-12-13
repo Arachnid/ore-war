@@ -23,7 +23,9 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 
 ## Deploying (the owner's steps)
 
-Nothing here has been deployed: it needs your Cloudflare account. Commands run from this folder unless they say otherwise.
+The app is deployed at <https://ore-war.arachnid-857.workers.dev> (first deployed 2026-12-13, by these steps). `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
+
+Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. The token needs edit on Workers Scripts, Containers, D1 and R2.
 
 1. **Account and plan.** A Cloudflare account on the **Workers Paid** plan: Containers are not on the free plan. R2 has to be switched on for the account once (dashboard, R2; it asks for a payment method even within its free allowance). Durable Objects, D1 and static assets need nothing more.
 2. **Tools.** Node 22, `npm ci` at the repository root (it installs Wrangler), and **Docker running** on the machine that deploys: `wrangler deploy` builds the runner image from `../Dockerfile` and pushes it to Cloudflare's registry.
@@ -149,13 +151,21 @@ Without Docker, run the runner by itself (`npm run serve` at the repository root
 
 Covered: the full life of a match (create, live lines in order, done, replay in R2, row in D1, gallery); late joiner catch-up; resume with `from=`; the tail after the end and the `410` after it; the `gap` message; an event stored in parts; stop with right and wrong tokens; the concurrency limit, the rate limit, an oversized body, the tick cap and other refusals; keys absent from Durable Object storage, D1 and R2, and scrubbed from leaked events; a Container that dies, a runner that reports failure, a runner that does not start, a dropped stream, a replay that cannot be fetched; the wall clock; recovery after eviction. For a commentary (`test/commentary.test.ts`): the replay and result saved when the match ends, the notes and shots in R2 and served by the API, the state in D1, `MatchInfo` and the gallery, notes alone, a commentary that failed, a runner lost or not stopping during it (the match stays done), files that cannot be fetched, the request checks and the spending limit, and the commentator's key absent from every store at every stage.
 
-## Not verified without an account
+## What the first deployment showed
 
-- `wrangler deploy` itself, the Container binding and `@cloudflare/containers` at run time (boot time, `startAndWaitForPorts`, `getState`, `destroy`), and the image build through Wrangler. `wrangler deploy --dry-run` accepts the configuration and bundles the Worker.
-- That a room reading a long event stream stays in memory on Cloudflare. If it is evicted anyway, the alarm reconnects within `WATCHDOG_S`.
-- Real limits and costs: WebSocket message sizes with real replay batches, D1 and R2 quotas, Container cold-start time inside `POST /api/matches` (the call waits up to 150 seconds for the runner to take the request).
-- A commentary on Cloudflare: the Container kept alive through a session of many minutes after the match's last tick (within `WALL_CLOCK_LIMIT_S`, which covers the match and its commentary together), its calls out to the commentator's endpoint, and R2 holding three objects a match. The room's side is tested against the fake runner only.
-- `run_worker_first` with the built viewer: the routing of `/`, `/m/:id` and `/m/assets/*` is tested against a stand-in for the assets binding, not the real one.
+Checked on the real thing on 2026-12-13, with scripted factions only:
+
+- `wrangler deploy` builds and pushes the image (114 MB compressed) and creates the Container application; no code changes were needed.
+- A match created through the API and one created through the setup form in a browser both ran to the end: live ticks over the WebSocket in the viewer, the replay in R2, the row in D1, the match in the gallery. `/`, `/new`, `/m/:id` and the hashed assets are routed as intended by `run_worker_first`.
+- `POST /api/matches` answered in under 3 seconds, Container start included. A 3,000-tick scripted match on faultline took about 30 seconds on `standard-1`.
+- If Docker Hub refuses the base image (429, too many requests), build with `NODE_IMAGE=public.ecr.aws/docker/library/node:22-slim`, as the `Dockerfile` says.
+
+Still not verified:
+
+- A match with model factions: prep and wake-ups on half a vCPU, and a room reading an event stream for an hour or more. If the room is evicted, the alarm reconnects within `WATCHDOG_S`.
+- Real limits and costs: WebSocket message sizes with the replay batches of a long model match, D1 and R2 quotas, and whether Container starts stay this quick.
+- A deploy while a match is running (`rollout_active_grace_period`).
+- A commentary on Cloudflare: the Container kept alive through a session of many minutes after the match's last tick (within `WALL_CLOCK_LIMIT_S`, which covers the match and its commentary together), its calls out to the commentator's endpoint, and R2 holding three objects a match. The room's side is tested against the fake runner only. Migration `0002_commentary.sql` has not been applied to the deployed database.
 
 ## Choices to revisit
 

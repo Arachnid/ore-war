@@ -1,7 +1,8 @@
 // Director mode: plays a shots file (a cut of the match, see src/commentary/shots.ts) over the explorer.
 // `?shots=<url>` beside the usual replay; `&play=1` starts it at once; `&record=1` is for a recorder: nothing on
 // the page but the map, the caption and the title card, the cut starts by itself, and `window.__cut` says how far
-// it has got. The Director keeps the clock and says what should be on screen; this file makes the viewer show it,
+// it has got; `&record=wait` is the same, but the cut waits on its title card until a script calls
+// `window.__cutStart()`, so that a recorder can begin its video on the cut's first frame. The Director keeps the clock and says what should be on screen; this file makes the viewer show it,
 // acting only through the controller. While the cut is paused the explorer is the viewer's own again.
 // A shots file is written by a model: its title and narration go on the page as text, never as HTML.
 // The elements and their styles are made here, so the page itself does not change.
@@ -40,8 +41,9 @@ const START_WAIT_MS = 10_000;
 const WARM_VIEWS = 600;
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
-/** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. */
-export interface CutProgress { done: boolean; shot: number; ms: number; total: number; error?: string }
+/** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. `ready` (with `record=wait`
+ *  only): the cut is waiting for `__cutStart()`, and its first frame is drawn as it will be. */
+export interface CutProgress { done: boolean; shot: number; ms: number; total: number; error?: string; ready?: boolean }
 const publish = (cut: CutProgress) => { (window as unknown as { __cut: CutProgress }).__cut = cut; };
 
 export class DirectorView {
@@ -61,8 +63,11 @@ export class DirectorView {
   private applied = { ms: -1, playing: false };
   /** A recording is waiting to start, until this time at the latest. */
   private startBy: number | null = null;
+  /** A recording that waits to be told to start (`record=wait`) has not been told yet. */
+  private held = false;
   /** Faction views for the shots of a recording are still being worked out (see `warm`). */
   private warming = false;
+  private warmed = false;
   /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
   private notes: CutNotes;
   private tick = () => this.frame();
@@ -105,14 +110,20 @@ export class DirectorView {
 
   /** Start the cut. For a recording: as soon as the first frame's view (if it is a faction's) has been worked out. */
   start(): void {
+    this.held = false;
     if (this.record) { this.startBy = performance.now() + START_WAIT_MS; this.warm(); }
     else this.director.play();
   }
+
+  /** Wait for `start()` and say so at `__cut.ready`: for a recorder that starts its video first. */
+  hold(): void { this.held = true; this.warm(); }
 
   /** Ask now for each faction's view of the start of every shot that shows one, so that it is there when the
    *  shot begins and the cut between two shots shows no frames of fog while the re-simulation answers. For a
    *  shot that plays, as many frames as the viewer would ask ahead for at its speed, while WARM_VIEWS lasts. */
   private warm(): void {
+    if (this.warmed) return;
+    this.warmed = true;
     const asked = new Set<string>(), jobs: Promise<void>[] = [];
     let left = WARM_VIEWS;
     for (const shot of this.director.file.shots) {
@@ -145,7 +156,7 @@ export class DirectorView {
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
-    publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total) });
+    publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
   }
 
   /** Where a unit is at a playback position, in cells: between two frames while it moves, where it was last on
@@ -237,7 +248,7 @@ function refuse(message: HTMLElement, why: string, details: string[], record: bo
  * check is refused, with the reasons on the page. Gives the director's view, or null when there is no cut.
  */
 export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: CutHost, message: HTMLElement): Promise<DirectorView | null> {
-  const url = params.get('shots'), record = params.get('record') === '1';
+  const url = params.get('shots'), mode = params.get('record'), record = mode === '1' || mode === 'wait';
   if (!url) return null;
   let file: ShotsFile;
   try {
@@ -259,6 +270,7 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
     file = strict.file;
   } catch (e) { return refuse(message, 'The shots file could not be checked.', [(e as Error).message], record); }
   const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record);
-  if (record || params.get('play') === '1') view.start();
+  if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
+  else if (record || params.get('play') === '1') view.start();
   return view;
 }

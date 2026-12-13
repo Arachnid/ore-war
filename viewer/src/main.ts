@@ -52,7 +52,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
   const arena = (window as unknown as { __arena: CutHost & { director?: DirectorView | null } }).__arena;
   // A recording starts by itself: the notes it was given are there before it does (or have been refused).
-  if (params.get('record') === '1') await Promise.race([notesAsked, new Promise((ok) => setTimeout(ok, NOTES_WAIT_MS))]);
+  if (params.get('record') === '1' || params.get('record') === 'wait') await Promise.race([notesAsked, new Promise((ok) => setTimeout(ok, NOTES_WAIT_MS))]);
   arena.director = await openCut(params, bytes, arena, message);
   // A shots file dropped on the page plays over this replay at once, in place of any cut there was. It is told
   // from a notes file as notes-view.ts tells them (`shots` and no `notes`); every other file is left to that.
