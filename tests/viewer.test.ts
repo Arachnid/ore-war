@@ -184,17 +184,21 @@ describe('viewer', () => {
     expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
     await page.locator('#tl-filter').click();
     // Hover a bot-destroyed mark for its text, then click it.
+    // Marks a pixel or two apart count as under the pointer together, and how wide the strip is depends on the
+    // machine's fonts, so the test takes any bot-destroyed event that close to the one it aims at.
     const target = await page.evaluate(() => {
       const a = (window as any).__arena, c = document.getElementById('marks')!;
-      const e = a.controller.events().find((x: any) => x.kind === 'destroyed');
-      return { frame: e.frame, id: e.id, text: e.text, x: 8 + (e.frame / (a.model.length - 1)) * (c.clientWidth - 16) };
+      const x = (e: any) => 8 + (e.frame / (a.model.length - 1)) * (c.clientWidth - 16);
+      const all = a.controller.events().filter((e: any) => e.kind === 'destroyed'), e = all[0];
+      return { x: x(e), near: all.filter((o: any) => Math.abs(x(o) - x(e)) <= 4).map((o: any) => ({ frame: o.frame, id: o.id, text: o.text })) };
     });
     const box = (await page.locator('#marks').boundingBox())!;
     await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
-    expect(await page.locator('#tl-tip').innerText()).toContain(target.text);
+    const tip = await page.locator('#tl-tip').innerText();
+    expect(target.near.some((e: { text: string }) => tip.includes(e.text))).toBe(true);
     await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
-    expect(await tick()).toBe(target.frame);
-    expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
+    const at = await tick(), sel = await page.evaluate(() => (window as any).__arena.controller.state.selected);
+    expect(target.near.some((e: { frame: number; id: number }) => e.frame === at && e.id === sel)).toBe(true);
     // A click where there is no mark goes to that tick.
     await page.mouse.click(box.x + box.width / 2, box.y + 1 * 7 + 3);
     expect(Math.abs((await tick()) - 300)).toBeLessThan(5);

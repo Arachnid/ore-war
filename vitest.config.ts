@@ -3,6 +3,7 @@ export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
     testTimeout: 60000,
+    hookTimeout: 120000, // set-up hooks play whole matches and build the viewer; CI machines are slow
     pool: 'forks',
     coverage: {
       provider: 'v8',

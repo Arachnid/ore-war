@@ -2,6 +2,13 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: M3 hosted app
+
+- **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).
+- **No accounts in M3.** A match's creator gets a stop token; keys are per match, in memory only. **Revisit** when spend or abuse needs identities.
+- **One match per Container, single matches only, prep run per match.** A prep cache per model is the obvious follow-up.
+- **PRs are merged to master when CI is green**, since the owner asked for everything on main and to keep going milestone by milestone. Say if you want them held for review.
+
 ## 2026-12-13
 
 ### A base tells its bots things by touch; per-bot data is gone
