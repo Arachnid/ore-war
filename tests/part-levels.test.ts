@@ -36,3 +36,23 @@ describe('armour levels', () => {
     for (let l = 2; l < hp.length; l++) expect((hp[l] - hp[l - 1]) / (cost[l] - cost[l - 1])).toBeLessThan((hp[l - 1] - hp[l - 2]) / (cost[l - 1] - cost[l - 2]));
   });
 });
+
+describe('weapon levels', () => {
+  const w = (level: number) => ({ ...FIGHTER, weapon: level });
+  // Before, weapon 2 won all 20 at either size: more damage, more range and less fuel a point of damage for 30 ore more.
+  it('weapon 1 holds its own against weapon 2 at equal ore in a small fight', async () => {
+    const r = await partDuels(w(1), w(2), 450, 20);
+    expect(Math.min(...r.wins), `weapon 1 v 2: ${r.wins}`).toBeGreaterThanOrEqual(6);
+  }, 120_000);
+
+  it('weapon 2 is worth its price when bots are massed: its reach lets a second rank fire', async () => {
+    const r = await partDuels(w(1), w(2), 1500, 10);
+    expect(r.wins[1]).toBeGreaterThanOrEqual(8);
+  }, 120_000);
+
+  it('the two hit as hard: level 2 buys reach, nothing else', () => {
+    expect(PARTS.weapon.damage[1]).toBe(PARTS.weapon.damage[2]);
+    expect(PARTS.weapon.range[1]).toBeLessThan(PARTS.weapon.range[2]);
+    expect(PARTS.weapon.cost[1]).toBeLessThan(PARTS.weapon.cost[2] / 2);
+  });
+});
