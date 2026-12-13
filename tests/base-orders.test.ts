@@ -285,7 +285,7 @@ describe('set_base_program with blueprints', () => {
     expect((await tools.call('set_base_program', { design: 'base', blueprints: Array(17).fill('miner') })).text).toMatch(/must be a list of at most 16/);
     expect(tools.commands).toEqual([]);
     expect(m.state.factions[0].blueprints).toEqual([]);
-    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider']);
+    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
   });
 
   it('holds a design as saved when given: a new version reaches the base only when set_base_program is called again', async () => {
