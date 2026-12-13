@@ -12,6 +12,13 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
 - **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
 
+### The collapse, and a shorter match
+- **Chosen:** from tick 2,400 (`RULES.collapse.start`) every base loses one hit point at even intervals, 80% of a full base by the cap (`lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells (straight-line) of the centre of the map. Nobody there, or a tie for most, and every base loses. The default tick cap is 4,000, down from 9,000 (requests may still ask for up to 9,000). Programs read the start with `collapseAt()`. A match that ends by tick 2,400 has no collapse, so short practice and test matches are unchanged.
+- **Why:** the critics found that the cap rule rewards one chip and then turtling, that duels at full hit points draw, and that live matches were decided by about tick 1,000 or not at all. Wear by itself cannot destroy an untouched base (80%), but it finishes one that has lost a fifth, and the only way to stop it is to put bots in the middle, where the other side can find them. The start is a fixed tick, not a share of the cap, so that a practice match shorter than the real one does not show a collapse the real match would not have at that tick.
+- **Measured:** scripted baseline on `faultline`, 12 games of 4,000 ticks: 11 ended with a base destroyed (median tick 3,151) and one on hit points, no draws; with the collapse off, 3 destroyed and 9 on hit points. The baseline never goes to the centre, so this measures the wear, not the contest.
+- **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
+- **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.

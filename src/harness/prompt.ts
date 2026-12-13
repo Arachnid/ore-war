@@ -1,5 +1,5 @@
 // The system prompt: the rules as the simulator implements them, with every number read from config.
-import { HARNESS, PARTS, PART_NAMES, RULES, peakWatts, txFuelCost, type Budgets, type Rules } from '../config';
+import { HARNESS, PARTS, PART_NAMES, RULES, collapseOf, peakWatts, txFuelCost, type Budgets, type Rules } from '../config';
 import { LOOK } from '../look/types';
 import { apiReference } from '../bot/prelude';
 import { START_BUDGET } from '../bot/runtime';
@@ -108,8 +108,15 @@ This wake-up is the only one you get. When your turn ends the match runs to its 
 /** The strongest transmission a bot with an empty tank can pay for out of a full capacitor. */
 const maxSolarTx = (R: Rules): number => { let p = 1; while (txFuelCost(p + 1, R) * R.fuelEnergy <= R.capacitor) p++; return p; };
 
+/** The collapse, as players are told it; empty when it is off. */
+const collapseRules = (R: Rules): string => {
+  const c = collapseOf(R);
+  if (!c) return '';
+  return ` Waiting does not hold a lead: from tick ${c.start} every base loses 1 hit point every ${c.every} tick${c.every === 1 ? '' : 's'} (${c.total} of its ${R.base.hp} by the end), and a base worn to nothing falls like any other. One faction is spared: the one with more bots than any other faction within ${R.collapse.radius} cells (straight-line) of the centre of the map, the point ((mapW()-1)/2, (mapH()-1)/2), counted each time the loss falls due. If nobody is there, or the most numerous are level, every base loses. Any bot counts, armed or not. Programs read the starting tick with collapseAt().`;
+};
+
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and fuel in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and fuel in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${collapseRules(R)}`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,

@@ -1,7 +1,11 @@
 // Every tunable number in the game lives here.
 export const RULES = {
   wakeInterval: 100,
-  tickCap: 9000,
+  tickCap: 4000,
+  // The collapse: from tick `start` on, each base loses one hit point at even intervals, lossPct% of a full base's hit
+  // points by the cap, except the base of the one faction with more bots than any other within `radius` cells of the
+  // middle of the map. A match that ends by `start` has none, and lossPct: 0 turns it off. See collapseOf below.
+  collapse: { start: 2400, lossPct: 80, radius: 4 },
   channels: 8,
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
@@ -31,6 +35,16 @@ export const RULES = {
   hashInterval: 100,
 };
 export type Rules = typeof RULES;
+
+/** When the collapse starts and how often a base loses a hit point; null when it is off. The interval is rounded up, so
+ *  the loss never passes lossPct% of a full base. */
+export function collapseOf(R: Rules): { start: number; every: number; total: number } | null {
+  const total = Math.floor(R.base.hp * R.collapse.lossPct / 100);
+  const start = R.collapse.start;
+  if (total <= 0 || start >= R.tickCap) return null;
+  const every = Math.max(1, Math.ceil((R.tickCap - start) / total));
+  return { start, every, total: Math.ceil((R.tickCap - start) / every) };
+}
 
 export interface Parts {
   drive: number; tank: number; solar: number; armour: number; weapon: number;
