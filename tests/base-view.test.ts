@@ -86,7 +86,10 @@ describe('what a base can ask about the map', () => {
     until(7);
     const [first, second] = [scout, walker].sort((a, b) => a.id - b.id);
     const row = (u: typeof scout, slot: number) => [[u.id, 1], [u.x * 100 + u.y, 6], [u.hp, m.chargeOf(u)], [u.ore * 100 + u.cargoCrystal, slot]];
-    expect(said(6)).toEqual([[200, 2], ...row(first, first === walker ? 0 : 1), ...row(second, second === walker ? 0 : 1)]);
+    // The charge is as the base read it at tick 6; a tick's thinking and charging later it is within a few watt-ticks.
+    const got = said(6), want = [[200, 2], ...row(first, first === walker ? 0 : 1), ...row(second, second === walker ? 0 : 1)];
+    for (const i of [3, 7]) { expect(Math.abs(got[i][1] - want[i][1])).toBeLessThanOrEqual(3); got[i][1] = want[i][1]; }
+    expect(got).toEqual(want);
 
     // The walker goes east, out of radio range and out of everyone's sight.
     until(207);

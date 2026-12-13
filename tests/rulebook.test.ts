@@ -10,8 +10,8 @@ describe('the rulebook states what the simulator does', () => {
   it('listening needs no antenna', async () => {
     expect(text).toContain('Listening needs no antenna');
     const m = world(open(20, 10));
-    const ear = m.spawn(0, await addDesign(m, 0, `export function tick(): void { listen(1); if (radioCount() > 0) logi(7, radioWord(0)); }`, { antenna: 0 }), 5, 5, 50);
-    m.spawn(0, await addDesign(m, 0, `export function tick(): void { transmit(1, 77, 5); }`), 7, 5, 50);
+    const ear = m.spawn(0, await addDesign(m, 0, `export function tick(): void { listen(1); if (radioCount() > 0) logi(7, radioWord(0)); }`, { antenna: 0 }), 5, 5);
+    m.spawn(0, await addDesign(m, 0, `export function tick(): void { transmit(1, 77, 5); }`), 7, 5);
     expect(logsOf(run(m, 3), ear.id).join()).toContain('77');
   });
 
@@ -28,8 +28,8 @@ describe('the rulebook states what the simulator does', () => {
     for (const [dx, dy, hit] of [[2, 2, true], [3, 1, false], [3, 0, true]] as const) {
       const m = world(open(20, 10));
       const gun = await addDesign(m, 0, SHOOT, { weapon: 2, sensor: 2 });
-      expect(m.statsOf(m.spawn(0, gun, 8, 4, 50)).weaponRange).toBe(3);
-      const target = m.spawn(1, await addDesign(m, 1, IDLE), 8 + dx, 4 + dy, 50);
+      expect(m.statsOf(m.spawn(0, gun, 8, 4)).weaponRange).toBe(3);
+      const target = m.spawn(1, await addDesign(m, 1, IDLE), 8 + dx, 4 + dy);
       const hp = target.hp;
       run(m, 2);
       expect(target.hp < hp).toBe(hit);
