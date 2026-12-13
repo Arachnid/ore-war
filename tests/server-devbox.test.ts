@@ -71,6 +71,16 @@ describe('dev-box factions', () => {
     expect(red[0].commands.some((c) => c.t === 'build')).toBe(true);
     expect(JSON.stringify(red[0].transcript)).toContain('turn 1');
     expect(JSON.stringify(replay)).not.toContain(TOKEN);
+    // The debrief is kept in the replay, after its end: the prompt, then what the agent said and did.
+    expect(replay.debriefs).toHaveLength(1);
+    const [d] = replay.debriefs!;
+    expect(d.faction).toBe(0);
+    expect(JSON.stringify(d.transcript[0])).toContain('The match is over after 300 ticks');
+    expect(JSON.stringify(d.transcript)).toContain(`turn ${box.prompts.length}`);
+    expect(d.usage).toMatchObject({ calls: 1, input: 1000 });
+    // It went out to watchers as well, after the end line.
+    const streamed = s.runner.events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+    expect(streamed.findIndex((l) => l.k === 'debrief')).toBeGreaterThan(streamed.findIndex((l) => l.k === 'end'));
   });
 
   it('are checked: a box only for a dev-box faction, with an address, a token and a setup', () => {

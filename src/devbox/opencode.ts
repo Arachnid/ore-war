@@ -111,6 +111,7 @@ function forReplay(m: Message, usage: Usage): { role: string; content: unknown[]
       usage.cacheRead += t.cache?.read ?? 0; usage.cacheWrite += t.cache?.write ?? 0;
     }
   }
-  if (m.info.error) said.push({ type: 'text', text: `[error: ${errorText(m.info.error).slice(0, 300)}]` });
+  // A turn the game ended is stopped on purpose: that is not an error worth showing.
+  if (m.info.error && m.info.error.name !== 'MessageAbortedError') said.push({ type: 'text', text: `[error: ${errorText(m.info.error).slice(0, 300)}]` });
   return [{ role: 'assistant', content: said }, ...(results.length ? [{ role: 'user', content: results }] : [])];
 }

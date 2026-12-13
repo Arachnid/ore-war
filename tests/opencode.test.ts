@@ -70,13 +70,14 @@ describe('OpenCode as the harness', () => {
   });
 
   it('aborts the session when the game ends the turn, and does not call that a failure', async () => {
-    const fake = fakeOpenCode(async (_t, abort) => { await abort; return { parts: [], error: { message: 'aborted' } }; });
+    const fake = fakeOpenCode(async (_t, abort) => { await abort; return { parts: [{ type: 'text', text: 'ok' }], error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } }; });
     open = fake.server;
     const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm', provider: 'p' });
     const stop = new AbortController();
     setTimeout(() => stop.abort(), 50);
     const r = await h.turn('go', stop.signal);
     expect(r.error).toBeUndefined();
+    expect(JSON.stringify(r.transcript)).not.toContain('Aborted'); // stopped on purpose: not shown as an error
     expect(fake.seen.some((s) => s.url.startsWith('/session/ses_1/abort'))).toBe(true);
     expect(await h.turn('again', stop.signal)).toEqual({});
   });

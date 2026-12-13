@@ -269,7 +269,7 @@ export class Runner {
       name: f.name, model: f.model!, prep: box.setup,
       ...(box.branch && box.commit ? { repo: { branch: box.branch, commit: box.commit } } : {}),
       makeAgent: (system) => {
-        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs });
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs });
         this.boxAgents.push({ agent, faction: i, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },
@@ -292,7 +292,12 @@ export class Runner {
       const r = await agent.debrief(prompt, ms, this.stopper.signal);
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
+      // Kept in the replay, after its end, with the prompt first as a wake-up's report is.
+      const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
+      this.onLine({ k: 'debrief', faction, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(r.error ? { error: this.scrub(r.error).slice(0, 300) } : {}), ...(r.late ? { late: true } : {}) });
     }));
+    this.flush();
+    if (this.lines) this.finalReplay = packLines(this.lines);
   }
 
   /** The commentary on the finished replay. Whatever comes of it, the match is done and its replay stands. */
