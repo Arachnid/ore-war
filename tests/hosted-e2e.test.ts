@@ -40,7 +40,7 @@ async function standIn(delayMs: number) {
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-'));
   execFileSync('npx', ['vite', 'build', 'viewer', '--outDir', join(work, 'dist'), '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
-  model = await standIn(250);
+  model = await standIn(400);
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
   hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
   browser = await chromium.launch();
@@ -149,7 +149,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await red.locator('[data-f="model"]').fill('stand-in-model');
     await red.locator('[data-f="baseUrl"]').fill('https://models.example.com/v1');
     await red.locator('[data-f="apiKey"]').fill(KEY);
-    const id = await fillAndStart(page, 3000);
+    const id = await fillAndStart(page, 9000); // long enough that it is still running when it is stopped
     expect(JSON.parse(posted).factions[0]).toEqual({ name: 'red', adapter: 'openai', model: 'stand-in-model', baseUrl: 'https://models.example.com/v1', apiKey: KEY, vision: false });
 
     // Live: the mark says so, the creator has a Stop button, and the tick count climbs.
@@ -177,7 +177,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const last = w.frames.map((f) => JSON.parse(f)).pop();
     expect(last).toMatchObject({ type: 'status', phase: 'done', result: { stopped: 'stop-requested' } });
     const ticks: number = last.result.ticks;
-    expect(ticks).toBeLessThan(3000);
+    expect(ticks).toBeLessThan(9000);
     expect(await arena(page, 'a.model.length')).toBe(ticks);
     expect(await arena(other.page, 'a.model.length')).toBe(ticks);
     await page.keyboard.press('End');

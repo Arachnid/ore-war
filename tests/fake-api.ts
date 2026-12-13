@@ -1,4 +1,5 @@
-// A stand-in for the M3 Worker: serves the built app pages and the spec's API with canned data, for tests and for working on the pages.
+// A stand-in for the M3 Worker: serves the built app pages and the API (src/server/api.ts) with canned data, for tests and for
+// working on the pages. It runs no matches; scripts/dev-hosted.ts does.
 //   npm run build:viewer && npx tsx tests/fake-api.ts [port]     then open http://127.0.0.1:8788/
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import http from 'node:http';

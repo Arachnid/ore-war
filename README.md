@@ -49,7 +49,7 @@ A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&
 
 **Agents** (or `a`) opens the agent feed beside the map, kept in step with playback. Each faction has a tab listing its wake-ups up to the current tick, newest first (the newest open): the report the agent was given (and the map image, when the match recorded images), its reasoning and replies, each tool call with its arguments and its result (long results are cut until you ask for the rest), the commands it issued, direct messages sent and received, how its notes changed since the previous wake-up, why a wake-up was lost, and the tokens it used with their cost and the running total (cost only for models with a built-in price: a config's own `price` is not in the replay). The **Messages** tab lists every direct message so far and whether it has been read yet; click its tick to see the wake-up that sent it. `?agent=0` (or `?agent=dms`) opens the viewer with the feed showing. A script drives it as the buttons do: `controller.showAgent(faction, tick)` (or `'dms'`), `controller.hideAgent()`; the feed's contents, as data, are in `viewer/src/feed.ts` (`AgentFeed`).
 
-**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. `?match=<id>` connects to the hosted API on the same origin (`GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON: `{seq, type: 'status', phase: 'prep' | 'running' | 'done' | 'failed', tick, tickCap, spend}`, `{seq, type: 'lines', lines: [...]}` with replay lines in file order, and `{seq, type: 'error', message}`). If the connection drops it is made again with `?from=<the last seq seen>` and anything numbered at or below that is ignored, so each line is taken once; if the stream cannot be had at all, the finished replay is fetched from `/api/matches/<id>/replay` instead. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
+**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. A page at `/m/<id>` (or `?match=<id>`) is a hosted match on the same origin. The viewer first asks `GET /api/matches/<id>`: a match that is over opens on its replay; one in progress is followed over `GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON (`RunnerEvent` in `src/server/protocol.ts`: `status`, `lines` with replay lines in file order, `error`), numbered from 1. If the connection drops it is made again with `?from=<the next number wanted>` and anything numbered at or below the last one seen is ignored, so each line is taken once. A `gap` message (the server no longer holds the first part) is filled from the replay so far. If the stream cannot be had at all, the replay is fetched from `/api/matches/<id>/replay` instead. The tab that created the match has a **Stop match** button while it is live. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
 
 Until the first tick arrives the page says how the match stands (connecting, prep with spend so far, or why it failed). From then on a **LIVE** mark beside the map name shows the phase, the tick the runner has reached out of its cap and the list-price spend (per faction in its tooltip), and the scrub bar, the timeline, the event list, the agent feed and the standings grow as lines arrive. The viewer starts out following: playback keeps to the newest tick, playing through each batch (at normal speed or faster, enough to make up what it is behind in about two seconds) instead of jumping to its end. Scrubbing back, stepping, pausing or jumping to an event stops following; **Live** (or `End`) starts it again, and ordinary playback that reaches the newest tick turns into following. The inspector and the per-faction view work during the match: the re-simulation worker is sent what each batch adds (designs, commands, hashes and the tick count) and checks hashes as they come. When the runner says `done`, playback runs to the last tick and the page is the plain explorer, with the result in the banner; `failed` shows the runner's message in place of **LIVE**.
 
@@ -62,13 +62,13 @@ Rings are radio transmissions in the sender's colour. A hollow dot on a robot me
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
 
 - `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
-- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the spec says the server checks it (`viewer/src/app/request.ts`), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, keys, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
 
 An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
 
-The watch address is `ROUTES.watch` in `viewer/src/app/api.ts`. The API types there mirror the spec; they are to be replaced by the ones in `src/server/protocol.ts`.
+The watch address is `/m/<id>` (`watchPath` in `src/server/api.ts`). The API's shapes are declared once, in `src/server/api.ts` beside the runner's `src/server/protocol.ts`; the pages, the viewer, the Worker and the test servers all import them.
 
-To work on the pages without a Worker, `tests/fake-api.ts` serves the built pages and the spec's API with canned data:
+To work on the pages alone, `tests/fake-api.ts` serves the built pages and the API with canned data (no matches are run; for the real thing on your machine see [The hosted app on your machine](#the-hosted-app-on-your-machine)):
 
 ```sh
 npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
@@ -180,6 +180,18 @@ docker build -t ore-war-runner .           # Node 22, the service as an unprivil
 docker run --rm -p 8080:8080 --memory 2g ore-war-runner
 ```
 
+## The hosted app on your machine
+
+```sh
+npm run dev:hosted        # builds the pages, then serves http://127.0.0.1:8787/   (PORT=9000 to change)
+```
+
+This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no key needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. Finished replays are kept in `out/hosted/`; the list of matches is in memory and is gone when the server stops.
+
+It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. To play a model served on your own machine, start it with `RUNNER_ALLOW_PRIVATE=1 npm run dev:hosted` and post the request yourself (`curl`), because the setup form only takes public https endpoints, as the hosted app must.
+
+`tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the key checked absent from everything the browser received, the replay, the stored files and the logs.
+
 ## Hosted on Cloudflare
 
 `cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
@@ -200,7 +212,7 @@ viewer/src/app/      the hosted app's gallery and setup form
 cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files
 examples/            example configs
-scripts/             screenshot helper
+scripts/             screenshot helper; dev-hosted.ts, the hosted app on one machine (npm run dev:hosted)
 tests/               npm test (the viewer tests drive a real browser through Playwright)
 ```
 

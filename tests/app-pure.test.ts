@@ -2,6 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
+import { matchPath, replayPath } from '../src/server/api';
 import { ROUTES, createMatch, listMatches, stopMatch, type MatchRequest } from '../viewer/src/app/api';
 import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
@@ -186,6 +187,7 @@ describe('the API client', () => {
   const answer = (status: number, body: unknown) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
   it('keeps the watch address on this site', () => {
     expect(ROUTES.watch('abcdefgh12345678')).toBe('/m/abcdefgh12345678');
+    expect([matchPath('abc'), replayPath('abc')]).toEqual(['/api/matches/abc', '/api/matches/abc/replay']);
   });
   it('lists with the cursor in the query', async () => {
     const seen: string[] = [];
