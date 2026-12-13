@@ -473,7 +473,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
       : `Carry on.\n\n${state}`;
     tools.newRound();
     const before = tools.calls;
-    const rec = await agent.wake({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools);
+    const rec = await agent.wake({ tick: 0, text, data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools);
     round++;
     transcript.push(...rec.transcript);
     o.onProgress?.({ round, toolCalls: tools.calls, outputTokens: meter.usage.output, usd: cost(), notes: draft.notes.length, shots: draft.shots.length });

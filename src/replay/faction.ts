@@ -13,7 +13,7 @@ import { KIND } from '../sim/vision';
  *  The bot may have moved on, changed sides or been destroyed since; the faction has not been told. */
 export interface Ghost { id: number; x: number; y: number; tick: number; design: string }
 /** A deposit the faction has seen, with the amount it last saw there. `inSight`: it is looking at it now. */
-export interface KnownDeposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; tick: number; inSight: boolean }
+export interface KnownDeposit { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number; inSight: boolean }
 /** Plain data, so it can cross from a worker. Cells are row by row, index y * width + x. */
 export interface FactionSight {
   faction: number;
@@ -34,7 +34,7 @@ export interface FactionSight {
 }
 
 /** What a faction's view holds between ticks, copied so that it can be put back after a seek. */
-export interface ViewSnapshot { deposits: [number, { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; tick: number }][]; own: [number, FactionView['own'] extends Map<number, infer R> ? R : never][]; eventsRead: number }
+export interface ViewSnapshot { deposits: [number, { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }][]; own: [number, FactionView['own'] extends Map<number, infer R> ? R : never][]; eventsRead: number }
 // `eventsRead` is private to FactionView (how far through the faction's events it has read). It is read and set
 // here rather than adding to the harness; tests/faction-view.test.ts fails if the field is renamed.
 type Internals = { eventsRead: number };

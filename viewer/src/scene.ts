@@ -76,7 +76,7 @@ export class Scene {
     this.world.addChild(this.terrain(), this.fog, this.depositLayer, this.under, this.ghostLayer, this.wreckLayer, this.unitLayer, this.over);
     this.app.stage.addChild(this.world);
     for (const d of this.model.map.deposits) {
-      const s = new Sprite(d.kind === 'ore' ? this.sprites.ore() : this.sprites.fuel());
+      const s = new Sprite(d.kind === 'ore' ? this.sprites.ore() : this.sprites.crystal());
       s.anchor.set(0.5);
       s.position.set((d.x + 0.5) * CELL, (d.y + 0.5) * CELL);
       this.deposits.push(s);
@@ -216,7 +216,7 @@ export class Scene {
       if (s && s.view.partsDesign !== u.partsDesign) { s.box.destroy({ children: true }); s = undefined; }
       if (!s) { s = this.make(u); this.units.set(u.id, s); }
       s.view = u;
-      s.turn.alpha = u.kind === 'bot' && u.fuel === 0 ? 0.55 : 1;
+      s.turn.alpha = u.kind === 'bot' && u.charge === 0 ? 0.55 : 1;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { s.box.destroy({ children: true }); this.units.delete(id); }
 
@@ -443,9 +443,9 @@ export class Scene {
       }
       if (!isBase) {
         if (u.ore > 0) over.rect(x - 13 * k, y + 7 * k, 5 * k, 5 * k).fill(COLOURS.ore).stroke({ width: px, color: 0x000000 });
-        if (u.cargoFuel > 0) over.rect(x + 8 * k, y + 7 * k, 5 * k, 5 * k).fill(COLOURS.fuel).stroke({ width: px, color: 0x000000 });
+        if (u.cargoCrystal > 0) over.rect(x + 8 * k, y + 7 * k, 5 * k, 5 * k).fill(COLOURS.crystal).stroke({ width: px, color: 0x000000 });
         if (!u.linked) over.circle(x + 11 * k, y - 11 * k, 3 * k).fill(0x0e1013).stroke({ width: 1.5 * k, color: 0xcbd5e1 });
-        if (u.fuel === 0) over.circle(x - 11 * k, y - 11 * k, 3 * k).fill(0xef4444).stroke({ width: px, color: 0x000000 });
+        if (u.kind === 'bot' && u.charge === 0) over.circle(x - 11 * k, y - 11 * k, 3 * k).fill(0xef4444).stroke({ width: px, color: 0x000000 });
       }
     }
 

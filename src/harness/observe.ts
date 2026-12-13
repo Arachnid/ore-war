@@ -11,7 +11,7 @@ import type { Library } from './library';
 
 export interface OwnRow { id: number; design: string; linked: boolean; x: number; y: number; tick: number }
 export interface ObsData {
-  ore: number; fuel: number; hp: number; queue: number;
+  ore: number; crystal: number; hp: number; queue: number;
   own: OwnRow[];
   enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number }[];
   base?: { id: number; x: number; y: number };
@@ -20,7 +20,7 @@ export interface ObsData {
   others?: string[];
 }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData }
-interface Remembered { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; tick: number }
+interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
 export class FactionView {
@@ -78,10 +78,10 @@ export class FactionView {
     }
     const inView = new Set<number>();
     for (const v of seen) {
-      if (v.kind !== KIND.ORE && v.kind !== KIND.FUEL) continue;
+      if (v.kind !== KIND.ORE && v.kind !== KIND.CRYSTAL) continue;
       const key = v.y * m.map.width + v.x;
       inView.add(key);
-      this.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'fuel', amount: v.hp, tick: s.tick });
+      this.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'crystal', amount: v.hp, tick: s.tick });
     }
     // A remembered deposit whose cell is in plain view and empty has been mined out.
     for (const [key, d] of this.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeen(m, d.x, d.y)) this.deposits.delete(key);
@@ -115,7 +115,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   const name = (i: number) => `${s.factions[i]?.name ?? '?'} (faction ${i})`;
   const out: string[] = [];
   const seen = view.sightings(m);
-  const data: ObsData = { ore: base?.ore ?? 0, fuel: base?.fuel ?? 0, hp: base?.hp ?? 0, queue: f.queue.length, own: [], enemies: [] };
+  const data: ObsData = { ore: base?.ore ?? 0, crystal: base?.crystal ?? 0, hp: base?.hp ?? 0, queue: f.queue.length, own: [], enemies: [] };
   data.map = { width: m.map.width, height: m.map.height };
   data.others = s.factions.filter((o, i) => i !== fi && o.alive && o.baseId).map((o) => o.name);
 
@@ -123,18 +123,18 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   out.push(`Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
-    out.push(`Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.fuel} fuel, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
+    out.push(`Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
     out.push(f.queue.length
       ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore`])])
       : 'Factory queue: empty');
   }
 
-  const linked: (string | number)[][] = [['id', 'design', 'x', 'y', 'hp', 'fuel', 'ore', 'cargo fuel', 'at base']];
+  const linked: (string | number)[][] = [['id', 'design', 'x', 'y', 'hp', 'charge Wt', 'ore', 'cargo crystal', 'at base']];
   const lostContact: (string | number)[][] = [['id', 'design', 'last x', 'last y', 'last contact']];
   for (const row of [...view.own.values()].sort((a, b) => a.id - b.id)) {
     const u = row.linked ? m.unit(row.id) : undefined;
     data.own.push({ ...row });
-    if (u && base) linked.push([u.id, row.design, u.x, u.y, u.hp, u.fuel, u.ore, u.cargoFuel, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
+    if (u && base) linked.push([u.id, row.design, u.x, u.y, u.hp, m.chargeOf(u), u.ore, u.cargoCrystal, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
     else lostContact.push([row.id, row.design, row.x, row.y, row.tick === s.tick ? 'in sight now' : `tick ${row.tick}`]);
   }
   out.push(linked.length > 1 ? `Your linked units (${linked.length - 1}):\n${table(linked)}` : 'Your linked units: none');
@@ -180,7 +180,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     else if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
-    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck or dry bot ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
+    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
@@ -192,7 +192,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   out.push(`Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
-  if (f.captures.length) out.push(`Delivered wrecks and dry bots you can study: ${f.captures.map((c) => c.id).join(', ')}`);
+  if (f.captures.length) out.push(`Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
   out.push(view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
   out.push(`Your notes:\n${lib.notes || '(empty)'}`);
@@ -237,7 +237,7 @@ export const IMAGE_LEGEND =
   `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water; black is ground not yet seen. ` +
   'Lighter ground is in sight right now. Large squares are bases, small squares are bots, in faction colours ' +
   `(${FACTION_COLOUR_NAMES.map((c, i) => `${i} ${c}`).join(', ')}). A hollow square is one of your bots out of contact, at its last known position. ` +
-  'Orange diamonds are ore, cyan diamonds are fuel (dimmer if remembered, not in sight). Grey crosses are wrecks. The table has the exact numbers.';
+  'Orange diamonds are ore, cyan diamonds are crystal (dimmer if remembered, not in sight). Grey crosses are wrecks. The table has the exact numbers.';
 
 function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
   const C = HARNESS.image.cell, W = m.map.width, H = m.map.height;
@@ -262,7 +262,7 @@ function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
   for (let x = 0; x < W * C; x += 8 * C) for (let y = 0; y < H * C; y++) px(x, y, 0xffffff, 0.08); // a faint line every 8 cells
   for (let y = 0; y < H * C; y += 8 * C) for (let x = 0; x < W * C; x++) px(x, y, 0xffffff, 0.08);
 
-  for (const d of view.deposits.values()) diamond(d.x, d.y, d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel, d.tick === m.state.tick ? 1 : 0.45);
+  for (const d of view.deposits.values()) diamond(d.x, d.y, d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.tick === m.state.tick ? 1 : 0.45);
   const colour = (f: number) => FACTION_COLOURS[f % FACTION_COLOURS.length];
   for (const v of seen) {
     if (v.kind === KIND.WRECK) for (let i = 2; i < C - 2; i++) { px(v.x * C + i, v.y * C + i, COLOURS.wreck); px(v.x * C + C - 1 - i, v.y * C + i, COLOURS.wreck); }

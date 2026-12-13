@@ -150,7 +150,7 @@ export class Ui {
         h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), h('span', { class: 'model' }, f.model), h('span', { class: 'place' }, this.place(i) ?? '')),
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(0, Math.min(100, (100 * f.baseHp) / baseHp))}%;background:${css(f.colour)}` })),
         f.alive
-          ? h('div', { class: 'row stats' }, h('span', {}, 'base ', h('b', {}, String(f.baseHp))), h('span', {}, 'ore ', h('b', {}, String(f.ore))), h('span', {}, 'fuel ', h('b', {}, String(f.fuel))), h('span', {}, 'bots ', h('b', {}, String(f.bots))))
+          ? h('div', { class: 'row stats' }, h('span', {}, 'base ', h('b', {}, String(f.baseHp))), h('span', {}, 'ore ', h('b', {}, String(f.ore))), h('span', {}, 'crystal ', h('b', {}, String(f.crystal))), h('span', {}, 'bots ', h('b', {}, String(f.bots))))
           : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`));
       chip.addEventListener('click', () => {
         const base = this.model.units(this.ctl.state.tick).find((u) => u.kind === 'base' && u.faction === i);
@@ -218,9 +218,9 @@ export class Ui {
         h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom. Space plays and pauses; the arrow keys step one tick (with Shift, fifty).'),
         h('div', { class: 'legend' },
           h('span', {}, h('i', { style: `background:${css(COLOURS.ore)}` }), 'ore'),
-          h('span', {}, h('i', { style: `background:${css(COLOURS.fuel)}` }), 'fuel'),
+          h('span', {}, h('i', { style: `background:${css(COLOURS.crystal)}` }), 'crystal'),
           h('span', {}, h('i', { style: 'background:#0e1013;border-color:#cbd5e1;border-radius:50%' }), 'out of contact with its base'),
-          h('span', {}, h('i', { style: 'background:#ef4444;border-radius:50%' }), 'out of fuel'),
+          h('span', {}, h('i', { style: 'background:#ef4444;border-radius:50%' }), 'battery empty'),
           h('span', {}, 'rings: radio transmissions, in the sender’s colour'),
           h('span', {}, 'in a faction’s view (V): only its own units’ rings, and a tick beside its base towards each signal the base heard; deposits as it last saw them')));
       return;
@@ -255,11 +255,11 @@ export class Ui {
     source.className = 'source';
     const stats = h('dl', {},
       h('dt', {}, 'Hull'), h('dd', {}, `${u.hp} / ${u.maxHp}`, h('div', { class: 'bar' }, h('i', { style: `width:${frac * 100}%;background:${frac > 0.6 ? '#4ade80' : frac > 0.3 ? '#facc15' : '#f87171'}` }))),
-      h('dt', {}, 'Fuel'), h('dd', {}, isBase ? String(u.fuel) : `${u.fuel} / ${u.tank}`),
-      h('dt', {}, isBase ? 'Ore' : 'Carrying'), h('dd', {}, isBase ? String(u.ore) : u.ore || u.cargoFuel ? [u.ore && `${u.ore} ore`, u.cargoFuel && `${u.cargoFuel} fuel`].filter(Boolean).join(', ') : 'nothing'),
+      h('dt', {}, isBase ? 'Crystal' : 'Battery'), h('dd', {}, isBase ? String(u.charge) : `${u.charge} / ${u.battery} Wt`),
+      h('dt', {}, isBase ? 'Ore' : 'Carrying'), h('dd', {}, isBase ? String(u.ore) : u.ore || u.cargoCrystal ? [u.ore && `${u.ore} ore`, u.cargoCrystal && `${u.cargoCrystal} crystal`].filter(Boolean).join(', ') : 'nothing'),
       h('dt', {}, 'Position'), h('dd', {}, isBase ? `${u.x}, ${u.y}` : `${u.x}, ${u.y}, facing ${FACING[u.facing] ?? u.facing}`),
       !isBase && h('dt', {}, 'Contact'), !isBase && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `${this.model.unit(tick, u.towing) ? 'dry bot' : 'wreck'} #${u.towing}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),
@@ -307,7 +307,7 @@ export class Ui {
     const deposits = truth ? this.model.deposits(tick) : v?.deposits ?? [];
     for (const d of deposits) {
       if (truth && !d.amount) continue;
-      g.fillStyle = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel);
+      g.fillStyle = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal);
       g.fillRect(d.x * s, d.y * s, Math.ceil(s), Math.ceil(s));
     }
     const shown = v && new Set(v.units);

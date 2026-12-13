@@ -21,7 +21,7 @@ export interface SimOptions { map: MapFile; rules?: Partial<Rules>; seed?: numbe
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
-  ore: number; fuel: number;
+  ore: number; crystal: number;
   built: Record<string, number>; alive: Record<string, number>;
   lost: number; scrapped: number; taken: number; captured: number;
   /** Damage its base took, and the first tick it did. */
@@ -31,8 +31,8 @@ export interface SimFaction {
 }
 export interface SimReport {
   ticks: number; places: number[]; factions: SimFaction[];
-  /** tick, then per faction: ore, fuel, bots, queue, base hp */
-  timeline: { tick: number; sides: { ore: number; fuel: number; bots: number; queue: number; hp: number }[] }[];
+  /** tick, then per faction: ore, crystal, bots, queue, base hp */
+  timeline: { tick: number; sides: { ore: number; crystal: number; bots: number; queue: number; hp: number }[] }[];
 }
 
 /** Put a side's setup into a match. Returns what is wrong with it, or null. */
@@ -77,14 +77,14 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
 
   const baseIds = m.state.factions.map((f) => f.baseId);
   const factions: SimFaction[] = sides.map((s) => ({
-    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, fuel: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
+    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
   }));
   const timeline: SimReport['timeline'] = [];
   const every = Math.max(1, Math.ceil(ticks / S.timelineRows));
   const sample = () => timeline.push({ tick: m.state.tick, sides: m.state.factions.map((f, i) => {
     const b = m.unit(f.baseId);
-    return { ore: b?.ore ?? 0, fuel: b?.fuel ?? 0, bots: m.state.units.filter((u) => u.kind === 'bot' && u.faction === i).length, queue: f.queue.length, hp: Math.max(0, b?.hp ?? 0) };
+    return { ore: b?.ore ?? 0, crystal: b?.crystal ?? 0, bots: m.state.units.filter((u) => u.kind === 'bot' && u.faction === i).length, queue: f.queue.length, hp: Math.max(0, b?.hp ?? 0) };
   }) });
   const nameOf = (id: number): string => { const u = m.unit(id); return u ? (u.kind === 'base' ? 'base' : m.designs[u.programDesign]?.name ?? '?') : '?'; };
   /** The faction a unit belonged to when it was last seen alive, for attributing a tick's records. */
@@ -103,7 +103,6 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       else if (e.type === 'died') f.lost++;
       else if (e.type === 'scrapped') f.scrapped++;
       else if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) { f.taken++; factions[e.from].lost++; }
-      else if (e.type === 'consumed' && e.from !== undefined) { f.captured++; factions[e.from].lost++; }
       else if (e.type === 'delivered') f.captured++;
     }
     for (const [, to, dmg] of rec.shots) {
@@ -129,7 +128,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const places = m.placings();
   m.state.factions.forEach((fs, i) => {
     const f = factions[i], b = m.unit(fs.baseId);
-    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.fuel = b?.fuel ?? 0;
+    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.crystal = b?.crystal ?? 0;
     for (const u of m.state.units) {
       if (u.kind !== 'bot' || u.faction !== i) continue;
       bump(f.alive, m.designs[u.programDesign]?.name ?? '?');
@@ -152,9 +151,9 @@ export function describeSimulation(r: SimReport): string {
   out.push(`${result}. The match ran ${r.ticks} ticks.`);
   r.factions.forEach((f, i) => {
     out.push(`--- ${i === 0 ? 'you' : 'opponent'} (${f.name}) ---`);
-    out.push(`base ${f.baseHp} hp${f.baseDamage ? `, took ${f.baseDamage} damage, first hit at tick ${f.firstHit}` : ', never hit'}; stores at the end: ${f.ore} ore, ${f.fuel} fuel`);
+    out.push(`base ${f.baseHp} hp${f.baseDamage ? `, took ${f.baseDamage} damage, first hit at tick ${f.firstHit}` : ', never hit'}; stores at the end: ${f.ore} ore, ${f.crystal} crystal`);
     out.push(`built: ${counts(f.built)}`);
-    out.push(`alive at the end: ${counts(f.alive)}; destroyed or taken: ${f.lost}; scrapped: ${f.scrapped}; enemy bots flashed: ${f.taken}; wrecks and dry bots hauled in: ${f.captured}`);
+    out.push(`alive at the end: ${counts(f.alive)}; destroyed or taken: ${f.lost}; scrapped: ${f.scrapped}; enemy bots flashed: ${f.taken}; wrecks hauled in: ${f.captured}`);
     if (i === 0) {
       out.push(`program trouble (ticks): ${counts(f.traps)}`);
       for (const t of f.trapSamples) out.push(`  ${t}`);
@@ -162,7 +161,7 @@ export function describeSimulation(r: SimReport): string {
       if (f.logs.length) out.push(`first log lines of your units:`, ...f.logs.map((l) => `  ${l}`));
     }
   });
-  out.push('--- timeline: tick | you: ore fuel bots queue base-hp | opponent: ore fuel bots queue base-hp ---');
-  for (const row of r.timeline) out.push(`${row.tick} | ${row.sides.map((s) => `${s.ore} ${s.fuel} ${s.bots} ${s.queue} ${s.hp}`).join(' | ')}`);
+  out.push('--- timeline: tick | you: ore crystal bots queue base-hp | opponent: ore crystal bots queue base-hp ---');
+  for (const row of r.timeline) out.push(`${row.tick} | ${row.sides.map((s) => `${s.ore} ${s.crystal} ${s.bots} ${s.queue} ${s.hp}`).join(' | ')}`);
   return out.join('\n');
 }

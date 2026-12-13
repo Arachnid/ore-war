@@ -9,23 +9,22 @@ export const RULES = {
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
   // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
-  base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
+  base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
   mineRate: 8,
-  fuelRegen: 25, // fuel a fuel well refills per 100 ticks, when its map does not say
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
-  stepsPerFuel: 16000,
-  dryStepsPct: 25,
-  fuelEnergy: 100, // watt-ticks of energy in one unit of fuel: a part drawing 100 W burns one fuel a tick
-  capacitor: 600,  // watt-ticks a solar bot's capacitor holds. Solar power goes there and nowhere else: never into a tank
-  fuelPerMove: 1,
+  // Energy. Every bot has a plant that makes watts (W) and a battery that holds watt-ticks (Wt): a part drawing
+  // 100 W for one tick takes 100 Wt. Nothing else powers a bot, and a base needs no power.
+  stepsPerWt: 160,  // program steps one watt-tick pays for. A bot with nothing in its battery does not think at all
+  moveEnergy: 100,  // watt-ticks per step moved
+  txEnergy: 100,    // watt-ticks per unit of transmission cost (see txCost)
   towSlowdown: 2,
-  txCostDivisor: 48, // fuel = ceil(power^2 / divisor), minimum 1
+  txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
-  flashFuel: 1,   // fuel per tick of flashing
+  flashPower: 100, // watts drawn while flashing
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   memKeyframe: 500,
   hashInterval: 100,
@@ -33,17 +32,17 @@ export const RULES = {
 export type Rules = typeof RULES;
 
 export interface Parts {
-  drive: number; tank: number; solar: number; armour: number; weapon: number;
+  drive: number; plant: number; battery: number; armour: number; weapon: number;
   cargo: number; hitch: number; antenna: number; sensor: number; cpu: number;
 }
 
 // Index = level. `min` is the lowest level allowed.
 export const PARTS = {
   drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
-  tank: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 60, 150, 300] },
-  solar: { min: 0, cost: [0, 40], watts: [0, 20] },
+  plant: { min: 1, cost: [0, 10, 30, 60], watts: [0, 30, 60, 120] },
+  battery: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 600, 1500, 3000] }, // watt-ticks
   armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
-  weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
+  weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], energy: [0, 200, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 15] },
   antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 12, 24, 40] },
@@ -73,20 +72,20 @@ export function designCost(p: Parts): number {
 }
 
 export interface Stats {
-  moveEvery: number; tank: number; /** watts from the panel; 0 with none */ solar: number; hp: number;
-  weaponRange: number; weaponDamage: number; weaponFuel: number;
+  moveEvery: number; /** watts the plant makes */ plant: number; /** watt-ticks the battery holds */ battery: number; hp: number;
+  weaponRange: number; weaponDamage: number; /** watt-ticks per shot */ weaponEnergy: number;
   cargo: number; hitch: boolean; txRange: number; sight: number; steps: number;
 }
 
 export function designStats(p: Parts): Stats {
   return {
     moveEvery: PARTS.drive.moveEvery[p.drive],
-    tank: PARTS.tank.capacity[p.tank],
-    solar: PARTS.solar.watts[p.solar],
+    plant: PARTS.plant.watts[p.plant],
+    battery: PARTS.battery.capacity[p.battery],
     hp: PARTS.armour.hp[p.armour],
     weaponRange: PARTS.weapon.range[p.weapon],
     weaponDamage: PARTS.weapon.damage[p.weapon],
-    weaponFuel: PARTS.weapon.fuel[p.weapon],
+    weaponEnergy: PARTS.weapon.energy[p.weapon],
     cargo: PARTS.cargo.capacity[p.cargo],
     hitch: p.hitch > 0,
     txRange: PARTS.antenna.range[p.antenna],
@@ -95,18 +94,19 @@ export function designStats(p: Parts): Stats {
   };
 }
 
-export function txFuelCost(power: number, rules: Rules = RULES): number {
-  return Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
+/** Watt-ticks one transmission at this power (range in cells) takes. */
+export function txCost(power: number, rules: Rules = RULES): number {
+  return rules.txEnergy * Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
 }
 
 /** The most a part can draw, in watts, at each level: a drive stepping as often as it can, a cpu using every step,
- *  a weapon firing every tick. One fuel is `fuelEnergy` watt-ticks. */
+ *  a weapon firing every tick. */
 export function peakWatts(rules: Rules = RULES): { drive: number[]; cpu: number[]; weapon: number[] } {
-  const w = (fuel: number) => Math.round(fuel * rules.fuelEnergy * 10) / 10;
+  const r = (w: number) => Math.round(w * 10) / 10;
   return {
-    drive: PARTS.drive.moveEvery.map((n) => (n ? w(rules.fuelPerMove / n) : 0)),
-    cpu: PARTS.cpu.steps.map((n) => w(n / rules.stepsPerFuel)),
-    weapon: PARTS.weapon.fuel.map((n) => w(n)),
+    drive: PARTS.drive.moveEvery.map((n) => (n ? r(rules.moveEnergy / n) : 0)),
+    cpu: PARTS.cpu.steps.map((n) => r(n / rules.stepsPerWt)),
+    weapon: PARTS.weapon.energy.map((n) => r(n)),
   };
 }
 

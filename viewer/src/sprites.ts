@@ -52,7 +52,7 @@ export class Sprites {
         g.circle(0, 0, 4).fill({ color: DARK, alpha: 0.6 });
         g.poly([0, -9, 3, -5, -3, -5]).fill({ color: DARK, alpha: 0.7 }); // nose
       }
-      if (p.solar > 0) g.rect(-15, -4, 5, 9).fill(0x2f6fd0).rect(10, -4, 5, 9).fill(0x2f6fd0).rect(-15, 0, 5, 1).fill(0x9ec5ff).rect(10, 0, 5, 1).fill(0x9ec5ff);
+      if (p.plant > 1) g.rect(-15, -4, 5, 9).fill(0x2f6fd0).rect(10, -4, 5, 9).fill(0x2f6fd0).rect(-15, 0, 5, 1).fill(0x9ec5ff).rect(10, 0, 5, 1).fill(0x9ec5ff);
       if (p.antenna > 1) g.circle(0, c === 'gun' ? 8 : 0, 2 + p.antenna).stroke({ width: 1.2, color: LIGHT }).circle(0, c === 'gun' ? 8 : 0, 1.2).fill(LIGHT);
       if (p.hitch > 0) g.rect(-1, 11, 2, 4).fill(STEEL).rect(-3, 14, 6, 1.5).fill(STEEL);
     });
@@ -89,9 +89,9 @@ export class Sprites {
       }
     });
   }
-  fuel(): Texture {
-    return this.bake('fuel', CELL, (g) => {
-      g.ellipse(0, 2, 11, 8).fill({ color: COLOURS.fuel, alpha: 0.35 }).ellipse(0, 2, 8, 5.5).fill(COLOURS.fuel);
+  crystal(): Texture {
+    return this.bake('crystal', CELL, (g) => {
+      g.ellipse(0, 2, 11, 8).fill({ color: COLOURS.crystal, alpha: 0.35 }).ellipse(0, 2, 8, 5.5).fill(COLOURS.crystal);
       g.ellipse(-2, 0, 3, 1.6).fill({ color: 0xffffff, alpha: 0.45 });
     });
   }

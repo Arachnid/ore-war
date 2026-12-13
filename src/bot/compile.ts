@@ -131,6 +131,6 @@ function fixLines(text: string): string {
     .split('\n').map((line) => (line.length > 200 ? line.slice(0, 80).trimEnd() + ' …' : line)).join('\n')
     .replace(/in bot\.ts\(0,\d+\)/g, "in the arena's own definitions");
   return /Duplicate identifier/.test(fixed)
-    ? fixed + '\nThe arena already defines these names, so a program cannot reuse them: N, E, S, W, BOT, BASE, WRECK, ORE, FUEL, TANK, and every host function. Pick another name.'
+    ? fixed + '\nThe arena already defines these names, so a program cannot reuse them: N, E, S, W, BOT, BASE, WRECK, ORE, CRYSTAL, and every host function. Pick another name.'
     : fixed;
 }
