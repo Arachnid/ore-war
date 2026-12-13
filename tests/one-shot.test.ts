@@ -56,6 +56,21 @@ describe('a one-shot match', () => {
     expect(r.skipped).toBe(0);
   });
 
+  it('can still be stopped between wake intervals, though nobody is woken at them', async () => {
+    const asked: number[] = [];
+    let tickNow = 0;
+    const r = await runMatch({
+      map: MAP, seed: 5, sites: [0, 1], rules: { tickCap: 1200 }, oneShot: true,
+      factions: [scripted('red', oneShotPolicy), scripted('blue', oneShotPolicy)],
+      onProgress: (tick) => { tickNow = tick; },
+      shouldStop: () => { asked.push(tickNow); return tickNow >= 200 ? 'enough' : false; },
+    });
+    expect(r.ticks).toBe(300);
+    expect(r.stopped).toBe('enough');
+    expect(asked).toEqual([0, 100, 200]);
+    expect((await verifyReplay(parseReplay(r.replay))).ok).toBe(true);
+  });
+
   it('an ordinary match is not marked one-shot and wakes agents at every interval', async () => {
     const woken: number[] = [];
     const r = await runMatch({ map: MAP, seed: 5, sites: [0, 1], rules: { tickCap: 300 }, factions: [scripted('red', defaultPolicy, woken), scripted('blue', defaultPolicy)] });

@@ -1,0 +1,66 @@
+// Ore War, hosted: the Worker (app + API), the MatchRoom Durable Object, the runner Container, D1 and R2.
+// Deployment steps are in README.md next to this file. Paths are relative to this file.
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "ore-war",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+
+  // The built app (`npm run build:viewer` at the repository root). The Worker answers /api/* itself and routes the pages.
+  "assets": {
+    "directory": "../viewer/dist",
+    "binding": "ASSETS",
+    // Everything but the hashed files and the maps goes through the Worker, which routes / and /m/:id.
+    "run_worker_first": ["/*", "!/assets/*", "!/maps/*"],
+    "html_handling": "auto-trailing-slash",
+    "not_found_handling": "404-page"
+  },
+
+  "durable_objects": {
+    "bindings": [
+      { "name": "ROOM", "class_name": "MatchRoom" },
+      { "name": "RUNNER", "class_name": "RunnerContainer" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MatchRoom", "RunnerContainer"] }],
+
+  // The runner image, built from the repository's Dockerfile with the repository as its build context.
+  // Keep max_instances at or above MAX_CONCURRENT_MATCHES.
+  "containers": [
+    {
+      "class_name": "RunnerContainer",
+      "image": "../Dockerfile",
+      "image_build_context": "..",
+      "instance_type": "standard-1",
+      "max_instances": 4,
+      // A deploy replaces running Containers; give a match in progress this long (seconds) to finish first.
+      "rollout_active_grace_period": 5700
+    }
+  ],
+
+  // Replace database_id with the id `wrangler d1 create ore-war` prints.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "ore-war", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+  ],
+  "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
+
+  // Limits. Each is read by src/env.ts, which also holds the defaults used when one is missing.
+  "vars": {
+    "MAX_CONCURRENT_MATCHES": "4",        // matches running at once, over the whole deployment
+    "MAX_TICK_CAP": "9000",               // the highest rules.tickCap a request may ask for (never above 9000)
+    "WALL_CLOCK_LIMIT_S": "5400",         // a match is asked to stop this long after it was created...
+    "STOP_GRACE_S": "180",                // ...and is failed if it has not ended this long after being asked
+    "DEFAULT_SPEND_CAP_USD": "5",         // used when a request has no spendCapUsd
+    "MAX_SPEND_CAP_USD": "50",
+    "MAX_BODY_BYTES": "16384",            // the largest POST /api/matches body
+    "MAX_FACTIONS": "8",
+    "RATE_LIMIT_MAX": "6",                // matches one address may create per window
+    "RATE_LIMIT_WINDOW_S": "3600",
+    "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
+    "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
+    "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
+    "HOME_PAGE": "/gallery"               // the asset served for /: the gallery (gallery.html)
+  },
+
+  "observability": { "enabled": true }
+}

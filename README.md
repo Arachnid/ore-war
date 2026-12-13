@@ -51,6 +51,23 @@ A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
+### The app pages (M3)
+
+Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
+
+- `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the spec says the server checks it (`viewer/src/app/request.ts`), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+
+An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+
+The watch address is `ROUTES.watch` in `viewer/src/app/api.ts`. The API types there mirror the spec; they are to be replaced by the ones in `src/server/protocol.ts`.
+
+To work on the pages without a Worker, `tests/fake-api.ts` serves the built pages and the spec's API with canned data:
+
+```sh
+npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
+```
+
 ### Series
 
 A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
@@ -121,6 +138,48 @@ A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 m
 
 The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
 
+## The runner service
+
+`npm run serve` runs matches over HTTP: the same harness and simulator as the command line, for a hosted app to drive (see `docs/superpowers/specs/2026-12-13-m3-hosted.md`). One process runs one match in its lifetime; start another process, or container, for the next. It listens on `PORT` (default 8080).
+
+```sh
+npm run serve
+curl -X POST localhost:8080/match -d '{"map":"faultline","factions":[{"name":"red","adapter":"scripted"},{"name":"blue","adapter":"scripted"}]}'
+curl -N localhost:8080/events            # the match as it happens
+curl localhost:8080/replay -o match.replay.gz && npm run arena -- verify match.replay.gz
+```
+
+| | |
+|---|---|
+| `POST /match` | Body: a `MatchRequest`. Answers `202 {"id"}`; `400 {"error"}` says what is wrong with the request; `409` if the runner already has a match. |
+| `GET /events?from=<n>` | Server-Sent Events. Each has a sequence number, counted from 1, as its `id` and in its data. `from` is the first one wanted, so a watcher that got as far as 41 asks for `from=42` (a `Last-Event-ID` header does the same). The stream ends after the last event of a finished match. |
+| `GET /replay` | The replay so far, gzipped; the whole replay once the match is done. `404` until the match itself has begun. |
+| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. |
+| `GET /health` | `{"ok", "phase", "id", "tick"}`. |
+
+The types are in `src/server/protocol.ts`, which imports nothing from Node. Three kinds of event:
+
+- `status`: the phase (`prep`, `running`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase and after every wake-up. The last one carries the result (`done`) or a message (`failed`).
+- `lines`: a batch of replay lines as JSON objects, in file order. All the batches in order are the replay file, line for line. A batch holds at most 10 ticks and about 256 KB.
+- `error`: a message that is safe to show. `fatal: false` is a warning and the match goes on.
+
+A faction with a model runs its prep session first, all of them side by side, with the usual prep budget; scripted factions need none.
+
+What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
+
+Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+
+Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
+
+```sh
+docker build -t ore-war-runner .           # Node 22, the service as an unprivileged user, no viewer or test tools
+docker run --rm -p 8080:8080 --memory 2g ore-war-runner
+```
+
+## Hosted on Cloudflare
+
+`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
+
 ## Layout
 
 ```
@@ -131,7 +190,10 @@ src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
 src/cli.ts           the arena command
+src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS)
+viewer/src/app/      the hosted app's gallery and setup form
+cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files
 examples/            example configs
 scripts/             screenshot helper
@@ -144,9 +206,11 @@ tests/               npm test (the viewer tests drive a real browser through Pla
 npm test               # the vitest suite, viewer tests included (they need Playwright's Chromium)
 npx tsc --noEmit       # type check (also: npm run typecheck)
 npm run coverage       # the suite with v8 coverage of src/; fails below the thresholds
+npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (a separate Vitest project under cloud/)
+npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`, then the two `cloud` commands.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 
