@@ -59,7 +59,8 @@ export const PARTS = {
   solar: { min: 0, cost: [0, 40], watts: [0, 20] },
   // armour: levels 1 to 3 are tuned to be worth about the same on a fighter at equal ore (scripts/part-duel.ts); level 0 is for bots not meant to fight
   armour: { min: 0, cost: [0, 30, 55, 85], hp: [20, 40, 50, 60] },
-  weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
+  // weapon: the two levels hit alike; level 2 buys reach. Level 1 is even with it at equal ore in a small fight, level 2 wins when bots are massed (scripts/part-duel.ts)
+  weapon: { min: 0, cost: [0, 25, 60], range: [0, 2, 3], damage: [0, 5, 5], fuel: [0, 2, 3] },
   cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 15] },
   antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 12, 24, 40] },

@@ -152,7 +152,7 @@ describe('a bot on solar alone has to choose', () => {
     // 200 Wt a shot at 20 W, less a little for thinking: about one every 10 to 11 ticks. With fuel, one a tick.
     expect(shots(gun.id)).toBeGreaterThanOrEqual(4);
     expect(shots(gun.id)).toBeLessThanOrEqual(6);
-    expect(shots(fed.id)).toBeGreaterThan(15);
+    expect(shots(fed.id)).toBe(12);                      // one a tick until its target (60 hit points, 5 a shot) is gone
   });
   it('it can whisper on the radio but cannot shout: a transmission dearer than the capacitor never goes out', async () => {
     const m = world(open(60, 12));

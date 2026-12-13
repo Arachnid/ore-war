@@ -26,6 +26,13 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Not settled by this:** on narrow ground fewer, tougher bots do better than on an open field, and anything charged per bot (a tank of fuel today) favours the top level. The fuel replacement may put a crystal price on armour 2 and 3; if it does, re-run the table.
 - **Revisit if:** agents all settle on one level again.
 
+### Weapon 1: 30 ore for 3 damage becomes 25 ore for 5 damage, still range 2
+- **Why it was never worth taking:** weapon 2 had more damage (5 against 3), more range (3 against 2) and less fuel a point of damage, for 30 ore more on a bot that costs about 170. It won 20 of 20 at equal ore at either size.
+- **Chosen:** the two levels hit alike, and level 2 buys reach. At equal ore weapon 1 wins 10 of 20 small fights (2 to 5 bots a side) to weapon 2's 8; massed (8 to 20 a side) weapon 2 wins 20 of 20, because its second rank can fire over its first. Against a base, which does not move, weapon 1 is the cheaper damage.
+- **Tried and dropped:** the critics' 20 ore with damage left at 3 (lost 0 to 20), 20 ore for 4 damage (2 to 16), 20 ore for 5 damage (won 18 to 2: too cheap). Slowing weapon 2 would have changed how long the rush example takes and needed a new rule; a price did not.
+- **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
+- **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
+
 ## 2026-12-13: base hit points retuned against the rush
 
 ### 400 to 600
