@@ -18,6 +18,9 @@ export interface FactionSetup {
   instructions?: string;
   /** Its repository, when its setup came from one: recorded in the replay's header. */
   repo?: FactionRepo;
+  /** simulate_match is offered during the match as well as in prep, within the same runs (HARNESS.simulate.runs) for
+   *  the whole match. For agents that could play practice matches in their own box anyway: the dev boxes. */
+  simulate?: boolean;
   /** Overrides the match's `examples` setting for this faction (the scripted baseline always needs them). */
   examples?: boolean;
   /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
@@ -98,8 +101,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const examples = f.examples ?? setup.examples ?? true;
     const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
-    const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot });
-    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot }), agent: f.makeAgent(system) };
+    const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot, ...(f.simulate ? { simulate: true } : {}) });
+    return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot, ...(f.simulate ? { simulate: true } : {}) }), agent: f.makeAgent(system) };
   }));
 
   sides.forEach((s, i) => rec.style(i, s.lib.livery, s.lib.baseLook));

@@ -174,6 +174,20 @@ describe('agents outside the process', () => {
     const throwing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => { throw new Error('crashed'); } } });
     expect((await throwing.debrief('over', 30_000)).error).toBe('crashed');
   });
+
+  it('opens practice tools for the debrief when given them, without ending it when they are spent', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => {
+      for (let i = 0; i < 3; i++) outs.push((await sh(slot, 'ping')).out);
+      return {};
+    }) });
+    const r = await agent.debrief('over', 30_000, undefined, { tools: fakeTools(), limit: 2 });
+    expect(r.late).toBe(false);
+    expect(outs[0]).toBe('did ping');
+    expect(outs[2]).toMatch(/budget/);
+    expect(slot.isOpen).toBe(false);
+  });
 });
 
 describe('the debrief', () => {
