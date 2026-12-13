@@ -41,6 +41,9 @@ sites = [{'x': x, 'y': y} for x, y in four(*SITE)]
 for s in sites:
     assert grid[s['y']][s['x']] == '.'
 
+from forests import add_forests
+print(f'forest cells: {add_forests(grid, four, sites, deposits, seed=13)}')
+
 rows = [''.join(r) for r in grid]
 body = ['{', '  "name": "ridge-four",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]

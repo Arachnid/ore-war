@@ -149,6 +149,9 @@ land = sum(r.count(LAND) for r in grid)
 print(f'{land} open cells, {len(seen)} reachable, {sum(r.count(MOUNTAIN) for r in grid)} mountain, {sum(r.count(WATER) for r in grid)} water')
 assert land - len(seen) - len(blocked) <= 40, 'too much open ground is cut off'
 
+from forests import add_forests
+print(f'forest cells: {add_forests(grid, lambda x, y: [(x, y), turn(x, y), turn(*turn(x, y)), turn(*turn(*turn(x, y)))], sites, deposits, seed=12)}')
+
 rows = [''.join(r) for r in grid]
 body = ['{', '  "name": "highlands",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
@@ -162,7 +165,7 @@ if len(sys.argv) > 2:
     S = 8
     img = Image.new('RGB', (N * S, N * S), (43, 48, 56))
     px = img.load()
-    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143)}
+    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143), '^': (46, 107, 58)}
     def fill(x, y, c, inset=0):
         for j in range(inset, S - inset):
             for i in range(inset, S - inset): px[x * S + i, y * S + j] = c

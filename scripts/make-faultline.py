@@ -187,6 +187,9 @@ assert 50 <= path_len <= 60, f'base to base is {path_len} steps'
 assert len(routes) >= 3 and gates(s0, s1) >= 3
 assert land - len(seen) - len(blocked) <= 20, 'too much open ground is cut off'
 
+from forests import add_forests
+print(f'forest cells: {add_forests(grid, lambda x, y: [(x, y), half(x, y)], sites, deposits, seed=11)}')
+
 rows = [''.join(r) for r in grid]
 body = ['{', '  "name": "faultline",', f'  "width": {W},', f'  "height": {H},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < H - 1 else '') for i, r in enumerate(rows)]
@@ -200,7 +203,7 @@ if len(sys.argv) > 2:
     S = 10
     img = Image.new('RGB', (W * S, H * S), (43, 48, 56))
     px = img.load()
-    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143)}
+    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143), '^': (46, 107, 58)}
     def fill(x, y, c, inset=0):
         for j in range(inset, S - inset):
             for i in range(inset, S - inset): px[x * S + i, y * S + j] = c
