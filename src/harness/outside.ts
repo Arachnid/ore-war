@@ -2,6 +2,7 @@
 // wake-up becomes one prompt to that harness; while it works, the faction's door is open and its `orewar` commands
 // reach the game. The turn ends when the harness is done, when the agent ends it, when its game commands are spent,
 // or when time is up, whichever comes first.
+import { STANDING_PERMISSION } from '../devbox/debrief';
 import type { Budgets } from '../config';
 import type { Agent, Toolbox, WakeRecord } from './agent';
 import type { DoorSlot } from './door';
@@ -49,7 +50,7 @@ export class OutsideAgent implements Agent {
     this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
     let r: HarnessTurn;
     // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
-    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n---\n\n${obs.text}` : obs.text;
+    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${obs.text}` : obs.text;
     this.woken = true;
     try { r = await this.o.harness.turn(prompt, stop.signal); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
