@@ -119,6 +119,44 @@ A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 m
 
 The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
 
+## The runner service
+
+`npm run serve` runs matches over HTTP: the same harness and simulator as the command line, for a hosted app to drive (see `docs/superpowers/specs/2026-12-13-m3-hosted.md`). One process runs one match in its lifetime; start another process, or container, for the next. It listens on `PORT` (default 8080).
+
+```sh
+npm run serve
+curl -X POST localhost:8080/match -d '{"map":"faultline","factions":[{"name":"red","adapter":"scripted"},{"name":"blue","adapter":"scripted"}]}'
+curl -N localhost:8080/events            # the match as it happens
+curl localhost:8080/replay -o match.replay.gz && npm run arena -- verify match.replay.gz
+```
+
+| | |
+|---|---|
+| `POST /match` | Body: a `MatchRequest`. Answers `202 {"id"}`; `400 {"error"}` says what is wrong with the request; `409` if the runner already has a match. |
+| `GET /events?from=<n>` | Server-Sent Events. Each has a sequence number, counted from 1, as its `id` and in its data. `from` is the first one wanted, so a watcher that got as far as 41 asks for `from=42` (a `Last-Event-ID` header does the same). The stream ends after the last event of a finished match. |
+| `GET /replay` | The replay so far, gzipped; the whole replay once the match is done. `404` until the match itself has begun. |
+| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. |
+| `GET /health` | `{"ok", "phase", "id", "tick"}`. |
+
+The types are in `src/server/protocol.ts`, which imports nothing from Node. Three kinds of event:
+
+- `status`: the phase (`prep`, `running`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase and after every wake-up. The last one carries the result (`done`) or a message (`failed`).
+- `lines`: a batch of replay lines as JSON objects, in file order. All the batches in order are the replay file, line for line. A batch holds at most 10 ticks and about 256 KB.
+- `error`: a message that is safe to show. `fatal: false` is a warning and the match goes on.
+
+A faction with a model runs its prep session first, all of them side by side, with the usual prep budget; scripted factions need none.
+
+What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
+
+Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+
+Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
+
+```sh
+docker build -t ore-war-runner .           # Node 22, the service as an unprivileged user, no viewer or test tools
+docker run --rm -p 8080:8080 --memory 2g ore-war-runner
+```
+
 ## Layout
 
 ```
@@ -129,6 +167,7 @@ src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
 src/cli.ts           the arena command
+src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS)
 maps/                map files
 examples/            example configs

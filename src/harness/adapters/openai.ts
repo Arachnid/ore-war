@@ -1,7 +1,9 @@
 import { HARNESS } from '../../config';
 import type { Block, CompleteRequest, Completion, ModelAdapter, Msg, Stop } from './types';
 
-export interface OpenAiOptions { baseUrl: string; model: string; apiKey: string; maxTokensParam?: string; timeoutMs?: number; retryDelayMs?: number }
+export interface OpenAiOptions { baseUrl: string; model: string; apiKey: string; maxTokensParam?: string; timeoutMs?: number; retryDelayMs?: number;
+  /** In place of the global fetch: a server uses one that refuses private addresses. */
+  fetch?: typeof fetch }
 
 /** Any server that speaks the OpenAI chat-completions protocol. */
 export class OpenAiAdapter implements ModelAdapter {
@@ -38,7 +40,7 @@ export class OpenAiAdapter implements ModelAdapter {
       if (attempt) await new Promise((ok) => setTimeout(ok, (this.o.retryDelayMs ?? HARNESS.retryDelayMs) * 2 ** (attempt - 1)));
       let res: Response;
       try {
-        res = await fetch(url, {
+        res = await (this.o.fetch ?? fetch)(url, {
           method: 'POST',
           headers: { 'content-type': 'application/json', authorization: `Bearer ${this.o.apiKey}` },
           body: JSON.stringify(body),

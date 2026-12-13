@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "arena": "tsx src/cli.ts",
+    "serve": "tsx src/server/main.ts",
     "build:viewer": "vite build viewer",
     "typecheck": "tsc --noEmit",
     "coverage": "vitest run --coverage"
