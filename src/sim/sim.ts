@@ -124,7 +124,7 @@ export class Match {
     const base: Unit = {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
       fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
-      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
       partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
     fs.baseId = base.id;
@@ -175,7 +175,7 @@ export class Match {
     const st = this.stats.get(designId)!;
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
-      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
       partsDesign: designId, programDesign: designId, believed: designId, flashTarget: 0, flashCount: 0,
       firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
@@ -323,6 +323,11 @@ export class Match {
 
     for (const u of s.units) if (u.cooldown > 0) u.cooldown--;
     this.runFactories(rec);
+    // Solar: a fixed wattage into the bot's own capacitor, and never into a tank.
+    for (const u of s.units) {
+      const watts = u.kind === 'bot' ? this.statsOf(u).solar : 0;
+      if (watts > 0) u.energy = Math.max(u.energy, Math.min(this.perWt(R.capacitor), u.energy + this.perWt(watts)));
+    }
 
     // Programs. Actions are only queued here, so every program sees the same world.
     for (const u of [...s.units]) {
@@ -336,13 +341,12 @@ export class Match {
         this.orders.delete(u.id);
       }
       const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
-      const budget = u.kind === 'bot' && u.fuel <= 0 ? Math.floor((full * R.dryStepsPct) / 100) : full;
+      // With an empty tank a bot thinks at the dry rate, or as fast as its capacitor can pay for if that is faster.
+      const budget = u.kind === 'bot' && u.fuel <= 0 ? Math.max(Math.floor((full * R.dryStepsPct) / 100), Math.min(full, u.energy)) : full;
       const r = inst.runTick(budget);
       rec.steps.push([u.id, r.steps]);
       if (r.trap) rec.traps.push([u.id, r.trap]);
-      u.stepAcc += r.steps;
-      const owed = Math.floor(u.stepAcc / R.stepsPerFuel);
-      if (owed > 0) { u.fuel -= Math.min(owed, u.fuel); u.stepAcc -= owed * R.stepsPerFuel; }
+      this.draw(u, r.steps);
     }
     this.radioIn = new Map();
     this.touchIn = new Map();
@@ -404,14 +408,14 @@ export class Match {
         u.fuel -= a; v.fuel += a;
       }
     }
-    // Towing: a wreck, or a bot out of fuel in one of the 8 cells around. No chains: a bot under tow hitches
+    // Towing: a wreck, or a bot out of fuel (and with no solar panel) in one of the 8 cells around. No chains: a bot under tow hitches
     // nothing, and a bot that is towing something cannot itself be hitched.
     for (const u of acting) {
       const id = act(u).tow;
       if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || this.towerOf(u.id)) continue;
       const v = this.byId.get(id);
       if (v) {
-        if (v === u || v.kind !== 'bot' || v.fuel > 0 || v.towing || this.towerOf(v.id) || !this.adjacent(u, v)) continue;
+        if (v === u || v.kind !== 'bot' || v.fuel > 0 || this.statsOf(v).solar > 0 || v.towing || this.towerOf(v.id) || !this.adjacent(u, v)) continue;
         u.towing = v.id;
         continue;
       }
@@ -445,10 +449,10 @@ export class Match {
       if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
       const st = this.statsOf(u);
       const v = this.byId.get(id);
-      if (!v || v === u || st.weaponRange === 0 || u.fuel < st.weaponFuel) continue;
+      if (!v || v === u || st.weaponRange === 0 || !this.canPay(u, st.weaponFuel)) continue;
       if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) continue;
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
-      u.fuel -= st.weaponFuel;
+      this.draw(u, st.weaponFuel * R.stepsPerFuel);
       damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
       rec.shots.push([u.id, v.id, st.weaponDamage]);
     }
@@ -467,8 +471,8 @@ export class Match {
       if (range <= 0) continue;
       const power = Math.max(1, Math.min(x[2], range));
       const cost = txFuelCost(power, R);
-      if (u.fuel < cost) continue;
-      u.fuel -= cost;
+      if (!this.canPay(u, cost)) continue;
+      this.draw(u, cost * R.stepsPerFuel);
       txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
     }
@@ -511,8 +515,8 @@ export class Match {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
       const v = id === undefined ? undefined : this.byId.get(id);
-      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || u.fuel < R.flashFuel) { u.flashTarget = 0; u.flashCount = 0; continue; }
-      u.fuel -= R.flashFuel;
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashFuel)) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      this.draw(u, R.flashFuel * R.stepsPerFuel);
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
       if (u.flashCount < R.flashTicks) continue;
@@ -539,9 +543,6 @@ export class Match {
       this.instances.set(v.id, this.start(this.designs[x.designId], v));
       rec.ev.push({ type: 'flashed', id: v.id, faction: x.faction, from, designId: x.designId, x: v.x, y: v.y });
     }
-    // Solar.
-    if (t % R.solarInterval === R.solarInterval - 1)
-      for (const u of s.units) if (u.kind === 'bot' && this.statsOf(u).solar && u.fuel < this.statsOf(u).tank) u.fuel++;
     // Who hears what next tick.
     if (txs.length) {
       for (const u of s.units) {
@@ -736,7 +737,7 @@ export class Match {
     const R = this.rules;
     const target = new Map<number, number>(); // bot id -> cell it aims at
     for (const u of movers) {
-      if (u.kind !== 'bot' || u.cooldown > 0 || u.fuel < R.fuelPerMove) continue;
+      if (u.kind !== 'bot' || u.cooldown > 0 || !this.canPay(u, R.fuelPerMove)) continue;
       const d = this.acts.get(u.id)!.move!;
       const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
       if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
@@ -786,7 +787,7 @@ export class Match {
       this.occ.set(c, u.id);
       if (hauled.includes(u)) continue; // pulled, not driven: no fuel, no cooldown, same facing
       u.facing = this.acts.get(u.id)!.move!;
-      u.fuel -= R.fuelPerMove;
+      this.draw(u, R.fuelPerMove * R.stepsPerFuel);
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
     }
@@ -905,6 +906,29 @@ export class Match {
 
   private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
   private adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; }
+  // ---------- energy ----------
+  // Every use of energy is priced in fuel (one fuel is R.fuelEnergy watt-ticks) and kept in program steps' worth, so
+  // that thinking is counted exactly. A solar panel's watts go into `energy` first; fuel is burnt, a whole unit at a
+  // time, only for what that does not cover.
+
+  /** Watt-ticks, in the units `energy` is kept in. */
+  private perWt(wt: number): number { return Math.floor((wt * this.rules.stepsPerFuel) / this.rules.fuelEnergy); }
+  /** Charge in the capacitor, in watt-ticks. */
+  chargeOf(u: Unit): number { return Math.floor((Math.max(0, u.energy) * this.rules.fuelEnergy) / this.rules.stepsPerFuel); }
+  /** Can it pay for something costing this much fuel, from its capacitor or, failing that, its tank? */
+  private canPay(u: Unit, fuel: number): boolean {
+    const cost = fuel * this.rules.stepsPerFuel;
+    return cost <= u.energy || (u.fuel > 0 && u.fuel >= Math.floor((cost - u.energy) / this.rules.stepsPerFuel));
+  }
+  /** Take energy. What the capacitor does not hold is burnt from the tank; with the tank empty too, the rest is let go. */
+  private draw(u: Unit, cost: number): void {
+    u.energy -= cost;
+    if (u.energy >= 0) return;
+    const burn = Math.min(u.fuel, Math.floor(-u.energy / this.rules.stepsPerFuel));
+    u.fuel -= burn; u.energy += burn * this.rules.stepsPerFuel;
+    if (u.fuel <= 0) u.energy = 0;
+  }
+
   private cargoFree(u: Unit): number { return u.kind === 'bot' ? this.statsOf(u).cargo - u.ore - u.cargoFuel : 0; }
 
   /** The host functions one unit's program can call. Reads see the live state; actions are queued. */
@@ -925,7 +949,7 @@ export class Match {
     const knows = (c: number): boolean => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c] === 1;
     return {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
-      posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel,
+      posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel, charge: () => this.chargeOf(u),
       cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
       now: () => s.tick, stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
@@ -972,7 +996,7 @@ export class Match {
       release: () => (isBot && u.towing ? once('release', true) : 0),
       flash: (id) => {
         const v = this.byId.get(id);
-        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || u.fuel < R.flashFuel || !once('flash', id)) return -1;
+        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashFuel) || !once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
       // A base's own orders, from its blueprints.

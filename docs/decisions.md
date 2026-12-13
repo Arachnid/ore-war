@@ -37,6 +37,17 @@ The owner asked: "can we remove the init data mechanism in favor of the base bei
 - **Replays:** `REPLAY_VERSION` is 2 and the reader refuses any other version. Old replays cannot be re-run under the new rules.
 - **Revisit if:** agents never check the sender and it is too easy to redirect bots (add a `baseId()` call to make the check cheap; today a program finds its base's id with `scan()` while docked); agents flood a bot with packets (cap packets per bot per wake-up); a packet ordered for a bot that an enemy flashes during its reflash idle should be dropped (today it waits and reaches the new program, marked as from the old base); or a touch packet should last more than one tick.
 
+## 2026-12-13 (solar as a per-bot power budget)
+
+The owner asked for: solar gives limited power to the bot it is on and never fuel for other bots; a solar bot cannot max out movement, compute and other modules together; energy in watts; solar supplies a fixed amount and fuel makes up the difference. (In the first live match one side fed its base from nine parked solar bots and never needed a well.)
+
+### Energy in watts; solar charges a capacitor
+- **Chosen:** one fuel is 100 watt-ticks (`RULES.fuelEnergy`). Existing prices are unchanged and are now stated in watts: a step moved 100 Wt (a drive at full speed draws 33/50/100 W), thinking 1 Wt per 160 steps (a cpu flat out 12.5/37.5/125 W), a shot 200/300 Wt, a transmission 100 Wt times ceil(p*p/48), flashing 100 W. A solar panel gives a fixed 20 W (`PARTS.solar.watts`) into a capacitor on its own bot that holds 600 Wt (`RULES.capacitor`). The capacitor is spent before fuel; fuel is burnt only for the shortfall. Solar never enters a tank, so it cannot be transferred. Programs read the capacitor with `charge()`.
+- **Why 20 W:** less than the slowest drive at full speed (33 W), so a bot on solar alone always trades: a step every 5 ticks if it barely thinks, a level 1 shot every 10 ticks, a power 5 transmission every 5. The program is paid first each tick, so steps burnt are watts the drive does not get. With fuel, a panel just stretches the tank (a drive 3 bot at full speed burns 80 fuel per 100 ticks, not 100).
+- **Why a capacitor:** single actions cost more than one tick of sunlight, so solar has to be saved up somewhere that is not the tank. Its size is a second limit: nothing dearer than 600 Wt (a transmission above power 16, a full flash) can be done on solar alone.
+- **Chosen without asking:** a bot with a panel and an empty tank is not "dry": it cannot be hitched and towed, and it thinks as fast as its capacitor pays for (never below the 25% dry rate). Fuel costs stay whole-number fuel in config; watts are derived, to keep this change small.
+- **Revisit:** the 20 W and 600 Wt numbers after a live match; whether solar should have levels (more watts for more ore); whether a solar bot should be towable when its capacitor is empty; whether the 40 ore price still fits a much weaker panel.
+
 ## 2026-12-12 (overnight session after the proof of concept)
 
 The owner asked for: a two-player map, slowly regenerating fuel with contested fuel nodes, init data for bots at the dock, a Cloudflare milestone before the commentator, and progress on the first full milestone, without waiting for answers.
