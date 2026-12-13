@@ -1,11 +1,26 @@
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../src/harness/examples';
+import { Library } from '../src/harness/library';
+import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../src/look/examples';
+import { repairLivery, repairLook } from '../src/look/repair';
 import { validateParts } from '../src/config';
 import { addDesign, open, run, world, tell } from './helpers';
 
 const ex = (name: string) => EXAMPLES.find((e) => e.name === name)!;
 
 describe('example designs', () => {
+  it('each bot has a look of its own that needs no repair, and the example library wears them', async () => {
+    const bots = EXAMPLES.filter((e) => e.kind === 'bot');
+    expect(Object.keys(EXAMPLE_LOOKS).sort()).toEqual(bots.map((e) => e.name).sort());
+    for (const e of bots) expect(repairLook(EXAMPLE_LOOKS[e.name], 'bot', e.parts!.weapon > 0), e.name).toEqual({ look: EXAMPLE_LOOKS[e.name], warnings: [] });
+    expect(new Set(bots.map((e) => EXAMPLE_LOOKS[e.name].colour.join())).size).toBe(bots.length);
+    expect(repairLivery(EXAMPLE_LIVERY, { primary: '#000000', accent: '#000000' })).toEqual({ livery: EXAMPLE_LIVERY, warnings: [] });
+    const lib = await Library.withExamples();
+    for (const e of bots) expect(lib.designs.get(e.name)!.look).toEqual(EXAMPLE_LOOKS[e.name]);
+    expect(lib.livery).toEqual(EXAMPLE_LIVERY);
+    expect(lib.baseLook).toBeNull(); // the default base is the example base
+  });
+
   it('all have valid parts', () => {
     for (const e of EXAMPLES) if (e.kind === 'bot') expect(validateParts(e.parts!), e.name).toBeNull();
   });
