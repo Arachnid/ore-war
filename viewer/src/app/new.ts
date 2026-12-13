@@ -5,12 +5,14 @@ import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
 import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
-import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
+import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type CommentaryForm, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
+const commentaryOn = $<HTMLInputElement>('commentary-on'), cAdapter = $<HTMLSelectElement>('c-adapter'), cModel = $<HTMLInputElement>('c-model');
+const cBaseUrl = $<HTMLInputElement>('c-base-url'), cKey = $<HTMLInputElement>('c-key'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
@@ -137,6 +139,17 @@ function addFaction(adapter: Adapter = 'scripted'): HTMLFieldSetElement {
   return row;
 }
 
+// ---- commentary ----
+
+/** Shows the commentator's inputs when a commentary is wanted, and of those the ones that apply. */
+function syncCommentary(): void {
+  $('commentary-fields').hidden = !commentaryOn.checked;
+  $('c-base-url-wrap').hidden = cAdapter.value !== 'openai';
+  if (cAdapter.value === 'anthropic') { cModel.setAttribute('list', 'known-models'); if (!cModel.value) cModel.value = KNOWN_MODELS[0] ?? ''; }
+  else cModel.removeAttribute('list');
+  if (!commentaryOn.checked) cKey.value = ''; // a key that no longer applies is not kept around
+}
+
 // ---- reading, checking, sending ----
 
 function readForm(): MatchForm {
@@ -146,6 +159,7 @@ function readForm(): MatchForm {
       name: part(row, 'name').value, adapter: part<HTMLSelectElement>(row, 'adapter').value as Adapter, model: part(row, 'model').value,
       baseUrl: part(row, 'baseUrl').value, apiKey: part(row, 'apiKey').value, vision: part(row, 'vision').checked,
     })),
+    commentary: { on: commentaryOn.checked, adapter: cAdapter.value as CommentaryForm['adapter'], model: cModel.value, baseUrl: cBaseUrl.value, apiKey: cKey.value, maxUsd: cMaxUsd.value },
   };
 }
 
@@ -153,7 +167,9 @@ function updateEstimate(): void {
   const f = readForm();
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
   const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
-  $('estimate').replaceChildren(...estimateNote(ticks, models).map((line) => h('li', {}, line)));
+  const lines = estimateNote(ticks, models);
+  if (f.commentary?.on) lines.push(`The commentary is paid for with its own key, apart from the match: one session of at most ${LIMITS.commentaryToolCalls} tool calls, which stops once it has cost its spending limit (where its model has a list price).`);
+  $('estimate').replaceChildren(...lines.map((line) => h('li', {}, line)));
   spendCap.disabled = models.length === 0;
 }
 
@@ -165,6 +181,8 @@ function target(field: string): { input: HTMLElement | null; note: HTMLElement |
   if (field === 'tickCap') return byId('tick-cap', 'tick-cap-error');
   if (field === 'spendCapUsd') return byId('spend-cap', 'spend-cap-error');
   if (field === 'seed') return byId('seed', 'seed-error');
+  const c = /^commentary\.(\w+)$/.exec(field)?.[1];
+  if (c) { const id = { model: 'c-model', baseUrl: 'c-base-url', apiKey: 'c-key', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
   const m = /^factions\.(\d+)\.(\w+)$/.exec(field), row = m ? rows()[Number(m[1])] : undefined;
   const input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
   return { input, note: input ? document.getElementById(`${input.id}-error`) : null };
@@ -242,6 +260,9 @@ document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((
 mapsBox.addEventListener('change', fitFactions);
 addButton.addEventListener('click', () => { const row = addFaction(); fitFactions(); part(row, 'name').focus(); });
 form.addEventListener('input', updateEstimate);
+commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
+cAdapter.addEventListener('change', syncCommentary);
+syncCommentary();
 addFaction('anthropic'); addFaction('scripted');
 fitFactions();
 void loadMaps();

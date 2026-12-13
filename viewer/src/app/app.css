@@ -48,6 +48,9 @@ button.small { min-height: 30px; padding: 2px 10px; }
 .match .what time, .match .what .status { display: block; color: var(--dim); font-size: 12px; }
 .match .status.live { color: var(--accent); }
 .match .status.failed { color: var(--bad); }
+.match .status.cut { color: var(--accent); font-weight: 700; }
+.match .links { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
+.match .links .button { text-align: center; white-space: nowrap; }
 .sides { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
 .sides li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
 .sides i { flex: none; width: 9px; height: 9px; background: var(--c); border: 1px solid #000; align-self: center; }
@@ -113,7 +116,7 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: #f87171;
   .match { grid-template-columns: 1fr auto; }
   .match .sides { grid-column: 1 / -1; grid-row: 2; }
   .match .figures { grid-column: 1; grid-row: 3; justify-content: start; }
-  .match .watch { grid-column: 2; grid-row: 3; }
+  .match .links { grid-column: 2; grid-row: 3; }
   #done dl { grid-template-columns: 1fr; gap: 2px; }
   #done dd { margin-bottom: 8px; }
 }

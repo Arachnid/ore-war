@@ -1,5 +1,7 @@
 // Everything the viewer can be told to do. The on-screen controls call only this,
 // so a script (or later, a commentary agent) can drive the viewer the same way.
+import type { CommentaryStatus } from '../../src/server/protocol';
+import type { NotesFile } from '../../src/commentary/notes';
 import type { FactionSight, Inspection, ResimSource } from './resim-client';
 
 import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
@@ -22,8 +24,11 @@ export interface ViewState {
 }
 /** A match that is being followed while it runs (see live.ts). `controller.live` is null for a replay opened from a file. */
 export interface LiveState {
-  /** 'connecting' until the source says anything; then the runner's phase. Once 'done' the viewer is the plain explorer. */
-  phase: 'connecting' | 'prep' | 'running' | 'done' | 'failed';
+  /** 'connecting' until the source says anything; then the runner's phase. From 'commentary' on no more ticks come
+   *  (the match is over, its commentary being written). Once 'done' the viewer is the plain explorer. */
+  phase: 'connecting' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
+  /** How the match's commentary stands, once the match is over, if it asked for one. */
+  commentary?: CommentaryStatus | null;
   /** The tick the runner has reached and the most it will run, as it last said. */
   tick: number; tickCap: number;
   /** List-price spend so far in US dollars, per faction (null where it is not known). */
@@ -44,6 +49,10 @@ type Listener = (s: ViewState) => void;
 export type AgentView = number | 'dms';
 /** `focus`: a tick whose wake-up the panel should open and scroll to; it does so once per showAgent call. */
 export interface AgentPanelState { open: boolean; view: AgentView; focus: number | null }
+
+/** Commentary notes over the replay (notes-view.ts). `chosen`: ids of the notes highlighted on the map and in the
+ *  panel. `marks`: the timeline has a row for them. `open`: the notes panel is showing. */
+export interface NotesState { file: NotesFile | null; chosen: readonly number[]; marks: boolean; open: boolean }
 
 export class Controller {
   readonly state: ViewState;
@@ -111,7 +120,8 @@ export class Controller {
     this.live = { phase: 'connecting', tick: 0, tickCap: 0, spend: [], following: false, error: null, connected: false, ...this.live, ...live };
     this.changed();
   }
-  private liveOpen(): boolean { return !!this.live && this.live.phase !== 'done' && this.live.phase !== 'failed'; }
+  /** More ticks may still come. */
+  private liveOpen(): boolean { return !!this.live && this.live.phase !== 'done' && this.live.phase !== 'failed' && this.live.phase !== 'commentary'; }
   /** Follow a live match: play up to the newest tick and stay with it as more arrive (the End key). Going
    *  anywhere else (scrubbing, stepping, jumping to an event, pausing) stops following. Once the match is over
    *  this is no more than going to the last tick. */
@@ -180,6 +190,22 @@ export class Controller {
   }
   hideAgent(): void { this.agent = { ...this.agent, open: false, focus: null }; this.changed(); }
   toggleAgent(): void { if (this.agent.open) this.hideAgent(); else this.showAgent(this.agent.view); }
+
+  /** Commentary notes. Replaced (never mutated) on each change. */
+  notes: NotesState = { file: null, chosen: [], marks: true, open: false };
+  /** Show a notes file that has been checked against this replay (see notes-view.ts), or with null take it away. */
+  useNotes(file: NotesFile | null): void { this.notes = { ...this.notes, file, chosen: [], open: !!file }; this.changed(); }
+  /** Highlight these notes, by id: their units and cells on the map, and their entries in the panel. Ids the file
+   *  does not have are left out. Time and the camera stay where they are (`__arena.notes.choose(id)` goes to one). */
+  chooseNotes(ids: readonly number[]): void {
+    const have = new Set(this.notes.file?.notes.map((n) => n.id));
+    this.notes = { ...this.notes, chosen: [...new Set(ids)].filter((id) => have.has(id)) };
+    this.changed();
+  }
+  /** Show or hide the notes' row on the timeline. */
+  setNoteMarks(on: boolean): void { this.notes = { ...this.notes, marks: on }; this.changed(); }
+  /** Open or close the notes panel; there is nothing to open without notes. */
+  showNotes(on = true): void { this.notes = { ...this.notes, open: on && !!this.notes.file }; this.changed(); }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
   /** Called once per drawn frame with the milliseconds since the last one. */

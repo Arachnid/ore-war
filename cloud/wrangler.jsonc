@@ -40,9 +40,9 @@
     }
   ],
 
-  // Replace database_id with the id `wrangler d1 create ore-war` prints.
+  // The `ore-war` database in the owner's account. For another account: `wrangler d1 create ore-war`, and its id here.
   "d1_databases": [
-    { "binding": "DB", "database_name": "ore-war", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "ore-war", "database_id": "515c0ee5-ae94-4b0e-a3d8-2a374bd2effb", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
 
@@ -54,6 +54,7 @@
     "STOP_GRACE_S": "180",                // ...and is failed if it has not ended this long after being asked
     "DEFAULT_SPEND_CAP_USD": "5",         // used when a request has no spendCapUsd
     "MAX_SPEND_CAP_USD": "50",
+    "MAX_COMMENTARY_USD": "15",           // the most a commentary's own spending limit may be (never above 15); 0: no commentaries
     "MAX_BODY_BYTES": "16384",            // the largest POST /api/matches body
     "MAX_FACTIONS": "8",
     "RATE_LIMIT_MAX": "6",                // matches one address may create per window

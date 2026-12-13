@@ -1,0 +1,276 @@
+// Director mode: plays a shots file (a cut of the match, see src/commentary/shots.ts) over the explorer.
+// `?shots=<url>` beside the usual replay; `&play=1` starts it at once; `&record=1` is for a recorder: nothing on
+// the page but the map, the caption and the title card, the cut starts by itself, and `window.__cut` says how far
+// it has got; `&record=wait` is the same, but the cut waits on its title card until a script calls
+// `window.__cutStart()`, so that a recorder can begin its video on the cut's first frame. The Director keeps the clock and says what should be on screen; this file makes the viewer show it,
+// acting only through the controller. While the cut is paused the explorer is the viewer's own again.
+// A shots file is written by a model: its title and narration go on the page as text, never as HTML.
+// The elements and their styles are made here, so the page itself does not change.
+import { UPDATE_PRIORITY } from 'pixi.js';
+import { replayDigest } from '../../src/commentary/digest';
+import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { TICKS_PER_SECOND, type Controller } from './controller';
+import { CutNotes } from './cut-notes';
+import type { ReplayModel } from './model';
+import type { Scene } from './scene';
+import { AHEAD_SECONDS } from './sight';
+import { CELL } from './sprites';
+
+const STYLE = `
+  #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; gap: 10px; padding: 0 8%; text-align: center; background: rgba(14, 16, 19, 0.84); pointer-events: none; }
+  #cut-title h1 { margin: 0; font-size: 36px; line-height: 1.2; letter-spacing: 0.02em; overflow-wrap: anywhere; }
+  #cut-title span { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+  #cut-caption { position: absolute; left: 50%; bottom: 52px; z-index: 5; transform: translateX(-50%); width: max-content; max-width: min(900px, 86%); background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 8px 16px; font-size: 17px; line-height: 1.4; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
+  #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
+  #cut-bar button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; height: 26px; min-width: 64px; padding: 0 8px; cursor: pointer; }
+  #cut-bar button:hover { background: #343c47; }
+  #cut-bar input { width: 180px; margin: 0; accent-color: var(--accent); }
+  #cut-bar span { color: var(--dim); font-size: 12px; min-width: 150px; }
+  #cut-title[hidden], #cut-caption[hidden] { display: none; }
+  body.record #app { grid-template-rows: 1fr; }
+  body.record #top, body.record #transport, body.record #hud, body.record #cut-bar, body.record #banner, body.record #inspector,
+  body.record #viewnote, body.record #resim, body.record #agents, body.record #live { display: none !important; }
+  body.record #map { cursor: none; }
+  body.record #cut-caption { bottom: 28px; font-size: 20px; }
+`;
+/** A tab that was hidden comes back to where the cut was, not to where the clock says: no frame counts for more. */
+const MAX_FRAME_MS = 250;
+/** A recording waits this long at most for a faction's view of the first frame before it starts regardless. */
+const START_WAIT_MS = 10_000;
+/** Faction views worked out before a recording starts, at most: the first frame of every shot, and what is left for the frames after. */
+const WARM_VIEWS = 600;
+const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
+
+/** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. `ready` (with `record=wait`
+ *  only): the cut is waiting for `__cutStart()`, and its first frame is drawn as it will be. */
+export interface CutProgress { done: boolean; shot: number; ms: number; total: number; error?: string; ready?: boolean }
+const publish = (cut: CutProgress) => { (window as unknown as { __cut: CutProgress }).__cut = cut; };
+
+export class DirectorView {
+  private card = document.createElement('div');
+  private heading = document.createElement('h1');
+  private byline = document.createElement('span');
+  private caption = document.createElement('div');
+  private bar = document.createElement('div');
+  private playButton = document.createElement('button');
+  private scrub = document.createElement('input');
+  private label = document.createElement('span');
+  /** The frame each followed unit is first on the map, so a shot from before it was built can look where it will be. */
+  private firstFrame = new Map<number, number>();
+  private lastFrameAt = performance.now();
+  /** Where the cut stood when the viewer was last made to show it. While the cut is paused the viewer is told
+   *  again only when this changes (a seek, a pause, by a button or a script), and is otherwise left alone. */
+  private applied = { ms: -1, playing: false };
+  /** A recording is waiting to start, until this time at the latest. */
+  private startBy: number | null = null;
+  /** A recording that waits to be told to start (`record=wait`) has not been told yet. */
+  private held = false;
+  /** Faction views for the shots of a recording are still being worked out (see `warm`). */
+  private warming = false;
+  private warmed = false;
+  /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
+  private notes: CutNotes;
+  private tick = () => this.frame();
+
+  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false) {
+    const style = document.createElement('style');
+    style.textContent = STYLE;
+    document.head.append(style);
+    const stage = document.getElementById('stage')!;
+    this.card.id = 'cut-title'; this.card.hidden = true;
+    this.card.append(this.heading, this.byline);
+    this.caption.id = 'cut-caption'; this.caption.hidden = true;
+    this.caption.setAttribute('role', 'status');
+    this.bar.id = 'cut-bar';
+    this.bar.setAttribute('role', 'group');
+    this.bar.setAttribute('aria-label', 'The cut');
+    this.playButton.id = 'cut-play';
+    this.playButton.addEventListener('click', () => director.toggle());
+    const restart = document.createElement('button');
+    restart.id = 'cut-restart'; restart.textContent = 'Restart';
+    restart.title = 'Play the cut from its start';
+    restart.addEventListener('click', () => director.restart());
+    this.scrub.id = 'cut-scrub'; this.scrub.type = 'range';
+    this.scrub.min = '0'; this.scrub.max = String(director.file.shots.length - 1); this.scrub.step = '1';
+    this.scrub.setAttribute('aria-label', 'Shot');
+    this.scrub.addEventListener('input', () => director.seek(Number(this.scrub.value)));
+    this.label.id = 'cut-where'; this.label.className = 'mono';
+    this.bar.append(this.playButton, restart, this.scrub, this.label);
+    stage.append(this.card, this.caption, this.bar);
+    this.notes = new CutNotes(ctl, director.file, this.caption);
+    if (record) {
+      // Everything but the map goes; the map takes the page.
+      document.body.classList.add('record');
+      scene.app.resize();
+    }
+    // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
+    scene.app.ticker.add(this.tick, undefined, UPDATE_PRIORITY.HIGH);
+    this.frame();
+  }
+
+  /** Start the cut. For a recording: as soon as the first frame's view (if it is a faction's) has been worked out. */
+  start(): void {
+    this.held = false;
+    if (this.record) { this.startBy = performance.now() + START_WAIT_MS; this.warm(); }
+    else this.director.play();
+  }
+
+  /** Wait for `start()` and say so at `__cut.ready`: for a recorder that starts its video first. */
+  hold(): void { this.held = true; this.warm(); }
+
+  /** Ask now for each faction's view of the start of every shot that shows one, so that it is there when the
+   *  shot begins and the cut between two shots shows no frames of fog while the re-simulation answers. For a
+   *  shot that plays, as many frames as the viewer would ask ahead for at its speed, while WARM_VIEWS lasts. */
+  private warm(): void {
+    if (this.warmed) return;
+    this.warmed = true;
+    const asked = new Set<string>(), jobs: Promise<void>[] = [];
+    let left = WARM_VIEWS;
+    for (const shot of this.director.file.shots) {
+      const key = `${shot.view}:${shot.from}`;
+      if (typeof shot.view !== 'number' || asked.has(key)) continue;
+      asked.add(key);
+      const count = Math.max(1, Math.min(left, shot.to - shot.from + 1, Math.ceil(shot.speed * AHEAD_SECONDS)));
+      left -= count;
+      jobs.push(this.scene.sight.warm(shot.view, shot.from, count));
+    }
+    this.warming = jobs.length > 0;
+    void Promise.allSettled(jobs).then(() => { this.warming = false; });
+  }
+
+  /** Take the cut off the page, as when another is to play in its place. The viewer stays as it is. */
+  destroy(): void {
+    this.scene.app.ticker.remove(this.tick);
+    this.director.pause();
+    for (const el of [this.card, this.caption, this.bar]) el.remove();
+    this.notes.destroy();
+  }
+
+  /** Once per drawn frame: move the cut on by the time that has passed and make the viewer show it. */
+  private frame(): void {
+    const now = performance.now(), passed = now - this.lastFrameAt, was = this.director.playing;
+    this.lastFrameAt = now;
+    if (this.startBy !== null && ((!this.warming && !this.scene.sight.now().waiting) || now >= this.startBy)) { this.startBy = null; this.director.play(); }
+    // A recording keeps to the clock whatever a frame took, so that it ends when it should.
+    else if (was) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
+    const s = this.director.state;
+    if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
+    this.applied = { ms: s.ms, playing: s.playing };
+    publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
+  }
+
+  /** Where a unit is at a playback position, in cells: between two frames while it moves, where it was last on
+   *  the map once it is gone, where it first appears if it is not built yet. Null for a unit the replay never had. */
+  private unitAt(id: number, time: number): { x: number; y: number } | null {
+    const known = this.model.known(id);
+    if (!known) return null;
+    let first = this.firstFrame.get(id);
+    if (first === undefined) {
+      first = 0;
+      while (!this.model.unit(first, id)) first++;
+      this.firstFrame.set(id, first);
+    }
+    const frame = Math.max(first, Math.min(known.lastFrame, Math.floor(time + 1e-9)));
+    const a = this.model.unit(frame, id) ?? this.model.unit(known.lastFrame, id)!; // a unit is on the map from its first frame to its last
+    const b = frame + 1 <= known.lastFrame && time > frame ? this.model.unit(frame + 1, id) : undefined;
+    const part = Math.min(1, time - frame);
+    return b ? { x: a.x + (b.x - a.x) * part, y: a.y + (b.y - a.y) * part } : { x: a.x, y: a.y };
+  }
+
+  /** Make the viewer show a moment of the cut. */
+  private apply(s: DirectorState): void {
+    const ctl = this.ctl, playing = s.playing && s.moving;
+    if (ctl.state.view !== s.view) ctl.setView(s.view);
+    if (ctl.state.selected !== s.select) ctl.select(s.select);
+    const inspect = s.select !== null && !this.record;
+    if (ctl.state.inspector !== inspect) ctl.openInspector(inspect);
+    if (playing) {
+      // The controller plays at the shot's speed and the scene moves it on each frame; it is put where the
+      // cut's own clock says it should be once that has happened, so the two cannot drift apart.
+      const rate = s.speed / TICKS_PER_SECOND, step = (this.scene.app.ticker.deltaMS / 1000) * s.speed;
+      if (ctl.state.speed !== rate) ctl.setSpeed(rate);
+      if (!ctl.state.playing) { ctl.goTo(s.tick); ctl.play(); }
+      ctl.time = s.time - step;
+    } else {
+      if (ctl.state.playing) ctl.pause();
+      if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
+    }
+    const { width, height } = this.scene.app.screen, map = this.model.map;
+    const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
+    const cam = resolveCamera(s.camera, { width, height, cell: CELL }, map, unit), have = ctl.state.camera;
+    if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
+
+    // Text from the shots file: as text.
+    if (this.heading.textContent !== s.title) { this.heading.textContent = s.title; this.byline.textContent = s.title ? this.director.file.author : ''; }
+    this.card.hidden = !s.title;
+    if (this.caption.textContent !== s.caption) this.caption.textContent = s.caption;
+    this.caption.hidden = !s.caption;
+    this.playButton.textContent = s.playing ? 'Pause' : 'Play';
+    this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
+    this.scrub.value = String(s.shot);
+    this.label.textContent = `${s.phase === 'title' ? 'title' : `shot ${s.shot + 1} / ${this.director.file.shots.length}`} · ${clock(s.ms)} / ${clock(s.total)}`;
+    this.bar.dataset.phase = s.phase;
+    this.bar.dataset.shot = String(s.shot);
+    this.bar.dataset.notes = s.notes.join(',');
+    this.notes.show(s.phase === 'title' ? [] : s.notes); // after the caption, which the card sits above
+  }
+}
+
+/** What `openCut` needs of the page once the explorer is up. */
+export interface CutHost { model: ReplayModel; controller: Controller; scene: Scene }
+
+/** Say on the page why there is no cut, in place of the map. A recorder reads the same at `__cut.error`. */
+function refuse(message: HTMLElement, why: string, details: string[], record: boolean): null {
+  const head = document.createElement('div');
+  head.textContent = why;
+  const list = document.createElement('ul');
+  list.style.cssText = 'margin: 0; padding: 0; list-style: none; color: var(--dim); max-width: 80ch;';
+  for (const d of details.slice(0, 8)) { const li = document.createElement('li'); li.textContent = d; list.append(li); }
+  if (details.length > 8) { const li = document.createElement('li'); li.textContent = `and ${details.length - 8} more`; list.append(li); }
+  const kids: Node[] = [head, list];
+  if (!record) {
+    const button = document.createElement('button');
+    button.textContent = 'Watch the replay without it';
+    button.style.justifySelf = 'center';
+    button.addEventListener('click', () => { message.hidden = true; });
+    kids.push(button);
+  }
+  message.replaceChildren(...kids);
+  message.dataset.cut = 'refused';
+  message.hidden = false;
+  publish({ done: false, shot: 0, ms: 0, total: 0, error: [why, ...details].join(' ') });
+  return null;
+}
+
+/**
+ * If the page was asked for a cut (`?shots=<url>`), fetch the shots file, check it and that it belongs to this
+ * replay, and play it over the explorer. `bytes`: the replay file as it was loaded. A file that fails either
+ * check is refused, with the reasons on the page. Gives the director's view, or null when there is no cut.
+ */
+export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: CutHost, message: HTMLElement): Promise<DirectorView | null> {
+  const url = params.get('shots'), mode = params.get('record'), record = mode === '1' || mode === 'wait';
+  if (!url) return null;
+  let file: ShotsFile;
+  try {
+    let input: unknown;
+    try {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`the server answered ${res.status}`);
+      const text = await res.text();
+      if (text.length > 2_000_000) throw new Error('it is too large');
+      input = JSON.parse(text);
+    } catch (e) { return refuse(message, 'The shots file could not be read.', [(e as Error).message], record); }
+    // In this order, so that a file for another replay is called that, and not faulted for ticks this replay lacks.
+    const loose = validateShots(input);
+    if (!loose.ok) return refuse(message, 'This shots file cannot be played:', loose.errors, record);
+    const digest = await replayDigest(bytes);
+    if (loose.file.replay !== digest) return refuse(message, 'This shots file was made for another replay.', [`It names replay ${loose.file.replay.slice(0, 16)}…; this one is ${digest.slice(0, 16)}….`], record);
+    const strict = validateShots(input, { length: host.model.length, factions: host.model.factions.length });
+    if (!strict.ok) return refuse(message, 'This shots file cannot be played:', strict.errors, record);
+    file = strict.file;
+  } catch (e) { return refuse(message, 'The shots file could not be checked.', [(e as Error).message], record); }
+  const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record);
+  if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
+  else if (record || params.get('play') === '1') view.start();
+  return view;
+}

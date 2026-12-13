@@ -26,6 +26,8 @@ npm run arena -- view out/scripted/match-1.replay.gz
 | `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. The file also holds the session's `transcript` (what the model said, its reasoning summaries, every tool call and result, practice matches included) for people to read; matches ignore it. |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
+| `arena render <replay> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist dir]` | Records a cut of a match (a shots file) as a video, with its narration as WebVTT beside it. See "Video" below. |
+| `arena commentate <replay> --config <file> [--out dir] [--instructions text]` | Has a model study a finished match and write its notes and shots files beside the replay (or in `--out`). See [The commentator](#the-commentator-m4). |
 
 ### The viewer
 
@@ -49,7 +51,7 @@ A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&
 
 **Agents** (or `a`) opens the agent feed beside the map, kept in step with playback. Each faction has a tab listing its wake-ups up to the current tick, newest first (the newest open): the report the agent was given (and the map image, when the match recorded images), its reasoning and replies, each tool call with its arguments and its result (long results are cut until you ask for the rest), the commands it issued, direct messages sent and received, how its notes changed since the previous wake-up, why a wake-up was lost, and the tokens it used with their cost and the running total (cost only for models with a built-in price: a config's own `price` is not in the replay). The **Messages** tab lists every direct message so far and whether it has been read yet; click its tick to see the wake-up that sent it. `?agent=0` (or `?agent=dms`) opens the viewer with the feed showing. A script drives it as the buttons do: `controller.showAgent(faction, tick)` (or `'dms'`), `controller.hideAgent()`; the feed's contents, as data, are in `viewer/src/feed.ts` (`AgentFeed`).
 
-**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. A page at `/m/<id>` (or `?match=<id>`) is a hosted match on the same origin. The viewer first asks `GET /api/matches/<id>`: a match that is over opens on its replay; one in progress is followed over `GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON (`RunnerEvent` in `src/server/protocol.ts`: `status`, `lines` with replay lines in file order, `error`), numbered from 1. If the connection drops it is made again with `?from=<the next number wanted>` and anything numbered at or below the last one seen is ignored, so each line is taken once. A `gap` message (the server no longer holds the first part) is filled from the replay so far. If the stream cannot be had at all, the replay is fetched from `/api/matches/<id>/replay` instead. The tab that created the match has a **Stop match** button while it is live. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
+**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. A page at `/m/<id>` (or `?match=<id>`) is a hosted match on the same origin. The viewer first asks `GET /api/matches/<id>`: a match that is over opens on its replay; one in progress is followed over `GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON (`RunnerEvent` in `src/server/protocol.ts`: `status`, `lines` with replay lines in file order, `error`), numbered from 1. If the connection drops it is made again with `?from=<the next number wanted>` and anything numbered at or below the last one seen is ignored, so each line is taken once. A `gap` message (the server no longer holds the first part) is filled from the replay so far. If the stream cannot be had at all, the replay is fetched from `/api/matches/<id>/replay` instead. The tab that created the match has a **Stop match** button while it is live. A match that asked for a commentary goes on after its last tick: the page says `COMMENTARY` while the commentator works (Stop ends that too, keeping what it has written), and when it is over loads the notes by itself and shows **Watch the cut**, which opens the same page with `?shots=/api/matches/<id>/shots&notes=/api/matches/<id>/notes&play=1`; the page of a finished match does the same from `GET /api/matches/<id>`. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
 
 Until the first tick arrives the page says how the match stands (connecting, prep with spend so far, or why it failed). From then on a **LIVE** mark beside the map name shows the phase, the tick the runner has reached out of its cap and the list-price spend (per faction in its tooltip), and the scrub bar, the timeline, the event list, the agent feed and the standings grow as lines arrive. The viewer starts out following: playback keeps to the newest tick, playing through each batch (at normal speed or faster, enough to make up what it is behind in about two seconds) instead of jumping to its end. Scrubbing back, stepping, pausing or jumping to an event stops following; **Live** (or `End`) starts it again, and ordinary playback that reaches the newest tick turns into following. The inspector and the per-faction view work during the match: the re-simulation worker is sent what each batch adds (designs, commands, hashes and the tick count) and checks hashes as they come. When the runner says `done`, playback runs to the last tick and the page is the plain explorer, with the result in the banner; `failed` shows the runner's message in place of **LIVE**.
 
@@ -57,6 +59,67 @@ Nothing is rebuilt per batch: the model (`ReplayModel.append`), the timeline (`T
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
+### Shots and the director (M4)
+
+A **shots file** (`<match>.shots.json`) is a directed cut of a match: a title and an ordered list of shots, each a stretch of the replay with a camera, a speed and a line of narration. It is a file of its own beside the replay, which is never rewritten, and it names its replay by the SHA-256 (hex) of the replay's uncompressed bytes. The format, the validator and the timing are in `src/commentary/shots.ts`:
+
+```json
+{ "version": 1, "replay": "<sha-256 hex>", "author": "hand", "title": "The ridge",
+  "shots": [
+    { "from": 0, "to": 299, "speed": 60, "camera": { "fit": "map" }, "narration": "Four bases wake." },
+    { "from": 412, "to": 412, "speed": 0, "holdMs": 4000, "camera": { "follow": 9, "zoom": 2 }, "view": 1, "select": 9, "narration": "Blue never saw this.", "notes": [3] },
+    { "from": 380, "to": 412, "speed": 10, "camera": { "x": 20, "y": 14, "zoom": 3 }, "narration": "Again, slowly." }
+  ] }
+```
+
+`from` and `to` are ticks (`to` may be before an earlier shot's: a replay of a moment). `speed` is ticks per second, 1 to 400, or 0 for a still on `from`. The camera is a fixed cell and zoom, a unit to keep centred (while it lives; where it was last after that, and where it first appears before it is built), the whole map, or a rectangle of cells fitted to the view. `view` is `"truth"` or a faction's number, `select` a unit whose inspector is open, `notes` the ids of notes to show with the shot. A shot is on screen for its ticks at its speed plus `holdMs`, and never less than it takes to read its narration (50 ms a character, 2 seconds at least); the title card comes first and gets the same reading time; the whole cut may be 15 minutes at most. `validateShots(json, { length, factions }?)` gives a clean copy (unknown fields dropped, with a warning each) or a message for each fault; `shotMs`, `shotStarts` and `cutMs` give the timing; `replayDigest(bytes)` in `src/commentary/digest.ts` gives the replay's name.
+
+The viewer plays a cut with `?shots=<url>` beside the usual replay. It checks the file and that it names this replay, and says why on the page if it does not. Then the **director** shows the title card and waits: a bar over the map has **Play/Pause**, **Restart** and a scrubber that goes to the start of a shot (`&play=1` starts at once). While the cut plays it drives the viewer through the controller (tick, speed, camera, view, selection, inspector) and the narration is a caption under the map; while it is paused the explorer is yours, and Play takes it back. The title and narration were written by a model and go on the page as text. `&record=1` is for a recorder: nothing is shown but the map, the caption and the title card, the cut starts by itself, and `window.__cut` is `{ done, shot, ms, total }` at every frame (`total`: the cut's length in milliseconds; `error` instead, if the file was refused). `&record=wait` is the same, but the cut holds on its first frame (`__cut.ready` is true once that frame is drawn as it will be) until a script calls `window.__cutStart()`: `arena render` starts its video in between. The clock is the `Director` class in `shots.ts`, which has no page in it (`play`, `pause`, `restart`, `seek(shot)`, `seekMs`, `advance(ms)`, and `state` or `at(ms)` for what should be on screen: phase, shot, tick, camera, view, selection, caption, note ids); `viewer/src/director-view.ts` makes the viewer show it, and a script finds it at `__arena.director.director`.
+The viewer plays a cut with `?shots=<url>` beside the usual replay. It checks the file and that it names this replay, and says why on the page if it does not. Then the **director** shows the title card and waits: a bar over the map has **Play/Pause**, **Restart** and a scrubber that goes to the start of a shot (`&play=1` starts at once). While the cut plays it drives the viewer through the controller (tick, speed, camera, view, selection, inspector) and the narration is a caption under the map; while it is paused the explorer is yours, and Play takes it back. The title and narration were written by a model and go on the page as text. `&record=1` is for a recorder: nothing is shown but the map, the caption and the title card, the cut starts by itself, and `window.__cut` is `{ done, shot, ms, total }` at every frame (`total`: the cut's length in milliseconds; `error` instead, if the file was refused). The clock is the `Director` class in `shots.ts`, which has no page in it (`play`, `pause`, `restart`, `seek(shot)`, `seekMs`, `advance(ms)`, and `state` or `at(ms)` for what should be on screen: phase, shot, tick, camera, view, selection, caption, note ids); `viewer/src/director-view.ts` makes the viewer show it, and a script finds it at `__arena.director.director`.
+
+**With notes.** Give both files (`?shots=<url>&notes=<url>`) and a shot's `notes` are shown while that shot is on: their units and cells are marked on the map, as for a note chosen by hand, and a small card just above the caption gives each note's kind and title (not its text), as text. They go when the shot does; the last shot's stay with its caption at the end of the cut. Ids the notes file does not have are left out, with one warning in the console that lists them. While the cut plays the choice of notes is the cut's; paused, it is yours. With `&record=1` the marks and the card are all of the notes that is on the page (no panel, button, timeline row or refusal), and the recording waits for the notes file (10 seconds at most) before it starts. The card is `viewer/src/cut-notes.ts`.
+
+A shots file dropped on the page (JSON with `shots` and no `notes`) plays at once over the replay that is open, in place of any cut there was; if it is refused, the reasons are over the map and a cut that was playing stays. Notes can be dropped before or after it.
+
+Before a recording starts, the director asks the re-simulation for each faction's view at the first frame of every shot that sets `view` to a faction (and, for a shot that plays, the frames the viewer would ask ahead for at its speed; 600 views in all at most), and waits for them, 10 seconds at most. So a cut to a faction's view has it from the first frame instead of a few frames of fog. The frames after those are asked for as the shot plays, as in the explorer, so a very fast shot can still fall behind the re-simulation further in.
+
+### Notes files (M4)
+
+A notes file (`<match>.notes.json`) is commentary on one match: a summary and a list of findings, each tied to a tick or a stretch of ticks and, if it has them, to factions, units and map cells. It is a file of its own beside the replay. The replay is never rewritten, and `arena verify` does not read notes. The format is in [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md), section 3.1, and the types are in `src/commentary/notes.ts`:
+
+```json
+{
+  "version": 1,
+  "replay": "9f2c…64 hex digits",
+  "author": "hand",
+  "summary": "Red starved blue of fuel and won on the tick cap.",
+  "notes": [
+    { "id": 1, "tick": 412, "endTick": 460, "kind": "deception", "title": "A forged recall",
+      "text": "Blue's scout repeats red's recall word and three red miners turn for home.",
+      "factions": [0, 1], "units": [9, 14], "cells": [{ "x": 20, "y": 14 }],
+      "evidence": ["tick 412: unit 9 sent 0x3a1f on channel 2"], "confidence": "seen" }
+  ]
+}
+```
+
+`kind` is one of `tactic`, `protocol`, `deception`, `diplomacy`, `economy`, `combat`, `bug`, `turning-point`, `other`; `confidence` is `seen` (read straight from the record), `inferred` or `guess`. `replay` names the match: the SHA-256, in hex, of the replay's uncompressed bytes, which is what `replayDigest(bytes)` gives for the file gzipped or not (from a shell, `gunzip -c match-1.replay.gz | sha256sum`). `validateNotes(json)` checks a file against the bounds (summary 2000 characters, title 80, text 1200, 16 cells, 300 characters for each piece of evidence, and the further limits in `NOTES_LIMITS`), gives a message for every fault, and hands back a copy with unknown fields dropped and the notes sorted by tick, then id.
+
+The viewer loads notes from `?notes=<url>` or from a file dropped on the page. It refuses a file, saying why over the map, if it fails validation or names another replay; notes already showing stay. Notes need a replay opened from its file, so a match being followed live takes none until it is over. Once loaded, the notes have a row of their own on the timeline under the events (a stretch for a note over a range of ticks, coloured by kind; **Events** has a box to hide the row), and **Notes** (or `n`) opens a panel on the left with the summary and every note: ticks, kind, confidence, title, text, evidence, and the factions, units and cells it names. Notes whose ticks cover the tick shown are marked **now**. Choosing a note, in the panel or on the timeline, pauses at its tick, moves the view to its units and cells, and marks them on the map (a ring round each unit, a box on each cell) until **Clear**; a note about one unit selects it too. Everything in a notes file was written by a model and is put on the page as text, never as HTML.
+
+A script reads `controller.notes` (`{file, chosen, marks, open}`) and calls `controller.chooseNotes(ids)` to mark notes on the map without moving time or the view, `controller.setNoteMarks(on)`, `controller.showNotes(on)` and `controller.useNotes(file | null)`; `__arena.notes` is the view (`viewer/src/notes-view.ts`): `take(text)` checks and loads a file's text, `choose(id)` does what a click does, `current()` lists the notes for the tick shown, `highlighted()` says what the map marks, and `status` and `refusal` say how the last load went.
+### Video (M4)
+
+```sh
+npm run arena -- render out/match-1.replay.gz --shots out/match-1.shots.json --out out/match-1.webm
+```
+
+`arena render` records a cut as a video: `<out>` (WebM, VP8, 25 frames a second, no sound) and the narration as `<out>.vtt`, one WebVTT cue for each shot that has narration, timed as the shot is (the title card is in the picture and has no cue). `--notes <file>` gives the page the notes too; `--width` and `--height` set the picture (1280 by 720 unless said; even numbers from 160 to 3840); `--mp4` also makes an H.264 MP4 with `ffmpeg` if there is one on the PATH (beside the video under the same name, or `--mp4 <file.mp4>`), and fails before anything is recorded if there is not.
+
+First the cut is checked against the replay, as the viewer would: the shots file is valid, names this replay by its digest and stays within its ticks and factions, and the same for the notes. A fault is said plainly, the exit code is 1, and nothing is written. Then the viewer is built into a temporary folder (`--dist <dir>` uses a build you already have, such as `viewer/dist` after `npm run build:viewer`), and served with the replay, the shots and the notes from a server bound to 127.0.0.1 on a port the system picks, which gives out those three files and the build and nothing else. Headless Chromium (through Playwright, which is loaded only for this command) opens the director with `record=wait`: the page loads everything and holds on the cut's first frame, with `window.__cut.ready` true, until `window.__cutStart()` is called. The recording is started, then the cut, and the recording stops when `__cut.done` is true, so the video has no loading in it and plays in real time: a cut of five minutes takes five minutes to record, plus the build. The recording is given up, with the reason, if the page refuses the cut (`__cut.error`), a script on it throws, or the cut has not ended 30 seconds after it should have. The video is made in a temporary folder and copied to `--out` only when it is whole.
+
+The video is as long as the cut to within about a second: the cut starts a frame or two (some 0.1 to 0.2 s) after the recording does, and the recorder holds the last frame for up to a second as it closes the file. `vtt(file)`, `render(options)`, `checkCut` and `serveCut` are in `src/commentary/render.ts`.
+
+A dropped file that is plainly a shots file (JSON with `shots` and no `notes`) is left to the director, below; every other dropped file is the notes view's to load or refuse. While a cut plays, the notes chosen are the ones its shot names (see below).
 ### The app pages (M3)
 
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
@@ -64,7 +127,9 @@ Two more pages are built beside the viewer, for the hosted app in [`docs/superpo
 - `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
 - `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, keys, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
 
-An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+The form's **Commentary** section is off by default. Switched on, it asks for the commentator's model (Anthropic or OpenAI-compatible, model name, base URL, API key) and a spending limit of its own (5 dollars unless changed, at most 15), and the request carries them as `commentary`. The gallery marks a finished match that has a cut and links straight to it.
+
+An API key typed into the form (a faction's or the commentator's) exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
 
 The watch address is `/m/<id>` (`watchPath` in `src/server/api.ts`). The API's shapes are declared once, in `src/server/api.ts` beside the runner's `src/server/protocol.ts`; the pages, the viewer, the Worker and the test servers all import them.
 
@@ -73,6 +138,64 @@ To work on the pages alone, `tests/fake-api.ts` serves the built pages and the A
 ```sh
 npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
 ```
+
+### The replay analyst (M4)
+
+`src/commentary/analyst.ts` answers questions about a finished match as short plain text, for the commentator agent of [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md). No model is involved: every answer is read from the replay or worked out from it by re-simulation.
+
+```ts
+const a = new Analyst(parseReplay(bytes));
+a.summary();                                          // factions, result, counts, economy over time, first contacts, designs
+a.events({ from_tick: 400, to_tick: 600, type: 'died' });
+a.inspect({ tick: 412, unit: 31977, mem_from: 0x400 });   // variables and memory, by re-simulation
+a.counterfactual({ tick: 410, ticks: 100, remove: [{ tick: 412, sender: 31977, channel: 2 }] });
+```
+
+The questions: `summary`, `events`, `unitLife`, `mapAt` (a small text map with a legend and a table), `inspect`, `designs`, `source`, `radio`, `touches`, `wakes`, `wake`, `messages` and `counterfactual`. Each takes one plain object and returns a string. A tick is always the record of that tick, the state after it ran (the viewer's frame). Every bound is in `LIMITS`: no answer is longer than 8,000 characters, a list comes 40 rows at a time and ends with a line that says what to pass as `from` for the next part. A bad argument gets a one-line answer that starts `error: `.
+
+A counterfactual re-runs up to 300 ticks from a chosen tick with some transmissions or touch packets taken out (named by tick and sender, and a channel or a kind to narrow it), and says which units' positions, hit points, variables, memory or events differ from the record and from which tick. It is a second match in the same simulator, started from a snapshot of the re-simulation and run with the recorded binaries in the same WebAssembly sandbox; the agents' recorded commands are applied at their ticks, and the agents are not asked again. A removed signal is still sent and paid for, and is in the re-run's tick record; nobody receives it. The simulator's only part in this is `Match.drop`, a hook that is never set in play. With nothing removed the re-run reproduces the record, tick records and state hashes alike, which `tests/analyst.test.ts` checks.
+
+`ANALYST_TOOLS` lists the same questions as tools (`name`, `description`, `schema`, and `run(analyst, args)` giving `{ text, isError? }`), ready for an agent loop.
+
+### The commentator (M4)
+
+`arena commentate` gives a model one finished match to study and has it write the two commentary files: notes, and a cut for the director to play.
+
+```sh
+export ANTHROPIC_EVAL_API_KEY=...
+npm run arena -- commentate out/duel/match-1.replay.gz --config examples/commentator.json
+npm run arena -- view out/duel/match-1.replay.gz      # then drop match-1.notes.json on the page
+```
+
+The config names the model the way a match config names a faction's, and may change the budgets:
+
+```json
+{
+  "commentator": { "adapter": "anthropic", "model": "claude-opus-5-5", "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY", "vision": false },
+  "budgets": { "toolCalls": 200, "outputTokens": 150000, "maxUsd": 15, "contextTokens": 150000 },
+  "instructions": "optional extra text for the prompt"
+}
+```
+
+`adapter` is `anthropic` or `openai` (with `baseUrl` for any server that speaks that protocol); `effort`, `thinking`, `timeoutMs` and `price` work as they do for a faction. The commentator works from text alone, so `vision` must be false or left out. `--instructions` adds text to the prompt for one run.
+
+It writes three files, named after the replay (`match-1.replay.gz` gives `match-1.…`):
+
+| File | What it is |
+|---|---|
+| `match-1.notes.json` | The notes file: a summary and the findings, each with its ticks, units, cells, evidence and confidence. |
+| `match-1.shots.json` | The shots file: a title and the cut. |
+| `match-1.commentary.json` | The run: model, whether it finished and why it stopped, tool calls, token usage, cost in dollars (null when no price is known for the model), the budgets, and the whole transcript. |
+
+The model's tools are every question of the replay analyst above, plus `add_note`, `edit_note`, `remove_note`, `list_notes`, `add_shot` (at the end or at a position), `edit_shot` (change or move), `remove_shot`, `list_shots` (each shot's length and the running total), `set_summary`, `set_title` and `finish`. Every writing tool checks what it is given with the same validators the viewer uses, and against the match itself: ticks within the record, factions and units that exist, cells and cameras on the map, note ids that exist, and the 15-minute limit on a cut. A refusal says what to change. `finish` is refused, with what is missing, until there is a summary, a title, at least one note and one shot, and every note a shot names exists.
+
+Its prompt (`src/commentary/prompt.ts`) includes the rules text the players were given, built by the same code as the match prompt with the rules recorded in the replay. It asks for a survey first, then the turning points, then the reasons, read from the programs and the agents' transcripts; for each claim to be looked up in the record or tested with a counterfactual before it is marked `seen` (and `inferred` or `guess` otherwise); and for a cut that opens cold on the most striking moment and then tells the story in order.
+
+Budgets, with their defaults (in `src/config.ts`, under `HARNESS.commentary`): 200 tool calls, 150,000 output tokens, $15 of spend (applied only when the model's price is known), and a conversation of 150,000 tokens, past which the oldest part is dropped while the notes and shots written so far are kept. The command exits 0 when the model called `finish`. If a budget runs out first, or the model cannot be reached twice in a row, whatever valid notes and shots exist are still written, the report says `"finished": false` with the reason, and the command exits 1. If there is nothing to keep, only the report is written.
+
+The API key is read from the environment variable the config names. It is never written to any of the three files or printed: everything written and logged passes the same scrubber that keeps keys out of replays.
+
+From code: `runCommentary({ replay, adapter, model, budgets?, instructions?, secrets?, onProgress? })` in `src/commentary/commentator.ts` returns `{ notes, shots, finished, stoppedBecause, usage, usd, transcript, … }`.
 
 ### Series
 
@@ -162,12 +285,13 @@ curl localhost:8080/replay -o match.replay.gz && npm run arena -- verify match.r
 | `POST /match` | Body: a `MatchRequest`. Answers `202 {"id"}`; `400 {"error"}` says what is wrong with the request; `409` if the runner already has a match. |
 | `GET /events?from=<n>` | Server-Sent Events. Each has a sequence number, counted from 1, as its `id` and in its data. `from` is the first one wanted, so a watcher that got as far as 41 asks for `from=42` (a `Last-Event-ID` header does the same). The stream ends after the last event of a finished match. |
 | `GET /replay` | The replay so far, gzipped; the whole replay once the match is done. `404` until the match itself has begun. |
-| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. |
+| `GET /notes`, `GET /shots` | The commentary's notes file and shots file, as JSON, once the commentary is over. `404 {"error"}` before that, for a match without one, and when it failed or left no such file. |
+| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. During the commentary it ends that after the model call in hand, and what was written is kept. |
 | `GET /health` | `{"ok", "phase", "id", "tick"}`. |
 
 The types are in `src/server/protocol.ts`, which imports nothing from Node. Three kinds of event:
 
-- `status`: the phase (`prep`, `running`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase and after every wake-up. The last one carries the result (`done`) or a message (`failed`).
+- `status`: the phase (`prep`, `running`, `commentary`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase, after every wake-up, and after every round of a commentary. The last one carries the result (`done`) or a message (`failed`). From the end of a match that asked for a commentary on, each also carries `commentary`: its state (`running`, `done`, `failed`), rounds, tool calls, notes and shots so far, its cost, and why it failed or was cut short.
 - `lines`: a batch of replay lines as JSON objects, in file order. All the batches in order are the replay file, line for line. A batch holds at most 10 ticks and about 256 KB.
 - `error`: a message that is safe to show. `fatal: false` is a warning and the match goes on.
 
@@ -175,7 +299,9 @@ A faction with a model runs its prep session first, all of them side by side, wi
 
 What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
 
-Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+**Commentary.** A request may carry `commentary`: the commentator's model in the shape of a faction's (`adapter` `anthropic` or `openai`, `model`, `apiKey`, optional `baseUrl` and `effort`) and optional `budgets` (`toolCalls`, `outputTokens`, `maxUsd`). Left out, they are 200 tool calls, 150,000 output tokens and 5 dollars; each is brought down to the server's limit (200, 150,000 and 15; `LIMITS.commentary` in `protocol.ts`). When the match has ended and its replay is final, the phase becomes `commentary` (the status carries the result from then on) and `runCommentary` studies the replay, with a status after each round of about ten tool calls. Then the phase is `done` and `GET /notes` and `GET /shots` serve what was written. The commentary's spend is its own, outside `spendCapUsd`, and like it the dollar limit acts only for a model with a list price. A commentary that fails (its model cannot be used, a budget runs out before anything is written) is reported in the last status and never fails the match: the phase is still `done` and the replay is whole. One that runs out of a budget, is stopped, or passes 30 minutes keeps what it had written, if that is valid. No commentary is begun for a match that was stopped by `POST /stop`, or that failed.
+
+Keys come in the request (the factions' and the commentator's alike) and stay in memory until the match, and its commentary, is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
 
 Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
 
@@ -190,15 +316,17 @@ docker run --rm -p 8080:8080 --memory 2g ore-war-runner
 npm run dev:hosted        # builds the pages, then serves http://127.0.0.1:8787/   (PORT=9000 to change)
 ```
 
-This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no key needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. Finished replays are kept in `out/hosted/`; the list of matches is in memory and is gone when the server stops.
+This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no key needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. A match started with the form's **Commentary** section switched on goes on to its commentary when it ends (that needs a real model endpoint and key), and then shows its notes and **Watch the cut**. Finished replays are kept in `out/hosted/`, with each commentary's `<id>.notes.json` and `<id>.shots.json` beside them; the list of matches is in memory and is gone when the server stops.
 
 It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. To play a model served on your own machine, start it with `RUNNER_ALLOW_PRIVATE=1 npm run dev:hosted` and post the request yourself (`curl`), because the setup form only takes public https endpoints, as the hosted app must.
+
+`tests/hosted-commentary-e2e.test.ts` does the same for a match with a commentary, written by a scripted commentator behind a stand-in endpoint: asked for on the form, shown as a phase on the watch page, then the notes on the page and the cut played to its end, the match marked in the gallery, and the commentator's key checked absent from everything.
 
 `tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the key checked absent from everything the browser received, the replay, the stored files and the logs.
 
 ## Hosted on Cloudflare
 
-`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
+`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays and for the notes and shots of matches that asked for a commentary. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
 
 ## Layout
 
@@ -209,6 +337,10 @@ src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/commentary/      commentary on a finished match: the notes file format and its checks
+src/commentary/      the replay analyst: questions about a match answered as text, counterfactual re-runs
+src/commentary/      shots (a directed cut of a match) and render.ts, which records a cut as a video (arena render)
+src/commentary/      the commentator: a model with the analyst's questions as tools writes the notes and the cut
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS); follows a match in progress too (viewer/src/live.ts)

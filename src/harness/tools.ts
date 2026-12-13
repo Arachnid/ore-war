@@ -10,6 +10,8 @@ import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
 import { Library, type SavedDesign } from './library';
+import { previewPng } from '../look/raster';
+import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -20,7 +22,8 @@ export interface MatchLink {
 }
 /** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
 export interface Practice { map?: MapFile; rules?: Partial<Rules> }
-export interface ToolResult { text: string; isError?: boolean }
+/** `png`: a picture to show with the text, to a model that takes images. */
+export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
 interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
@@ -28,9 +31,11 @@ const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm']);
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
-const ok = (text: string): ToolResult => ({ text });
+const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const STR = { type: 'string' }, INT = { type: 'integer' };
+/** A look: read forgivingly, so the schema asks only for its outline. */
+const LOOK_ARG = { type: ['object', 'null'], description: 'a look: { colour: [rows], height: [rows], turret?: { colour, height, pivot_row, mount_row } }' };
 const BYTES = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } };
 /** An optional byte-array argument, by name: undefined if left out, an error message if malformed. */
 function bytesArg(a: Args, name: string): number[] | undefined | string {
@@ -132,7 +137,7 @@ export class ToolExecutor {
     const have = this.registered.get(d.name);
     if (have && have.design === d) return have.id; // a re-saved design is a new object
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
-    recorder?.design(id);
+    recorder?.design(id, d.look);
     this.registered.set(d.name, { id, design: d });
     return id;
   }
@@ -156,6 +161,15 @@ export class ToolExecutor {
     return ok(`bytes ${from}..${to - 1} of ${mem.length} (hex, 32 per line, little-endian words)\n${lines.join('\n')}`);
   }
 
+  /** What is said, and shown, about a look just set: the repairs made, and a picture of the result. */
+  private looked(warnings: string[], kind: 'bot' | 'base', design?: string): { text: string; png?: Uint8Array } {
+    const said = warnings.length ? ` It was repaired where it did not fit the format:\n${warnings.map((w) => `- ${w}`).join('\n')}` : '';
+    if (!HARNESS.look.preview) return { text: said };
+    const team = this.link ? this.link.faction : 1; // prep: no team colour yet, so a stand-in
+    const png = previewPng(kind === 'base' ? this.lib.baseLookOrDefault() : this.lib.lookOf(design!), this.lib.livery, FACTION_COLOURS[team % FACTION_COLOURS.length], kind);
+    return { text: `${said}\nPicture (if you can see images): a close-up, then at map size facing two ways. Team colour shown: ${FACTION_COLOUR_NAMES[team % FACTION_COLOUR_NAMES.length]}${this.link ? '' : ', a stand-in until a match assigns yours'}.`, png };
+  }
+
   // ---------- the tools ----------
 
   private build(): Tool[] {
@@ -163,17 +177,40 @@ export class ToolExecutor {
     const dumpArgs = { offset: INT, length: INT };
     return [
       {
-        def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost.',
-          schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' } }, ['name', 'kind', 'source']) },
+        def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost. look: optional, how a bot design is drawn (see Looks); left out, the design keeps the look it has.',
+          schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' }, look: LOOK_ARG }, ['name', 'kind', 'source']) },
         run: async (a) => {
-          const r = await this.lib.save(a.name, a.kind, a.parts, a.source);
+          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.`);
+          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
+          const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
           const s = designStats(d.parts);
           const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
           return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale);
+            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+        },
+      },
+      {
+        def: { name: 'set_look', description: 'Change how a saved bot design is drawn, and nothing else: its program and parts stay. look: the look (see Looks), or null for the default look for its parts. Bots already built keep the look they were built with.',
+          schema: obj({ design: STR, look: LOOK_ARG }, ['design', 'look']) },
+        run: (a) => {
+          const r = this.lib.setLook(a.design, a.look);
+          if (!r.ok) return err(r.error);
+          if (a.look === null) return ok(`"${a.design as string}" is back to the default look.`);
+          const look = this.looked(r.warnings, 'bot', a.design as string);
+          return ok(`look of "${a.design as string}" saved.${look.text}`, look.png);
+        },
+      },
+      {
+        def: { name: 'set_livery', description: 'Set your faction\'s colours and the look of your base. Give any of: primary and accent (colours like "#c8372d"), base (a look, 24 rows of 12, see Looks; null for the default base). What you leave out stays as it is.',
+          schema: obj({ primary: STR, accent: STR, base: LOOK_ARG }) },
+        run: (a) => {
+          const { warnings } = this.lib.setLivery(a);
+          this.link?.recorder?.style(this.link.faction, this.lib.livery, this.lib.baseLook); // spectators see the change from this tick
+          const { primary, accent } = this.lib.livery;
+          const look = a.base === undefined || a.base === null ? { text: warnings.length ? ` Not everything fitted:\n${warnings.map((w) => `- ${w}`).join('\n')}` : '', png: undefined } : this.looked(warnings, 'base');
+          return ok(`livery: primary ${primary}, accent ${accent}; base look: ${this.lib.baseLook ? 'your own' : 'the default'}.${look.text}`, look.png);
         },
       },
       {

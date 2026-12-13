@@ -54,6 +54,21 @@ export interface MatchResult {
   /** Why the match was stopped early, if `shouldStop` ended it. */
   stopped?: string }
 
+/**
+ * Takes secrets (API keys) out of anything that is about to be written down: every string inside `v` has each
+ * secret replaced by "[key]". Used for replay lines and for the commentator's files. A secret shorter than four
+ * characters is ignored, as replacing it would shred ordinary text.
+ */
+export function scrubber(secrets: string[] = []): <T>(v: T) => T {
+  const keys = secrets.filter((s) => s.length >= 4);
+  return <T>(v: T): T => {
+    if (!keys.length || v === undefined) return v;
+    let text = JSON.stringify(v);
+    for (const s of keys) text = text.split(JSON.stringify(s).slice(1, -1)).join('[key]');
+    return JSON.parse(text) as T;
+  };
+}
+
 export const DEFAULT_BUDGETS: Budgets = {
   toolCallsPerWake: HARNESS.toolCallsPerWake, outputTokensPerWake: HARNESS.outputTokensPerWake,
   maxTokensPerCall: HARNESS.maxTokensPerCall, contextTokens: HARNESS.contextTokens,
@@ -72,13 +87,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const rec = new MatchRecorder(writer, match);
   rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })), oneShot);
 
-  const secrets = (setup.secrets ?? []).filter((s) => s.length >= 4);
-  const scrub = <T>(v: T): T => {
-    if (!secrets.length) return v;
-    let text = JSON.stringify(v);
-    for (const s of secrets) text = text.split(JSON.stringify(s).slice(1, -1)).join('[key]');
-    return JSON.parse(text) as T;
-  };
+  const scrub = scrubber(setup.secrets);
 
   // Commands reach the game as the agents call their tools, and the agents run side by side.
   // This is the order they were really applied in, which is the order a re-run must use.
@@ -89,6 +98,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot });
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot }), agent: f.makeAgent(system) };
   }));
+
+  sides.forEach((s, i) => rec.style(i, s.lib.livery, s.lib.baseLook));
 
   let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());

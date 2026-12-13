@@ -61,6 +61,66 @@ One live match, run as the entry below asked: two Claude Opus 5.5 factions (effo
 ### A draw is free and the enemy base is hard to find
 - **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
 - **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
+
+## 2026-12-13: voxel graphics, units designed by the agents
+
+Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/2026-12-13-voxel-graphics-design.md`](superpowers/specs/2026-12-13-voxel-graphics-design.md).
+
+- **Chosen by the owner:** a voxel look for the whole map, and each agent designs its own units and base as a voxel height map: a 16 by 16 colour grid of role letters plus a grid of heights, left half only, with the gun as a separate turret part. Preferred over a parts kit (too little freedom), a flat pixel grid, and a vector "blueprint" format (crisper, but fleets converged).
+- **Why it is safe to ask of an agent:** in a blind one-attempt trial, Sonnet 5.5, Opus 5.5 and Fable 5.2 each produced a usable six-unit fleet. The reader repairs sloppy input and never rejects it.
+- **Team colour (owner agreed):** agents choose primary and accent freely; the game assigns a team colour that must appear on a few blocks of every unit and is drawn as a ring beneath it.
+- **Also agreed:** agents design their base too; models stay 16 cells wide with a closer default zoom; the game does all motion; the agent gets a picture back from `save_design`.
+- **Deferred by the owner:** whether to render by stacking layers in the current PixiJS viewer or move the map view to a 3D engine. Work is ordered so the format, harness and replay changes do not depend on it.
+- **My calls, to revise:** when a unit has too few team-colour blocks, its accent blocks become team colour; looks are not shown to other agents; no camera rotation.
+- **Revisit if:** agent designs read as noise at map size, or designing looks visibly eats prep attention.
+
+### Looks in the agent's tools (step 3)
+- **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).
+- **A look never fails a call.** What does not fit is repaired, and the result lists the repairs. Input that is no look at all leaves the design with its default look and says so.
+- **Saving a design again without a look keeps its look**, so fixing a program neither costs nor wipes one; `look: null` clears it. If the new parts gain or lose a weapon, the kept look gains the standard turret or loses its own.
+- **The picture.** A call that sets a look returns a picture of the result (a close-up, then map size facing two ways) to a model that takes images (`vision: true` in the faction's config). Prep sessions now pass that setting too; they had no pictures before. In prep there is no team colour yet, so the picture uses blue as a stand-in and says so. Pictures are not stored in replays. `HARNESS.look.preview` turns them off, for measuring a model's first attempt.
+- **The OpenAI-compatible adapter** cannot put an image in a tool message, so the picture follows in the user message after the tool results, labelled with the call it belongs to.
+- **Told to the agents:** a "Looks" section in the rules, close to the wording of the trial brief, in prep, match and one-shot play. It says looks are optional, cosmetic and worth only a little attention.
+- **Revisit if:** agents spend many calls polishing looks (cap picture-returning calls per session, or say more firmly to move on).
+
+### Looks in replays (step 4)
+- **Chosen:** a design line carries the design's `look` when it has one. A new line kind, `style`, carries a faction's livery, the team colour the game gave it, and its base look: one per faction as the match starts, and one more, with its tick, each time `set_livery` is called in the match. The viewer's model answers `lookOf(designId)` and `factionStyle(faction, tick)`, with defaults for a replay that has neither.
+- **Changed from the design:** it said livery was fixed at match start and a mid-match `set_livery` applied "from the next match". A match never writes its library back to the prep file, so that would have been never, and a faction playing without prep (a one-shot match on the example library) could not have chosen colours at all. A change now shows from its tick.
+- **The header is untouched and the replay version stays 2.** Looks and styles are not hashed, the verifier and the re-simulation ignore them, and a match plays tick for tick as it does without them (a test holds it to that). A program that reads replays and meets a `style` line must be this version or later; older replays read as before.
+- **A look changed mid-match** makes a new version of the design, as saving it again does, so bots built afterwards wear it and living bots keep theirs. Nothing was added for this.
+- **Revisit if:** a viewer wants a base to change appearance smoothly rather than at a tick, or styles should be shown before the first tick is drawn.
+
+### Looks for the example designs (step 5)
+- **Chosen:** the miner, relay and raider have looks (`src/look/examples.ts`; pictures in `docs/graphics-trial/`), and the example library has a pale grey livery. The example base is the default base, so there is one base model to keep.
+- **Why pale:** every faction that keeps the examples wears the same looks, so only the team colour tells them apart; a quiet hull lets it.
+- **They are not in the rules text.** The Looks section keeps its deliberately dull syntax example, so agents are not handed three finished designs to imitate. `get_design` shows source and parts only, so today an agent cannot read a look back; left that way until one needs to.
+- **Revisit if:** agents keep the example looks in most matches (then show them less, or make designing a look part of the prep brief).
+
+### A repeatable look trial (step 6)
+- **Chosen:** `npx tsx scripts/look-trial.ts --models a,b --out dir [--runs n] [--key-env NAME]` asks each model for a whole fleet in one tool turn: six bot designs (already saved, so the model only sets looks), its colours and its base. It uses the real Looks rules and the real `set_look` and `set_livery` tools, with pictures off, so the first attempt is what is measured. It writes each fleet as JSON, a table of looks kept and first-attempt repairs, and a sheet drawn by the game's own rasteriser. The logic is `src/harness/look-trial.ts` and is tested with a canned model; the script only reads flags and calls live models.
+- **It spends money, so nothing runs it automatically,** and it was not run against live models when written: that waits for the owner's word. Its sheet is what the owner signs off before viewer work starts.
+- **Revisit if:** a prompt change to the Looks section is proposed (run it before and after), or a new model joins the roster.
+
+## 2026-12-13: M4 commentary
+
+Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per feature, merged on green. Calls made without the owner, all open to change:
+
+- **[call]** Narration is captions only (and a WebVTT file beside a video). Spoken narration needs a text-to-speech service and a key.
+- **[call]** Video is rendered from the command line (`arena render`), not on the hosted platform: a container that records a browser is a second, heavier image, and the cut already plays in the match page.
+- **[call]** Notes and shots are separate JSON files tied to a replay by the SHA-256 of its uncompressed bytes. A replay is never rewritten and `arena verify` does not read them. A file for another replay is refused.
+- **[call]** Validation is strict: text over its limit, a bad kind or a duplicate id refuses the file; only unknown fields and wrong order are fixed, with a warning.
+- **[call]** A counterfactual removes delivery, not sending: the sender still pays and the record still shows the signal. Agents are not asked again; their recorded commands are applied at their recorded ticks. At most 300 ticks.
+- **[call]** `Match.drop` is the one simulator hook this needed. It is null in play and outside the snapshot and the state hash.
+- **[call]** The commentator's default budgets: 200 tool calls, 150,000 output tokens, $15 (command line) or $5 by default and $15 at most (hosted). At most 60 notes and 40 shots. The prompt asks for 6 to 20 shots and 2 to 6 minutes but does not enforce it.
+- **[call]** An unfinished commentary still writes its valid notes and shots; the command exits 1 and only the report says it was unfinished.
+- **[call]** The title card adds its own reading time to a cut. A fixed camera centres on the middle of its cell. In a recording the inspector stays hidden, so `select` shows only the selection ring.
+- **[call]** Hosted: commentary is asked for when the match is made, with its own model and key (held in memory, never stored). The replay and result are saved before the commentary starts, so a failed commentary costs only itself. A match stopped by hand gets none. It cannot be asked for later, because the key is gone.
+- **[call]** Recording uses Playwright's screencast, which needs Playwright 1.59 or later; VP8, 25 frames a second, real time. The file can run up to a second past the cut.
+- **Revisit:** the analyst has its own transcript reader and first-contact rule, like the viewer's, because the runner image copies only `src/`; moving the shared parts into `src/` would remove the copy.
+- **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
+- **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
+- **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.

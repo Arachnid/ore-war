@@ -193,3 +193,29 @@ describe('Anthropic adapter', () => {
     expect(seen.length).toBe(3);
   });
 });
+
+describe('a picture with a tool result', () => {
+  const WITH_PICTURE: Msg[] = [
+    HISTORY[0], HISTORY[1],
+    { role: 'user', content: [{ type: 'tool_result', id: 'call_1', text: 'look saved', pngBase64: 'BBBB' }, { type: 'text', text: 'budget left: 3' }] },
+  ];
+  it('Anthropic: goes inside the tool result', async () => {
+    const { url, seen } = await mock([{ status: 200, json: ANTHROPIC_OK }]);
+    await new AnthropicAdapter({ baseUrl: url, model: 'm', apiKey: 'k' }).complete({ ...REQ, messages: WITH_PICTURE });
+    expect(seen[0].body.messages[2].content[0]).toEqual({
+      type: 'tool_result', tool_use_id: 'call_1',
+      content: [{ type: 'text', text: 'look saved' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: 'BBBB' } }],
+    });
+  });
+  it('OpenAI-compatible: follows the tool message, in the user message', async () => {
+    const { url, seen } = await mock([{ status: 200, json: OPENAI_OK }]);
+    await new OpenAiAdapter({ baseUrl: url, model: 'm', apiKey: 'k', retryDelayMs: 1 }).complete({ ...REQ, messages: WITH_PICTURE });
+    const m = seen[0].body.messages;
+    expect(m[3]).toEqual({ role: 'tool', tool_call_id: 'call_1', content: 'look saved' });
+    expect(m[4]).toEqual({ role: 'user', content: [
+      { type: 'text', text: 'Picture returned by tool call call_1:' },
+      { type: 'image_url', image_url: { url: 'data:image/png;base64,BBBB' } },
+      { type: 'text', text: 'budget left: 3' },
+    ] });
+  });
+});
