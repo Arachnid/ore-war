@@ -2,7 +2,7 @@
 import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { Lookup } from './net';
+import { gatewayFromEnv } from '../harness/adapters/gateway';
 import { LIMITS, type ErrorReply, type HealthReply, type MatchAccepted, type RunnerEvent } from './protocol';
 import { Runner, type RunnerOptions } from './runner';
 import { RequestError, validateMatchRequest } from './validate';
@@ -10,7 +10,6 @@ import { RequestError, validateMatchRequest } from './validate';
 export interface ServiceOptions extends RunnerOptions {
   /** Where the maps are. Default: maps/ in this repository. */
   mapsDir?: string;
-  lookup?: Lookup;
   /** Seconds between the comment lines that keep an idle event stream open. */
   keepAliveSeconds?: number;
 }
@@ -48,7 +47,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     if (claimed || runner.busy) { req.resume(); return refuse(res, 409, 'this runner already has a match; it runs one match in its lifetime'); }
     claimed = true;
     try {
-      const match = await validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, allowPrivate: !!o.allowPrivate, lookup: o.lookup });
+      const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.adapterFor || !!o.commentatorFor });
       send(res, 202, { id: runner.start(match) } satisfies MatchAccepted);
     } catch (e) {
       if (!(e instanceof RequestError)) throw e;
@@ -129,8 +128,9 @@ export function serve(port: number, o: ServiceOptions = {}, host = '0.0.0.0'): P
 export async function main(env: NodeJS.ProcessEnv = process.env, log: (line: string) => void = console.log): Promise<http.Server> {
   const port = env.PORT === undefined || env.PORT === '' ? 8080 : Number(env.PORT);
   if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('PORT must be a port number');
-  const allowPrivate = env.RUNNER_ALLOW_PRIVATE === '1';
-  const s = await serve(port, { allowPrivate, log }, env.HOST || '0.0.0.0');
-  log(`ore war runner listening on port ${s.port}${allowPrivate ? ' (RUNNER_ALLOW_PRIVATE=1: model endpoints may be private addresses; for testing only)' : ''}`);
+  const gateway = gatewayFromEnv(env); // throws on a half-made setting, before the port is taken
+  const s = await serve(port, { log, gateway }, env.HOST || '0.0.0.0');
+  log(`ore war runner listening on port ${s.port}`);
+  log(gateway ? `model calls go through AI Gateway "${gateway.gateway}"${gateway.url ? ` at ${gateway.url}` : ''}` : 'no AI Gateway is set: only scripted factions can play');
   return s.server;
 }

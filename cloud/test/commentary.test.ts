@@ -3,12 +3,11 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage } from '../../src/server/api';
-import { CLOSING, E, END, KEY, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+import { CLOSING, E, END, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
 
 afterEach(cleanUp);
 
-const CKEY = 'sk-commentator-FAKEKEY-fedcba9876543210';
-const COMMENTARY = { adapter: 'anthropic', model: 'claude-commentator', apiKey: CKEY, baseUrl: 'https://commentary.example.net/v1' };
+const COMMENTARY = { model: 'claude-commentator' };
 const RESULT = { ticks: 120, ranking: [1, 0], places: [1, 0], skippedWakeUps: 0 };
 const telling = (state: string, over: Record<string, unknown> = {}) => ({ state, model: 'claude-commentator', round: 1, toolCalls: 9, outputTokens: 400, notes: 2, shots: 3, usd: 0.07, ...over });
 const status = (phase: string, commentary: Record<string, unknown>) => ({ type: 'status', phase, tick: 120, tickCap: 300, spend: SPEND, spendUsd: 0.42, result: RESULT, commentary });
@@ -34,10 +33,8 @@ describe('a match with a commentary', () => {
     const check = async (when: string) => {
       const text = await stored(made.id);
       expect(text, when).toContain(made.id);
-      for (const secret of [CKEY, KEY, 'commentary.example.net', 'api.example.com']) expect(text.includes(secret), `${secret}, ${when}`).toBe(false);
-      expect(JSON.stringify([await info(made.id), await (await get('/api/matches')).json()])).not.toContain('FAKEKEY');
     };
-    // The runner got the commentator whole, key included, with the server's spending limit for it.
+    // The runner got the commentator's model, with the server's spending limit for it. There is no key to pass on.
     expect((await fake(made.id).look()).request!.commentary).toEqual({ ...COMMENTARY, budgets: { maxUsd: 5 } });
     expect(await info(made.id)).toMatchObject({ status: 'prep', commentary: { state: 'running', model: 'claude-commentator', usd: null, error: null, notesUrl: null, shotsUrl: null } });
     expect(await row(made.id)).toMatchObject({ status: 'running', commentary: 'running', notes_key: null, shots_key: null });
@@ -103,15 +100,14 @@ describe('a match with a commentary', () => {
     expect((await get('/api/matches/aaaaaaaaaaaaaaaa/shots')).status).toBe(404);
   });
 
-  it('keeps notes alone, and scrubs a key the runner let through', async () => {
+  it('keeps notes alone', async () => {
     const made = await create({ commentary: COMMENTARY });
-    await fake(made.id).setFiles({ notes: NOTES.replace('A quiet match.', `The key was ${CKEY}.`) });
-    await push(made.id, [...OPENING, ...MATCH_OVER, status('done', telling('done', { hasNotes: true, hasShots: false, finished: false, shots: 0, message: `the tool-call budget ran out; what was written is kept ${CKEY}` }))]);
+    await fake(made.id).setFiles({ notes: NOTES });
+    await push(made.id, [...OPENING, ...MATCH_OVER, status('done', telling('done', { hasNotes: true, hasShots: false, finished: false, shots: 0, message: 'the tool-call budget ran out; what was written is kept' }))]);
     const done = await until(() => info(made.id), (m) => m.status === 'done', 'done');
-    expect(done.commentary).toMatchObject({ state: 'done', notesUrl: `/api/matches/${made.id}/notes`, shotsUrl: null, error: 'the tool-call budget ran out; what was written is kept [redacted]' });
-    expect(JSON.parse(await (await get(`/api/matches/${made.id}/notes`)).text()).summary).toBe('The key was [redacted].');
+    expect(done.commentary).toMatchObject({ state: 'done', notesUrl: `/api/matches/${made.id}/notes`, shotsUrl: null, error: 'the tool-call budget ran out; what was written is kept' });
+    expect(JSON.parse(await (await get(`/api/matches/${made.id}/notes`)).text()).summary).toBe('A quiet match.');
     expect(await (await get(`/api/matches/${made.id}/shots`)).json()).toEqual({ error: 'this match has no shots' });
-    expect(await stored(made.id)).not.toContain(CKEY);
   });
 });
 
@@ -222,12 +218,10 @@ describe('checking a commentary', () => {
   it('refuses a bad one, creating nothing, and holds the spending limit to the server\'s', async () => {
     const bad: [unknown, RegExp][] = [
       [true, /commentary: must be an object/],
-      [{ ...COMMENTARY, adapter: 'scripted' }, /commentary\.adapter: must be one of anthropic, openai/],
+      [{ ...COMMENTARY, adapter: 'anthropic' }, /commentary: unknown field "adapter"/],
       [{ ...COMMENTARY, model: undefined }, /commentary\.model/],
-      [{ ...COMMENTARY, apiKey: undefined }, /commentary\.apiKey/],
-      [{ ...COMMENTARY, apiKey: 'has a space' }, /commentary\.apiKey/],
-      [{ ...COMMENTARY, baseUrl: 'http://commentary.example.net' }, /commentary\.baseUrl: must be https/],
-      [{ ...COMMENTARY, baseUrl: 'https://10.0.0.1/v1' }, /commentary\.baseUrl: must be a public host/],
+      [{ ...COMMENTARY, apiKey: 'sk-commentator-0123456789' }, /commentary: unknown field "apiKey"/],
+      [{ ...COMMENTARY, baseUrl: 'https://commentary.example.net/v1' }, /commentary: unknown field "baseUrl"/],
       [{ ...COMMENTARY, effort: 'HIGH' }, /commentary\.effort/],
       [{ ...COMMENTARY, vision: true }, /commentary: unknown field "vision"/],
       [{ ...COMMENTARY, budgets: 5 }, /commentary\.budgets: must be an object/],
@@ -239,13 +233,13 @@ describe('checking a commentary', () => {
       const response = await post('/api/matches', matchBody({ commentary }));
       const body = (await response.json()) as { error: string };
       expect([response.status, body.error], JSON.stringify(commentary)).toEqual([400, expect.stringMatching(message)]);
-      expect(body.error).not.toContain(CKEY);
+      expect(body.error).not.toContain('sk-commentator');
     }
     expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
 
     // What is asked for goes on to the runner, which has the last word; the spending limit is never above 15.
-    const made = await create({ commentary: { adapter: 'openai', model: 'gpt-x', apiKey: CKEY, effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 500 } } });
-    expect((await fake(made.id).look()).request!.commentary).toEqual({ adapter: 'openai', model: 'gpt-x', apiKey: CKEY, effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 15 } });
+    const made = await create({ commentary: { model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 500 } } });
+    expect((await fake(made.id).look()).request!.commentary).toEqual({ model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 15 } });
     const less = await create({ commentary: { ...COMMENTARY, budgets: { maxUsd: 0.25 } } });
     expect((await fake(less.id).look()).request!.commentary!.budgets).toEqual({ maxUsd: 0.25 });
   });

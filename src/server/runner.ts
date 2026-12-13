@@ -7,8 +7,7 @@ import { runCommentary } from '../commentary/commentator';
 import type { NotesFile } from '../commentary/notes';
 import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, type Budgets } from '../config';
-import { AnthropicAdapter } from '../harness/adapters/anthropic';
-import { OpenAiAdapter } from '../harness/adapters/openai';
+import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
 import { LlmAgent } from '../harness/agent';
 import type { PrepFile } from '../harness/library';
@@ -19,13 +18,12 @@ import { ScriptedAgent } from '../harness/scripted';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 import { packLines } from '../replay/writer';
-import { guardedFetch } from './net';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
 
 export interface RunnerOptions {
-  /** Let model endpoints be plain http and on private addresses. For tests against a local stand-in server. */
-  allowPrivate?: boolean;
+  /** The AI Gateway every model call goes through. Without one only scripted factions can play. */
+  gateway?: GatewayConfig | null;
   log?: (line: string) => void;
   /** The prep session's budget. Default: the command line's. */
   prep?: Partial<typeof HARNESS.prep>;
@@ -47,7 +45,7 @@ class Failure extends Error {}
 class Metered implements ModelAdapter {
   readonly usage = noUsage();
   constructor(private inner: ModelAdapter | null, private refuse: () => string | null) {}
-  /** Let go of the adapter, and the key inside it. */
+  /** Let go of the adapter, and the token inside it. */
   close(): void { this.inner = null; }
   async complete(req: CompleteRequest): Promise<Completion> {
     const why = this.inner ? this.refuse() : 'the match is over';
@@ -100,16 +98,12 @@ export class Runner {
     if (this.busy) throw new Error('the runner already has a match');
     this.match = match;
     this.id = randomUUID();
+    const gateway = this.o.gateway ?? null;
+    this.secrets = gateway?.token ? [gateway.token] : [];
     const c = match.commentary;
-    this.secrets = [...match.factions.flatMap((f) => (f.apiKey ? [f.apiKey] : [])), ...(c ? [c.apiKey] : [])];
-    const fetcher = guardedFetch({ allowPrivate: !!this.o.allowPrivate });
-    if (c) this.commentator = this.o.commentatorFor?.(c) ?? (c.adapter === 'anthropic'
-      ? new AnthropicAdapter({ model: c.model, apiKey: c.apiKey, baseUrl: c.baseUrl ?? 'https://api.anthropic.com', effort: c.effort, fetch: fetcher })
-      : new OpenAiAdapter({ model: c.model, apiKey: c.apiKey, baseUrl: c.baseUrl ?? 'https://api.openai.com/v1', fetch: fetcher }));
+    if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.meters = match.factions.map((f) => (f.adapter === 'scripted' ? null : new Metered(
-      this.o.adapterFor?.(f) ?? (f.adapter === 'anthropic'
-        ? new AnthropicAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.anthropic.com', effort: f.effort, fetch: fetcher })
-        : new OpenAiAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', fetch: fetcher })),
+      this.o.adapterFor?.(f) ?? makeAdapter({ model: f.model!, effort: f.effort, metadata: { app: 'ore-war', match: this.id!, faction: f.name } }, gateway),
       // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
       () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
     const model = this.meters.some((m) => m);
@@ -284,14 +278,12 @@ export class Runner {
     this.forgetCommentator();
     this.setPhase('failed', { message });
   }
-  /** The factions' keys are needed no longer. They are still scrubbed for, until the commentator's goes too. */
+  /** The factions' adapters are needed no longer. */
   private forget(): void {
-    for (const f of this.match!.factions) delete f.apiKey;
     for (const m of this.meters) m?.close();
   }
-  /** Nor the commentator's: no key is held from here on. */
+  /** Nor the commentator's: the gateway token is held no longer. */
   private forgetCommentator(): void {
-    if (this.match!.commentary) this.match!.commentary.apiKey = '';
     this.commentator = null;
     this.secrets = [];
   }

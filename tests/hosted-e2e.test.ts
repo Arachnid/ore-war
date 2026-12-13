@@ -1,6 +1,6 @@
 // The hosted app end to end, on the local stand-in for the Worker (scripts/dev-hosted.ts): the real pages in a real
 // browser, the real API shapes, real runner processes. Set up a match, watch it live, stop it, find it in the
-// gallery, open its replay; and a model faction whose key must reach nothing but the model endpoint.
+// gallery, open its replay; and a model faction, whose gateway token must reach nothing but the gateway.
 //
 // Nothing here races the clock. A match with a model faction goes forward only when the test answers that faction's
 // wake-ups (see `standIn`), so it is at a known tick whenever the test looks, and can neither end nor run on while a
@@ -21,20 +21,20 @@ import type { GalleryPage, MatchInfo } from '../src/server/api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
-const KEY = 'sk-fake-E2E-0123456789-must-not-leak';
-let hosted: Hosted, browser: Browser;
+const KEY = 'sk-fake-E2E-0123456789-must-not-leak'; // the runners' gateway token: the one secret there is
+let hosted: Hosted, browser: Browser, gateway: http.Server;
 const logs: string[] = [], models: StandIn[] = [];
-interface StandIn { url: string; calls: number; parked(): Promise<void>; pass(n: number): Promise<void>; letRun(): void; close(): void }
+interface StandIn { name: string; url: string; calls: number; parked(): Promise<void>; pass(n: number): Promise<void>; letRun(): void; close(): void }
 
-/** A stand-in for an OpenAI-compatible endpoint, answered by hand. A prep session is answered at once. A wake-up of
+/** A stand-in for a model behind the gateway, answered by hand. A prep session is answered at once. A wake-up of
  *  the match is held until the test lets it go, and the match waits with it: factions are woken every
  *  `wakeInterval` (100) ticks, and everything up to a wake-up has been sent to the watchers by the time it is asked.
- *  Every answer repeats the key it was sent, as text the agent will "say": the worst an endpoint can do to a scrubber. */
+ *  Every answer repeats the token it was sent, as text the agent will "say": the worst an endpoint can do to a scrubber. */
 async function standIn(): Promise<StandIn> {
   const held: (() => void)[] = [];
   let arrived: (() => void) | null = null, free = false;
   const out: StandIn = {
-    url: '', calls: 0,
+    name: `lab/stand-in-model-${models.length + 1}`, url: '', calls: 0,
     /** Resolves once the match stands at a wake-up that has not been answered. */
     async parked(): Promise<void> { while (!held.length) await new Promise<void>((ok) => { arrived = ok; }); },
     /** Answer the next `n` wake-ups, each as it is asked. */
@@ -68,11 +68,24 @@ beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-'));
   copyViewerDist(join(work, 'dist'));
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
-  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
+  // The runners' gateway: one address for the whole run, passing each call on to the stand-in of the model it names.
+  gateway = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      const body = Buffer.concat(chunks), to = models.find((m) => m.name === (JSON.parse(body.toString('utf8')) as { model: string }).model);
+      if (!to) { res.writeHead(404, { 'content-type': 'application/json' }); res.end('{"error":{"message":"no such model"}}'); return; }
+      void fetch(`${to.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: String(req.headers.authorization) }, body })
+        .then(async (r) => { res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(await r.text()); }, () => { res.writeHead(502); res.end('{}'); });
+    });
+  });
+  await new Promise<void>((ok) => gateway.listen(0, '127.0.0.1', ok));
+  const runnerEnv = { AI_GATEWAY_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`, CLOUDFLARE_API_TOKEN: KEY };
+  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), runnerEnv, keepLinesEvents: 3, log: (l) => logs.push(l) });
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
 }, 120_000);
-afterAll(async () => { await browser?.close(); await hosted?.close(); for (const m of models) m.close(); });
+afterAll(async () => { await browser?.close(); await hosted?.close(); for (const m of models) m.close(); gateway?.closeAllConnections(); gateway?.close(); });
 
 /** A tab whose every response body, socket frame and console line is kept, and whose failed loads are counted. */
 async function watchedPage(context: BrowserContext) {
@@ -106,23 +119,15 @@ async function watch(page: Page, id: string): Promise<void> {
   await page.locator('#watch-go').click();
   await page.waitForURL(`${hosted.url}/m/${id}`);
 }
-/** Make red a model faction on the setup page. The form only takes public https endpoints, as the hosted app must;
- *  the test's model server is on this machine, so the address is swapped on the way out. Everything else, the key
- *  included, goes as the form sent it. Returns what the form posted. */
+/** Make red a model faction on the setup page: its model's name is all the form asks for. Returns what the form posted. */
 async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   let posted = '';
-  await page.route('**/api/matches', async (route) => {
-    if (route.request().method() !== 'POST') return route.continue();
-    posted = route.request().postData()!;
-    await route.continue({ postData: posted.replace('https://models.example.com/v1', model.url) });
-  });
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/matches')) posted = r.postData()!; });
   await page.goto(`${hosted.url}/new`);
   await page.waitForSelector('#maps input[name="map"]');
   const red = faction(page, 1);
-  await red.locator('[data-f="adapter"]').selectOption('openai');
-  await red.locator('[data-f="model"]').fill('stand-in-model');
-  await red.locator('[data-f="baseUrl"]').fill('https://models.example.com/v1');
-  await red.locator('[data-f="apiKey"]').fill(KEY);
+  await red.locator('[data-f="adapter"]').selectOption('gateway');
+  await red.locator('[data-f="model"]').fill(model.name);
   return () => posted;
 }
 const length = (page: Page) => arena<number>(page, 'a.model.length');
@@ -217,7 +222,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const posted = await modelFaction(page, model);
     const id = await setUp(page, 9000); // far more than it will be let run
     await watch(page, id);
-    expect(JSON.parse(posted()).factions[0]).toEqual({ name: 'red', adapter: 'openai', model: 'stand-in-model', baseUrl: 'https://models.example.com/v1', apiKey: KEY, vision: false });
+    expect(JSON.parse(posted()).factions[0]).toEqual({ name: 'red', adapter: 'gateway', model: model.name, vision: false });
 
     // Live: the mark says so, the creator has a Stop button, and the tick count climbs.
     // Three wake-ups answered: the match stands at its fourth, 300 ticks in.
@@ -263,16 +268,16 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // The replay verifies, and holds what the agent said with the key scrubbed out of it.
     const bytes = new Uint8Array(await (await fetch(`${hosted.url}/api/matches/${id}/replay`)).arrayBuffer());
     const replay = parseReplay(bytes);
-    expect(replay.header.factions.map((f) => f.model)).toEqual(['stand-in-model', 'scripted']);
+    expect(replay.header.factions.map((f) => f.model)).toEqual([model.name, 'scripted']);
     expect(JSON.stringify(replay.wakes[0])).toContain('My key is Bearer [key]');
     expect(await verifyReplay(replay)).toMatchObject({ ok: true });
     expect(model.calls).toBeGreaterThanOrEqual(7); // prep, and the six wake-ups let through
 
-    // The key: in the one request that carried it, and in nothing that came back, was stored, or was logged.
+    // The token: at the gateway, and in nothing the browser sent or got back, nothing stored and nothing logged.
     await page.goto(`${hosted.url}/m/${id}`); // the finished match again, as a replay, so the browser fetches that too
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
     const marker = 'E2E-0123456789';
-    expect(posted()).toContain(KEY);
+    expect(posted()).not.toContain(marker);
     for (const tab of [w, other]) {
       const seen = await tab.everything();
       expect(seen.length).toBeGreaterThan(100_000);

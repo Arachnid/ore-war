@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { designCost } from '../src/config';
+import { RULES, designCost } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
@@ -72,6 +72,12 @@ describe('the mirror-rush example', () => {
       expect(o.baseHp[1], `seed ${seed}`).toBe(0);
     }
   }, 240_000);
+
+  it('a base has the hit points tuned against this rush: 600, more than three unopposed fighters can take off', () => {
+    // At 400, three fighters ended the game by about tick 400. Each has fuel for 32 shots of 5 after the drive across faultline.
+    expect(RULES.base.hp).toBe(600);
+    expect(RULES.base.hp).toBeGreaterThan(3 * 32 * 5);
+  });
 
   it('outcomes knows the three scripted policies by name and refuses another', async () => {
     expect(Object.keys(POLICIES).sort()).toEqual(['default', 'foreman', 'rush']);

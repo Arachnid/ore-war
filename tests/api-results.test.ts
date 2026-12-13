@@ -1,5 +1,4 @@
-// What a program can learn of its own requests a tick later (moved, fired), a path that does not exist, and a
-// base's count of its living bots.
+// What a program can learn of its own requests a tick later (moved, fired), and a path that does not exist.
 import { describe, expect, it } from 'vitest';
 import type { Match } from '../src/sim/sim';
 import { IDLE, addDesign, logsOf, open, run, world } from './helpers';
@@ -65,27 +64,5 @@ describe('pathDir', () => {
     expect(logsOf(recs, shut.id)).toEqual(['1: -1', '2: -2']);
     expect(logsOf(recs, free.id)[0]).toBe('1: -1');
     expect(Number(logsOf(recs, free.id)[1].slice(3))).toBeGreaterThanOrEqual(0);
-  });
-});
-
-describe('fleet()', () => {
-  const COUNT = `export function tick(): void { logi(now() * 10 + 0, fleet(0)); logi(now() * 10 + 1, fleet(1)); logi(now() * 10 + 2, fleet(-1)); logi(now() * 10 + 3, fleet(5)); }`;
-  it('counts a base\'s living bots by blueprint, and all of them', async () => {
-    const m = world(open(24, 10), { sites: [{ x: 3, y: 3 }, { x: 20, y: 6 }] });
-    const a = await addDesign(m, 0, IDLE), b = await addDesign(m, 0, 'export function tick(): void { now(); }');
-    const prog = await addDesign(m, 0, COUNT, {}, 'base');
-    expect(m.apply([{ t: 'baseProgram', faction: 0, designId: prog, blueprints: [a, b] }])[0]).toEqual({ ok: true });
-    const base = m.state.factions[0].baseId;
-    const one = m.spawn(0, a, 10, 3, 50); m.spawn(0, a, 11, 3, 50); m.spawn(0, b, 12, 3, 50);
-    m.spawn(1, await addDesign(m, 1, IDLE), 13, 3, 50);   // another faction's bot is nobody's fleet
-    expect(logsOf(run(m, 1), base)).toEqual(['0: 2', '1: 1', '2: 3', '3: -1']);
-    one.hp = 0;
-    run(m, 1);
-    expect(logsOf(run(m, 1), base).slice(0, 3)).toEqual(['20: 1', '21: 1', '22: 2']);
-  });
-  it('is -1 for a bot', async () => {
-    const m = world(open(12, 8));
-    const u = m.spawn(0, await addDesign(m, 0, `export function tick(): void { if (now() == 0) logi(1, fleet(-1)); }`), 5, 2, 50);
-    expect(logsOf(run(m, 1), u.id)).toEqual(['1: -1']);
   });
 });

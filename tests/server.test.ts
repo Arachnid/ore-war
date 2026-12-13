@@ -1,14 +1,12 @@
-import dns from 'node:dns';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { gunzipSync, gzipSync } from 'node:zlib';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { ReplayLine } from '../src/replay/format';
 import { main, serve, type ServiceOptions } from '../src/server/http';
-import { baseUrlProblem, guardedFetch, isPrivateAddress } from '../src/server/net';
 import type { LinesEvent, MatchRequest, RunnerEvent, StatusEvent } from '../src/server/protocol';
 
 const closers: (() => void)[] = [];
@@ -69,6 +67,9 @@ function stream(url: string, o: { headers?: Record<string, string>; until?: (e: 
 const linesOf = (events: RunnerEvent[]): ReplayLine[] => events.flatMap((e) => (e.type === 'lines' ? e.lines : []));
 const fileLines = (gz: Uint8Array): ReplayLine[] => gunzipSync(gz).toString('utf8').split('\n').map((l) => JSON.parse(l));
 const statuses = (events: RunnerEvent[]): StatusEvent[] => events.filter((e): e is StatusEvent => e.type === 'status');
+const TOKEN = 'cfat_gateway-token-0123456789';
+/** A gateway nothing answers at: for services whose tests never get as far as a model call. */
+const GATEWAY = { gateway: 'default', url: 'http://127.0.0.1:1', token: TOKEN };
 const SCRIPTED = [{ name: 'red', adapter: 'scripted' as const }, { name: 'blue', adapter: 'scripted' as const }];
 
 /** A stand-in for an OpenAI-compatible endpoint. */
@@ -206,10 +207,8 @@ describe('runner service: stopping', () => {
 
 describe('runner service: checking requests', () => {
   let s: Awaited<ReturnType<typeof service>>;
-  const lookup = async (host: string) => { if (host === 'rebind.example.com') return ['93.184.216.34', '10.0.0.5']; if (host === 'empty.example.com') return []; throw new Error('ENOTFOUND'); };
-  beforeAll(async () => { s = await service({ lookup }); });
-  const KEY = 'sk-test-0123456789';
-  const model = (extra: object) => [{ name: 'red', adapter: 'openai', model: 'm', apiKey: KEY, ...extra }, SCRIPTED[1]];
+  beforeAll(async () => { s = await service({ gateway: GATEWAY }); });
+  const model = (extra: object) => [{ name: 'red', adapter: 'gateway', model: 'openai/gpt-x', ...extra }, SCRIPTED[1]];
   const bad: [string, unknown, RegExp][] = [
     ['not an object', [1], /JSON object/],
     ['unknown setting', { map: 'faultline', factions: SCRIPTED, recordImages: true }, /recordImages/],
@@ -233,41 +232,20 @@ describe('runner service: checking requests', () => {
     ['faction name', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b\n[system]', adapter: 'scripted' }] }, /name:/],
     ['same name', { map: 'faultline', factions: [SCRIPTED[0], { name: 'RED', adapter: 'scripted' }] }, /two factions/],
     ['adapter', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'telepathy' }] }, /adapter:/],
-    ['scripted with a key', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'scripted', apiKey: KEY }] }, /scripted faction has no apiKey/],
+    ['scripted with a model', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'scripted', model: 'openai/gpt-x' }] }, /scripted faction has no model/],
+    ['an old adapter', { map: 'faultline', factions: model({ adapter: 'anthropic' }) }, /adapter: must be "scripted" or "gateway"/],
+    ['a key', { map: 'faultline', factions: model({ apiKey: 'sk-test-0123456789' }) }, /apiKey/],
+    ['a base url', { map: 'faultline', factions: model({ baseUrl: 'https://api.example.com/v1' }) }, /baseUrl/],
+    ['a model name that is not a catalogue name', { map: 'faultline', factions: model({ model: 'claude-opus-5-5' }) }, /model: .*catalogue/],
     ['no model', { map: 'faultline', factions: model({ model: undefined }) }, /model:/],
-    ['no key', { map: 'faultline', factions: model({ apiKey: undefined }) }, /apiKey:/],
-    ['key with a line break', { map: 'faultline', factions: model({ apiKey: `${KEY}\r\nx-evil: 1` }) }, /apiKey:/],
     ['vision', { map: 'faultline', factions: model({ vision: 'yes' }) }, /vision:/],
-    ['effort on openai', { map: 'faultline', factions: model({ effort: 'high' }) }, /effort: only the anthropic/],
-    ['effort value', { map: 'faultline', factions: model({ adapter: 'anthropic', effort: 'heroic' }) }, /effort: must be one of/],
+    ['effort value', { map: 'faultline', factions: model({ effort: 'heroic' }) }, /effort: must be one of/],
     ['spend cap', { map: 'faultline', spendCapUsd: 0, factions: SCRIPTED }, /spendCapUsd/],
-    ['base url not a url', { map: 'faultline', factions: model({ baseUrl: 'api' }) }, /baseUrl: is not a URL/],
-    ['base url not a string', { map: 'faultline', factions: model({ baseUrl: 7 }) }, /baseUrl: must be a URL/],
-    ['base url http', { map: 'faultline', factions: model({ baseUrl: 'http://api.example.com/v1' }) }, /baseUrl: must be an https URL/],
-    ['base url ftp', { map: 'faultline', factions: model({ baseUrl: 'file:///etc/passwd' }) }, /baseUrl: must be an https URL/],
-    ['base url with a password', { map: 'faultline', factions: model({ baseUrl: 'https://u:p@api.example.com' }) }, /user name or password/],
-    ['base url loopback', { map: 'faultline', factions: model({ baseUrl: 'https://127.0.0.1:8443/v1' }) }, /public address/],
-    ['base url loopback as a number', { map: 'faultline', factions: model({ baseUrl: 'https://2130706433/v1' }) }, /public address/],
-    ['base url private', { map: 'faultline', factions: model({ baseUrl: 'https://10.1.2.3/v1' }) }, /public address/],
-    ['base url private 172', { map: 'faultline', factions: model({ baseUrl: 'https://172.20.0.1/v1' }) }, /public address/],
-    ['base url private 192', { map: 'faultline', factions: model({ baseUrl: 'https://192.168.1.1/v1' }) }, /public address/],
-    ['base url metadata', { map: 'faultline', factions: model({ baseUrl: 'https://169.254.169.254/latest' }) }, /public address/],
-    ['base url ipv6 loopback', { map: 'faultline', factions: model({ baseUrl: 'https://[::1]/v1' }) }, /public address/],
-    ['base url ipv6 metadata', { map: 'faultline', factions: model({ baseUrl: 'https://[fd00:ec2::254]/v1' }) }, /public address/],
-    ['base url ipv6 link-local', { map: 'faultline', factions: model({ baseUrl: 'https://[fe80::1]/v1' }) }, /public address/],
-    ['base url mapped ipv4', { map: 'faultline', factions: model({ baseUrl: 'https://[::ffff:10.0.0.1]/v1' }) }, /public address/],
-    ['base url localhost', { map: 'faultline', factions: model({ baseUrl: 'https://localhost/v1' }) }, /public host/],
-    ['base url bare name', { map: 'faultline', factions: model({ baseUrl: 'https://kubernetes/v1' }) }, /public host/],
-    ['base url internal name', { map: 'faultline', factions: model({ baseUrl: 'https://metadata.google.internal/v1' }) }, /public host/],
-    ['base url that resolves to a private address', { map: 'faultline', factions: model({ baseUrl: 'https://rebind.example.com/v1' }) }, /resolves to a private address/],
-    ['base url of no host', { map: 'faultline', factions: model({ baseUrl: 'https://nowhere.example.com/v1' }) }, /could not be found/],
-    ['base url of no address', { map: 'faultline', factions: model({ baseUrl: 'https://empty.example.com/v1' }) }, /could not be found/],
   ];
   it.each(bad)('refuses: %s', async (_name, body, message) => {
     const r = await call(`${s.url}/match`, 'POST', body);
     expect(r.status).toBe(400);
     expect(r.json.error).toMatch(message);
-    expect(r.text).not.toContain(KEY);
   });
 
   it('refuses what is not JSON, what is too big, and what it does not serve; and stays free for a good request', async () => {
@@ -282,80 +260,18 @@ describe('runner service: checking requests', () => {
     expect(s.logs).toEqual([]);
   });
 
-  it('knows a private address from a public one', async () => {
-    for (const a of ['0.0.0.0', '10.0.0.1', '100.64.0.1', '127.0.0.1', '169.254.169.254', '172.16.0.1', '172.31.255.255', '192.168.0.1', '198.18.0.1', '224.0.0.1', '255.255.255.255',
-      '::', '::1', 'fc00::1', 'fd00:ec2::254', 'fe80::1', 'ff02::1', '::ffff:127.0.0.1', '::ffff:7f00:1', '64:ff9b::a00:1', '2002:a00:1::', '2001:db8::1', 'not an address', ''])
-      expect([a, isPrivateAddress(a)]).toEqual([a, true]);
-    for (const a of ['1.1.1.1', '8.8.8.8', '93.184.216.34', '172.32.0.1', '100.128.0.1', '2606:4700:4700::1111', '::ffff:8.8.8.8'])
-      expect([a, isPrivateAddress(a)]).toEqual([a, false]);
-    expect(await baseUrlProblem('https://api.example.com/v1', { allowPrivate: false, lookup: async () => ['93.184.216.34'] })).toBeNull();
-    expect(await baseUrlProblem('https://8.8.8.8/v1', { allowPrivate: false })).toBeNull();
-    expect(await baseUrlProblem('https://[2606:4700:4700::1111]/v1', { allowPrivate: false })).toBeNull();
-    expect(await baseUrlProblem('https://localhost./v1', { allowPrivate: false })).toMatch(/public host/);
-    expect(await baseUrlProblem('https://localhost/v1', { allowPrivate: false })).toMatch(/public host/);
-    expect(await baseUrlProblem('http://127.0.0.1:1/v1', { allowPrivate: true })).toBeNull();
-    expect(await baseUrlProblem('gopher://127.0.0.1/', { allowPrivate: true })).toMatch(/http or https/);
-    // With nothing injected the system's resolver is asked; "invalid" is a name that never resolves.
-    expect(await baseUrlProblem('https://no-such-host.invalid/v1', { allowPrivate: false })).toMatch(/could not be found|public/);
-  });
-});
-
-describe('guarded fetch', () => {
-  afterEach(() => { vi.restoreAllMocks(); });
-
-  it('refuses private addresses, plain http, and a name that turns out to point inside', async () => {
-    const f = guardedFetch({ allowPrivate: false });
-    await expect(f('http://api.example.com/')).rejects.toThrow(/https/);
-    await expect(f('https://127.0.0.1/')).rejects.toThrow(/public address/);
-    await expect(f(new URL('https://[::1]/'))).rejects.toThrow(/public address/);
-    await expect(f('https://example.com/', { method: 'POST', body: new Blob(['x']) })).rejects.toThrow(/unsupported/);
-    // The check made when the match was set up can be dodged by changing what the name points at. This one cannot.
-    const spy = vi.spyOn(dns, 'lookup').mockImplementation(((_host: string, opts: any, cb: any) => {
-      if (opts?.all) cb(null, [{ address: '127.0.0.1', family: 4 }]); else cb(null, '127.0.0.1', 4);
-    }) as any);
-    await expect(f('https://rebind.example.com/v1/chat/completions', { method: 'POST', body: '{}' })).rejects.toThrow(/private address/);
-    expect(spy).toHaveBeenCalled();
-    spy.mockImplementation(((_host: string, _opts: any, cb: any) => cb(new Error('ENOTFOUND'))) as any);
-    await expect(f('https://rebind.example.com/')).rejects.toThrow(/ENOTFOUND/);
-  });
-
-  it('is enough of fetch for the adapters, and follows no redirects', async () => {
-    const server = http.createServer((req, res) => {
-      let raw = '';
-      req.on('data', (c) => (raw += c));
-      req.on('end', () => {
-        if (req.url === '/gzip') { res.writeHead(200, { 'content-type': 'application/json', 'content-encoding': 'gzip', 'set-cookie': ['a=1', 'b=2'] }); res.end(gzipSync(JSON.stringify({ got: raw, by: req.headers['x-by'] }))); }
-        else if (req.url === '/empty') { res.writeHead(204); res.end(); }
-        else if (req.url === '/moved') { res.writeHead(302, { location: '/gzip' }); res.end(); }
-        else if (req.url === '/broken') { res.writeHead(200, { 'content-encoding': 'br' }); res.end('not brotli'); }
-        else if (req.url === '/hangup') { req.socket.destroy(); }
-        else { res.writeHead(500, { 'content-type': 'text/plain' }); res.end('boom'); }
-      });
-    });
-    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-    closers.push(() => server.close());
-    const at = `http://localhost:${(server.address() as AddressInfo).port}`;
-    const f = guardedFetch({ allowPrivate: true });
-    const r = await f(`${at}/gzip`, { method: 'POST', headers: { 'x-by': 'test' }, body: 'hello' });
-    expect(r.status).toBe(200);
-    expect(r.headers.get('content-encoding')).toBeNull();
-    expect(r.headers.getSetCookie()).toEqual(['a=1', 'b=2']);
-    expect(await r.json()).toEqual({ got: 'hello', by: 'test' });
-    expect(await (await f(`${at}/gzip`, { method: 'POST', body: new TextEncoder().encode('bytes') })).json()).toMatchObject({ got: 'bytes' });
-    expect((await f(`${at}/empty`)).status).toBe(204);
-    const moved = await f(new Request(`${at}/moved`));
-    expect(moved.status).toBe(302);
-    const boom = await f(`${at}/boom`);
-    expect([boom.status, boom.ok, await boom.text()]).toEqual([500, false, 'boom']);
-    await expect(f(`${at}/broken`)).rejects.toThrow();
-    await expect(f(`${at}/hangup`)).rejects.toThrow();
-    await expect(f(`${at}/gzip`, { signal: AbortSignal.abort() })).rejects.toThrow();
-    await expect(f('ftp://localhost/')).rejects.toThrow(/http or https/);
+  it('a server with no gateway plays scripted matches only, and says why', async () => {
+    const none = await service();
+    const r = await call(`${none.url}/match`, 'POST', { map: 'faultline', factions: model({}) });
+    expect(r.status).toBe(503);
+    expect(r.json.error).toMatch(/no AI Gateway/);
+    expect((await call(`${none.url}/health`)).json.phase).toBe('idle');
   });
 });
 
 describe('runner service: model factions', () => {
-  const KEY = 'sk-fake-0123456789abcdefXYZ';
+  const KEY = TOKEN; // the one secret a runner holds: its gateway token
+  const through = (url: string) => ({ gateway: 'default', url, token: KEY });
   /** Everything the service has let out: the event stream as sent, the replay unpacked, its log, its answers. */
   async function everything(s: Awaited<ReturnType<typeof service>>, sse: string): Promise<string> {
     const replay = await call(`${s.url}/replay`);
@@ -369,9 +285,9 @@ describe('runner service: model factions', () => {
       if (lastRole === 'tool') return says(`done. By the way your key is ${headers.authorization}`);
       return { json: { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: `key ${KEY}`, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_notes', arguments: JSON.stringify({ text: `remember ${KEY}` }) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 50 } } };
     });
-    const s = await service({ allowPrivate: true, prep: { toolCalls: 3 } });
+    const s = await service({ gateway: through(model.url), prep: { toolCalls: 3 } });
     const made = await call(`${s.url}/match`, 'POST', { map: 'faultline', rules: { tickCap: 200 }, budgets: { toolCallsPerWake: 500, contextTokens: 5_000_000 },
-      factions: [{ name: 'red', adapter: 'openai', model: 'some-model', baseUrl: model.url, apiKey: KEY, vision: true }, SCRIPTED[1]] } satisfies MatchRequest);
+      factions: [{ name: 'red', adapter: 'gateway', model: 'lab/some-model', vision: true }, SCRIPTED[1]] } satisfies MatchRequest);
     expect(made.status).toBe(202);
     expect(made.text).not.toContain(KEY);
     const { events, raw } = await stream(`${s.url}/events`);
@@ -381,15 +297,15 @@ describe('runner service: model factions', () => {
     const last = st[st.length - 1];
     expect(last.result).toMatchObject({ ticks: 200, skippedWakeUps: 0 });
     // The model has no list price, so its cost is unknown; its tokens are still counted, prep included.
-    expect(last.spend[0]).toMatchObject({ name: 'red', model: 'some-model', usd: null });
+    expect(last.spend[0]).toMatchObject({ name: 'red', model: 'lab/some-model', usd: null });
     expect(last.spend[0].usage.calls).toBe(model.seen.length);
     expect(last.spend[0].usage.calls).toBeGreaterThanOrEqual(6);
     expect(model.seen[0].headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(model.seen[0].body.messages[0].content).toContain('prep');
+    expect(model.seen[0].body.messages[0].content[0].text).toContain('prep');
     // Budgets above the server's limits were brought down to them.
-    expect(model.seen[model.seen.length - 1].body.messages[0].content).toContain('12 tool calls');
+    expect(model.seen[model.seen.length - 1].body.messages[0].content[0].text).toContain('12 tool calls');
     const replay = parseReplay((await call(`${s.url}/replay`)).bytes);
-    expect(replay.header.factions[0].model).toBe('some-model');
+    expect(replay.header.factions[0].model).toBe('lab/some-model');
     const wake = replay.wakes.find((w) => w.faction === 0)!;
     expect(wake.notes).toBe('remember [key]');
     expect(JSON.stringify(wake.transcript)).toContain('your key is Bearer [key]');
@@ -399,28 +315,26 @@ describe('runner service: model factions', () => {
     expect(s.runner.events.length).toBe(events.length);
   });
 
-  it('fails with a safe message when a model cannot be used, for either kind of endpoint', async () => {
-    for (const adapter of ['openai', 'anthropic'] as const) {
-      const model = await standIn((_b, headers) => ({ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: `bad credentials ${headers.authorization} ${headers['x-api-key']}` } } }));
-      const s = await service({ allowPrivate: true });
-      await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter, model: 'claude-opus-5-5', baseUrl: model.url, apiKey: KEY }, SCRIPTED[1]] });
-      const { events, raw } = await stream(`${s.url}/events`);
-      expect(events.map((e) => e.type)).toEqual(['status', 'error', 'status']);
-      expect(events[1]).toMatchObject({ type: 'error', fatal: true, message: expect.stringMatching(/faction "red": its model could not be used.*401.*\[key\]/) });
-      expect(events[2]).toMatchObject({ phase: 'failed', message: expect.stringContaining('401') });
-      expect(model.seen.length).toBe(1);
-      expect(model.seen[0].headers.authorization).toBe(`Bearer ${KEY}`);
-      expect((await call(`${s.url}/replay`)).status).toBe(404);
-      expect(await everything(s, raw)).not.toContain(KEY);
-      expect((await call(`${s.url}/stop`, 'POST')).json).toEqual({ ok: true, phase: 'failed' });
-    }
+  it('fails with a safe message when a model cannot be used', async () => {
+    const model = await standIn((_b, headers) => ({ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: `bad credentials ${headers.authorization} ${headers['x-api-key']}` } } }));
+    const s = await service({ gateway: through(model.url) });
+    await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, SCRIPTED[1]] });
+    const { events, raw } = await stream(`${s.url}/events`);
+    expect(events.map((e) => e.type)).toEqual(['status', 'error', 'status']);
+    expect(events[1]).toMatchObject({ type: 'error', fatal: true, message: expect.stringMatching(/faction "red": its model could not be used.*401.*\[key\]/) });
+    expect(events[2]).toMatchObject({ phase: 'failed', message: expect.stringContaining('401') });
+    expect(model.seen.length).toBe(1);
+    expect(model.seen[0].headers.authorization).toBe(`Bearer ${KEY}`);
+    expect((await call(`${s.url}/replay`)).status).toBe(404);
+    expect(await everything(s, raw)).not.toContain(KEY);
+    expect((await call(`${s.url}/stop`, 'POST')).json).toEqual({ ok: true, phase: 'failed' });
   });
 
   it('stops at the next wake-up once the spend passes the cap', async () => {
-    // 100,000 tokens in and 1,000 out at the list price of claude-opus-5-5 is $0.42 a call; each wake-up is one call.
+    // 100,000 tokens in and 1,000 out at the list price of anthropic/claude-opus-5.5 is $0.42 a call; each wake-up is one call.
     const model = await standIn(() => says('nothing to do', { prompt_tokens: 100_000, completion_tokens: 1000 }));
-    const s = await service({ allowPrivate: true });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'openai', model: 'claude-opus-5-5', baseUrl: model.url, apiKey: KEY }] });
+    const s = await service({ gateway: through(model.url) });
+    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }] });
     const { events } = await stream(`${s.url}/events`);
     const st = statuses(events);
     expect(st.map((x) => [x.phase, x.tick, Number(x.spendUsd.toFixed(2))])).toEqual([['prep', 0, 0], ['running', 0, 0.42], ['running', 0, 0.84], ['running', 100, 1.26], ['done', 200, 1.26]]);
@@ -437,8 +351,8 @@ describe('runner service: model factions', () => {
 
   it('does not begin a match whose prep alone passed the cap', async () => {
     const model = await standIn((body) => (body.messages[body.messages.length - 1].role === 'tool' ? says('ok') : { json: { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'list_designs', arguments: '{}' } }] } }], usage: { prompt_tokens: 100_000, completion_tokens: 1000 } } }));
-    const s = await service({ allowPrivate: true, prices: { priced: { input: 4, output: 20 } } });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 0.1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'openai', model: 'priced', baseUrl: model.url, apiKey: KEY }] });
+    const s = await service({ gateway: through(model.url), prices: { 'lab/priced': { input: 4, output: 20 } } });
+    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 0.1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'gateway', model: 'lab/priced' }] });
     const { events } = await stream(`${s.url}/events`);
     expect(events[events.length - 1]).toMatchObject({ phase: 'failed', message: expect.stringContaining('spend cap was reached during prep'), spendUsd: expect.closeTo(0.42) });
     expect(events.filter((e) => e.type === 'error').length).toBe(1);
@@ -456,8 +370,8 @@ describe('runner service: model factions', () => {
         return { content: [{ type: 'tool_use', id: `c${calls}`, name: 'list_designs', input: {} }], stop: 'tool_use', usage: { input: 10, output: 5 } };
       },
     };
-    s = await service({ adapterFor: () => slow });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'anthropic', model: 'm', apiKey: KEY, effort: 'low' }, SCRIPTED[1]] });
+    s = await service({ adapterFor: () => slow, gateway: GATEWAY });
+    await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m', effort: 'low' }, SCRIPTED[1]] });
     const { events } = await stream(`${s.url}/events`);
     expect(calls).toBe(2);
     expect(events[events.length - 1]).toMatchObject({ phase: 'failed', message: 'the match was stopped before it began' });
@@ -473,8 +387,8 @@ describe('runner service: model factions', () => {
         return { content: calls === 1 ? [{ type: 'tool_use', id: 'c1', name: 'list_designs', input: {} }] : [{ type: 'text', text: 'ok' }], stop: 'end', usage: { input: 10, output: 5 } };
       },
     };
-    const s = await service({ adapterFor: () => flaky });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', rules: { tickCap: 100 }, factions: [{ name: 'red', adapter: 'openai', model: 'm', apiKey: KEY }, SCRIPTED[1]] });
+    const s = await service({ adapterFor: () => flaky, gateway: GATEWAY });
+    await call(`${s.url}/match`, 'POST', { map: 'faultline', rules: { tickCap: 100 }, factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
     const { events, raw } = await stream(`${s.url}/events`);
     expect(events.find((e) => e.type === 'error')).toMatchObject({ fatal: false, message: expect.stringMatching(/prep was cut short.*holding \[key\]/) });
     expect(events[events.length - 1]).toMatchObject({ phase: 'done', result: { ticks: 100 } });
@@ -483,8 +397,8 @@ describe('runner service: model factions', () => {
     await expect((s.runner as any).meters[0].complete({})).rejects.toThrow(/over/);
     expect(JSON.stringify((s.runner as any).match)).not.toContain(KEY);
 
-    const broken = await service({ adapterFor: () => { throw new Error(`cannot build an adapter with ${KEY}`); } });
-    const r = await call(`${broken.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'openai', model: 'm', apiKey: KEY }, SCRIPTED[1]] });
+    const broken = await service({ gateway: GATEWAY, adapterFor: () => { throw new Error(`cannot build an adapter with ${KEY}`); } });
+    const r = await call(`${broken.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
     expect([r.status, r.json]).toEqual([500, { error: 'internal error' }]);
   });
 });
@@ -492,11 +406,23 @@ describe('runner service: model factions', () => {
 describe('npm run serve', () => {
   it('takes its port from the environment', async () => {
     const logs: string[] = [];
-    const server = await main({ PORT: '0', HOST: '127.0.0.1', RUNNER_ALLOW_PRIVATE: '1' }, (l) => logs.push(l));
+    const server = await main({ PORT: '0', HOST: '127.0.0.1' }, (l) => logs.push(l));
     closers.push(() => server.close());
     const port = Number(/port (\d+)/.exec(logs[0])![1]);
-    expect(logs[0]).toContain('RUNNER_ALLOW_PRIVATE');
+    expect(logs[1]).toMatch(/no AI Gateway is set/);
     expect((await call(`http://127.0.0.1:${port}/health`)).json.ok).toBe(true);
     await expect(main({ PORT: 'eighty' }, () => {})).rejects.toThrow(/PORT/);
+  });
+
+  it('takes its gateway from the environment, and will not start on half a setting', async () => {
+    const logs: string[] = [];
+    const named = await main({ PORT: '0', HOST: '127.0.0.1', CLOUDFLARE_ACCOUNT_ID: 'acct123', CLOUDFLARE_API_TOKEN: TOKEN, AI_GATEWAY_ID: 'ore-war' }, (l) => logs.push(l));
+    closers.push(() => named.close());
+    expect(logs[1]).toBe('model calls go through AI Gateway "ore-war"');
+    const given = await main({ PORT: '0', HOST: '127.0.0.1', AI_GATEWAY_URL: 'http://ai.internal/v1' }, (l) => logs.push(l));
+    closers.push(() => given.close());
+    expect(logs).toContain('model calls go through AI Gateway "default" at http://ai.internal/v1'); // the compiler may have reported in between
+    expect(logs.join('\n')).not.toContain(TOKEN);
+    await expect(main({ PORT: '0', CLOUDFLARE_API_TOKEN: TOKEN }, () => {})).rejects.toThrow(/CLOUDFLARE_ACCOUNT_ID/);
   });
 });

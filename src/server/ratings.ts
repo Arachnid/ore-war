@@ -66,11 +66,12 @@ export interface RatedMatch {
   factions: { name: string; model: string | null; place: number | null }[];
 }
 
-/** Whether a new match can count, from its request. A faction with its own base URL could answer as any model, so
- *  such a match is never rated; nor is one kept out of the gallery, so every rating can be checked against matches
- *  anyone can watch. */
-export function rateable(factions: { baseUrl?: string }[], isPublic: boolean): boolean {
-  return isPublic && factions.every((f) => !f.baseUrl);
+/** Whether a new match can count, from its request. Models are called through the gateway by their catalogue
+ *  names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which answers as
+ *  whatever its owner points it at, so a match with one is never rated. Nor is a match kept out of the gallery, so
+ *  every rating can be checked against matches anyone can watch. */
+export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
+  return isPublic && factions.every((f) => !f.model?.startsWith('custom-'));
 }
 /** Whether a match that could count does, now that it is over: it finished with a result, and nobody stopped it
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine). */

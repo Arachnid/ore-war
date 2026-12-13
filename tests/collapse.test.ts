@@ -4,14 +4,15 @@ import { outcomeRules } from '../src/harness/prompt';
 import { IDLE, addDesign, logsOf, open, run, world } from './helpers';
 
 // a 21 by 11 map: its centre is the cell (10,5)
-const rules = (o: Partial<Rules['collapse']> = {}, tickCap = 40): Partial<Rules> => ({ tickCap, collapse: { start: 10, lossPct: 5, radius: 2, ...o } });
+// Bases of 400 here, whatever the game's are: the numbers below are 5% of that.
+const rules = (o: Partial<Rules['collapse']> = {}, tickCap = 40): Partial<Rules> => ({ tickCap, base: { ...RULES.base, hp: 400 }, collapse: { start: 10, lossPct: 5, radius: 2, ...o } });
 const SITES3 = [{ x: 1, y: 1 }, { x: 19, y: 9 }, { x: 19, y: 1 }];
 const hps = (m: ReturnType<typeof world>) => m.state.factions.map((f) => m.unit(f.baseId)?.hp ?? 0);
 
 describe('the timetable', () => {
   it('spreads the loss evenly from the start to the cap and never passes its share', () => {
-    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 5, total: 320 });
-    expect(collapseOf({ ...RULES, tickCap: 6000 })).toEqual({ start: 2400, every: 12, total: 300 });
+    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 4, total: 400 });
+    expect(collapseOf({ ...RULES, tickCap: 6000 })).toEqual({ start: 2400, every: 8, total: 450 });
     expect(collapseOf({ ...RULES, tickCap: 2500 })).toEqual({ start: 2400, every: 1, total: 100 });
   });
   it('is off when the match ends by the start, or the loss is nothing', () => {
@@ -100,7 +101,7 @@ describe('bases wear away late in a match', () => {
 describe('what players are told', () => {
   it('gives the start, the interval, the total and where to stand', () => {
     const text = outcomeRules(RULES);
-    expect(text).toContain('from tick 2400 every base loses 1 hit point every 5 ticks (320 of its 400 by the end)');
+    expect(text).toContain('from tick 2400 every base loses 1 hit point every 4 ticks (400 of its 600 by the end)');
     expect(text).toContain('within 4 cells');
     expect(outcomeRules({ ...RULES, tickCap: 2500 })).toContain('every 1 tick (');
   });

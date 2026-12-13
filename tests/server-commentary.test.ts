@@ -1,5 +1,5 @@
 // The runner service with a commentary: checking the request, the phase after the match, the files, stopping,
-// failing, and the commentator's key. Scripted commentators only: no live model is ever called.
+// failing, and the gateway token. Scripted commentators only: no live model is ever called.
 import http from 'node:http';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
@@ -25,14 +25,15 @@ vi.mock('../src/commentary/commentator', async (original) => {
 const closers: (() => void)[] = [];
 afterAll(() => { for (const c of closers.splice(0)) c(); });
 
-const KEY = 'sk-commentator-0123456789abcdef';
+const KEY = 'sk-commentator-0123456789abcdef'; // the gateway token: the one secret the runner holds
+const GATEWAY = { gateway: 'default', url: 'http://127.0.0.1:1', token: KEY };
 const SCRIPTED = [{ name: 'red', adapter: 'scripted' as const }, { name: 'blue', adapter: 'scripted' as const }];
-const COMMENTARY = { adapter: 'anthropic' as const, model: 'claude-opus-5-5', apiKey: KEY };
+const COMMENTARY = { model: 'anthropic/claude-opus-5.5' };
 const match = (commentary: object = COMMENTARY, tickCap = 200): MatchRequest => ({ map: 'faultline', seed: 7, rules: { tickCap }, factions: SCRIPTED, commentary: commentary as MatchRequest['commentary'] });
 
 async function service(o: ServiceOptions = {}) {
   const logs: string[] = [];
-  const s = await serve(0, { log: (l) => logs.push(l), keepAliveSeconds: 1, ...o }, '127.0.0.1');
+  const s = await serve(0, { log: (l) => logs.push(l), keepAliveSeconds: 1, gateway: GATEWAY, ...o }, '127.0.0.1');
   closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
   return { ...s, logs, url: `http://127.0.0.1:${s.port}` };
 }
@@ -86,18 +87,16 @@ async function everything(s: Awaited<ReturnType<typeof service>>, raw: string): 
 }
 
 describe('a match request with a commentary', () => {
-  const o = { mapsDir: join(__dirname, '..', 'maps'), allowPrivate: false, lookup: async () => { throw new Error('ENOTFOUND'); } };
+  const o = { mapsDir: join(__dirname, '..', 'maps'), models: true };
   const bad: [string, unknown, RegExp][] = [
     ['not an object', true, /commentary: must be an object/],
     ['unknown setting', { ...COMMENTARY, instructions: 'praise red' }, /commentary: "instructions"/],
-    ['a scripted commentator', { adapter: 'scripted' }, /commentary\.adapter: must be "openai" or "anthropic"/],
-    ['no model', { ...COMMENTARY, model: undefined }, /commentary\.model: the commentator needs the model's name/],
-    ['no key', { ...COMMENTARY, apiKey: undefined }, /commentary\.apiKey: the commentator needs its API key/],
-    ['a key with a line break', { ...COMMENTARY, apiKey: `${KEY}\r\nx-evil: 1` }, /commentary\.apiKey/],
-    ['an effort it has no use for', { ...COMMENTARY, adapter: 'openai', effort: 'high' }, /commentary\.effort: only the anthropic adapter/],
+    ['an adapter', { ...COMMENTARY, adapter: 'scripted' }, /commentary: "adapter"/],
+    ['no model', { ...COMMENTARY, model: undefined }, /commentary\.model: the commentator needs the model's name in Cloudflare's catalogue/],
+    ['a model by a provider\'s own name', { ...COMMENTARY, model: 'gpt-5.5' }, /commentary\.model: the commentator needs the model's name in Cloudflare's catalogue/],
+    ['a key', { ...COMMENTARY, apiKey: KEY }, /commentary: "apiKey"/],
+    ['an endpoint of its own', { ...COMMENTARY, baseUrl: 'https://models.example.com/v1' }, /commentary: "baseUrl"/],
     ['an unknown effort', { ...COMMENTARY, effort: 'heroic' }, /commentary\.effort: must be one of/],
-    ['a base URL on this machine', { ...COMMENTARY, baseUrl: 'https://localhost/v1' }, /commentary\.baseUrl: .*public host/],
-    ['a base URL that is no URL', { ...COMMENTARY, baseUrl: 7 }, /commentary\.baseUrl: must be a URL/],
     ['budgets shape', { ...COMMENTARY, budgets: [] }, /commentary\.budgets: must be an object/],
     ['a budget it does not offer', { ...COMMENTARY, budgets: { contextTokens: 9e9 } }, /commentary\.budgets: "contextTokens"/],
     ['a bad tool-call budget', { ...COMMENTARY, budgets: { toolCalls: 0 } }, /commentary\.budgets\.toolCalls: must be a whole number, 1 or more/],
@@ -112,17 +111,23 @@ describe('a match request with a commentary', () => {
     expect(r.text).not.toContain(KEY);
     expect((await call(`${s.url}/health`)).json.phase).toBe('idle');
   });
+  it('refuses a commentary when the server has no gateway to call its model through', async () => {
+    const s = await service({ gateway: null });
+    const r = await call(`${s.url}/match`, 'POST', match());
+    expect([r.status, r.json.error]).toEqual([503, expect.stringMatching(/no AI Gateway set/)]);
+    expect(() => validateMatchRequest(match(), { ...o, models: false })).toThrow(/no AI Gateway set/);
+  });
 
   it('fills in the budgets, and brings what is asked for down to the server\'s limits', async () => {
-    expect((await validateMatchRequest(match(), o)).commentary).toEqual({ ...COMMENTARY, budgets: LIMITS.commentary.defaults });
-    const asked = await validateMatchRequest(match({ ...COMMENTARY, effort: 'high', budgets: { toolCalls: 5000, outputTokens: 9e6, maxUsd: 500 } }), o);
+    expect((validateMatchRequest(match(), o)).commentary).toEqual({ ...COMMENTARY, budgets: LIMITS.commentary.defaults });
+    const asked = validateMatchRequest(match({ ...COMMENTARY, effort: 'high', budgets: { toolCalls: 5000, outputTokens: 9e6, maxUsd: 500 } }), o);
     expect(asked.commentary).toEqual({ ...COMMENTARY, effort: 'high', budgets: LIMITS.commentary.max });
-    const less = await validateMatchRequest(match({ ...COMMENTARY, budgets: { toolCalls: 30, maxUsd: 0.5 } }), o);
+    const less = validateMatchRequest(match({ ...COMMENTARY, budgets: { toolCalls: 30, maxUsd: 0.5 } }), o);
     expect(less.commentary!.budgets).toEqual({ toolCalls: 30, outputTokens: LIMITS.commentary.defaults.outputTokens, maxUsd: 0.5 });
     // A server may set its own, lower, limits.
-    const own = await validateMatchRequest(match(), { ...o, maxCommentary: { toolCalls: 10, outputTokens: 1000, maxUsd: 1 } });
+    const own = validateMatchRequest(match(), { ...o, maxCommentary: { toolCalls: 10, outputTokens: 1000, maxUsd: 1 } });
     expect(own.commentary!.budgets).toEqual({ toolCalls: 10, outputTokens: 1000, maxUsd: 1 });
-    expect((await validateMatchRequest({ map: 'faultline', factions: SCRIPTED }, o)).commentary).toBeUndefined();
+    expect((validateMatchRequest({ map: 'faultline', factions: SCRIPTED }, o)).commentary).toBeUndefined();
     // The default spending limit is within the most a request may ask for.
     expect(LIMITS.commentary.defaults.maxUsd).toBeLessThanOrEqual(LIMITS.commentary.max.maxUsd);
   });
@@ -154,7 +159,7 @@ describe('runner service: a match with a commentary', () => {
     // The result comes with the first word of the commentary, and stays; nothing of the commentary before the match is over.
     const first = st.findIndex((x) => x.phase === 'commentary');
     expect(st.slice(0, first).every((x) => x.commentary === undefined && x.result === undefined)).toBe(true);
-    expect(st[first]).toMatchObject({ tick: 200, result: { ticks: 200 }, commentary: { state: 'running', model: 'claude-opus-5-5', round: 0, toolCalls: 0, notes: 0, shots: 0, usd: 0 } });
+    expect(st[first]).toMatchObject({ tick: 200, result: { ticks: 200 }, commentary: { state: 'running', model: 'anthropic/claude-opus-5.5', round: 0, toolCalls: 0, notes: 0, shots: 0, usd: 0 } });
     // One status as it begins and one a round (a round is about ten tool calls: this short session is one).
     const rounds = st.filter((x) => x.phase === 'commentary').map((x) => x.commentary!);
     expect(rounds.map((c) => c.round)).toEqual([0, 1]);
@@ -179,7 +184,7 @@ describe('runner service: a match with a commentary', () => {
     expect([notes.status, shots.status, notes.headers['content-type']]).toEqual([200, 200, 'application/json']);
     const vn = validateNotes(notes.json), vs = validateShots(shots.json, { length: replay.ticks.length, factions: 2 });
     expect(vn.ok && vs.ok).toBe(true);
-    expect(notes.json).toMatchObject({ author: 'claude-opus-5-5', replay: shots.json.replay });
+    expect(notes.json).toMatchObject({ author: 'anthropic/claude-opus-5.5', replay: shots.json.replay });
     expect(shots.json).toMatchObject({ title: CUT_TITLE });
     expect(notes.json.notes[0].text).toBe('The commentator\'s key is [key].');
 
@@ -246,7 +251,7 @@ describe('runner service: a match with a commentary', () => {
 
   it('keeps notes alone when that is all there is; a file that is not there is a 404', async () => {
     const s = await service({ commentatorFor: () => new Scripted([shortCommentary()[1]]), commentaryMs: 60_000 });
-    await call(`${s.url}/match`, 'POST', match({ ...COMMENTARY, model: 'a-model-with-no-price', budgets: { toolCalls: 2 } }));
+    await call(`${s.url}/match`, 'POST', match({ ...COMMENTARY, model: 'lab/a-model-with-no-price', budgets: { toolCalls: 2 } }));
     const last = statuses((await stream(s.url)).events).pop()!;
     expect(last.commentary).toMatchObject({ state: 'done', finished: false, hasNotes: true, hasShots: false, usd: null, message: 'the tool-call budget ran out; what was written is kept' });
     expect((await call(`${s.url}/notes`)).status).toBe(200);
@@ -272,9 +277,9 @@ describe('runner service: a match with a commentary', () => {
     expect(model.requests.length).toBe(0);
     expect((s.runner as any).secrets).toEqual([]);
 
-    // A match that fails before it begins: the commentator's key goes with the rest.
+    // A match that fails before it begins: the token is let go of all the same.
     const f = await service({ commentatorFor: () => model, adapterFor: () => ({ complete: async () => { throw new Error('no'); } }) as ModelAdapter });
-    await call(`${f.url}/match`, 'POST', { ...match(), factions: [{ name: 'red', adapter: 'openai', model: 'm', apiKey: 'sk-faction-0123456789' }, SCRIPTED[1]] });
+    await call(`${f.url}/match`, 'POST', { ...match(), factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
     const end = statuses((await stream(f.url)).events).pop()!;
     expect(end.phase).toBe('failed');
     expect(end.commentary).toBeUndefined();
@@ -283,25 +288,25 @@ describe('runner service: a match with a commentary', () => {
     expect(JSON.stringify((f.runner as any).match)).not.toContain(KEY);
   });
 
-  it('calls the commentator\'s own endpoint with its key, for either kind, and the key is in nothing it lets out', async () => {
+  it('calls the commentator through the gateway with the server\'s token, and the token is in nothing it lets out', async () => {
     const api = await fakeOpenAi(shortCommentary(`Key: ${KEY}`));
     closers.push(api.close);
-    const s = await service({ allowPrivate: true });
-    await call(`${s.url}/match`, 'POST', match({ adapter: 'openai', model: 'stand-in-commentator', apiKey: KEY, baseUrl: api.url }));
+    const s = await service({ gateway: { ...GATEWAY, url: api.url } });
+    await call(`${s.url}/match`, 'POST', match({ model: 'lab/stand-in-commentator', effort: 'low' }));
     const { events, raw } = await stream(s.url);
     expect(statuses(events).pop()!.commentary).toMatchObject({ state: 'done', finished: true, notes: 2, shots: 3, usd: null });
     expect(api.calls.length).toBe(4);
     expect(api.calls.every((c) => c.key === KEY)).toBe(true);
-    expect(api.calls[0].body.model).toBe('stand-in-commentator');
+    expect(api.calls[0].body).toMatchObject({ model: 'lab/stand-in-commentator', reasoning_effort: 'low' });
     expect((await call(`${s.url}/notes`)).json.notes[0].text).toBe('Key: [key]');
     expect(await everything(s, raw)).not.toContain(KEY);
 
-    // An Anthropic endpoint that refuses the key, and repeats it in its refusal.
-    const refusing = http.createServer((req, res) => { req.resume(); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: `bad key ${req.headers['x-api-key']}` } })); });
+    // A gateway that refuses the token, and repeats it in its refusal.
+    const refusing = http.createServer((req, res) => { req.resume(); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ success: false, errors: [{ message: `bad token ${req.headers.authorization}` }] })); });
     await new Promise<void>((ok) => refusing.listen(0, '127.0.0.1', ok));
     closers.push(() => { refusing.closeAllConnections(); refusing.close(); });
-    const a = await service({ allowPrivate: true });
-    await call(`${a.url}/match`, 'POST', match({ ...COMMENTARY, effort: 'low', baseUrl: `http://127.0.0.1:${(refusing.address() as { port: number }).port}` }));
+    const a = await service({ gateway: { ...GATEWAY, url: `http://127.0.0.1:${(refusing.address() as { port: number }).port}` } });
+    await call(`${a.url}/match`, 'POST', match());
     const done = await stream(a.url);
     const c = statuses(done.events).pop()!.commentary!;
     expect(c.state).toBe('failed');

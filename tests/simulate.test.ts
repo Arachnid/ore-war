@@ -58,7 +58,7 @@ describe('simulateMatch', () => {
     expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
     expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 9 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 900, the end of the match ===']);
     expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600 ===', '=== Tick 800 ===', '=== Tick 900, the end of the match ===']);
-    expect(r.updates[0].text[0]).toContain(', 400 hp, 400 ore, 1200 fuel, program: foreman');
+    expect(r.updates[0].text[0]).toContain(', 600 hp, 400 ore, 1200 fuel, program: foreman');
     expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });
 
@@ -118,12 +118,15 @@ describe('simulateMatch', () => {
     expect(f.trapSamples[0]).toMatch(/^t\d+ crasher \(unit \d+\): trap: /);
     expect(f.stopped).toHaveLength(1);
     expect(f.stopped[0]).toMatch(/^deadstart \(unit \d+\): start-up code failed/);
-    expect(f.logs.length).toBe(HARNESS.simulate.logLines);
+    // The crasher stands by its base, in radio contact: its log lines are in the updates. Only the line of its first
+    // tick, before any link was made, is listed apart.
+    expect(f.logs).toHaveLength(1);
     expect(f.logs[0]).toMatch(/^t\d+ crasher \(unit \d+\): 7: \d+$/);
     const text = describeSimulation(r);
     expect(text).toContain('program trouble (ticks): ');
     expect(text).toContain('  never ran again: deadstart');
-    expect(text).toContain('first log lines of your units:');
+    expect(text).toMatch(/Log lines from your base and your bots in contact since the last update \(\d+, the last 40 shown\):\ntick \d+ unit \d+ \(crasher\): 7: \d+\n/);
+    expect(text).toContain('first log lines your bots wrote out of radio contact');
     expect(text).toMatch(/^DRAW: both bases stand with equal hit points\. The match ran 300 ticks\./);
     // The opponent's troubles and logs are not the agent's to read.
     const swapped = describeSimulation({ ...r, factions: [r.factions[1], r.factions[0]] });
@@ -302,7 +305,7 @@ describe('prep with practice matches', () => {
   it('arena prep refuses a practice map that is missing or not a map', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'arena-practice-'));
     const cli = async (cfg: object) => { const lines: string[] = []; writeFileSync(join(dir, 'c.json'), JSON.stringify(cfg)); const code = await main(['prep', join(dir, 'c.json')], (l) => lines.push(l)); return { code, out: lines.join('\n') }; };
-    const base = { map: join(__dirname, '../maps/faultline.json'), factions: [{ name: 'a', adapter: 'anthropic', model: 'm', apiKeyEnv: 'ORE_WAR_TEST_NO_SUCH_KEY' }, { name: 'b', adapter: 'scripted' }] };
+    const base = { map: join(__dirname, '../maps/faultline.json'), factions: [{ name: 'a', adapter: 'gateway', model: 'local-m', baseUrl: 'http://127.0.0.1:1', apiKeyEnv: 'ORE_WAR_TEST_NO_SUCH_KEY' }, { name: 'b', adapter: 'scripted' }] };
     expect(await cli({ ...base, practiceMap: 'nope.json' })).toMatchObject({ code: 1, out: expect.stringContaining('no such practice map file') });
     writeFileSync(join(dir, 'bad.json'), '{"name":"x"}');
     expect(await cli({ ...base, practiceMap: 'bad.json' })).toMatchObject({ code: 1, out: expect.stringContaining('practice map') });
