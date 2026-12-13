@@ -5,6 +5,8 @@ export const RULES = {
   channels: 8,
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
+  blueprintMax: 16,        // bot designs a base can hold for its own program to build from
+  baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
   // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
   base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
@@ -131,6 +133,10 @@ export const HARNESS = {
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
+  // simulate_match in prep: full practice matches with nobody awake. runs is per prep session.
+  simulate: { runs: 12, defaultTicks: 3000, maxTicks: 6000, timelineRows: 12, samples: 6, logLines: 12 },
+  // the single wake-up of a one-shot match: everything the agent will ever do in it
+  oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },

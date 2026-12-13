@@ -21,6 +21,8 @@ export const TEST_API: ApiFn[] = [
   f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or FUEL deposit in a cell.'),
   f('base(faction: i32, x: i32, y: i32): i32', 'Give a faction a base. Returns its unit id.'),
   f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
+  f('setBlueprint(faction: i32, slot: i32, design: string): void', `Give that faction's base one of your saved bot designs as the blueprint in a slot (0..${RULES.blueprintMax - 1}), for its program to build() and reflash() from. Fill slots in order from 0.`),
+  f('queueLength(faction: i32): i32', 'Builds in that faction\'s factory queue.'),
   f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, tank full. Returns its unit id, or 0.'),
   f('touchPacket(from: i32, to: i32, ptr: i32, len: i32): void', `Hand unit "to" a touch packet (at most ${RULES.touchBytes} bytes) as if unit "from" had sent it, with from's true id and faction: a base giving a bot its orders, or an enemy trying to. They need not be side by side. Read on the next step. Use sendTouch().`),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
@@ -130,6 +132,16 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         const r = m.apply([{ t: 'baseProgram', faction, designId: id }])[0];
         if (!r.ok) fail(r.error ?? 'could not set base program');
       },
+      setBlueprint: (faction, slot, namePtr) => {
+        const m = need(); if (!m) return;
+        if (!m.state.factions[faction]) { fail(`faction must be 0..3, got ${faction}`); return; }
+        const id = designId(m, str(namePtr), faction, 'bot');
+        if (id < 0) return;
+        const prints = m.state.factions[faction].blueprints;
+        if (!(slot >= 0 && slot <= prints.length && slot < m.rules.blueprintMax)) { fail(`setBlueprint: slot must be 0..${Math.min(prints.length, m.rules.blueprintMax - 1)} (fill slots in order)`); return; }
+        prints[slot] = id;
+      },
+      queueLength: (faction) => need()?.state.factions[faction]?.queue.length ?? 0,
       spawn: place,
       touchPacket: (from, to, ptr, len) => {
         const m = need(); if (!m) return;

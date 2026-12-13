@@ -14,7 +14,7 @@ describe('tools: library and notes', () => {
   it('list_designs shows designs, their costs, the base program and saved tests', async () => {
     const lib = new Library();
     const tools = new ToolExecutor(lib);
-    expect((await tools.call('list_designs', {})).text).toBe('\nbase program at match start: none\ntests: none');
+    expect((await tools.call('list_designs', {})).text).toBe('\nbase program at match start: none\nblueprints: none\ntests: none');
     await tools.call('save_design', { name: 'w', kind: 'bot', parts: BASIC, source: IDLE });
     await tools.call('save_design', { name: 'h', kind: 'base', source: IDLE });
     await tools.call('set_base_program', { design: 'h' });
@@ -123,7 +123,7 @@ describe('tools: match commands', () => {
     expect((await tools.call('set_base_program', { design: 'miner' })).isError).toBe(true);
     expect((await tools.call('set_base_program', { design: 7 })).text).toBe('design must be the name of a saved design');
     lib.baseProgram = null;
-    expect((await tools.call('set_base_program', { design: 'base' })).text).toBe('base program is now "base"');
+    expect((await tools.call('set_base_program', { design: 'base' })).text).toBe('base program is now "base". Blueprints: 0 miner, 1 relay, 2 raider');
     expect(lib.baseProgram).toBe('base');
     expect(tools.commands.map((c) => c.t)).toEqual(['baseProgram']);
   });

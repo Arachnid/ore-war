@@ -15,6 +15,17 @@ export class ScriptedAgent implements Agent {
   }
 }
 
+/** One-shot play with the example designs: the foreman base program runs the factory, and the relay is queued by hand because only an agent knows where to post it. */
+export const oneShotPolicy: Policy = async (obs, tools, wake) => {
+  if (wake > 0) return;
+  const d = obs.data;
+  await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] });
+  if (d.base && d.map) {
+    const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+    await tools.call('queue_build', { design: 'relay', message: [step(d.base.x, d.map.width >> 1), step(d.base.y, d.map.height >> 1)] });
+  }
+};
+
 /** Plays the example designs: miners first, a relay towards the middle, then raiders while ore and fuel allow. */
 export const defaultPolicy: Policy = async (obs, tools, wake) => {
   const d = obs.data;

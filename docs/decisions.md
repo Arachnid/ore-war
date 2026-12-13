@@ -2,6 +2,40 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: one-shot play
+
+The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
+
+### A base program can run the factory and the dock
+- **Chosen:** `set_base_program` takes `blueprints`, up to `RULES.blueprintMax` (16) saved bot designs, and the base program refers to them by position. New base-only calls: `build(slot, firmware, ptr, len)` (helpers `buildBot`, `buildBotWith`), `cancelBuild(index)`, `reflash(target, slot, firmware, ptr, len)` (helpers `reflashBot`, `reflashBotWith`), `scrap(target)`, and to decide with: `blueprints()`, `blueprintCost(slot)`, `queueLen()`, `seenSlot(i)`. They follow the rules of the agent's tools of the same names, including the touch message for a bot's first tick.
+- **Slots, not names:** a program names a design by a small integer, which costs nothing at run time; strings are expensive in a bot program. The list travels with the base program in one command, so a replay re-runs exactly and nothing new is recorded per build: a base's orders follow from the simulation.
+- **They are actions:** one of each kind per tick, carried out after every program has run and before anything else acts, in the order scrap, reflash, cancel, build. A bot scrapped or reflashed by its base does nothing more that tick.
+- **A base holds a design as it was saved when given.** Saving a new version does not change what the base builds until `set_base_program` is called again; `save_design` says so. This matches bots, which keep their program until reflashed.
+- **A base's `build()` is refused while the queue holds `RULES.baseQueueMax` (8)**, so a program that asks every tick cannot grow the queue without limit. The agent's `queue_build` is not limited by it.
+- **Prep:** the blueprints chosen in prep are saved in the prep file and given to the base with its program at the start of each match. The example library starts with blueprints miner, relay, raider and gains `foreman`, a base program that builds miners and then raiders by itself. The default base program is still `base`, so scripted baselines play as before.
+- **Revisit if:** agents want the base to know more about its fleet than `seenSlot` on docked bots gives (a count of living bots per blueprint would be the next call), or the queue limit gets in the way.
+
+### One-shot matches
+- **Chosen:** `oneShot: true` in a match config (or `--one-shot true|false` on `arena run`) wakes every agent once, at tick 0, and then runs the match to its end with no model calls. It is the same tick-0 wake-up as an ordinary match, so the agent sees the map size, its base and what the base can see, has its prep library, and can still queue an opening by hand. After that the base program and the bots are the faction.
+- **Budgets:** the one wake-up gets `HARNESS.oneShot` (40 tool calls, 60,000 output tokens, the same as prep) unless the config's `budgets` says otherwise. An ordinary match gives 12 calls and 12,000 tokens at each of its wake-ups, so a 3,000-tick one-shot match costs roughly what three or four ordinary wake-ups do instead of thirty.
+- **Told to the agents:** the rules text describes the single wake-up; a "One-shot play" section says the base program has to run the faction; the report says it is the only one. `send_dm` is not offered, since no agent is woken to read a message. With `oneShot` in the config, `arena prep` tells the model its matches will be one-shot, so it prepares a base program that plays alone.
+- **Scripted baseline:** in a one-shot match a scripted faction sets the `foreman` base program and queues its relay, then nothing. `examples/one-shot.json` is two of them on faultline.
+- **Replays:** the header carries `oneShot: true`; nothing else changes, and they verify as before. Progress callbacks and the in-progress replay file still come every wake interval.
+- **Not done:** the hosted app does not offer one-shot yet (its request format and budget limits would need the setting); no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
+- **Revisit if:** one-shot results rank models differently from ordinary matches in ways that look like prompt artefacts, or agents spend the whole turn rewriting instead of adapting (shrink the budget).
+
+### Practice matches in prep
+The owner asked that prep use the same mechanism: "the agents are encouraged to run full game simulations ... and evaluate the results, and repeat until they're happy with their starting setup".
+
+- **Chosen:** a prep-only tool, `simulate_match`. It plays the agent's starting setup (the base program and blueprints chosen with `set_base_program`, or others named in the call, plus an optional opening queue) through a whole match with nobody awake, and returns a report: who won and how, what each side built and lost, its own programs' traps, step overruns and first log lines, and a twelve-row timeline of stores, bots, queue and base hit points for both sides. A 3,000-tick match takes under a second and no model tokens.
+- **Opponents:** `examples` (the foreman base with the example bots, the scripted one-shot baseline), `mirror` (a copy of the agent's own setup), or any other base program and blueprints from its own library, so it can play a new version against the one before.
+- **Practice map, not the match map.** Prep is told nothing of the map it will play on, and that stays true: by default the match is played on a built-in practice map (`src/harness/practice.ts`: 48 by 30, half-turn symmetric, ridges, a pond, home and contested ore and wells). A config can name another with `practiceMap`. **Revisit:** point `practiceMap` at the real map if you would rather agents tune to it; then they can also learn its layout.
+- **Limits:** `HARNESS.simulate`: 12 runs per prep session, 3,000 ticks by default and 6,000 at most. Each run is also one of the session's tool calls.
+- **The prep prompt** has a "Practice matches" section telling the agent to work in rounds (run, read, change, run again), to try other seeds and both sites, and not to write the practice map into its programs.
+- **Prep budget unchanged** (40 tool calls, 60,000 output tokens). Rounds of simulation compete with writing and unit tests for those calls; raise `prep.toolCalls` in a config for a longer session. **Revisit** the default once a live prep shows how many rounds a model wants.
+- **Not in matches:** in a one-shot wake-up the agent has the real map only as far as its base sees, so a simulation there would either leak the map or play on the wrong one.
+- **Not kept:** practice matches write no replay. Saving them next to the prep file for the viewer would be a small follow-up.
+
 ## 2026-12-13: M3 hosted app
 
 - **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).

@@ -14,6 +14,8 @@ export interface PromptOptions {
   examples?: boolean;
   /** Extra text for this faction alone, from whoever set up the match. Used to compare prompt variants. */
   instructions?: string;
+  /** The match is one-shot (in prep: the matches to come are): one wake-up at tick 0, then no agent until the end. */
+  oneShot?: boolean;
 }
 
 const partsTable = (): string => PART_NAMES.map((n) => {
@@ -51,6 +53,28 @@ export function tick(): void {
   logi(1, word as i32);
 }`;
 
+const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. Have your bots report what the base needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint and a long step(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
+
+const PRACTICE = `# Practice matches
+
+simulate_match plays a whole match with nobody awake: your base program with its blueprints (and an opening queue, if you give one) against another setup, on a practice map, from tick 0 to the end. It takes a moment and costs nothing but one tool call; you have ${HARNESS.simulate.runs} runs. The answer says who won and why, what each side built and lost, where your programs trapped or ran out of steps, your units' first log lines, and a timeline of stores, bots, queue and base hit points for both sides.
+
+Use it as your main test of the whole setup, and work in rounds: run a match, read what went wrong (a base that stopped building, miners that never came home, an army that never found the enemy, a store of ore nobody spent), change a design or the base program, and run it again. Keep going until you are satisfied with what you start every match with, and leave a few tool calls for saving it.
+
+- Against "examples" you face the example foreman base and bots. Against "mirror" you face yourself. With opponent_base you face another setup from your own library: save the old version under another name before you change it, and play the new against the old to see whether the change helped.
+- One match proves little. Change the seed and the site: a setup that wins from one corner and loses from the other has a fault, not bad luck.
+- The practice map is not a map you will play on. Tune behaviour, not positions: nothing about this map should be written into a program.
+- run_test is still the tool for one behaviour in a small world; simulate_match shows whether the parts make a faction.`;
+
+const ONE_SHOT_MATCH = `# One-shot play
+
+This wake-up is the only one you get. When your turn ends the match runs to its end with no agent: there is no next report, and nothing you can do about what you learn too late.
+
+- Before you end the turn, your base must be running a program that runs your faction: set_base_program with the blueprints it builds from. A base with no program, or one that does not build, builds only what you queue now and then nothing more.
+- queue_build still works for the opening, and those bots are built first. Everything after that is your base program's doing: replacing losses, more miners, an army when the stores allow, re-tasking bots that dock.
+- Your programs must find what you would have looked for yourself: deposits, the enemy base, where the fighting is. Bots can tell the base by touch or radio, and the base can send orders the same ways.
+- There are no direct messages: no agent is woken to read one.
+- Use the turn to adapt what you prepared to what the report shows (the map's size, where your base is, what is in sight), and test changes before you rely on them. A program that traps or jams will not be fixed.`;
 /** The strongest transmission a bot with an empty tank can pay for out of a full capacitor. */
 const maxSolarTx = (R: Rules): number => { let p = 1; while (txFuelCost(p + 1, R) * R.fuelEnergy <= R.capacitor) p++; return p; };
 
@@ -59,14 +83,18 @@ export function systemPrompt(o: PromptOptions): string {
   const B = o.budgets;
   const W = peakWatts(R), SOLAR = PARTS.solar.watts[1];
   const s: string[] = [];
+  /** The one wake-up of a one-shot match (prep for one-shot play is still an ordinary prep session). */
+  const match1 = !!o.oneShot && o.mode === 'match';
   s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points and nothing else: ore and fuel in store, bots and everything else you own do not count. Survivors with equal base hit points draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.
 
 # The world
 
 - A grid map, unexplored at the start. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. All moves in a tick happen together: a bot can step into a cell that another bot is leaving the same tick, so a queue moves up as one. Two bots of the same faction stepping into each other's cells pass each other; bots of different factions block each other. When two or more bots step into the same cell, one of them, chosen at random, gets it and the others stay where they are. A move that does not happen costs no fuel and no wait. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
-- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.
+${o.oneShot
+  ? `- The game runs in ticks. This is one-shot play: each agent gets a single wake-up, at tick 0, with a report of what its side knows and one turn to use tools. Then the whole match, up to tick ${R.tickCap}, runs with no agent involved. Nobody is woken again, whatever happens.`
+  : `- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.`}
 - Ore builds things. Fuel runs things. Both are mined from deposits. Ore deposits run out and are gone. Fuel deposits are wells: mined dry, a well stays where it is and slowly refills (by default ${R.fuelRegen} fuel per 100 ticks, up to what it held at the start; some maps give their wells other rates). So fuel never runs out for good, but how much you can burn depends on how many wells you can hold and keep mining. Wells are worth fighting over.
-- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick), for example to answer bots by radio.
+- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick): to answer bots by radio, and to run the factory and the dock itself between your wake-ups (see "The base on its own" below).
 
 # Bots
 
@@ -119,10 +147,11 @@ Programs are written in AssemblyScript, a strict TypeScript subset compiled to W
 
 - Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
 - Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.
-- Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
+- Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend, and a base's build, cancelBuild, reflash and scrap) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
 - Orders by touch: a bot has no data of its own beyond its program. What differs between two bots of one design (a post, a role, a key) your base sends by touch, up to ${R.touchBytes} bytes a packet, and you have three ways to order that. queue_build with message: the packet is in the new bot's touch inbox on the first tick its program runs. reflash with message: the same, on the first tick the reflashed program runs, with the same design or another. touch_send: a packet to a docked bot whose program keeps running with its memory as it is. Each is a packet from your base's id and your faction, read with touchCount(), touchFrom(), touchFaction(), touchLen() and touchByte() on the tick it arrives and gone after it: copy what you need into module-level variables on that tick. So one design can take many different orders without being rewritten. Your base program can also touchSend to a docked bot itself, once a tick; packets you order are in addition to that, and a bot handed several in one tick gets them all (the base program's first, then yours in the order you sent them).\n- Touch is not a private line from your base. Any unit in one of the 8 cells around a bot can send it a packet, an enemy included, and a program that obeys whatever is in its inbox can be given a false post or role by a stranger that drives up to it. touchFrom() and touchFaction() are answered by the game and cannot be forged: accept orders only from your own faction, or only from your base (its id is that of the BASE of your faction that scan() shows when you are docked). A bot of yours that another faction flashed is theirs, and its packets carry their faction.
+- The base on its own: a base program can do between wake-ups what you do with tools during one. set_base_program takes blueprints, a list of up to ${R.blueprintMax} of your saved bot designs, and the program refers to them by their place in that list, from 0. build() queues a bot of a blueprint (with a touch message for its first tick, and firmware, if wanted), cancelBuild() takes one off the queue, reflash() loads a blueprint into a docked bot of yours, and scrap() breaks one up. The rules are those of queue_build, cancel_build, reflash and scrap; a build is refused while the queue holds ${R.baseQueueMax}. cargoOre() and fuel() are the base's stores, blueprintCost() a design's price, queueLen() the queue, and after a scan() seenSlot(i) is the blueprint a bot of yours runs. The base holds each blueprint as the design was saved when you gave it: save a new version and the base keeps building the old one until you call set_base_program again. So a base program can replace losses, change what it builds as stores and threats change, and re-task bots that come home, with nobody awake.
 - Assume your opponents will read every program you field. Any wreck, and any bot that runs out of fuel, can be towed to another base, and its new owner then reads the full source, every variable and the whole memory, and you are not told. So whatever a bot carries, they will have: a base position or rally point written into the code or copied from a message into a variable, the list of targets, a radio key and the scheme that uses it. Give a bot only what its job needs, keep what matters most out of bots that travel far, prefer what cannot be read off a wreck (baseX() and baseY() are answered by the game, not stored in your source), and plan for a key to leak: be able to change it. Read their wrecks in turn.
-- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer); UNKNOWN=4 (from terrain). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
+- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer); UNKNOWN=4 (from terrain). Helpers: touchSendBytes(target: i32, data: StaticArray<u8>): i32; for a base, buildBot(slot: i32): i32, buildBotWith(slot: i32, message: StaticArray<u8>): i32, reflashBot(target: i32, slot: i32): i32 and reflashBotWith(target: i32, slot: i32, message: StaticArray<u8>): i32.
 
 Bot API:
 ${apiReference()}
@@ -143,15 +172,18 @@ ${o.examples === false
 
 # Your turn
 
-- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, send_dm, end_turn.
-- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.
-- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.
+- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : ''}.
+${match1
+  ? `- In your one wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends, and with it your part in the match. Call end_turn when you are done.`
+  : `- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.\n- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.`}
 - A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them, or another bot flashes them in the field. You cannot reprogram a bot over the radio, and your program is the only thing a bot obeys. So give every program a way to be called home: listen for a word of yours that means "return to base" (signed, so that nobody else can send it), and have the base program able to send it. A fleet with no recall that jams or misbehaves stays that way until something reaches it.`);
 
   if (o.mode === 'prep') {
     s.push(`# This session: prep
 
-This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program (set_base_program chooses the one your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.`);
+This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program and its blueprints (set_base_program chooses what your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.${o.oneShot ? '\n\n' + ONE_SHOT_PREP : ''}
+
+${PRACTICE}`);
   } else if (o.map) {
     const names = o.names ?? [];
     const site = o.map.sites[o.site ?? 0];
@@ -164,6 +196,7 @@ Your library and notes are the ones you saved in prep.
 The map is ${o.map.width} by ${o.map.height}. You start knowing only the ground your base can see; the rest is unexplored. Each report says how much you know, and read_map shows it.
 Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
 You learn of deposits, like everything else, when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
+    if (o.oneShot) s.push(ONE_SHOT_MATCH);
   }
   if (o.instructions?.trim()) s.push(`Instructions from the organiser, given to you alone:\n${o.instructions.trim()}`);
   return s.join('\n\n');
