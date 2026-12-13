@@ -13,7 +13,7 @@ const MEM = 65536;
 const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
 interface Acts {
-  move?: number; fire?: number; mine?: number; tow?: number; release?: boolean; flash?: number;
+  move?: number; fire?: number; /** a shot at a forest cell: fire and fireAt share the one shot a tick */ fireAt?: [x: number, y: number]; mine?: number; tow?: number; release?: boolean; flash?: number;
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
   // A base program's orders. Slots are positions in its faction's blueprints; a firmware slot of -1 is "its own".
   build?: [slot: number, firmware: number, message: Uint8Array]; cancel?: number;
@@ -34,6 +34,7 @@ interface SnapshotData {
   maps: [number, Uint8Array][]; fresh: [number, number[]][]; factionMaps: Uint8Array[]; factionMapVersion: number[];
   taken: [number, number][]; sighted: number[][];
   memory: { own: OwnRow[]; deposits: [number, Remembered][]; eventsRead: number }[];
+  forest: Uint8Array;
 }
 /** Bytes kept as their non-zero 1 KB chunks: a program's 64 KB memory is mostly zeros. */
 interface Packed { length: number; chunks: [number, Uint8Array][] }
@@ -87,7 +88,9 @@ export class Match {
   /** Things done between ticks, by command, that the next tick's record should carry. */
   private pendingEv: SimEvent[] = [];
   // Terrain is learnt, not given. Each bot carries a map of the cells it has seen for itself or been handed at
-  // its base; each faction has the map its base and its agent go by. 1 = known.
+  // its base; each faction has the map its base and its agent go by. 0 = unknown, KNOWN (1) = known, and not forest;
+  // FOREST (2) = known, and a standing tree when last seen. Mountains and water never change, so a known cell's
+  // terrain is read from the map; only a tree's standing has to be remembered. See `learn`.
   private maps = new Map<number, Uint8Array>();
   /** Cells a bot has learnt and not yet passed on to its faction. */
   private fresh = new Map<number, number[]>();
@@ -102,10 +105,16 @@ export class Match {
   private memory: FactionMemory[] = [];
   /** Per running program, what its last scan saw. */
   private scans = new WeakMap<BotInstance, { seen: Seen[] }>();
+  /** Whether the map had any forest at the start: only then is the forest part of the state hash, so that a match
+   *  without forest hashes as it did before there were forests (and older replays still verify). */
+  private forested: boolean;
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
-    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => ({ ...d })) };
+    // Trees take this match's hit points (a map file's carry the default rules'). The match shoots its own copy.
+    const hp = Math.min(255, Math.max(1, this.rules.forestHp));
+    this.map = { ...opts.map, forest: opts.map.forest.map((v) => (v ? hp : 0)), deposits: opts.map.deposits.map((d) => ({ ...d })) };
+    this.forested = this.map.forest.some((v) => v > 0);
     this.rng = new Rng(opts.seed);
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
@@ -163,13 +172,14 @@ export class Match {
   }
 
   unit(id: number): Unit | undefined { return this.byId.get(id); }
-  /** The cells whose terrain a faction knows (1) or not (0), row by row: what its base has seen, what its bots
-   *  saw while linked, and what bots brought back into contact. */
+  /** The cells whose terrain a faction knows or not (0), row by row: what its base has seen, what its bots
+   *  saw while linked, and what bots brought back into contact. A known cell is 2 where the faction last saw a
+   *  standing tree, else 1 (and then the map's walls and water say what it is). */
   knownTo(faction: number): Uint8Array { return this.factionMaps[faction]; }
   /** The same for one bot: what it has seen itself, plus what its faction knew when it was last at the base. */
   knownBy(id: number): Uint8Array | undefined { return this.maps.get(id); }
-  /** Give a bot the whole map. Only the test bench uses this. */
-  teach(id: number): void { this.maps.get(id)?.fill(1); }
+  /** Give a bot the whole map, trees as they stand now. Only the test bench uses this. */
+  teach(id: number): void { const k = this.maps.get(id); if (k) for (let c = 0; c < k.length; c++) k[c] = this.map.forest[c] ? FOREST : KNOWN; }
   memoryOf(id: number): Uint8Array | undefined { return this.instances.get(id)?.memory().slice(); }
   /** A unit's program's module-level variables, by name. */
   globalsOf(id: number): [string, string][] { return this.instances.get(id)?.globals() ?? []; }
@@ -419,7 +429,19 @@ export class Match {
       if (base) this.deliver(w, base, rec);
     }
     // Shooting: all shots land together.
-    const damage = new Map<number, number>();
+    const damage = new Map<number, number>(), chopped = new Map<number, number>();
+    for (const u of acting) {
+      const at = act(u).fireAt;
+      if (!at || u.kind !== 'bot' || !this.here(u)) continue;
+      // A shot at a forest cell: the same range, line, energy and damage as at a unit. The tree's own cell does not
+      // block the line. At anything but a standing tree it is not fired, and costs nothing.
+      const st = this.statsOf(u), [x, y] = at, c = this.cell(x, y);
+      if (!this.inside(x, y) || !this.map.forest[c] || st.weaponRange === 0 || !this.canPay(u, st.weaponEnergy)) continue;
+      if (dist2(u.x, u.y, x, y) > st.weaponRange * st.weaponRange || !lineOfSight(this.notWall, u.x, u.y, x, y)) continue;
+      this.draw(u, this.perWt(st.weaponEnergy));
+      chopped.set(c, (chopped.get(c) ?? 0) + st.weaponDamage);
+      u.did |= 2;
+    }
     for (const u of acting) {
       const id = act(u).fire;
       if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
@@ -440,6 +462,19 @@ export class Match {
       const v = this.byId.get(id)!;
       v.hp -= dmg;
       if (v.kind === 'base') s.factions[v.faction].events.push({ tick: t, type: 'base_hit', amount: dmg });
+    }
+    // Trees, one record each however many shots hit them. One brought to 0 is open ground from here on: nothing later
+    // in the tick reads the ground, so it is open "at the end of the tick", for sight and memory below and for
+    // moves from the next tick on.
+    const felled: number[] = [];
+    if (chopped.size) {
+      rec.trees = [];
+      for (const [c, dmg] of [...chopped].sort((a, b) => a[0] - b[0])) {
+        const hp = Math.max(0, this.map.forest[c] - dmg);
+        this.map.forest[c] = hp;
+        rec.trees.push([c % this.map.width, Math.floor(c / this.map.width), hp]);
+        if (!hp) felled.push(c);
+      }
     }
     // Radio and touch, sent now, delivered next tick.
     const txs: Tx[] = this.injected;
@@ -533,6 +568,12 @@ export class Match {
         }
       }
     }
+    // Whoever has a felled tree's cell within sight looks again: at the open cell, and at whatever it hid.
+    if (felled.length)
+      for (const u of s.units) {
+        const r = u.kind === 'base' ? R.base.sight : this.statsOf(u).sight;
+        if (felled.some((c) => dist2(u.x, u.y, c % this.map.width, Math.floor(c / this.map.width)) <= r * r)) this.look(u);
+      }
     // Links.
     for (let fi = 0; fi < s.factions.length; fi++) {
       const base = this.byId.get(s.factions[fi].baseId);
@@ -554,15 +595,15 @@ export class Match {
       if (home) docked.push(u);
       const news = this.fresh.get(u.id)!;
       if (!news.length || !(home || u.linked)) continue;
-      const fm = this.factionMaps[u.faction];
-      for (const c of news) if (!fm[c]) { fm[c] = 1; this.factionMapVersion[u.faction]++; }
+      const fm = this.factionMaps[u.faction], own = this.maps.get(u.id)!;
+      for (const c of news) if (learn(fm, c, own[c])) this.factionMapVersion[u.faction]++;
       news.length = 0;
     }
     for (const u of docked) {
       const v = this.factionMapVersion[u.faction];
       if (this.taken.get(u.id) === v) continue;
       const fm = this.factionMaps[u.faction], own = this.maps.get(u.id)!;
-      for (let c = 0; c < fm.length; c++) if (fm[c]) own[c] = 1;
+      for (let c = 0; c < fm.length; c++) learn(own, c, fm[c]);
       this.taken.set(u.id, v);
     }
 
@@ -683,6 +724,7 @@ export class Match {
       // what each unit will hear and be handed next tick, or when its program next runs
       [...this.radioIn].sort((a, b) => a[0] - b[0]),
       ...[this.touchIn, this.orders].map((x) => [...x].sort((a, b) => a[0] - b[0]).map(([id, ps]) => [id, ps.map((p) => [p.from, p.faction, sum(p.bytes)])])),
+      ...(this.forested ? [sum(this.map.forest)] : []),
     ];
   }
 
@@ -697,7 +739,7 @@ export class Match {
       return { id, wasm: inst.wasm, save: { ...rest, memory: packed }, seen: (this.scans.get(inst)?.seen ?? []).map((x) => ({ ...x })) };
     });
     const maps = [...this.maps].map(([id, m]) => [id, m.slice()] as [number, Uint8Array]);
-    bytes += (maps.length + this.factionMaps.length) * this.map.width * this.map.height;
+    bytes += (maps.length + this.factionMaps.length + 1) * this.map.width * this.map.height;
     const data: SnapshotData = {
       designs: this.designs.length, tick: s.tick, rng: this.rng.state,
       units: s.units.map(cloneUnit), wrecks: s.wrecks.map(cloneWreck), deposits: s.deposits.map((d) => ({ ...d })), factions: s.factions.map(cloneFaction),
@@ -709,6 +751,7 @@ export class Match {
       factionMaps: this.factionMaps.map((m) => m.slice()), factionMapVersion: [...this.factionMapVersion],
       taken: [...this.taken], sighted: this.sighted.map((x) => [...x]),
       memory: this.memory.map((m) => ({ own: [...m.own.values()].map((r) => ({ ...r })), deposits: [...m.deposits].map(([k, d]) => [k, { ...d }] as [number, Remembered]), eventsRead: m.eventsRead })),
+      forest: this.map.forest.slice(),
     };
     return { tick: s.tick, bytes, data };
   }
@@ -731,6 +774,7 @@ export class Match {
     this.fresh = new Map(d.fresh.map(([id, l]) => [id, [...l]]));
     this.factionMaps = d.factionMaps.map((m) => m.slice()); this.factionMapVersion = [...d.factionMapVersion];
     this.taken = new Map(d.taken); this.sighted = d.sighted.map((x) => new Set(x));
+    this.map.forest.set(d.forest);
     this.memory = d.memory.map((m) => ({ own: new Map(m.own.map((r) => [r.id, { ...r }])), deposits: new Map(m.deposits.map(([k, x]) => [k, { ...x }])), eventsRead: m.eventsRead }));
     this.instances = new Map();
     for (const x of d.instances) {
@@ -873,12 +917,13 @@ export class Match {
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
   private cell(x: number, y: number): number { return y * this.map.width + x; }
   private inside(x: number, y: number): boolean { return x >= 0 && y >= 0 && x < this.map.width && y < this.map.height; }
-  /** Sight and shots pass: anything but mountain. */
-  private notWall = (x: number, y: number): boolean => this.inside(x, y) && !this.map.walls[this.cell(x, y)];
-  /** A bot could stand here: neither mountain nor water. */
+  /** Sight and shots pass: anything but mountain and standing forest. */
+  private notWall = (x: number, y: number): boolean => this.inside(x, y) && !this.map.walls[this.cell(x, y)] && !this.map.forest[this.cell(x, y)];
+  /** A bot could stand here: neither mountain, standing tree nor water. */
   private land = (x: number, y: number): boolean => this.notWall(x, y) && !this.map.water[this.cell(x, y)];
   /** Add the cells a unit can see from where it stands to what it knows: every cell within its sight that no
-   *  mountain hides. A mountain's own face is seen. A base's knowledge is its faction's. */
+   *  mountain or tree hides. A mountain's own face is seen, and so is a tree. A base's knowledge is its faction's.
+   *  A cell remembered as forest is looked at again, since the tree may have been felled. */
   private look(u: Unit): void {
     const r = u.kind === 'base' ? this.rules.base.sight : this.statsOf(u).sight;
     const own = u.kind === 'base' ? this.factionMaps[u.faction] : this.maps.get(u.id)!;
@@ -886,8 +931,8 @@ export class Match {
     for (let y = Math.max(0, u.y - r); y <= Math.min(this.map.height - 1, u.y + r); y++)
       for (let x = Math.max(0, u.x - r); x <= Math.min(this.map.width - 1, u.x + r); x++) {
         const c = this.cell(x, y);
-        if (own[c] || dist2(u.x, u.y, x, y) > r * r || !lineOfSight(this.notWall, u.x, u.y, x, y)) continue;
-        own[c] = 1;
+        if (own[c] === KNOWN || dist2(u.x, u.y, x, y) > r * r || !lineOfSight(this.notWall, u.x, u.y, x, y)) continue;
+        if (!learn(own, c, this.map.forest[c] ? FOREST : KNOWN)) continue;
         if (news) news.push(c); else this.factionMapVersion[u.faction]++;
       }
   }
@@ -967,7 +1012,10 @@ export class Match {
     const slotOk = (slot: number): boolean => s.factions[u.faction].blueprints[slot] !== undefined;
     const fwOk = (slot: number): boolean => slot < 0 || slotOk(slot);
     const dockedBot = (id: number): boolean => { const v = this.byId.get(id); return !!v && v.kind === 'bot' && v.faction === u.faction && this.adjacent(u, v); };
-    const knows = (c: number): boolean => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c] === 1;
+    /** What this unit's map says of a cell: 0 unknown, KNOWN or FOREST. */
+    const knows = (c: number): number => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c];
+    /** Fire and fireAt share one shot a tick. */
+    const shoot = <K extends 'fire' | 'fireAt'>(k: K, v: Acts[K]): number => (isBot && this.statsOf(u).weaponRange > 0 && a().fire === undefined && a().fireAt === undefined ? once(k, v) : 0);
     return {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
       posX: () => u.x, posY: () => u.y, hp: () => u.hp, charge: () => this.chargeOf(u), crystal: () => u.crystal,
@@ -975,7 +1023,11 @@ export class Match {
       now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
-      terrain: (x, y) => (!this.inside(x, y) ? 2 : !knows(this.cell(x, y)) ? 4 : this.map.walls[this.cell(x, y)] ? 1 : this.map.water[this.cell(x, y)] ? 3 : 0),
+      terrain: (x, y) => {
+        if (!this.inside(x, y)) return 2;
+        const c = this.cell(x, y), k = knows(c);
+        return !k ? 4 : k === FOREST ? 5 : this.map.walls[c] ? 1 : this.map.water[c] ? 3 : 0;
+      },
       baseX: () => this.byId.get(s.factions[u.faction].baseId)?.x ?? -1,
       baseY: () => this.byId.get(s.factions[u.faction].baseId)?.y ?? -1,
       pathDir: (x, y) => {
@@ -983,8 +1035,9 @@ export class Match {
         const blocked = new Set<number>();
         for (const d of s.deposits) blocked.add(this.cell(d.x, d.y));
         for (const b of s.units) if (b.kind === 'base') blocked.add(this.cell(b.x, b.y));
-        // Ground it has not seen is taken to be open, so it finds out by going there.
-        const open = (px: number, py: number) => !knows(this.cell(px, py)) || (this.land(px, py) && !blocked.has(this.cell(px, py)));
+        // Ground it has not seen is taken to be open, so it finds out by going there. A tree is in the way as long as
+        // it is remembered standing; a cell known as anything else is as the map has it (it cannot be a tree now).
+        const open = (px: number, py: number) => { const k = knows(this.cell(px, py)); return !k || (k === KNOWN && this.land(px, py) && !blocked.has(this.cell(px, py))); };
         const W = this.map.width, H = this.map.height, tx = x | 0, ty = y | 0;
         const plain = pathStep(open, W, H, u.x, u.y, tx, ty);
         // A unit in one of the four cells beside it is in the way, and the bot goes round it if that costs no more than
@@ -1011,7 +1064,8 @@ export class Match {
       touchSend: (target, ptr, len) => (len < 0 || len > R.touchBytes ? 0 : once('touch', [target, inst.readBytes(ptr, len)])),
       moved: () => u.did & 1, fired: () => (u.did >> 1) & 1,
       move: (d) => (isBot && dir(d) ? once('move', d) : 0),
-      fire: (id) => (isBot && this.statsOf(u).weaponRange > 0 ? once('fire', id) : 0),
+      fire: (id) => shoot('fire', id),
+      fireAt: (x, y) => shoot('fireAt', [x | 0, y | 0]),
       mine: (d) => (isBot && dir(d) ? once('mine', d) : 0),
       transfer: (id, kind, amount) => (kind === ORE || kind === CRYSTAL ? once('transfer', [id, kind, amount]) : 0),
       tow: (id) => (isBot && this.statsOf(u).hitch ? once('tow', id) : 0),
@@ -1061,6 +1115,17 @@ export class Match {
       logi: (tag, value) => say(`${tag}: ${value}`),
     };
   }
+}
+
+/** What a unit's or a faction's map holds of a cell: see `Match.maps`. */
+const KNOWN = 1, FOREST = 2;
+/** Put what is now known of cell `c` into a map: `v` is KNOWN, FOREST or 0 (nothing). Trees fall and never grow, so
+ *  KNOWN is always the later news: it replaces FOREST, and nothing replaces it. That way news brought home late (a
+ *  bot that saw a tree standing, back after another saw it fall) cannot undo what is known. True if the map changed. */
+function learn(map: Uint8Array, c: number, v: number): boolean {
+  if (!v || map[c] === KNOWN || map[c] === v) return false;
+  map[c] = v;
+  return true;
 }
 
 function sum(bytes: Uint8Array): number {

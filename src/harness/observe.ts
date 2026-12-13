@@ -166,7 +166,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   return obs;
 }
 
-export const MAP_KEY = "'.' open, '#' mountain, '~' water, '?' not yet seen";
+export const MAP_KEY = "'.' open, '#' mountain, '~' water, '^' forest (as last seen), '?' not yet seen";
 
 /** The smallest box holding every cell a faction knows, or null if it knows none. */
 export function knownBox(m: Match, faction: number): { x0: number; y0: number; x1: number; y1: number; cells: number } | null {
@@ -181,19 +181,20 @@ export function knownBox(m: Match, faction: number): { x0: number; y0: number; x
   return cells ? { x0, y0, x1, y1, cells } : null;
 }
 
-/** Rows y0..y1 of the map as a faction knows it, columns x0..x1, each row led by its y. */
+/** Rows y0..y1 of the map as a faction knows it, columns x0..x1, each row led by its y. A tree is shown as the faction
+ *  last saw it: standing, though it may have been felled since. */
 export function knownRows(m: Match, faction: number, x0: number, y0: number, x1: number, y1: number): string[] {
   const k = m.knownTo(faction), W = m.map.width, out: string[] = [];
   for (let y = y0; y <= y1; y++) {
     let row = '';
-    for (let x = x0; x <= x1; x++) { const c = y * W + x; row += !k[c] ? '?' : m.map.walls[c] ? '#' : m.map.water[c] ? '~' : '.'; }
+    for (let x = x0; x <= x1; x++) { const c = y * W + x; row += !k[c] ? '?' : k[c] === 2 ? '^' : m.map.walls[c] ? '#' : m.map.water[c] ? '~' : '.'; }
     out.push(`${String(y).padStart(3)} ${row}`);
   }
   return out;
 }
 
 export const IMAGE_LEGEND =
-  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water; black is ground not yet seen. ` +
+  `Map image: ${HARNESS.image.cell} pixels per cell, (0,0) top left, x to the right, y down. Grey blocks are mountains; dark blue is water; dark green is forest (as last seen); black is ground not yet seen. ` +
   'Lighter ground is in sight right now. Large squares are bases, small squares are bots, in faction colours ' +
   `(${FACTION_COLOUR_NAMES.map((c, i) => `${i} ${c}`).join(', ')}). A hollow square is one of your bots out of contact, at its last known position. ` +
   'Orange diamonds are ore, cyan diamonds are crystal (dimmer if remembered, not in sight). Grey crosses are wrecks. The table has the exact numbers.';
@@ -217,7 +218,7 @@ function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
   };
   const known = m.knownTo(view.faction);
   for (let y = 0; y < H; y++) for (let x = 0; x < W; x++)
-    rect(x, y, 0, !known[y * W + x] ? COLOURS.unknown : m.map.walls[y * W + x] ? COLOURS.wall : m.map.water[y * W + x] ? COLOURS.water : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
+    rect(x, y, 0, !known[y * W + x] ? COLOURS.unknown : known[y * W + x] === 2 ? COLOURS.forest : m.map.walls[y * W + x] ? COLOURS.wall : m.map.water[y * W + x] ? COLOURS.water : view.cellSeen(m, x, y) ? COLOURS.seen : COLOURS.ground);
   for (let x = 0; x < W * C; x += 8 * C) for (let y = 0; y < H * C; y++) px(x, y, 0xffffff, 0.08); // a faint line every 8 cells
   for (let y = 0; y < H * C; y += 8 * C) for (let x = 0; x < W * C; x++) px(x, y, 0xffffff, 0.08);
 

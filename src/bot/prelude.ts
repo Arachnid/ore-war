@@ -32,10 +32,10 @@ export const BOT_API: ApiFn[] = [
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
-  f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water, 4 (UNKNOWN) a cell this bot has no knowledge of. A bot knows the cells it has seen itself and those its faction knew when it was last beside its base; a base knows what its faction knows.'),
+  f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water, 4 (UNKNOWN) a cell this bot has no knowledge of, 5 (FOREST) a tree, as last seen: one felled out of sight still reads 5 until the cell is seen again. A bot knows the cells it has seen itself and those its faction knew when it was last beside its base; a base knows what its faction knows.'),
   f('baseX(): i32', 'Own base x, or -1 if it is gone.'),
   f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
-  f('pathDir(x: i32, y: i32): i32', `First step (N/E/S/W) of a shortest path to (x,y) around the mountains, water, deposits and bases this bot knows of; cells it has no knowledge of count as open. Bots further off are ignored, but a unit in one of the four cells beside it is gone round if that adds at most ${RULES.pathDetour} steps; otherwise the step is the plain one, through that unit's cell, and the bot waits there (a friend coming the other way passes it). Of equally short routes, the most direct. -1 if already there, -2 if there is no way over the ground it knows. Costs ${RULES.pathDirCost} steps.`),
+  f('pathDir(x: i32, y: i32): i32', `First step (N/E/S/W) of a shortest path to (x,y) around the mountains, forest, water, deposits and bases this bot knows of; cells it has no knowledge of count as open. Bots further off are ignored, but a unit in one of the four cells beside it is gone round if that adds at most ${RULES.pathDetour} steps; otherwise the step is the plain one, through that unit's cell, and the bot waits there (a friend coming the other way passes it). Of equally short routes, the most direct. -1 if already there, -2 if there is no way over the ground it knows. Costs ${RULES.pathDirCost} steps.`),
   // sight
   f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first (of things equally near, the one more nearly towards the middle of the map first); read them with the seen* calls.'),
   f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or CRYSTAL.'),
@@ -61,9 +61,10 @@ export const BOT_API: ApiFn[] = [
   f('touchSend(target: i32, ptr: i32, len: i32): i32', `Send up to ${RULES.touchBytes} bytes privately to a unit in one of the 8 surrounding cells; it arrives next tick. One per tick. Use touchSendBytes().`),
   // actions
   f('moved(): i32', '1 if the move this bot asked for on the last tick it acted was carried out, else 0 (the drive was not ready, too little in the battery, the cell was a wall, water or a deposit, or another unit held or won it).'),
-  f('fired(): i32', '1 if the shot this bot asked for on the last tick it acted landed, else 0 (out of range, no clear line, too little in the battery, or the target was gone).'),
+  f('fired(): i32', '1 if the shot this bot asked for on the last tick it acted landed, else 0 (out of range, no clear line, too little in the battery, the target was gone, or fireAt aimed at a cell with no tree).'),
   f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive. Returns 1 when the request is taken, which is not yet the step: read moved() next tick.'),
-  f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line. Returns 1 when the request is taken; read fired() next tick to learn whether it landed.'),
+  f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line. One shot a tick, this or fireAt. Returns 1 when the request is taken; read fired() next tick to learn whether it landed.'),
+  f('fireAt(x: i32, y: i32): i32', `Shoot the tree in a forest cell, as fire() shoots a unit: the same range, clear line (the tree's own cell does not block it), energy and damage, and fired() tells whether it landed. A tree has ${RULES.forestHp} hit points; at 0 it is open ground from the end of the tick. Aimed at a cell with no tree, the shot is not fired and costs nothing. One shot a tick, this or fire. Returns 1 when the request is taken.`),
   f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
   f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or CRYSTAL from cargo (into its cargo, or a base\'s store). A base gives from its store.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or one of the 8 around. Needs a hitch.'),
@@ -107,7 +108,7 @@ export const BOT_IMPORTS = new Set([...BOT_API.map((a) => a.name), ...INTERNAL])
 
 export const BOT_CONSTANTS =
   'const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3; ' +
-  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const CRYSTAL: i32 = 5; const UNKNOWN: i32 = 4; ';
+  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const CRYSTAL: i32 = 5; const UNKNOWN: i32 = 4; const FOREST: i32 = 5; ';
 
 export function declarations(api: ApiFn[]): string {
   const decl = api.map((a) => `@external("env","${a.name}") declare function ${a.name}(${a.params.join(', ')}): ${a.ret};`).join(' ');

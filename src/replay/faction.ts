@@ -20,7 +20,8 @@ export interface FactionSight {
   /** The viewer frame this is (the state after tick `frame` ran) and the simulator's tick count there (frame + 1). */
   frame: number; tick: number;
   width: number; height: number;
-  /** 1 for each cell on the faction's map (`Match.knownTo`); the rest is fog. */
+  /** Non-zero for each cell on the faction's map (`Match.knownTo`): 2 where it last saw a standing tree, else 1. The
+   *  rest (0) is fog. */
   known: Uint8Array;
   /** 1 for each cell in sight of its base or one of its linked bots right now. */
   visible: Uint8Array;
@@ -61,7 +62,7 @@ export function factionSight(m: Match, view: FactionView): FactionSight {
   const visible = new Uint8Array(W * H);
   const units = new Set<number>(), wrecks = new Set<number>();
   if (f?.alive && base) {
-    const open = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && !m.map.walls[y * W + x];
+    const open = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && !m.map.walls[y * W + x] && !m.map.forest[y * W + x];
     for (const u of s.units) {
       if (u.faction !== fi || (u.kind === 'bot' && !u.linked)) continue;
       units.add(u.id);

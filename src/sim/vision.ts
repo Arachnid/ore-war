@@ -5,7 +5,8 @@ export const KIND = { BOT: 1, BASE: 2, WRECK: 3, ORE: 4, CRYSTAL: 5 } as const;
 export interface Seen { kind: number; id: number; faction: number; x: number; y: number; hp: number; d2: number }
 
 /**
- * Everything visible from a cell within a radius, nearest first. Walls block sight. The map's size is needed to
+ * Everything visible from a cell within a radius, nearest first. Cells `openCell` refuses (mountains, standing trees)
+ * block sight. The map's size is needed to
  * order things equally near: of two, the one more nearly in the direction of the middle of the map comes first,
  * and of two equally so, the one clockwise of that direction. That order is the same whichever way the map is
  * turned, so a program that takes "the first ore it sees" makes the same choice from every corner of a

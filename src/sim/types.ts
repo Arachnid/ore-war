@@ -8,7 +8,7 @@ export interface MapFile {
   name: string; width: number; height: number;
   /** How the map is drawn; drawn as meadow when left out. */
   biome?: Biome;
-  rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only)
+  rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only), '^' forest (a mountain that can be shot down)
   /** Ore and crystal deposits: both are finite and are gone when mined out. */
   deposits: { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }[];
   sites: { x: number; y: number }[];
@@ -19,6 +19,9 @@ export interface GameMap {
   walls: Uint8Array;
   /** Water: nothing passes, but sight and shots cross it. */
   water: Uint8Array;
+  /** Forest: a tree's hit points, 0 where there is none. While standing it stops movement, sight and shots like a
+   *  mountain; at 0 the cell is open ground. A match keeps its own copy, which changes as trees are shot. */
+  forest: Uint8Array;
   deposits: Deposit[];
   sites: { x: number; y: number }[];
 }
@@ -103,6 +106,8 @@ export interface TickRecord {
   rx: number[][];      // [toId, channel, wordReceived, bearing, strength] (arrives next tick)
   touch: number[][];   // [fromId, toId, length]: sent by a program this tick (it arrives next tick), or by a base on its agent's order (read this tick)
   shots: number[][];   // [fromId, toId, damage]
+  /** Forest cells shot this tick, as they are after it: [x, y, hit points left], 0 for a tree felled. Left out when none. */
+  trees?: number[][];
   ev: SimEvent[];
   logs: [number, string][];
   traps: [number, string][];
