@@ -10,6 +10,7 @@ import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
 import { Library, type SavedDesign } from './library';
+import type { DesignOrigin } from './prep-file';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 
@@ -30,7 +31,9 @@ export interface Practice {
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args) => Promise<ToolResult> | ToolResult }
+/** What the game itself adds to a call, which no agent can send: where a design's source was read from. */
+export interface Trusted { origin?: DesignOrigin }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
@@ -131,15 +134,15 @@ export class ToolExecutor {
 
   beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
 
-  async call(name: string, input: unknown): Promise<ToolResult> {
-    const r = await this.dispatch(name, input);
+  async call(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
+    const r = await this.dispatch(name, input, trusted);
     const room = this.tools.find((t) => t.def.name === name)?.maxChars ?? HARNESS.toolResultChars;
     if (r.text.length > room) r.text = r.text.slice(0, room) + '\n… (cut off)';
     this.log.push({ name, input, result: r.text, ...(r.isError ? { isError: true } : {}) });
     return r;
   }
 
-  private async dispatch(name: string, input: unknown): Promise<ToolResult> {
+  private async dispatch(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
@@ -149,7 +152,7 @@ export class ToolExecutor {
     const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
     for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
     for (const k of Object.keys(input)) if (!(k in schema.properties)) return err(`unknown argument "${k}"`);
-    try { return await tool.run(input as Args); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
+    try { return await tool.run(input as Args, trusted); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
   }
 
   // ---------- helpers ----------
@@ -168,7 +171,7 @@ export class ToolExecutor {
     const have = this.registered.get(d.name);
     if (have && have.design === d) return have.id; // a re-saved design is a new object
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
-    recorder?.design(id, d.look);
+    recorder?.design(id, d.look, d.origin);
     this.registered.set(d.name, { id, design: d });
     return id;
   }
@@ -226,8 +229,8 @@ export class ToolExecutor {
       {
         def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost. look: optional, how a bot design is drawn (see Looks); left out, the design keeps the look it has.',
           schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' }, look: LOOK_ARG }, ['name', 'kind', 'source']) },
-        run: async (a) => {
-          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
+        run: async (a, t) => {
+          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));

@@ -12,7 +12,8 @@ import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapt
 import { LlmAgent } from '../harness/agent';
 import { debriefPrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
-import { TurnDoor } from '../harness/door';
+import { TurnDoor, type RepoReader } from '../harness/door';
+import { RepoError } from '../harness/repo';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
 import type { PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup } from '../harness/match';
@@ -259,12 +260,14 @@ export class Runner {
   private boxFaction(f: ValidMatch['factions'][number], i: number, match: ValidMatch): FactionSetup {
     const box = f.box!, used = this.boxUsage[i]!;
     const slot = this.door.slot(box.token);
+    if (box.repo) slot.repo = httpRepo(box.repo);
     const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
     const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
     this.secrets.push(box.token);
     return {
       name: f.name, model: f.model!, prep: box.setup,
+      ...(box.branch && box.commit ? { repo: { branch: box.branch, commit: box.commit } } : {}),
       makeAgent: (system) => {
         const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs });
         this.boxAgents.push({ agent, faction: i, ...(box.branch ? { branch: box.branch } : {}) });
@@ -343,4 +346,17 @@ export class Runner {
     this.commentator = null;
     this.secrets = [];
   }
+}
+
+/** A player's repository as the hosted app serves it to the runner (DevBoxRef.repo), read one file at a time. */
+export function httpRepo(base: string, fetcher: typeof fetch = fetch): RepoReader {
+  return (commit) => ({
+    commit,
+    read: async (path) => {
+      const res = await fetcher(`${base}?commit=${encodeURIComponent(commit)}&path=${encodeURIComponent(path)}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new RepoError((await res.text()).slice(0, 300) || `the repository answered ${res.status}`);
+      return res.text();
+    },
+  });
 }
