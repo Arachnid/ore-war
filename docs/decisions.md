@@ -188,6 +188,14 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
 - **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
 
+### Camera angles in commentary shots
+- **Chosen:** a shot takes an optional `angle`: `{ yaw, tilt, turn }` in degrees, each optional. `yaw` and `tilt` are the viewer's own (0 and 58 when left out); `turn` is how far the camera goes round its point over the shot, at most 360 either way. It is on the shot, beside `camera`, and not inside it: `camera` says what to look at in four different ways, and the angle applies to all four alike.
+- **[call]** A shot with no angle is the plain view, whatever the shot before did, so a cut written before angles plays as it did, and the commentator never has to "put the camera back".
+- **[call]** A turn runs evenly over the shot's whole time on screen, hold and reading time included, so it never stops dead while a caption is still up. No easing, and no moving of the point looked at within a shot: one more thing for a model to get wrong, for little gain over two shots.
+- **[call]** "Fit" in a shot is worked out from where the camera stands at that moment, so a region stays in frame at any angle (and the zoom breathes a little as a fitted shot turns).
+- **Told to the commentator:** what each part does, three uses (low for a fight, nearly straight down to read positions, along a column on the move), to keep turns gentle and rare, and that most shots need none. The shots file's version stays 1: the field is optional and older files are unchanged.
+- **Revisit if:** cuts come back seasick (cap `turn` by the shot's length), or the commentator ignores angles altogether (show it a picture of a tilted view in its prompt).
+
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).
 - **A look never fails a call.** What does not fit is repaired, and the result lists the repairs. Input that is no look at all leaves the design with its default look and says so.
