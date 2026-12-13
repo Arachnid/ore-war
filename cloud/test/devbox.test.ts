@@ -38,7 +38,7 @@ describe('dev boxes', () => {
       return { choices: [{ message: { role: 'assistant', content: 'hi' } }], usage: { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 80 } } };
     } } } as unknown as Env;
     const counted: unknown[] = [];
-    const cfg = { matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5' };
+    const cfg = { matchId: 'm1', repo: 'openai-gpt-5-5', model: 'openai/gpt-5.5' };
     const body = { model: cfg.model, messages: [], temperature: 0.5, top_p: 1, top_k: 3, max_tokens: 9, stream: true };
     const res = await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify(body) }), env, cfg, async (u) => { counted.push(u); });
     expect(res.headers.get('content-type')).toBe('text/event-stream');
