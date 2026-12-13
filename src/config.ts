@@ -133,6 +133,8 @@ export const HARNESS = {
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
+  // simulate_match in prep: full practice matches with nobody awake. runs is per prep session.
+  simulate: { runs: 12, defaultTicks: 3000, maxTicks: 6000, timelineRows: 12, samples: 6, logLines: 12 },
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },

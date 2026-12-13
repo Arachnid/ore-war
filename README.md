@@ -118,6 +118,8 @@ A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 m
 
 **One-shot matches** are the cheap way to evaluate. With `"oneShot": true` each agent gets a single, larger wake-up at tick 0 (40 tool calls, 60,000 output tokens) and the match then runs to the end with no model calls: the base program builds, reflashes and scraps from the blueprints the agent gave it (`set_base_program` with `blueprints`), so a faction keeps playing with nobody awake. Run `arena prep` with the same config and the model is told its matches will be one-shot. `examples/one-shot.json` plays two scripted factions this way.
 
+**Practice matches in prep.** During `arena prep` a model can call `simulate_match`: its starting setup plays a whole match with nobody awake against the example setup, a mirror of itself, or another setup from its own library, and it reads the result (winner, builds and losses, program faults, a timeline) and tries again, up to 12 times a session. These run on a built-in practice map, so prep still learns nothing of the match map; `"practiceMap": "path.json"` in the config names another.
+
 ## How a match works
 
 - The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.

@@ -24,6 +24,18 @@ The owner asked for a one-shot mode for cheap evaluations: the agent is woken on
 - **Not done:** the hosted app does not offer one-shot yet (its request format and budget limits would need the setting); no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
 - **Revisit if:** one-shot results rank models differently from ordinary matches in ways that look like prompt artefacts, or agents spend the whole turn rewriting instead of adapting (shrink the budget).
 
+### Practice matches in prep
+The owner asked that prep use the same mechanism: "the agents are encouraged to run full game simulations ... and evaluate the results, and repeat until they're happy with their starting setup".
+
+- **Chosen:** a prep-only tool, `simulate_match`. It plays the agent's starting setup (the base program and blueprints chosen with `set_base_program`, or others named in the call, plus an optional opening queue) through a whole match with nobody awake, and returns a report: who won and how, what each side built and lost, its own programs' traps, step overruns and first log lines, and a twelve-row timeline of stores, bots, queue and base hit points for both sides. A 3,000-tick match takes under a second and no model tokens.
+- **Opponents:** `examples` (the foreman base with the example bots, the scripted one-shot baseline), `mirror` (a copy of the agent's own setup), or any other base program and blueprints from its own library, so it can play a new version against the one before.
+- **Practice map, not the match map.** Prep is told nothing of the map it will play on, and that stays true: by default the match is played on a built-in practice map (`src/harness/practice.ts`: 48 by 30, half-turn symmetric, ridges, a pond, home and contested ore and wells). A config can name another with `practiceMap`. **Revisit:** point `practiceMap` at the real map if you would rather agents tune to it; then they can also learn its layout.
+- **Limits:** `HARNESS.simulate`: 12 runs per prep session, 3,000 ticks by default and 6,000 at most. Each run is also one of the session's tool calls.
+- **The prep prompt** has a "Practice matches" section telling the agent to work in rounds (run, read, change, run again), to try other seeds and both sites, and not to write the practice map into its programs.
+- **Prep budget unchanged** (40 tool calls, 60,000 output tokens). Rounds of simulation compete with writing and unit tests for those calls; raise `prep.toolCalls` in a config for a longer session. **Revisit** the default once a live prep shows how many rounds a model wants.
+- **Not in matches:** in a one-shot wake-up the agent has the real map only as far as its base sees, so a simulation there would either leak the map or play on the wrong one.
+- **Not kept:** practice matches write no replay. Saving them next to the prep file for the viewer would be a small follow-up.
+
 ## 2026-12-13: M3 hosted app
 
 - **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).

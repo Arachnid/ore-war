@@ -53,7 +53,18 @@ export function tick(): void {
   logi(1, word as i32);
 }`;
 
-const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. Have your bots report what the base needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint and a long step(): a base that stops building, or a fleet that jams, stays that way to the end.`;
+const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. Have your bots report what the base needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint and a long step(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
+
+const PRACTICE = `# Practice matches
+
+simulate_match plays a whole match with nobody awake: your base program with its blueprints (and an opening queue, if you give one) against another setup, on a practice map, from tick 0 to the end. It takes a moment and costs nothing but one tool call; you have ${HARNESS.simulate.runs} runs. The answer says who won and why, what each side built and lost, where your programs trapped or ran out of steps, your units' first log lines, and a timeline of stores, bots, queue and base hit points for both sides.
+
+Use it as your main test of the whole setup, and work in rounds: run a match, read what went wrong (a base that stopped building, miners that never came home, an army that never found the enemy, a store of ore nobody spent), change a design or the base program, and run it again. Keep going until you are satisfied with what you start every match with, and leave a few tool calls for saving it.
+
+- Against "examples" you face the example foreman base and bots. Against "mirror" you face yourself. With opponent_base you face another setup from your own library: save the old version under another name before you change it, and play the new against the old to see whether the change helped.
+- One match proves little. Change the seed and the site: a setup that wins from one corner and loses from the other has a fault, not bad luck.
+- The practice map is not a map you will play on. Tune behaviour, not positions: nothing about this map should be written into a program.
+- run_test is still the tool for one behaviour in a small world; simulate_match shows whether the parts make a faction.`;
 
 const ONE_SHOT_MATCH = `# One-shot play
 
@@ -161,7 +172,7 @@ ${o.examples === false
 
 # Your turn
 
-- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn.
+- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : ''}.
 ${match1
   ? `- In your one wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends, and with it your part in the match. Call end_turn when you are done.`
   : `- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.\n- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.`}
@@ -170,7 +181,9 @@ ${match1
   if (o.mode === 'prep') {
     s.push(`# This session: prep
 
-This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program and its blueprints (set_base_program chooses what your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.${o.oneShot ? '\n\n' + ONE_SHOT_PREP : ''}`);
+This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program and its blueprints (set_base_program chooses what your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.${o.oneShot ? '\n\n' + ONE_SHOT_PREP : ''}
+
+${PRACTICE}`);
   } else if (o.map) {
     const names = o.names ?? [];
     const site = o.map.sites[o.site ?? 0];

@@ -41,6 +41,8 @@ export interface ArenaConfig {
   examples?: boolean;
   /** True: one-shot play. Each agent is woken once, at tick 0, and the match then runs with no model calls. Prep is told so. */
   oneShot?: boolean;
+  /** A map file for simulate_match in prep, relative to the config. Default: the built-in practice map, so that prep learns nothing of the match map. */
+  practiceMap?: string;
 }
 
 const USAGE = `Usage:
@@ -166,13 +168,19 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
   const todo = cfg.factions.filter((f) => f.adapter !== 'scripted' && (!args[1] || f.name === args[1]));
   if (!todo.length) throw new UserError(args[1] ? `no model faction called "${args[1]}" in the config` : 'the config has no model factions to prepare (scripted factions need no prep)');
+  let practice: MapFile | undefined;
+  if (cfg.practiceMap !== undefined) {
+    const path = resolve(dir, String(cfg.practiceMap));
+    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
+    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+  }
   mkdirSync(out, { recursive: true });
   let failed = 0;
   for (const f of todo) {
     const key = keyOf(f);
     const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!, { examples: cfg.examples });
+    const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
     if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });
