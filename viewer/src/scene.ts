@@ -266,15 +266,15 @@ export class Scene {
   /** The ground (rock, water, open ground) and the scenery on it, in the map's biome. */
   private terrain(): Mesh {
     const m = this.model.map;
-    const add = (data: CellMesh, scale: number, lift: number) => {
+    const add = (data: CellMesh, scale: number, lift: number, shadows: boolean) => {
       const mesh = new Mesh(geometry(data).scale(scale, scale, scale).translate(0, lift, 0), this.lit);
       mesh.receiveShadow = true;
-      mesh.castShadow = true;
+      mesh.castShadow = shadows; // scenery is too small for its shadow to be seen, and would only slow the shadow pass
       this.lands.push({ mesh, colour: data.colour.slice(), cellOf: data.cellOf });
       return mesh;
     };
-    this.land = add(groundMesh(m, this.biome), 1 / TSUB, -GROUND_TOP / TSUB);
-    this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0)); // the land is not moved as a whole, so its children are placed in the map's own units
+    this.land = add(groundMesh(m, this.biome), 1 / TSUB, -GROUND_TOP / TSUB, true);
+    this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0, false)); // the land is not moved as a whole, so its children are placed in the map's own units
     return this.land;
   }
 

@@ -135,7 +135,7 @@ export function sceneryMesh(map: MapLike, p: BiomePalette, skip: (x: number, y: 
   for (let sz = 0; sz < map.height * TSUB; sz++) for (let sx = 0; sx < map.width * TSUB; sx++) {
     const x = Math.floor(sx / TSUB), y = Math.floor(sz / TSUB);
     if (map.rows[y][x] !== '.' || taken.has(y * map.width + x) || skip(x, y)) continue;
-    if (hash(sx + 1000, sz) > 0.035 + noise(sx / 10, sz / 10, 3) * 0.05) continue;
+    if (hash(sx + 1000, sz) > 0.02 + noise(sx / 10, sz / 10, 3) * 0.03) continue;
     const s = p.scenery[Math.floor(hash(sx, sz + 500) * p.scenery.length)];
     // Kept a block in from the ground block's far edges, so that nothing spills into the next cell.
     const ox = sx * per + Math.floor(hash(sx, sz) * (per - 2)), oz = sz * per + Math.floor(hash(sz, sx) * (per - 2));
