@@ -40,9 +40,9 @@
     }
   ],
 
-  // Replace database_id with the id `wrangler d1 create ore-war` prints.
+  // The `ore-war` database in the owner's account. For another account: `wrangler d1 create ore-war`, and its id here.
   "d1_databases": [
-    { "binding": "DB", "database_name": "ore-war", "database_id": "00000000-0000-0000-0000-000000000000", "migrations_dir": "migrations" }
+    { "binding": "DB", "database_name": "ore-war", "database_id": "515c0ee5-ae94-4b0e-a3d8-2a374bd2effb", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
 
