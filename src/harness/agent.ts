@@ -1,5 +1,5 @@
 import { HARNESS, type Budgets } from '../config';
-import type { Block, ModelAdapter, Msg } from './adapters/types';
+import type { Block, ModelAdapter, Msg, ToolDef } from './adapters/types';
 import type { Observation } from './observe';
 import { addUsage, noUsage, type Usage } from './spend';
 import type { ToolExecutor } from './tools';
@@ -18,7 +18,19 @@ export interface Agent {
   readonly model: string;
   wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord>;
 }
-export interface LlmAgentOptions { system: string; model: string; vision: boolean; budgets: Budgets }
+/** What a turn is called in the notices the model is shown, and what it is told about its context. */
+export const WORDING = {
+  turn: 'this wake-up',
+  kept: 'Your notes are unchanged.',
+  keep: 'Put anything you must keep into your notes now, with write_notes.',
+};
+export interface LlmAgentOptions {
+  system: string; model: string; vision: boolean; budgets: Budgets;
+  /** Other words for the notices, for a session that is not a match (the commentator's). */
+  wording?: Partial<typeof WORDING>;
+}
+/** The tools of a turn: all the loop needs of a ToolExecutor. `ended`: stop the turn after the calls just made. */
+export interface Toolbox { defs(): ToolDef[]; call(name: string, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }>; readonly ended: boolean }
 
 interface Turn { messages: Msg[]; tokens: number }
 
@@ -31,8 +43,8 @@ export class LlmAgent implements Agent {
 
   constructor(private adapter: ModelAdapter, private o: LlmAgentOptions) { this.model = o.model; }
 
-  async wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord> {
-    const B = this.o.budgets;
+  async wake(obs: Observation, tools: Toolbox): Promise<WakeRecord> {
+    const B = this.o.budgets, words = { ...WORDING, ...this.o.wording };
     const notices = this.makeRoom();
     const first: Block[] = [{ type: 'text', text: [obs.text, ...notices].join('\n\n') }];
     if (this.o.vision && obs.png) first.push({ type: 'image', pngBase64: Buffer.from(obs.png).toString('base64') });
@@ -68,7 +80,7 @@ export class LlmAgent implements Agent {
 
       const results: Block[] = [];
       for (const u of uses) {
-        if (calls >= B.toolCallsPerWake) results.push({ type: 'tool_result', id: u.id, isError: true, text: 'not run: the tool-call budget for this wake-up is spent' });
+        if (calls >= B.toolCallsPerWake) results.push({ type: 'tool_result', id: u.id, isError: true, text: `not run: the tool-call budget for ${words.turn} is spent` });
         else if (res.stop === 'max_tokens' && u === uses[uses.length - 1]) results.push({ type: 'tool_result', id: u.id, isError: true, text: 'not run: your reply hit the output limit, so this call may be cut short. Send it again, shorter.' });
         else if (u.badJson !== undefined) { calls++; results.push({ type: 'tool_result', id: u.id, isError: true, text: 'the arguments were not valid JSON' }); }
         else {
@@ -77,8 +89,8 @@ export class LlmAgent implements Agent {
           results.push({ type: 'tool_result', id: u.id, text: r.text, ...(r.isError ? { isError: true } : {}), ...(this.o.vision && r.png ? { pngBase64: Buffer.from(r.png).toString('base64') } : {}) });
         }
       }
-      const over = calls >= B.toolCallsPerWake ? 'The tool-call budget for this wake-up is spent. The turn is over.'
-        : out >= B.outputTokensPerWake ? 'The output budget for this wake-up is spent. The turn is over.' : '';
+      const over = calls >= B.toolCallsPerWake ? `The tool-call budget for ${words.turn} is spent. The turn is over.`
+        : out >= B.outputTokensPerWake ? `The output budget for ${words.turn} is spent. The turn is over.` : '';
       if (over) results.push({ type: 'text', text: over });
       turn.push({ role: 'user', content: results });
       if (tools.ended || over) break;
@@ -92,7 +104,7 @@ export class LlmAgent implements Agent {
 
   /** Warn when the conversation is nearly full; once over the limit, drop the oldest turns. */
   private makeRoom(): string[] {
-    const limit = this.o.budgets.contextTokens;
+    const limit = this.o.budgets.contextTokens, words = { ...WORDING, ...this.o.wording };
     const notes: string[] = [];
     if (this.context > limit) {
       let n = 0;
@@ -100,9 +112,9 @@ export class LlmAgent implements Agent {
       this.dropped += n;
       // Provider reasoning blocks are only valid in the conversation that produced them, which has just changed.
       for (const t of this.turns) for (const m of t.messages) m.content = m.content.filter((b) => b.type !== 'opaque');
-      if (n) notes.push(`[Your ${n} oldest turn(s) were dropped to make room (${this.dropped} so far). Your notes are unchanged.]`);
+      if (n) notes.push(`[Your ${n} oldest turn(s) were dropped to make room (${this.dropped} so far). ${words.kept}]`);
     } else if (this.context > (limit * HARNESS.contextWarnPct) / 100) {
-      notes.push(`[Your context is ${Math.round((this.context * 100) / limit)}% full. When it is full your oldest turns are dropped. Put anything you must keep into your notes now, with write_notes.]`);
+      notes.push(`[Your context is ${Math.round((this.context * 100) / limit)}% full. When it is full your oldest turns are dropped. ${words.keep}]`);
     }
     return notes;
   }
