@@ -103,7 +103,7 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 ### Ratings
 
-The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). Nothing but the `rated` flag of each match is stored: the answers are worked out from the rated matches each time, and may be cached for a minute. A match is rated when it is public, no faction has its own `baseUrl`, it finished with a result, and it was not stopped by hand or by the wall clock.
+The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). Nothing but the `rated` flag of each match is stored: the answers are worked out from the rated matches and the rated series (below) each time, and may be cached for a minute. A match is rated when it is public, no faction has its own `baseUrl`, it finished with a result, and it was not stopped by hand or by the wall clock.
 
 **`GET /api/ratings`**: `{ models: ModelRating[], matches }`, best first:
 
@@ -114,10 +114,29 @@ The types and the arithmetic are in `src/server/ratings.ts`; why this system is 
 **`GET /api/ratings/model?name=<model>`**: `{ model: ModelRating, position /* 1 best */, history: RatingChange[] }`, the history newest first; `404` for a model with no rated match. The name is the one the table gives (in the query because model names can contain `/`).
 
 ```ts
-{ match, finished, model, factions: string[], place /* 0 best, shared in a draw */, opponents: string[], before, after, mu, sigma }
+{ match, series? /* set when a pair of a rated series, not a match */, finished, model, factions: string[], place /* 0 best, shared in a draw */, opponents: string[], before, after, mu, sigma }
 ```
 
 **`GET /api/matches/:id/ratings`**: `{ changes: RatingChange[] }`, what the match did to each of its models; empty if it is not rated or was one model against itself.
+
+### Rated series
+
+A rated series is a set of prepared setups played against each other over many free games (`arena rate`, the main README's "Rated series"). The owner uploads one; it is kept, listed, and each of its rated pairs counts once towards the ratings above. Types and checks are in `src/server/series.ts`. The series table is `migrations/0004_series.sql`; the whole file goes to R2 under `series/<id>.json`.
+
+**`POST /api/series`** (the owner only: `Authorization: Bearer <ADMIN_TOKEN>`; `403` otherwise, and always while the `ADMIN_TOKEN` secret is unset): the body is a `series.json` as `arena rate` writes it, at most 2 MB. Every figure is worked out again from the games; only the games are taken as given. Answers `201 { id, url, rated }`, `rated` being how many pairs count. `arena publish out/series.json --to https://<site>` sends one, with the token from the environment's `ADMIN_TOKEN`.
+
+**`GET /api/series`**: `{ series: SeriesInfo[] }`, the newest 50. **`GET /api/series/:id`**: one `SeriesInfo`:
+
+```ts
+{ id, created, fileUrl, summary: { maps, seeds, firstSeed, ticks, rules, games /* per pair */,
+    entries: [{ id /* "model#n" */, model, prep, hash?, n, wins, draws, losses, score, interval: { lo, hi }, margin: { mean, lo, hi }, verdict, series: { ahead, even, behind } }],
+    pairs:   [{ a, b, n, wins, draws, losses, score, interval, margin, verdict /* 'ahead' | 'even' | 'behind', for a */, rated }],
+    models:  [{ a, b, n, wins, draws, losses, score, interval, margin, verdict, series }] } }
+```
+
+**`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/series/:id`** (the owner only) removes it, and its results leave the ratings.
+
+**In the ratings.** A pair is rated when it has at least 20 games over at least two maps, each from both sites, and its setups are from different models. It counts as one result however many games it has: the setup that is ahead (its whole 95% interval above 50%) wins, and a pair the games do not separate is a draw. It takes its place among the matches by the time the series was added. A `RatingChange` from a series has `series` set to the series id, and its `match` is `<series id>.<pair number>`, which is not a match to link to.
 
 ## How a match runs
 
