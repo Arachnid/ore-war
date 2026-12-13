@@ -33,7 +33,7 @@ describe('replay model', () => {
     expect(base.maxHp).toBe(RULES.base.hp);
     expect(base.program).toBe('base');
     const miner = units.find((u) => u.kind === 'bot' && u.design === 'miner')!;
-    expect(miner.maxHp).toBe(10);
+    expect(miner.maxHp).toBe(20);
     expect(miner.tank).toBe(60);
     expect(miner.parts!.cargo).toBe(2);
     expect(m.unit(399, miner.id)).toEqual(miner);

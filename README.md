@@ -383,7 +383,7 @@ src/commentary/      shots (a directed cut of a match) and render.ts, which reco
 src/commentary/      the commentator: a model with the analyst's questions as tools writes the notes and the cut
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
-viewer/              the replay viewer (Vite + PixiJS); follows a match in progress too (viewer/src/live.ts)
+viewer/              the replay viewer (Vite + three.js); follows a match in progress too (viewer/src/live.ts)
 viewer/src/app/      the hosted app's gallery and setup form
 cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files

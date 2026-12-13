@@ -172,14 +172,15 @@ const FIT_MARGIN = 0.96;
 
 /**
  * Turn a shot's camera into the viewer's. `viewport`: the size of the map's part of the page in pixels, and how
- * many pixels a cell is at zoom 1. `unit`: where the followed unit is (its cell, with fraction while it moves),
+ * many pixels a cell is at zoom 1, and optionally its own rule for the zoom that fits so many cells. `unit`: where the followed unit is (its cell, with fraction while it moves),
  * or null if it is nowhere to be found, in which case the view is centred on the map.
  */
-export function resolveCamera(camera: ShotCamera, viewport: { width: number; height: number; cell: number }, map: { width: number; height: number }, unit: { x: number; y: number } | null = null): CameraAt {
+export function resolveCamera(camera: ShotCamera, viewport: { width: number; height: number; cell: number; fit?: (cols: number, rows: number) => number }, map: { width: number; height: number }, unit: { x: number; y: number } | null = null): CameraAt {
   const clamp = (zoom: number) => Math.max(SHOT_LIMITS.zoomMin, Math.min(SHOT_LIMITS.zoomMax, zoom));
-  /** The zoom at which so many cells fit the view. */
-  const fit = (cols: number, rows: number) => (viewport.width > 0 && viewport.height > 0
-    ? clamp(Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN) : 1);
+  /** The zoom at which so many cells fit the view: the viewport's own answer if it has one (the viewer's map is seen
+   *  at a tilt, so it knows better), or else as for a map seen flat from above. */
+  const fit = (cols: number, rows: number) => (viewport.width <= 0 || viewport.height <= 0 ? 1
+    : clamp(viewport.fit ? viewport.fit(cols, rows) : Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN));
   if ('fit' in camera) {
     if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
     const r = camera.fit;

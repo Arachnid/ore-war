@@ -13,6 +13,8 @@ export const SIGNAL_MAP: MapFile = {
   deposits: [{ x: 6, y: 9, kind: 'ore', amount: 50 }, { x: 15, y: 2, kind: 'fuel', amount: 80 }],
   sites: [{ x: 3, y: 5 }, { x: 20, y: 6 }],
 };
+// 60 ore and 20 hit points, which the analyst's tests count on (build ticks, stores, hit points): no armour, a bigger hold.
+const PARTS = { ...BASIC, armour: 0, cargo: 2 };
 export const CHANNEL = 2, WORD = 0xbeef;
 /** Walks east for good once it hears a word; keeps the first byte a bot hands it, in a variable and in memory. */
 export const LISTENER = `let heard: i32 = 0; let touched: i32 = 0; listen(${CHANNEL});
@@ -36,8 +38,8 @@ export async function signalMatch(ticks = 140): Promise<Uint8Array> {
   const m = new Match({ map: loadMap(SIGNAL_MAP, 2), seed: 11, factions: [{ name: 'red', site: 0 }, { name: 'blue', site: 1 }], rules: { tickCap: ticks, hashInterval: 20 } });
   const w = new ReplayWriter(), rec = new MatchRecorder(w, m);
   rec.header(SIGNAL_MAP, 11, [{ name: 'red', site: 0, model: 'scripted' }, { name: 'blue', site: 1, model: 'scripted' }]);
-  const listener = m.registerDesign({ faction: 0, name: 'listener', kind: 'bot', parts: BASIC, source: LISTENER, wasm: await wasmOf(LISTENER) });
-  const caller = m.registerDesign({ faction: 0, name: 'caller', kind: 'bot', parts: BASIC, source: CALLER, wasm: await wasmOf(CALLER) });
+  const listener = m.registerDesign({ faction: 0, name: 'listener', kind: 'bot', parts: PARTS, source: LISTENER, wasm: await wasmOf(LISTENER) });
+  const caller = m.registerDesign({ faction: 0, name: 'caller', kind: 'bot', parts: PARTS, source: CALLER, wasm: await wasmOf(CALLER) });
   rec.design(listener); rec.design(caller);
   const order = (commands: Command[]) => { rec.commands(commands); for (const r of m.apply(commands)) if (!r.ok) throw new Error(r.error); };
   order([{ t: 'build', faction: 0, designId: listener }, { t: 'build', faction: 0, designId: caller }]);
