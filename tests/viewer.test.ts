@@ -43,7 +43,7 @@ describe('viewer', () => {
   it('scrubbing moves to that tick', async () => {
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(await tick()).toBe(300);
-    expect(await page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/);
+    await expect.poll(() => page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/); // the page follows on the map's next frame
   });
 
   it('clicking a unit shows its design in the panel', async () => {
@@ -54,9 +54,8 @@ describe('viewer', () => {
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    const panel = await page.locator('#panel').innerText();
-    expect(panel).toContain(target.design);
-    expect(panel).toContain(`#${target.id}`);
+    await expect.poll(() => page.locator('#panel').innerText()).toContain(`#${target.id}`);
+    expect(await page.locator('#panel').innerText()).toContain(target.design);
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
   });
@@ -74,7 +73,7 @@ describe('viewer', () => {
     });
     await page.mouse.click(empty.x, empty.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBeNull();
-    expect(await page.locator('#panel').innerText()).toMatch(/click a unit/i);
+    await expect.poll(() => page.locator('#panel').innerText()).toMatch(/click a unit/i);
   });
 
   it('play advances the match and pause holds it', async () => {
@@ -152,7 +151,7 @@ describe('viewer', () => {
     await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
     await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
     await page.keyboard.press('i');
-    expect(await page.locator('#inspector').isHidden()).toBe(true);
+    await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
   });
 
   it('a link can open at a tick with a unit selected', async () => {
@@ -172,17 +171,17 @@ describe('viewer', () => {
     // Filtering through the menu hides marks, and the controller reports the same filter.
     await page.locator('#tl-filter').click();
     await page.locator('#tl-menu input[data-kind=wake]').uncheck();
-    expect(await marks()).toBeLessThan(all);
+    await expect.poll(marks).toBeLessThan(all); // the strip is drawn again on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.timeline.hideKinds)).toEqual(['wake']);
     await page.locator('#tl-menu input[data-faction="0"]').uncheck();
     expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
     for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
-    expect(await marks()).toBe(0);
-    expect(await page.locator('#tl-filter').innerText()).toMatch(/filtered/);
+    await expect.poll(marks).toBe(0);
+    await expect.poll(() => page.locator('#tl-filter').innerText()).toMatch(/filtered/);
     // A script can set the filter too, and the menu follows.
     await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
-    expect(await marks()).toBe(all);
-    expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
+    await expect.poll(marks).toBe(all);
+    await expect.poll(() => page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
     await page.locator('#tl-filter').click();
     // Hover a bot-destroyed mark for its text, then click it.
     // Marks a pixel or two apart count as under the pointer together, and how wide the strip is depends on the
@@ -195,8 +194,7 @@ describe('viewer', () => {
     });
     const box = (await page.locator('#marks').boundingBox())!;
     await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
-    const tip = await page.locator('#tl-tip').innerText();
-    expect(target.near.some((e: { text: string }) => tip.includes(e.text))).toBe(true);
+    await expect.poll(async () => { const tip = await page.locator('#tl-tip').innerText(); return target.near.some((e: { text: string }) => tip.includes(e.text)); }).toBe(true);
     await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
     const at = await tick(), sel = await page.evaluate(() => (window as any).__arena.controller.state.selected);
     expect(target.near.some((e: { frame: number; id: number }) => e.frame === at && e.id === sel)).toBe(true);

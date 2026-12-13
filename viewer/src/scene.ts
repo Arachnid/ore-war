@@ -121,6 +121,16 @@ export class Scene {
   private befores: (() => void)[] = [];
   /** How long the frame being drawn follows the one before it, in milliseconds. */
   deltaMS = 0;
+  /** What the last frame drawn showed (see init's frame loop), and a number for each sight it has shown. */
+  private lastKey = '';
+  private sightIds = new WeakMap<object, number>();
+  private sightCount = 0;
+  private sightId(sight: object | null): number {
+    if (!sight) return 0;
+    let id = this.sightIds.get(sight);
+    if (id === undefined) this.sightIds.set(sight, id = ++this.sightCount);
+    return id;
+  }
   private sized = '';
 
   constructor(private model: ReplayModel, private ctl: Controller, readonly sight: SightFeed = new SightFeed(ctl)) {}
@@ -178,8 +188,12 @@ export class Scene {
       this.resize();
       this.draw();
       for (const f of this.frames) f();
-      this.under.flush(); this.air.flush(); this.over.flush();
-      this.renderer.render(this.world, this.eye);
+      const inked = [this.under.flush(), this.air.flush(), this.over.flush()].some(Boolean);
+      // A frame that would look the same as the last is not drawn again: a paused map costs next to nothing, which
+      // matters on machines that draw in software. Everything the 3D picture shows follows from these.
+      const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
+      if (inked || key !== this.lastKey || s.playing || this.renderer.shadowMap.needsUpdate) this.renderer.render(this.world, this.eye);
+      this.lastKey = key;
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
