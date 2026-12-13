@@ -21,6 +21,7 @@ import { parseReplay } from '../replay/reader';
 import { ANALYST_TOOLS, Analyst, type ToolAnswer } from './analyst';
 import { replayDigest } from './digest';
 import { findQuote, searchQuotes } from './quotes';
+import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
@@ -48,6 +49,9 @@ export interface CommentaryOptions {
   onProgress?: (p: CommentaryProgress) => void;
   /** Asked after every model call: true ends the session after the tool calls in hand, with what is written kept. */
   shouldStop?: () => boolean;
+  /** A still of a shot as the recording will show it (see preview.ts). Given, the commentator can see: it gets a
+   *  look_at_shot tool, its model is sent pictures, and finish waits until every shot has been looked at as it stands. */
+  look?: (file: ShotsFile, shot: number, moment: Moment) => Promise<Uint8Array>;
 }
 export interface CommentaryResult {
   /** Null when there is nothing to put in one (no note and no summary; no shot). */
@@ -92,6 +96,10 @@ export class Draft {
   summary = '';
   title = '';
   finished = false;
+  /** Set when the commentator can see: then every shot must be looked at, as it stands, before finish. */
+  reviewing = false;
+  /** Shots looked at, as they stood when looked at. */
+  private looked = new Set<string>();
   private nextId = 1;
   private units = new Set<number>();
   private last: number;
@@ -245,6 +253,15 @@ export class Draft {
     const notes = [...warnings, ...this.shotHints(shot)];
     return ok(`${verb} shot ${at + 1} of ${shots.length}: ${this.shotRow(shot)}; ${secs(shotMs(shot))} on screen. ${this.total()}` + (notes.length ? ` Note: ${notes.join('; ')}.` : ''));
   }
+  /** The shot to look at, and that it has been looked at as it stands now. */
+  lookTarget(a: Args): { index: number; moment: Moment } | ToolAnswer {
+    const i = this.positionArg(a.shot, 'shot', this.shots.length);
+    if (typeof i !== 'number') return i;
+    const moment = a.moment ?? 'middle';
+    if (moment !== 'start' && moment !== 'middle' && moment !== 'end') return bad('moment must be "start", "middle" or "end"');
+    return { index: i - 1, moment };
+  }
+  markLooked(index: number): void { this.looked.add(JSON.stringify(this.shots[index])); }
   findQuote(a: Args): ToolAnswer {
     const f = a.faction, words = a.words;
     if (typeof f !== 'number' || !Number.isInteger(f) || f < 0 || f >= this.replay.header.factions.length) return bad(`faction must be one of: ${this.factions}`);
@@ -318,6 +335,8 @@ export class Draft {
       const gone = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
       if (gone.length) out.push(`shot ${i + 1} names note ${gone.join(', ')}, which does not exist (edit_shot with new notes, or [] for none)`);
     });
+    const unseen = this.reviewing ? this.shots.flatMap((s, i) => (this.looked.has(JSON.stringify(s)) ? [] : [i + 1])) : [];
+    if (unseen.length) out.push(`shot${unseen.length === 1 ? '' : 's'} ${unseen.join(', ')} ${unseen.length === 1 ? 'has' : 'have'} not been looked at as ${unseen.length === 1 ? 'it stands' : 'they stand'} (look_at_shot: check the framing, that the action is in view and the graphics do not hide it, and fix what is wrong)`);
     return out;
   }
   finish(): ToolAnswer {
@@ -410,6 +429,10 @@ export const DRAFT_TOOLS: DraftTool[] = [
   { name: 'finish', description: 'Hand in the notes and the cut. Refused, with what is missing, until there is a summary, a title, at least one note and one shot, and every note a shot names exists. Ends the session.', schema: obj({}), run: (d) => d.finish() },
 ];
 
+/** Seeing a shot: only for a commentator that can see. */
+const LOOK_TOOL = { name: 'look_at_shot', description: 'A picture of a shot as the recording will show it (map, camera, angle, graphics and caption), at its start, middle or end. Every shot must be looked at, as it stands, before finish.',
+  schema: obj({ shot: SHOT_NUMBER, moment: { type: 'string', enum: ['start', 'middle', 'end'], description: 'Where in the shot. Default middle.' } }, ['shot']) };
+
 /** Every tool the commentator has: the analyst's questions, then the draft's operations. Counts the calls made. */
 export class CommentatorTools implements Toolbox {
   calls = 0;
@@ -417,18 +440,27 @@ export class CommentatorTools implements Toolbox {
   private inRound = 0;
   /** Set from outside to end the round, and the session, after the calls in hand (the spending limit). */
   stop = false;
-  constructor(readonly analyst: Analyst, readonly draft: Draft, private round: number = HARNESS.commentary.roundToolCalls) {}
+  constructor(readonly analyst: Analyst, readonly draft: Draft, private round: number = HARNESS.commentary.roundToolCalls, private look?: CommentaryOptions['look']) {
+    if (look) draft.reviewing = true;
+  }
 
-  defs(): ToolDef[] { return [...ANALYST_TOOLS, ...DRAFT_TOOLS].map(({ name, description, schema }) => ({ name, description, schema })); }
+  defs(): ToolDef[] { return [...ANALYST_TOOLS, ...DRAFT_TOOLS, ...(this.look ? [LOOK_TOOL] : [])].map(({ name, description, schema }) => ({ name, description, schema })); }
   newRound(): void { this.inRound = 0; }
   get ended(): boolean { return this.draft.finished || this.stop || this.inRound >= this.round; }
 
-  async call(name: string, input: unknown): Promise<ToolAnswer> {
+  async call(name: string, input: unknown): Promise<ToolAnswer & { png?: Uint8Array }> {
     this.calls++; this.inRound++;
     if (this.draft.finished) return bad('the commentary is finished: nothing more can be asked or changed');
     const question = ANALYST_TOOLS.find((t) => t.name === name);
     try {
       if (question) return question.run(this.analyst, input);
+      if (name === LOOK_TOOL.name && this.look) {
+        const t = this.draft.lookTarget((input ?? {}) as Args);
+        if (!('index' in t)) return t;
+        const png = await this.look(this.draft.shotsFile() as ShotsFile, t.index, t.moment);
+        this.draft.markLooked(t.index);
+        return { text: `Shot ${t.index + 1} at its ${t.moment}, as the recording will show it.`, png };
+      }
       const tool = DRAFT_TOOLS.find((t) => t.name === name);
       if (!tool) return bad(`unknown tool "${clip(String(name), 60)}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
       if (input === null || typeof input !== 'object' || Array.isArray(input)) return bad('arguments must be a JSON object');
@@ -466,17 +498,17 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
   const replay = parseReplay(o.replay);
   const author = clip(o.model.trim() || 'model', NOTES_LIMITS.author);
   const draft = new Draft(replay, await replayDigest(o.replay), author);
-  const tools = new CommentatorTools(new Analyst(replay), draft);
+  const tools = new CommentatorTools(new Analyst(replay), draft, HARNESS.commentary.roundToolCalls, o.look);
   const price = o.price ?? PRICES[o.model];
   const cost = () => usd(meter.usage, price);
   const meter = new Meter(o.adapter, () => { if ((cost() ?? 0) >= B.maxUsd || o.shouldStop?.()) tools.stop = true; });
   const left = () => ({ calls: B.toolCalls - tools.calls, output: B.outputTokens - meter.usage.output });
 
-  const system = commentatorPrompt({ replay, budgets: B, priced: !!price, instructions: o.instructions });
+  const system = commentatorPrompt({ replay, budgets: B, priced: !!price, instructions: o.instructions, sees: !!o.look });
   // The loop's per-turn budgets are the session's: one more turn may use all that is left.
   const budgets: Budgets = { toolCallsPerWake: B.toolCalls, outputTokensPerWake: B.outputTokens, maxTokensPerCall: B.maxTokensPerCall, contextTokens: B.contextTokens };
   const agent = new LlmAgent(meter, {
-    system, model: o.model, vision: false, budgets,
+    system, model: o.model, vision: !!o.look, budgets,
     wording: { turn: 'the session', kept: 'Your notes and shots are unchanged: list_notes and list_shots show them.', keep: 'Anything you have found and not yet written as a note will be lost with them: add_note it now.' },
   });
 

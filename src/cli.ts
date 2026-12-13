@@ -7,7 +7,8 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
-import { validateShots } from './commentary/shots';
+import { validateShots, type ShotsFile } from './commentary/shots';
+import { Previewer, type Moment } from './commentary/preview';
 import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
 import { writeLines } from './commentary/writers';
 import { parseNotes } from './commentary/notes';
@@ -69,6 +70,9 @@ export interface CommentatorConfig {
   budgets?: Partial<CommentaryBudgets>;
   /** Extra text for the commentator's prompt. --instructions adds to it. */
   instructions?: string;
+  /** Let the commentator see its shots (look_at_shot), and review every one before it finishes. Needs Playwright,
+   *  and a model that takes images. --look does the same. */
+  look?: boolean;
 }
 
 /** What `arena rate` reads: setups to play against each other over a schedule of games, with no model called. */
@@ -112,7 +116,7 @@ const USAGE = `Usage:
                                                                      its config, and commit it
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
-  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
+  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>] [--look]
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
   arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>]
@@ -512,7 +516,7 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   const c = cfg?.commentator;
   if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "gateway", "model": "anthropic/claude-opus-5.5" }');
   checkEndpoint(c, 'the commentator', false);
-  if (c.vision) throw new UserError('config: commentator: vision must be false (the commentator works from text alone)');
+  if (c.vision) throw new UserError('config: commentator: vision must be false: to let the commentator see its shots, set "look": true (or --look)');
   const budgets: Partial<CommentaryBudgets> = {};
   for (const [k, v] of Object.entries(cfg.budgets ?? {})) {
     if (!(k in COMMENTARY_BUDGETS)) throw new UserError(`config: budgets: unknown budget "${k}". Budgets: ${Object.keys(COMMENTARY_BUDGETS).join(', ')}`);
@@ -529,10 +533,17 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   const B = { ...COMMENTARY_BUDGETS, ...budgets }, price = c.price ?? PRICES[c.model!];
   const instructions = [cfg.instructions, flags.instructions].filter((t) => typeof t === 'string' && t.trim()).join('\n\n');
   say(`commentary by ${c.model}: up to ${B.toolCalls} tool calls, ${B.outputTokens} output tokens` + (price ? `, $${B.maxUsd}` : ' (no price is known for this model, so there is no spending limit)') + '…');
+  let previewer: Previewer | null = null;
+  if (cfg.look || flags.look !== undefined) {
+    say('commentary: the commentator can see its shots; building the viewer for it...');
+    try { previewer = await Previewer.open(bytes, { dist: flags.dist || undefined }); } catch (e) { throw new UserError(`the commentator's eyes need Playwright and a viewer build: ${(e as Error).message.split('\n')[0]}`); }
+  }
+  const look = previewer ? (file: ShotsFile, shot: number, moment: Moment) => previewer!.still(file, shot, moment) : undefined;
   const r = await runCommentary({
-    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets,
+    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets, look,
     onProgress: (p) => say(`  round ${p.round}: ${p.toolCalls} tool calls, ${p.notes} note(s), ${p.shots} shot(s)` + (p.usd === null ? '' : `, $${p.usd.toFixed(2)}`)),
   });
+  await previewer?.close();
   const out = resolve(flags.out ?? dirname(path));
   mkdirSync(out, { recursive: true });
   // match-1.replay.gz -> match-1.notes.json, beside it or in --out
