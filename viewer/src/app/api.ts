@@ -78,10 +78,11 @@ export async function getNotes(url: string, doFetch: Fetch = theFetch): Promise<
   return file;
 }
 
-/** Starts a match. The request, key included, goes in the body only. */
-export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch): Promise<CreateMatchResponse> {
+/** Starts a match. The server's access code, for a match that spends its AI credits, goes in the Authorization
+ *  header, never in the address or the body. */
+export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, accessCode = ''): Promise<CreateMatchResponse> {
   const res = await json<CreateMatchResponse>(doFetch, `${API}/matches`, {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(request),
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...(accessCode ? { authorization: `Bearer ${accessCode}` } : {}) }, body: JSON.stringify(request),
     cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer',
   });
   if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string' || typeof res.stopToken !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);

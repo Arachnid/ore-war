@@ -86,6 +86,8 @@ export interface FakeApi {
   createError: string | null;
   /** Every match request received, parsed, in order. */
   posts: MatchRequest[];
+  /** The access code each created match came with ('' for none), in step with `posts`. */
+  codes: string[];
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
   /** Stop tokens handed out, by match id; a stopped match is removed. */
@@ -98,7 +100,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], codes: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -134,6 +136,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       let body: MatchRequest;
       try { body = JSON.parse(await read(req)); } catch { return send(res, 400, { error: 'the request is not JSON' }); }
       api.posts.push(body);
+      api.codes.push((req.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
       const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
