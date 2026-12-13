@@ -3,7 +3,9 @@ import type { Parts } from '../config';
 export interface MapFile {
   name: string; width: number; height: number;
   rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only)
-  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
+  /** A fuel deposit is a well: it refills by `regen` per 100 ticks up to `cap` and is never used up.
+   *  Left out, `regen` is the rules' `fuelRegen` and `cap` the starting amount. `regen: 0` makes a well that runs dry. Ore never refills. */
+  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }[];
   sites: { x: number; y: number }[];
 }
 export interface GameMap {
@@ -12,7 +14,7 @@ export interface GameMap {
   walls: Uint8Array;
   /** Water: nothing passes, but sight and shots cross it. */
   water: Uint8Array;
-  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }[];
+  deposits: Deposit[];
   sites: { x: number; y: number }[];
 }
 
@@ -49,18 +51,25 @@ export interface Wreck {
   /** The firmware it carried to write to others. */
   firmware: number; firmwareData: number[];
 }
-export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }
+/** `regen` and `cap` are set on fuel wells only. */
+export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }
 export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean; firmware?: number; firmwareData?: number[] }
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; firmwareData: number[]; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
-export interface FactionEvent { tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number; /** the own unit that did it */ by?: number }
+export interface FactionEvent {
+  tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number;
+  /** the own unit that did it (for 'sighted': that saw it) */
+  by?: number;
+  /** 'sighted': the faction and kind of the unit seen */
+  faction?: number; kind?: 'bot' | 'base';
+}
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
-export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }
+export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed' and 'consumed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }
 export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[] }
 
 export interface TickRecord {
@@ -82,6 +91,9 @@ export type Command =
   | { t: 'build'; faction: number; designId: number; initData: number[]; firmware?: number; firmwareData?: number[] }
   | { t: 'cancel'; faction: number; index: number }
   | { t: 'baseProgram'; faction: number; designId: number }
-  | { t: 'reflash'; faction: number; unitId: number; designId: number; firmware?: number; firmwareData?: number[] }
+  /** initData: new per-bot data; left out, the bot keeps the data it has. */
+  | { t: 'reflash'; faction: number; unitId: number; designId: number; initData?: number[]; firmware?: number; firmwareData?: number[] }
+  /** New per-bot data for a docked bot, without touching its program or memory. */
+  | { t: 'setData'; faction: number; unitId: number; initData: number[] }
   | { t: 'scrap'; faction: number; unitId: number };
 export interface CommandResult { ok: boolean; error?: string }

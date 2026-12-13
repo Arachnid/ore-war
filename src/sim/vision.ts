@@ -4,8 +4,14 @@ import type { State, Unit } from './types';
 export const KIND = { BOT: 1, BASE: 2, WRECK: 3, ORE: 4, FUEL: 5 } as const;
 export interface Seen { kind: number; id: number; faction: number; x: number; y: number; hp: number; d2: number }
 
-/** Everything visible from a cell within a radius, nearest first. Walls block sight. */
-export function visibleFrom(state: State, openCell: (x: number, y: number) => boolean, x: number, y: number, radius: number, selfId: number): Seen[] {
+/**
+ * Everything visible from a cell within a radius, nearest first. Walls block sight. The map's size is needed to
+ * order things equally near: of two, the one more nearly in the direction of the middle of the map comes first,
+ * and of two equally so, the one clockwise of that direction. That order is the same whichever way the map is
+ * turned, so a program that takes "the first ore it sees" makes the same choice from every corner of a
+ * symmetric map. (Only from the middle cell itself does it fall back on compass order.)
+ */
+export function visibleFrom(state: State, openCell: (x: number, y: number) => boolean, x: number, y: number, radius: number, selfId: number, size: { width: number; height: number }): Seen[] {
   const r2 = radius * radius;
   const out: Seen[] = [];
   const consider = (kind: number, id: number, faction: number, tx: number, ty: number, hp: number) => {
@@ -17,7 +23,10 @@ export function visibleFrom(state: State, openCell: (x: number, y: number) => bo
   for (const u of state.units) if (u.id !== selfId) consider(u.kind === 'base' ? KIND.BASE : KIND.BOT, u.id, u.faction, u.x, u.y, u.hp);
   for (const w of state.wrecks) if (!w.carriedBy) consider(KIND.WRECK, w.id, w.faction, w.x, w.y, 0);
   for (const d of state.deposits) consider(d.kind === 'ore' ? KIND.ORE : KIND.FUEL, 0, -1, d.x, d.y, d.amount);
-  out.sort((a, b) => a.d2 - b.d2 || a.kind - b.kind || a.id - b.id || a.x - b.x || a.y - b.y);
+  // Twice the vector to the middle of the map, so that it is whole.
+  const cx = size.width - 1 - 2 * x, cy = size.height - 1 - 2 * y;
+  const along = (s: Seen) => (s.x - x) * cx + (s.y - y) * cy, side = (s: Seen) => (s.x - x) * cy - (s.y - y) * cx;
+  out.sort((a, b) => a.d2 - b.d2 || a.kind - b.kind || a.id - b.id || along(b) - along(a) || side(b) - side(a) || a.x - b.x || a.y - b.y);
   return out;
 }
 

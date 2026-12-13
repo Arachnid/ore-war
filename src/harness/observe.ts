@@ -46,7 +46,7 @@ export class FactionView {
     for (const u of s.units) {
       if (u.faction !== this.faction || (u.kind === 'bot' && !u.linked)) continue;
       const radius = u.kind === 'base' ? m.rules.base.sight : m.statsOf(u).sight;
-      for (const v of visibleFrom(s, open, u.x, u.y, radius, u.id)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
+      for (const v of visibleFrom(s, open, u.x, u.y, radius, u.id, m.map)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
     }
     return [...out.values()];
   }
@@ -167,15 +167,23 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   }
 
   const events: string[] = [];
-  let hits = 0;
+  let hits = 0, unlisted = 0, botSightings = 0;
   for (const e of f.events) {
     if (e.tick < view.lastWake) continue;
-    if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
+    if (e.type === 'sighted' && e.kind === 'base')
+      events.push(`tick ${e.tick}: enemy base found: the base of ${name(e.faction!)}, unit ${e.id}, is at (${e.x},${e.y}). Seen by your unit ${e.by}.`);
+    else if (e.type === 'sighted') {
+      // A big fight can bring many new units into view at once; the table of units in sight has the rest.
+      if (++botSightings > HARNESS.sightingsInReport) unlisted++;
+      else events.push(`tick ${e.tick}: first sighting of unit ${e.id}, a bot of ${name(e.faction!)}, at (${e.x},${e.y}) by your unit ${e.by}`);
+    }
+    else if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
-    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
+    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck or dry bot ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }
+  if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
   if (hits) events.push(`your base took ${hits} damage`);
   out.push(events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
 
@@ -184,7 +192,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   out.push(`Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
-  if (f.captures.length) out.push(`Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
+  if (f.captures.length) out.push(`Delivered wrecks and dry bots you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
   out.push(view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
   out.push(`Your notes:\n${lib.notes || '(empty)'}`);

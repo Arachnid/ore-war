@@ -29,23 +29,36 @@ function verify(word: i32): i32 {
 
 const MOVING = `
 let lastX: i32 = -1; let lastY: i32 = -1; let stuck: i32 = 0;
-function near(x: i32, y: i32): bool { return abs(x - posX()) <= 1 && abs(y - posY()) <= 1; }
-// N, E, S or W if (x,y) is the very next cell that way, else -1.
+// Within r cells both ways. Written without && so that it costs the same steps however the map is turned.
+function within(x: i32, y: i32, r: i32): bool { return max(abs(x - posX()), abs(y - posY())) <= r; }
+function near(x: i32, y: i32): bool { return within(x, y, 1); }
+function onMap(x: i32, y: i32): bool { return (x >= 0) & (y >= 0) & (x < mapW()) & (y < mapH()); }
+// N, E, S or W if (x,y) is the very next cell that way, else -1. Worked out rather than asked in turn, so that it
+// costs the same steps whichever way the cell lies.
 function nextTo(x: i32, y: i32): i32 {
   const dx = x - posX(), dy = y - posY();
-  if (dx == 0 && dy == -1) return N;
-  if (dx == 1 && dy == 0) return E;
-  if (dx == 0 && dy == 1) return S;
-  if (dx == -1 && dy == 0) return W;
-  return -1;
+  if (abs(dx) + abs(dy) != 1) return -1;
+  return dx * dx * (2 - dx) + dy * dy * (1 + dy);           // (0,-1) N, (1,0) E, (0,1) S, (-1,0) W
 }
 // A cell known to be no place to go. Ground not yet seen is worth a look.
 function closed(x: i32, y: i32): bool { const t = terrain(x, y); return t != 0 && t != UNKNOWN; }
-// One step towards (x,y). pathDir ignores other bots, so sidestep at random when held up.
+// Random choices are made as if facing the middle of the map from home, so that two bases a half or quarter turn
+// apart on a symmetric map make mirror-image choices. quarter() is how far the map is turned from where a base in
+// the north-west corner stands; turnX/turnY turn an offset (dx,dy) from that view to the real map. All of it costs
+// the same steps from every corner: a bot short of steps must not run out at a different point in a turned match.
+const TURN: StaticArray<i32> = [1, 0, 0, 1, 0, -1, 1, 0, -1, 0, 0, -1, 0, 1, -1, 0];
+function quarter(): i32 {
+  const east = (mapW() - 1 - 2 * baseX() < 0) as i32, south = (mapH() - 1 - 2 * baseY() < 0) as i32;
+  return (east ^ south) | (south << 1);
+}
+function turnX(dx: i32, dy: i32): i32 { const k = quarter() * 4; return TURN[k] * dx + TURN[k + 1] * dy; }
+function turnY(dx: i32, dy: i32): i32 { const k = quarter() * 4; return TURN[k + 2] * dx + TURN[k + 3] * dy; }
+// One step towards (x,y). pathDir goes round a bot right beside it when that is short and friends pass each other,
+// but an enemy, or a crowd, can still hold it up: then sidestep at random.
 function go(x: i32, y: i32): void {
-  if (posX() == lastX && posY() == lastY) stuck++; else stuck = 0;
+  if (posX() == lastX & posY() == lastY) stuck++; else stuck = 0;
   lastX = posX(); lastY = posY();
-  if (stuck > 6) { stuck = 0; move(random() % 4); return; }
+  if (stuck > 6) { stuck = 0; move((random() % 4 + quarter()) % 4); return; }
   const d = pathDir(x, y);
   if (d >= 0) move(d);
 }`;
@@ -82,8 +95,8 @@ export function tick(): void {
     else if (k == FUEL && !sawFuel) { sawFuel = true; fuelX = seenX(i); fuelY = seenY(i); }
   }
   // A remembered deposit that should be in view and is not has been mined out.
-  if (!sawOre && oreX >= 0 && abs(oreX - posX()) <= 2 && abs(oreY - posY()) <= 2) oreX = -1;
-  if (!sawFuel && fuelX >= 0 && abs(fuelX - posX()) <= 2 && abs(fuelY - posY()) <= 2) fuelX = -1;
+  if (!sawOre && oreX >= 0 && within(oreX, oreY, 2)) oreX = -1;
+  if (!sawFuel && fuelX >= 0 && within(fuelX, fuelY, 2)) fuelX = -1;
 
   const home = near(bx, by);
   if (!home && cargoFuel() > 0 && fuel() < 40) refuel(60);          // from the hold
@@ -105,9 +118,11 @@ export function tick(): void {
     if (d >= 0) mine(d); else go(tx, ty);
     return;
   }
-  // Nothing known: look around, not too far from home.
-  if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
-    roamX = bx + random() % 31 - 15; roamY = by + random() % 31 - 15;
+  // Nothing known: look around, not too far from home. A spot off the map is given up as soon as it is picked, the
+  // same way on every side of the map.
+  if (!onMap(roamX, roamY) || near(roamX, roamY) || closed(roamX, roamY)) {
+    const dx = random() % 31 - 15, dy = random() % 31 - 15;
+    roamX = bx + turnX(dx, dy); roamY = by + turnY(dx, dy);
   }
   go(roamX, roamY);
 }`;
@@ -122,7 +137,7 @@ export function tick(): void {
   listen(CH);
   if (initLen() >= 2) {
     const px = initByte(0), py = initByte(1);
-    if (posX() != px || posY() != py) go(px, py);
+    if (posX() != px | posY() != py) go(px, py);
   }
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
@@ -168,9 +183,14 @@ export function tick(): void {
   if (bx >= 0 && now() < alertUntil) { if (!near(bx, by)) go(bx, by); return; }
   if (bx >= 0 && near(bx, by) && fuel() < 120) { refuel(1000); return; }
   let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
-  if (bx < 0 || (abs(tx - posX()) <= 3 && abs(ty - posY()) <= 3) || roamX >= 0) {
+  if (bx < 0 || within(tx, ty, 3) || roamX >= 0) {
     // Nothing at the far corner: wander.
-    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) { roamX = random() % mapW(); roamY = random() % mapH(); }
+    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
+      // Anywhere on the map, picked as the home view sees it: a map on its side is mapH() wide.
+      const side = (quarter() & 1) == 1, w = side ? mapH() : mapW(), h = side ? mapW() : mapH();
+      const dx = 2 * (random() % w) - (w - 1), dy = 2 * (random() % h) - (h - 1);
+      roamX = (mapW() - 1 + turnX(dx, dy)) / 2; roamY = (mapH() - 1 + turnY(dx, dy)) / 2;
+    }
     tx = roamX; ty = roamY;
   }
   go(tx, ty);

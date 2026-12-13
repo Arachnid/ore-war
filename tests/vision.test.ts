@@ -5,6 +5,9 @@ import { PARTS } from '../src/config';
 // One cheap numeric log line per field: "<index><field>: value", fields 0..5 = kind, id, faction, x, y, hp.
 const LOOK = `export function tick(): void { const n = scan(); logi(99, n); for (let i = 0; i < n; i++) { logi(i * 10, seenKind(i)); logi(i * 10 + 1, seenId(i)); logi(i * 10 + 2, seenFaction(i)); logi(i * 10 + 3, seenX(i)); logi(i * 10 + 4, seenY(i)); logi(i * 10 + 5, seenHp(i)); } }`;
 
+// Just where each seen thing is.
+const WHERE = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { logi(1, seenX(i)); logi(2, seenY(i)); } }`;
+
 describe('sight', () => {
   it('sees units within the sensor radius, with faction and id, nearest first', async () => {
     const m = world(open(30, 12), { deposits: [{ x: 11, y: 6, kind: 'fuel', amount: 40 }] });
@@ -18,6 +21,22 @@ describe('sight', () => {
       '10: 1', `11: ${near.id}`, '12: 1', '13: 13', '14: 5', `15: ${near.hp}`,
     ]);
     expect(out.join(' ')).not.toContain(String(far.id));
+  });
+  it('lists things equally near in the same order, relative to the middle of the map, whichever way the map is turned', async () => {
+    // Three ores two cells from the bot: one towards the middle, one level with it, one away. A quarter turn at a time.
+    const N = 12, turn = (k: number, x: number, y: number): [number, number] => { for (let i = 0; i < k; i++) [x, y] = [N - 1 - y, x]; return [x, y]; };
+    const order = async (k: number) => {
+      const at = (x: number, y: number) => { const [tx, ty] = turn(k, x, y); return { x: tx, y: ty }; };
+      const m = world(open(N, N), { sites: [at(10, 1), at(1, 10)], deposits: [[5, 3], [3, 5], [1, 3]].map(([x, y]) => ({ ...at(x, y), kind: 'ore' as const, amount: 9 })) });
+      const eye = m.spawn(0, await addDesign(m, 0, WHERE), at(3, 3).x, at(3, 3).y);
+      const out = logsOf(run(m, 1), eye.id).map((l) => Number(l.split(' ')[1]));
+      expect(out.length).toBe(6);
+      // Each seen thing's place, turned back to how the first map has it.
+      return [0, 1, 2].map((i) => { let [x, y] = [out[2 * i], out[2 * i + 1]]; for (let j = 0; j < (4 - k) % 4; j++) [x, y] = [N - 1 - y, x]; return `${x},${y}`; });
+    };
+    const first = await order(0);
+    expect(first).toEqual(['5,3', '3,5', '1,3']);   // the far side last; of the two facing the middle, the clockwise one
+    for (const k of [1, 2, 3]) expect(await order(k), `turned ${k} quarter(s)`).toEqual(first);
   });
   it('walls block sight', async () => {
     const m = world(['..........', '..........', '....#.....', '..........', '..........', '..........', '..........', '..........'], { sites: [{ x: 0, y: 7 }, { x: 9, y: 7 }] });

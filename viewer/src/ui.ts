@@ -2,6 +2,7 @@
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
 import { COLOURS } from '../../src/palette';
+import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import type { Controller } from './controller';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import type { Scene } from './scene';
@@ -10,7 +11,6 @@ import { CELL } from './sprites';
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
 const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const FACING = ['north', 'east', 'south', 'west'];
-const ORDINAL = ['1st', '2nd', '3rd', '4th', '5th', '6th'];
 const FEED_LINES = 40;
 
 type Kid = Node | string | null | undefined | false;
@@ -102,8 +102,8 @@ export class Ui {
   private place(faction: number): string | null {
     const end = this.model.replay.end;
     if (!end || this.ctl.state.tick < this.model.length - 1) return null;
-    const at = end.ranking.indexOf(faction);
-    return at < 0 ? null : ORDINAL[at] ?? `${at + 1}th`;
+    const places = placesOf(end);
+    return places[faction] === undefined ? null : placeLabel(places, faction);
   }
 
   private factions(): void {
@@ -129,7 +129,7 @@ export class Ui {
   private banner(): void {
     const end = this.model.replay.end, tick = this.ctl.state.tick;
     $('banner').textContent = end && tick === this.model.length - 1
-      ? 'Match over: ' + end.ranking.map((f, i) => `${ORDINAL[i] ?? i + 1} ${this.model.factions[f]?.name ?? f}`).join(' · ')
+      ? 'Match over: ' + standingsText(placesOf(end), (f) => this.model.factions[f]?.name ?? String(f)).join(' · ')
       : '';
   }
 
@@ -212,7 +212,7 @@ export class Ui {
       h('dt', {}, isBase ? 'Ore' : 'Carrying'), h('dd', {}, isBase ? String(u.ore) : u.ore || u.cargoFuel ? [u.ore && `${u.ore} ore`, u.cargoFuel && `${u.cargoFuel} fuel`].filter(Boolean).join(', ') : 'nothing'),
       h('dt', {}, 'Position'), h('dd', {}, isBase ? `${u.x}, ${u.y}` : `${u.x}, ${u.y}, facing ${FACING[u.facing] ?? u.facing}`),
       !isBase && h('dt', {}, 'Contact'), !isBase && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `${this.model.unit(tick, u.towing) ? 'dry bot' : 'wreck'} #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),

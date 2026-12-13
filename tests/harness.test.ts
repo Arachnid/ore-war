@@ -303,6 +303,33 @@ describe('tools', () => {
     expect(m.designs[m.unit(near.id)!.programDesign].name).toBe('miner');
   });
 
+  it('reflash with data restarts a docked bot on new per-bot data; without, it keeps its data', async () => {
+    const { m, tools } = await linked();
+    const prog = await addDesign(m, 0, `export function tick(): void { logi(initLen(), initByte(0)); }`);
+    const near = m.spawn(0, prog, 3, 2, [4]);
+    const r = await tools.call('reflash', { unit: near.id, design: 'miner', data: [7, 8] });
+    expect(r.text).toMatch(/2 bytes of new data/);
+    expect(near.initData).toEqual([7, 8]);
+    expect(near.firmwareData).toEqual([7, 8]);
+    await tools.call('reflash', { unit: near.id, design: 'miner' });
+    expect(near.initData).toEqual([7, 8]);
+    expect((await tools.call('reflash', { unit: near.id, design: 'miner', data: [300] })).isError).toBe(true);
+    expect(near.initData).toEqual([7, 8]);
+  });
+
+  it('set_data swaps a docked bot\'s data and leaves its program and memory running', async () => {
+    const { m, tools } = await linked();
+    const prog = await addDesign(m, 0, `let n: i32 = 0; export function tick(): void { n++; logi(n, initByte(0)); }`);
+    const near = m.spawn(0, prog, 3, 2, [4]), far = m.spawn(0, prog, 9, 2, [4]);
+    run(m, 3);
+    expect((await tools.call('set_data', { unit: far.id, data: [1] })).isError).toBe(true);
+    expect((await tools.call('set_data', { unit: near.id, data: 'x' })).isError).toBe(true);
+    expect((await tools.call('set_data', { unit: near.id, data: [9] })).text).toMatch(/1 bytes of new data/);
+    const logs = run(m, 1).flatMap((t) => t.logs.filter((l) => l[0] === near.id).map((l) => l[1]));
+    expect(logs).toEqual(['4: 9']);
+    expect(near.reflashUntil).toBeLessThanOrEqual(m.state.tick);
+  });
+
   it('send_dm queues a message and refuses self and strangers', async () => {
     const { tools } = await linked();
     expect((await tools.call('send_dm', { to: 0, text: 'hi me' })).isError).toBe(true);
@@ -620,7 +647,9 @@ describe('system prompt', () => {
     expect(p).toContain('the bot changes sides');
     expect(p).not.toMatch(/keeps its faction|still counts as theirs/);
     expect(p).toContain('It carries words, not code');
-    expect(p).toContain('From a wreck, what the bot knew');
+    expect(p).toContain('From a wreck, or a bot of yours that ran dry, what the bot knew');
+    expect(p).toContain('A hitch also tows a dry bot, of any faction');
+    expect(p).toContain('Its owner is told only what a death would tell them');
     expect(p).toContain('From a live bot, the bot itself');
     expect(p).toContain('Assume your opponents will read every program you field');
     expect(p).toMatch(/Mountains block movement, sight and shots; water blocks movement only/);
@@ -741,7 +770,9 @@ describe('prep, match and series', () => {
     for (let f = 0; f < 4; f++) expect(s.matches.map((m) => m.sites[f]).sort()).toEqual([0, 1, 2, 3]);
     for (const m of s.matches) expect(m.sites.slice().sort()).toEqual([0, 1, 2, 3]);
     expect(s.points.length).toBe(4);
-    expect(s.points.reduce((a, b) => a + b, 0)).toBe(4 * (3 + 2 + 1 + 0));
+    // Nobody is beaten in 200 ticks, so every match is a four-way draw and nobody scores.
+    for (const m of s.matches) expect(m.places).toEqual([0, 0, 0, 0]);
+    expect(s.points).toEqual([0, 0, 0, 0]);
     expect(parseReplay(s.matches[2].replay).header.factions.map((f) => f.site)).toEqual(s.matches[2].sites);
   });
 });

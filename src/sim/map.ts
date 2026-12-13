@@ -26,7 +26,9 @@ export function loadMap(file: MapFile, factions: number): GameMap {
     if (walls[d.y * width + d.x]) throw new Error(`map "${file.name}": deposit ${i} at (${d.x},${d.y}) is on a wall`);
     if (water[d.y * width + d.x]) throw new Error(`map "${file.name}": deposit ${i} at (${d.x},${d.y}) is in the water`);
     if (d.kind !== 'ore' && d.kind !== 'fuel') throw new Error(`map "${file.name}": deposit ${i} has unknown kind "${d.kind}"`);
-    if (!Number.isInteger(d.amount) || d.amount <= 0) throw new Error(`map "${file.name}": deposit ${i} needs a positive whole amount`);
+    if (!Number.isInteger(d.amount) || d.amount < 0 || (d.amount === 0 && d.kind === 'ore')) throw new Error(`map "${file.name}": deposit ${i} needs a positive whole amount`);
+    if (d.regen !== undefined && (d.kind !== 'fuel' || !Number.isInteger(d.regen) || d.regen < 0)) throw new Error(`map "${file.name}": deposit ${i}: only fuel wells refill, and regen must be a whole number of fuel per 100 ticks`);
+    if (d.cap !== undefined && (d.kind !== 'fuel' || !Number.isInteger(d.cap) || d.cap < d.amount || d.cap <= 0)) throw new Error(`map "${file.name}": deposit ${i}: cap must be a whole number at least its amount, on fuel wells only`);
     if (taken.has(d.y * width + d.x)) throw new Error(`map "${file.name}": deposit ${i} shares a cell with another deposit`);
     taken.add(d.y * width + d.x);
   });

@@ -6,8 +6,10 @@ export const RULES = {
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   programBytes: 65536,
-  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
+  // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
+  base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
   mineRate: 8,
+  fuelRegen: 25, // fuel a fuel well refills per 100 ticks, when its map does not say
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
   stepsPerFuel: 16000,
@@ -17,6 +19,7 @@ export const RULES = {
   towSlowdown: 2,
   txCostDivisor: 48, // fuel = ceil(power^2 / divisor), minimum 1
   pathDirCost: 60,
+  pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
   flashFuel: 1,   // fuel per tick of flashing
@@ -110,6 +113,7 @@ export const HARNESS = {
   memReadBytes: 1_024,
   toolResultChars: 6_000,
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
+  sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
   sourceChars: 40_000,
   maxDesigns: 24,
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected

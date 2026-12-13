@@ -31,12 +31,29 @@ describe('example designs', () => {
     expect(target()).toBe(first);
   });
 
+  it('two miners at the dead end of a one-wide passage do not jam it', async () => {
+    // A passage one cell wide from the base to an ore deposit at its far end. One miner works the deposit from the
+    // last cell; a second arrives behind it, wanting the same deposit. When the first is full it has to get past the
+    // second to go home. When moves could not pass, the two shoved at each other until random sidesteps happened to
+    // back them both out of the passage: one load home in 600 ticks, and the second miner never got to dig.
+    const rows = ['####################', '#...################', '#..................#', '#...################'];
+    for (let y = 4; y < 12; y++) rows.push(y >= 10 ? '################..##' : '####################');
+    const m = world(rows, { deposits: [{ x: 18, y: 2, kind: 'ore', amount: 2000 }], sites: [{ x: 2, y: 2 }, { x: 16, y: 10 }] });
+    const id = await addDesign(m, 0, ex('miner').source, ex('miner').parts!);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    m.spawn(0, id, 17, 2); m.spawn(0, id, 15, 2);
+    const before = base.ore;
+    run(m, 600);
+    expect(base.ore - before).toBeGreaterThanOrEqual(4 * 80);
+  });
+
   it('the raider crosses the map and damages the enemy base', async () => {
     const m = world(open(20, 12), { sites: [{ x: 2, y: 2 }, { x: 17, y: 9 }] });
     const id = await addDesign(m, 0, ex('raider').source, ex('raider').parts!);
     m.spawn(0, id, 3, 2);
     run(m, 300);
-    expect(m.unit(m.state.factions[1].baseId)!.hp).toBeLessThan(m.rules.base.hp);
+    const target = m.unit(m.state.factions[1].baseId); // on this small open map one raider can bring the base down
+    expect(target ? target.hp : 0).toBeLessThan(m.rules.base.hp);
   });
 
   it('the relay repeats the base beacon and ignores a forged word', async () => {
