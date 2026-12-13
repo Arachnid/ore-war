@@ -12,6 +12,7 @@ The owner asked for the critics' recommendations to be acted on. Code in `src/ha
 - **Chosen: a pair needs 20 games over two maps, both sites, to count towards a rating** (`SERIES.minGames`, `minMaps`).
 - **Chosen: on a four-site map the two setups take sites 0 and 1** (adjacent corners on `highlands` and `ridge-four`). **Revisit if** a two-site map list grows: prefer maps made for two.
 - **Not done here:** games run one after another on one core (a few minutes a pair); no replay is saved per game (a game can be re-run from its map, seed and site).
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
