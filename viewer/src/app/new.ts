@@ -10,6 +10,7 @@ import { saveStopToken } from './stop-token';
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
+const accessCode = $<HTMLInputElement>('access-code');
 const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
@@ -152,8 +153,12 @@ function readForm(): MatchForm {
   };
 }
 
+/** Whether the match would spend the server's AI credits: a model plays, or a commentary is written. */
+const spends = (f: MatchForm): boolean => f.factions.some((x) => x.adapter !== 'scripted') || !!f.commentary?.on;
+
 function updateEstimate(): void {
   const f = readForm();
+  $('access-field').hidden = !spends(f);
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
   const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
   const lines = estimateNote(ticks, models);
@@ -221,7 +226,7 @@ form.addEventListener('submit', (ev) => {
   showErrors(errors);
   if (errors.length) return;
   sending = true; start.disabled = true; progress.textContent = 'Starting the match…';
-  createMatch(buildRequest(values)).then(showStarted, (e: unknown) => {
+  createMatch(buildRequest(values), undefined, spends(values) ? accessCode.value.trim() : '').then(showStarted, (e: unknown) => {
     showErrors([{ field: '', message: `The match was not started. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
 });
