@@ -122,7 +122,7 @@ describe('movement', () => {
   it('thinking burns fuel', async () => {
     const m = world(open(20, 12));
     const src = `export function tick(): void { let s = 0; for (let i = 0; i < 300; i++) s += i; listen(s & 7); }`;
-    const b = m.spawn(0, await addDesign(m, 0, src, { cpu: 3 }), 3, 6);
+    const b = m.spawn(0, await addDesign(m, 0, src, { cpu: 2 }), 3, 6);
     const f0 = b.fuel;
     const recs = run(m, 20);
     const steps = recs.reduce((a, r) => a + (r.steps.find((s) => s[0] === b.id)?.[1] ?? 0), 0);

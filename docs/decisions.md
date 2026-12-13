@@ -33,6 +33,17 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
 - **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
 
+### cpu 3 dropped
+- **Chosen:** the cpu part has two levels (5 ore for 2,000 steps a tick, 20 ore for 6,000). The third (45 ore, 20,000 steps) is gone, and a design that asks for it is refused with the usual message.
+- **Why:** 19 of 20 agent designs in the live matches used cpu 1; every example fits in 2,000 steps. The critics' choice was to drop it or give it a second use, and a second use would be a new rule in a rulebook the same review calls too long.
+- **Cost:** a prep file saved with a cpu 3 design no longer loads that design. None of the kept ones has one.
+- **Revisit if:** a program with real need for more than 6,000 steps a tick turns up (own path-finding over the whole map is the likely one); then bring the level back at a price that is a real trade.
+
+### Hitch: 15 ore becomes 5
+- **Why it went unused:** a wreck pays half its build cost in ore and its program to read, but only to a bot that happens to be beside it with a hitch. At 15 ore on every bot that might pass one, nobody paid.
+- **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
+- **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
+
 ## 2026-12-13: base hit points retuned against the rush
 
 ### 400 to 600

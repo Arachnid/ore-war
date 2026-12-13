@@ -62,10 +62,11 @@ export const PARTS = {
   // weapon: the two levels hit alike; level 2 buys reach. Level 1 is even with it at equal ore in a small fight, level 2 wins when bots are massed (scripts/part-duel.ts)
   weapon: { min: 0, cost: [0, 25, 60], range: [0, 2, 3], damage: [0, 5, 5], fuel: [0, 2, 3] },
   cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
-  hitch: { min: 0, cost: [0, 15] },
+  hitch: { min: 0, cost: [0, 5] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
   antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 12, 24, 40] },
   sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },
-  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 2000, 6000, 20000] },
+  // cpu: two levels. A third (45 ore, 20000 steps) was dropped: the examples fit in 2000 steps and nothing needed more than 6000
+  cpu: { min: 1, cost: [0, 5, 20], steps: [0, 2000, 6000] },
 } as const;
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];
