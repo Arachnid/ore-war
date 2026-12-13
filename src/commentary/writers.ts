@@ -5,7 +5,7 @@
 //
 // The commentator (commentator.ts) has already studied the match and laid out the cut, with notes and evidence.
 // The writers see the whole cut and every note at once, so they can plan setups and callbacks; then each line is
-// checked. A line must name the notes it rests on, and those notes must be about ticks the shot has reached: so
+// checked. A line must name the notes it rests on, and those notes must start at ticks the shot has reached: so
 // the commentators cannot let slip what happens later in the match (the cold open, which shows the end, may tease
 // but its notes are its own). A script with faults goes back once with the faults listed; what is still at fault
 // after that is dropped. Nothing here runs model-written text; it goes to the speech service and the screen as text.
@@ -63,8 +63,8 @@ const clip = (text: string, n: number) => (text.length > n ? text.slice(0, n - 1
 const secs = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 /** The last tick a shot reaches: what its lines may know about. */
 const reach = (s: ShotsFile['shots'][number]) => Math.max(s.from, s.to);
-/** The tick a note is about (its end, for a stretch): a line may rest on it once a shot has reached it. */
-const noteTick = (n: Note) => n.endTick ?? n.tick;
+/** The tick a note is about (the start, for a stretch): a line may rest on it once a shot has reached it. */
+const noteTick = (n: Note) => n.tick;
 
 /** The cold open: a first shot that shows a later part of the match than the one after it. Its lines may tease. */
 export function coldOpen(file: ShotsFile): boolean { return file.shots.length > 1 && file.shots[0].from > file.shots[1].to; }
