@@ -5,6 +5,7 @@ import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateab
 import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { modelGate } from './admin';
 import { limitsOf, type Env, type Limits } from './env';
+import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
@@ -83,6 +84,17 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
   const refused = modelGate(match, request.headers.get('authorization'), env.ADMIN_TOKEN, true);
   if (refused) return fail(refused.status, refused.error);
 
+  const started = await startMatch(env, limits, match, isPublic, now);
+  if (!started.ok) return fail(started.status, started.error, started.status === 503 ? { 'retry-after': '60' } : {});
+  const response: CreateMatchResponse = { id: started.id, watchUrl: watchPath(started.id), stopToken: started.stopToken };
+  return json(response, 201);
+}
+
+type Started = { ok: true; id: string; stopToken: string } | { ok: false; status: number; error: string };
+
+/** Takes a slot and starts the match in its room: what `POST /api/matches` does once the request and its sender
+ *  are accepted, and what a due fixture does. 503 when every slot is taken. */
+async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof validateCreate>['request'], isPublic: boolean, now: number): Promise<Started> {
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
@@ -95,7 +107,7 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
   ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent,
     // Of the commentator only its model's name is kept: never its key or its base URL.
     match.commentary ? 'running' : 'none', match.commentary ? JSON.stringify({ model: match.commentary.model, usd: null }) : null, canRate ? 1 : 0).run();
-  if (taken.meta.changes !== 1) return fail(503, 'the server is running as many matches as it allows; try again in a while', { 'retry-after': '60' });
+  if (taken.meta.changes !== 1) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
 
   let started;
   try {
@@ -106,10 +118,9 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
   }
   if (!started.ok) {
     if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
-    return fail(started.status, started.error);
+    return { ok: false, status: started.status, error: started.error };
   }
-  const response: CreateMatchResponse = { id, watchUrl: watchPath(id), stopToken };
-  return json(response, 201);
+  return { ok: true, id, stopToken };
 }
 
 async function getMatch(env: Env, id: string): Promise<Response> {
@@ -303,6 +314,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     return fail(405, 'method not allowed', { allow: 'GET, POST' });
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
+  if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(request, env, path);
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
@@ -331,6 +343,12 @@ function page(request: Request, env: Env, path: string): Promise<Response> | Res
   return env.ASSETS.fetch(new Request(url, request));
 }
 
+/** One cron run: start the fixtures that are due. */
+export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
+  const limits = limitsOf(env);
+  return runDueFixtures(env, now, (match, isPublic) => startMatch(env, limits, match, isPublic, Date.now()));
+}
+
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
     const path = new URL(request.url).pathname;
@@ -341,6 +359,14 @@ export default {
       if (e instanceof BadRequest) return fail(e.status, e.message);
       console.error(`${request.method} ${path}: ${e instanceof Error ? e.message : String(e)}`); // never the request: it may carry keys
       return fail(500, 'something went wrong');
+    }
+  },
+  async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    try {
+      const ran = await runFixtures(env);
+      if (ran.started.length || ran.failed.length || ran.waiting) console.log(`fixtures: started ${ran.started.length}, failed ${ran.failed.length}, waiting ${ran.waiting}`);
+    } catch (e) {
+      console.error(`fixtures: ${e instanceof Error ? e.message : String(e)}`);
     }
   },
 } satisfies ExportedHandler<Env>;

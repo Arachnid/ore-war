@@ -5,21 +5,34 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 ## 2026-12-13: base hit points after power and crystal
 
 ### 600 to 1,000
-- **Chosen:** `RULES.base.hp` is 1,000. The collapse start stays at tick 2,400.
-- **Why:** 600 was tuned when fuel sent attackers home. With power they never leave, so an unanswered attack only gets stronger and hit points alone set how soon a game ends. At 600 every scripted game on faultline ended by tick 2,517, and the rush finished the foreman as early as tick 596: before an agent woken every 100 ticks has had six turns to see it and answer.
-- **Measured** (faultline, 16 games of 4,000 ticks a cell, `scripts/outcomes.ts`; every game ended with a base destroyed):
+- **Chosen:** `RULES.base.hp` is 1,000. The siege start stays at tick 2,400.
+- **Why:** 600 was tuned when fuel sent attackers home. With power they never leave, so an unanswered attack only gets stronger and hit points alone set how soon a game ends. At 600 every scripted game on faultline ended by tick 2,542, and the rush finished the foreman as early as tick 596: before an agent woken every 100 ticks has had six turns to see it and answer.
+- **Measured** (faultline, 16 games of 4,000 ticks a cell, `scripts/outcomes.ts`, with the siege; every game ended with a base destroyed. The siege starts after nearly all of these end, so the numbers match those taken under the collapse to within a game):
 
 | Base hp | rush v foreman: wins, median end (range) | rush v rush: median end | foreman v foreman: median end (range) |
 | --- | --- | --- | --- |
-| 600 | 7 to 9, 751 (596 to 1,206) | 931 | 1,617 (1,196 to 2,517) |
-| **1,000** | 7 to 9, 915 (689 to 1,413) | 1,135 | 2,091 (1,604 to 2,769) |
-| 1,500 | 7 to 9, 1,121 (795 to 1,672) | 1,405 | 2,530 (2,114 to 3,379) |
+| 600 | 7 to 9, 751 (596 to 1,206) | 931 | 1,617 (1,196 to 2,542) |
+| **1,000** | 7 to 9, 915 (689 to 1,413) | 1,135 | 2,091 (1,604 to 3,040) |
+| 1,500 | 7 to 9, 1,121 (795 to 1,672) | 1,405 | 2,581 (2,114 to 3,332) |
 | 2,000 | 7 to 9, 1,266 (881 to 1,930) | 1,629 | 2,750 (2,566 to 3,385) |
 
-- **Why not higher:** each step buys less, since attackers pile up (2,000 hit points delay the rush by only 500 ticks over 600). And the collapse loses one hit point at a time between tick 2,400 and the cap, so it can take its full 80% only up to 1,000; at 1,500 it would take 800 (53%) and stop finishing bases that have lost a fifth. Going higher means changing the collapse to take more than one point at a time.
-- **Collapse start not moved:** two foremen end about one game in five after tick 2,400, so it bites only on the slow ones, which is its job. Scripted players all attack; agents that turtle are what it is for.
+- **Why not higher:** each step buys less, since attackers pile up (2,000 hit points delay the rush by only 500 ticks over 600), while two foremen are pushed past tick 2,400 into the siege, which is meant for stalls, not for the ordinary game.
+- **Siege start not moved:** at 1,000 about one foreman game in five runs past tick 2,400. Scripted players all attack; agents that turtle are what the siege is for.
 - **The rush and the foreman are level now** (7 to 9 at every value). With power the raider never goes home either, so the foreman is a rush with four miners. Tried and not shipped: a rusher with three or four miners (3 to 13, 6 to 10), and fighters with armour 1 or 2 (6 to 10, 4 to 12), or weapon 1 (0 to 16, 1 to 14). In these games the rusher's crystal store sits at 150 to 190: ore, not crystal, paces it. The rush stays as the fast practice opponent: in each pairing it ends games soonest.
-- **Revisit if:** live matches end before agents have reacted (raise this and let the collapse take more than one point a tick), or run to the cap untouched (lower it).
+- **Revisit if:** live matches end before agents have reacted (raise this), or run to the cap untouched (lower it).
+## 2026-12-13: scheduled matches (fixtures)
+
+Nick asked for an admin interface that schedules matches. Nothing scheduled matches before; this is the queue under that screen (`cloud/src/fixtures.ts`, API in `cloud/README.md`).
+
+- **[call]** A fixture is a whole match request and a start time, nothing more: no recurring schedules, no round robin generator and no monthly spend cap yet. Those are in the admin mockup but Nick has not decided them; a queue is what each of them would feed.
+- **[call]** A Cron Trigger every minute starts what is due, at most 4 a run. A due fixture that finds every slot taken waits for the next run, in order, and is never dropped.
+- **[call]** A fixture that cannot start (request refused, runner down) is marked failed with the reason and is not retried: a retry could start a match hours late, and the admin can schedule it again.
+- **Nick's decision (12:59Z):** the admin interface is behind Cloudflare Zero Trust (Access), not an access code. `/admin` and `/api/admin/*` are the paths of one Access application; the Worker checks the token Access adds to each request (`accessGate` in `cloud/src/admin.ts`, with `jose`, as Cloudflare's documentation gives it).
+- **[call]** With Access not set up (`ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` missing) every admin call is refused: missing settings must not mean an open admin API. Only the header Access sets is read, never the cookie, which a page cannot be relied on to pass.
+- **[call]** A fixture is not checked again when it starts: scheduling it was the admin's act, so a scheduled match may have models without the access code that `POST /api/matches` asks for.
+- **[call]** The list of fixtures to come is public (`GET /api/fixtures`), so the site can show what is on next; a fixture scheduled with `public: false` is left out.
+- **[call]** A started fixture's stop token is thrown away. The wall clock limit still ends a match that runs long.
+- **Revisit:** a stop button for the admin; the local stand-in (`scripts/dev-hosted.ts`) has no fixtures.
 
 ## 2026-12-13: power and crystal replace fuel
 
@@ -97,6 +110,7 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 | 1,400 | 13 to 3, 0 | 1, 5,293 | 0 |
 
 - **Why:** at 400 three unopposed fighters (32 shots of 5 each after the drive) end the game around tick 400, before an agent woken every 100 ticks has seen a fighter and answered, and before a one-shot base program has built a defender. At 600 the first wave cannot finish the job, the median kill is near tick 1,900, and bases still fall in four games of five when somebody attacks. From 800 up most games go to the cap. Who wins barely moves (13 to 3 from 600 up): hit points set when a game ends, not who is ahead.
+- **(The collapse has since been replaced by the siege, which does nothing to a base nobody shoots: see 'The siege, and a shorter match'. The two paragraphs below were measured under the collapse.)**
 - **With the collapse and the 4,000-tick cap** (which landed while this was measured; same 16 seeds, 4,000 ticks): every game but one ends with a base destroyed at 400 and at 600. At 400 the rush beats the foreman 15 to 1 at a median tick of 477; at 600 it is 15 to 1 at a median tick of 2,457 (earliest 427), rush against rush ends at a median of 2,457, and two foremen at 3,369. At 800 the medians are 3,043, 2,902 and 3,634, with 4 of 16 foreman games reaching the cap. So the wear now ends the slow games that higher hit points used to leave open, and 600 keeps the early kill possible without making it the rule.
 - **The collapse scales with this number:** it takes 80% of a full base, one hit point at a time, so at 600 it is one point every 4 ticks (400 by tick 4,000). The collapse tests pin bases at 400 so they do not move with it.
 - **Fuel is about to go:** this number rests on fuel limiting a rush (a fighter's tank is 32 shots, and a base starts with 1,200 fuel, eight tanks). When fuel is replaced, re-run `npx tsx scripts/outcomes.ts maps/faultline.json 16 6000 '{"base":{"hp":N}}' 1 4 rush:foreman` and `rush:rush` and pick the value where an unanswered rush takes about 1,500 to 2,500 ticks to finish a base.
@@ -124,12 +138,19 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
 - **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
 
-### The collapse, and a shorter match
-- **Chosen:** from tick 2,400 (`RULES.collapse.start`) every base loses one hit point at even intervals, 80% of a full base by the cap (`lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells (straight-line) of the centre of the map. Nobody there, or a tie for most, and every base loses. The default tick cap is 4,000, down from 9,000 (requests may still ask for up to 9,000). Programs read the start with `collapseAt()`. A match that ends by tick 2,400 has no collapse, so short practice and test matches are unchanged.
-- **Why:** the critics found that the cap rule rewards one chip and then turtling, that duels at full hit points draw, and that live matches were decided by about tick 1,000 or not at all. Wear by itself cannot destroy an untouched base (80%), but it finishes one that has lost a fifth, and the only way to stop it is to put bots in the middle, where the other side can find them. The start is a fixed tick, not a share of the cap, so that a practice match shorter than the real one does not show a collapse the real match would not have at that tick.
-- **Measured:** scripted baseline on `faultline`, 12 games of 4,000 ticks: 11 ended with a base destroyed (median tick 3,151) and one on hit points, no draws; with the collapse off, 3 destroyed and 9 on hit points. The baseline never goes to the centre, so this measures the wear, not the contest.
-- **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
-- **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
+### The siege, and a shorter match
+- **Chosen:** from tick 2,400 (`RULES.siege.start`) a shot at a base does more than the weapon's damage, rising evenly from 100% to 400% at the cap (`maxPct`). A base nobody shoots loses nothing; shots at bots do not change. The default tick cap is 4,000, down from 9,000 (requests may still ask for up to 9,000). Programs read `siegeAt()` and `siegePct()`. A match that ends by tick 2,400 has no siege, so short practice and test matches are unchanged. Replay version 5.
+- **Replaces the collapse** (merged a few hours earlier the same day): bases lost hit points late unless their faction held the centre of the map. The owner pointed out that this lets a side win by sitting in the middle and never going near a base, which ordinary games of this kind do not have, and chose this rule instead: destroying the base stays the only objective.
+- **Why:** the critics found that the cap rule rewards one chip and then turtling, and that live matches were decided by about tick 1,000 or not at all. With bases weakening, a defence that holds early can be broken late, and a lead in hit points can be overturned.
+- **What it does not do:** two sides that never shoot a base still draw at full hit points. The collapse ended those games; this rule deliberately does not.
+- **Measured:** first under fuel, scripted examples on `faultline`, 16 games of 4,000 ticks, bases of 600. Base destroyed, with the siege at 400% / 300% / off: foreman against foreman 9 / 5 / 0; rush against foreman 10 / 9 / 9; rush against rush 12 / 12 / 9. Then again after power and crystal replaced fuel (12 games each): every game ends with a base destroyed whether the siege is on or off (median ticks 1,688 / 751 / 1,024 for the three pairings), so the scripted examples no longer turtle and the siege only shortens the longest foreman games (latest kill 2,548 off, 2,542 at the default, 1,846 with a start of 1,000). It is kept, at tick 2,400, as a backstop for agents that turtle, which the live matches showed and the scripts do not; it is not what ends ordinary games.
+- **Revisit if:** late kills come too easily to whoever happens to have one fighter alive (lower `maxPct`), draws stay common between agents (then the series points for a draw are the next lever), or the fuel replacement changes how long a match should be.
+
+### A leaner game for one-shot play
+- **Chosen:** `RULES.flashing` (on by default) switches flashing off; one-shot matches, the preps for them, revisions and rated series of preps start from `oneShotRules`, which turns it off unless a config turns it back on. With it off, `flash()` returns -1 and the rulebook leaves out flashing and firmware. In one-shot play the rulebook also leaves out reading captures and the advice to guard code against being read, since no agent is woken after tick 0 to read anything. Towing wrecks home for their ore stays. A woken match is unchanged.
+- **Why:** the critics found that about half the rulebook described mechanics no agent used in one-shot play; across 20 agent designs none flashed, and capture reading only ever happened in a woken match. The rules text is about 3,800 characters shorter in one-shot play (25,400 against 29,200), on top of what removing fuel already cut.
+- **Not done:** hitches and wreck towing are kept (they still pay in ore); the "show" format with several wake-ups and four players is not a separate preset, since a woken match already has everything.
+- **Revisit if:** an agent in one-shot play wants flashing for a real plan (a config can turn it on), or a woken match should drop it too.
 
 ### Rulebook: what the critics found missing
 - **Chosen:** the rulebook now says that listening needs no antenna; that `refuel()` beside the base draws on the base's store only; which of three distance measures each rule uses (straight-line for ranges, the 8 cells around for "next to", N/E/S/W for moving and mining); the order in which a tick's requests are carried out; and that the factory waits while all 8 cells round the base are taken. Words only: no rule changed.
@@ -250,7 +271,13 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Chosen:** a turret turns to what its bot fires at, follows it for 6 ticks after the last shot, and eases back to the front over the next 5. Each shot kicks the turret back 1.4 blocks, easing home over a tick and a half, with a flash at the muzzle. Numbers in `viewer/src/motion.ts`.
 - **[call]** It is all worked out from the tick shown and the ticks before it, never from the frame drawn last, so playing, scrubbing and stepping backwards show the same thing. The price is that a turret snaps onto its target at the shot rather than swinging there first: the replay does not say a shot is coming, and looking ahead for one would show a bot's intent before it acted.
 - **[call]** A turret follows its target while the target is on the map, and stays on where it was once it is gone.
-- **Still to do in step 9:** glow for the `G` blocks, bots building in, wrecks breaking up.
+
+### Glow, building in, breaking up (step 9, the rest)
+- **Glow:** the `G` blocks of a look are drawn a second time over the model, unlit, so lamps and engines shine in shadow, with a slow pulse (75 to 100 per cent). Not on ghosts.
+- **Building in:** a new bot rises out of the ground over 5 ticks, from a tenth of its height.
+- **Breaking up:** a destroyed unit throws 12 blocks (its faction's colour, dark steel, light steel) that tumble out and land within a cell or so over 8 ticks, then go. In a faction's view only where it could see. One instanced mesh for all of them, at most 512 pieces in the air.
+- **[call]** All three are worked out from the tick shown, as the turrets are, so they look the same played, scrubbed or stepped back. The wreck the simulator leaves appears as before; the pieces are on top of it.
+- **This ends the voxel graphics plan.** What is left is the owner's view of how it looks.
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).

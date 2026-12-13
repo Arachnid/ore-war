@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { RULES, collapseOf, designCost, designCrystal } from '../src/config';
+import { RULES, designCost, designCrystal } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
@@ -90,10 +90,6 @@ describe('the mirror-rush example', () => {
     expect(RULES.base.hp).toBe(1000);
   });
 
-  it('the collapse can still take 80% of a base: one hit point at a time from tick 2,400 fits 800 into the 1,600 ticks left', () => {
-    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 2, total: 800 });
-    expect(collapseOf(RULES)!.total).toBe(RULES.base.hp * RULES.collapse.lossPct / 100);
-  });
 
   it('outcomes knows the three scripted policies by name and refuses another', async () => {
     expect(Object.keys(POLICIES).sort()).toEqual(['default', 'foreman', 'rush']);

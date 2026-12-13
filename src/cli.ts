@@ -7,7 +7,7 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
-import { HARNESS, type Budgets, type CommentaryBudgets, type Rules } from './config';
+import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
@@ -264,7 +264,7 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
       // A fresh agent every time: sessions share nothing.
       const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
       log(`${who}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-      let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+      let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.oneShot ? oneShotRules(cfg.rules) : cfg.rules } });
       // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
       if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
       const path = count > 1 ? numbered(prepPath(f, dir, out), k) : prepPath(f, dir, out);
@@ -333,7 +333,7 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
 async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, maps, entries, seeds, ticks, firstSeed, sameModel, out } = await loadedSeries(args[0], flags, log);
   if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
-  const options = { maps, seeds, firstSeed, rules: cfg.rules, ...(ticks === undefined ? {} : { ticks }), sameModel };
+  const options = { maps, seeds, firstSeed, rules: oneShotRules(cfg.rules), ...(ticks === undefined ? {} : { ticks }), sameModel };
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   let series;
   try {
@@ -393,7 +393,7 @@ async function revise(args: string[], flags: Record<string, string>, log: Log): 
   const secrets: string[] = [];
   const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" revision`, gatewayOf(), secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: true }), model: f.model!, vision: !!f.vision, budgets });
   log(`${flags.entry}: revision with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens), against ${brief.rivals.length} setup(s) it met…`);
-  let file = await runRevision(agent, f.model!, mine.lib.toFile(entry.model), brief.text, { map: practice, rules: cfg.rules, rivals: brief.rivals });
+  let file = await runRevision(agent, f.model!, mine.lib.toFile(entry.model), brief.text, { map: practice, rules: oneShotRules(cfg.rules), rivals: brief.rivals });
   // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
   if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
   const path = resolve(flags.out ?? revisedPath(mine.file));

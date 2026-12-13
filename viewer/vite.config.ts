@@ -35,7 +35,7 @@ export default defineConfig({
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
     // Six pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),
     // one match's report (served at /match?id=), one model (served at /models?name=) and the setup form (served at /new).
-    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), models: here('./models.html'), new: here('./new.html') } },
+    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), series: here('./series.html'), models: here('./models.html'), new: here('./new.html') } },
   },
   server: { fs: { allow: ['..'] } },
 });
