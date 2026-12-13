@@ -35,9 +35,9 @@ export class MatchRecorder {
       for (const u of this.m.state.units) { const mem = this.m.memoryOf(u.id); if (mem) this.w.push({ k: 'mem', t: after, id: u.id, data: b64encode(mem), globals: this.m.globalsOf(u.id) }); }
     if (after % R.hashInterval === 0) { this.w.push({ k: 'hash', t: after, h: stateHash(this.m) }); this.hashed = after; }
   }
-  end(): void {
+  end(stopped?: string): void {
     // A last checkpoint, so the final stretch of the match (or all of a short one) can be verified too.
     if (this.hashed !== this.m.state.tick) this.w.push({ k: 'hash', t: this.m.state.tick, h: stateHash(this.m) });
-    this.w.push({ k: 'end', tick: this.m.state.tick, ranking: this.m.ranking(), places: this.m.placings() });
+    this.w.push({ k: 'end', tick: this.m.state.tick, ranking: this.m.ranking(), places: this.m.placings(), ...(stopped ? { stopped } : {}) });
   }
 }
