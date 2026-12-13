@@ -12,9 +12,16 @@ WORK=${OREWAR_WORK:-/work}
 HOMEDIR=${HOME:-/home/node}
 GAME_SRC=${OREWAR_SRC:-/opt/ore-war}
 PORT=${OREWAR_BOX_PORT:-4096}
-# Model calls are HTTPS, which the Worker intercepts: trust the certificate it answers with.
-CA=/etc/cloudflare/certs/cloudflare-containers-ca.crt
-if [ -f "$CA" ]; then export NODE_EXTRA_CA_CERTS="$CA"; fi
+# OpenCode's model: this player's, as a chat-completions provider at ai.internal, which the Worker answers with its
+# AI binding (so the box holds no key). Written to a file of its own, outside the saved disk, at every start.
+MODEL=${OREWAR_MODEL:?the box needs OREWAR_MODEL}
+AI_URL=${OREWAR_AI_URL:-http://ai.internal/v1}
+export OPENCODE_CONFIG="${OREWAR_OPENCODE_CONFIG:-/tmp/orewar-opencode.json}"
+MODEL="$MODEL" AI_URL="$AI_URL" node -e '
+  const m = process.env.MODEL;
+  const cfg = { provider: { orewar: { npm: "@ai-sdk/openai-compatible", name: "Ore War", options: { baseURL: process.env.AI_URL, apiKey: "none" },
+    models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 16000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}` };
+  require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)
 if [ ! -d "$WORK/.git" ] && curl -fsS -o "$SAVED" "$STORE"; then

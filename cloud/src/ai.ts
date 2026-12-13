@@ -53,6 +53,27 @@ function metadataOf(header: string | null): Record<string, string | number> | nu
   } catch { return null; }
 }
 
+/**
+ * A chat completion as a stream: a single chunk carrying the whole message (its text, its tool calls, the extra fields
+ * a model adds) with the finish reason and the usage, then [DONE]. What a streaming client reads it as is the same
+ * answer, all at once.
+ */
+export function asStream(completion: unknown): Response {
+  const c = isObject(completion) ? completion : {};
+  const choices = Array.isArray(c.choices) ? c.choices : [];
+  const chunk = {
+    id: c.id ?? 'completion', object: 'chat.completion.chunk', created: c.created ?? Math.floor(Date.now() / 1000), model: c.model,
+    choices: choices.map((ch, i) => {
+      const o = isObject(ch) ? ch : {};
+      const message = isObject(o.message) ? o.message : {};
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.map((t, index) => ({ index, ...(isObject(t) ? t : {}) })) : undefined;
+      return { index: o.index ?? i, delta: { ...message, role: message.role ?? 'assistant', ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: o.finish_reason ?? 'stop' };
+    }),
+    ...(c.usage ? { usage: c.usage } : {}),
+  };
+  return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+}
+
 export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/v1/chat/completions') return answer(404, 'only /v1/chat/completions is served here');
@@ -60,13 +81,16 @@ export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetc
   let body: unknown;
   try { body = await request.json(); } catch { return answer(400, 'the body must be JSON'); }
   if (!isObject(body) || typeof body.model !== 'string' || !body.model) return answer(400, 'the body must name a model');
-  if (body.stream) return answer(400, 'streaming is not served here');
+  // A caller that asks for a stream (a dev box's OpenCode always does) gets the whole answer as one event of one.
+  const { stream, stream_options: _so, ...whole } = body;
+  if (stream && body.model.startsWith('custom-')) return answer(400, 'streaming is not served for custom endpoints');
   const metadata = metadataOf(request.headers.get('cf-aig-metadata'));
   if (body.model.startsWith('custom-')) return customFetch(body, metadata, env, fetcher);
   if (!env.AI) return answer(503, 'this Worker has no AI binding');
-  const { model, ...input } = body;
+  const { model, ...input } = whole;
   try {
     const out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
+    if (stream) return asStream(out instanceof Response ? await out.json() : out);
     return out instanceof Response ? out : Response.json(out);
   } catch (e) {
     // The binding throws for a refusal by the gateway or the model's maker alike. What it says is for the runner's
