@@ -26,6 +26,8 @@
 //                            them, deposits with the amounts it last saw
 //   r.status(): ResimStatus  hash checks so far (and any mismatch), snapshots kept
 //   r.verifyAll(): ResimStatus  run to the end, checking every hash
+//   r.append(part)           a match in progress: more designs, commands, hashes and ticks (see `resimPart`);
+//                            `length` grows, and everything above works on what has arrived so far
 //
 // The Match returned by a seek is live: the next seek changes it. Read what is needed straight away. A view of
 // the match as one faction knew it is built from the Match: `match.knownTo(faction)` (cells it knows),
@@ -46,7 +48,7 @@ import { stateHash } from '../sim/hash';
 import type { Command, Unit } from '../sim/types';
 import { FactionView } from '../harness/observe';
 import { factionSight, restoreView, snapshotView, type FactionSight, type ViewSnapshot } from './faction';
-import { b64decode, type DesignLine, type Replay } from './format';
+import { b64decode, type CmdLine, type DesignLine, type HashLine, type Replay, type ReplayLine } from './format';
 
 export type { FactionSight };
 
@@ -56,6 +58,22 @@ export interface ResimOptions {
   /** Keep each faction's view (what its agent could be told) in step with the match, for `factionView`. Default true. */
   views?: boolean;
 }
+/** What a re-simulation needs of the lines that follow those it has: the inputs, the hashes to check, and how many
+ *  more ticks were recorded. Small beside the lines themselves (no tick records, no wake-ups), so it is cheap to
+ *  send to a worker. */
+export interface ResimPart { designs: DesignLine[]; cmds: CmdLine[]; hashes: HashLine[]; ticks: number }
+/** The part of a batch of replay lines (in file order) that a re-simulation needs. */
+export function resimPart(lines: readonly ReplayLine[]): ResimPart {
+  const out: ResimPart = { designs: [], cmds: [], hashes: [], ticks: 0 };
+  for (const l of lines) {
+    if (l.k === 'design') out.designs.push(l);
+    else if (l.k === 'cmd') out.cmds.push(l);
+    else if (l.k === 'hash') out.hashes.push(l);
+    else if (l.k === 'tick') out.ticks++;
+  }
+  return out;
+}
+
 export interface HashMismatch { tick: number; want: string; got: string }
 export interface ResimStatus {
   tick: number; length: number;
@@ -90,13 +108,15 @@ export interface Inspection {
 interface Look { state: 'unit' | 'wreck'; unit?: Unit; memory: Uint8Array | null; globals: [string, string][]; stopped: string | null }
 
 export class Resim {
-  /** Frames: one per recorded tick. Ticks run from 0 to `length`. */
-  readonly length: number;
+  /** Frames: one per recorded tick so far (`append` adds to it). Ticks run from 0 to `length`. */
+  length = 0;
   match!: Match;
   private every: number;
   private cmds = new Map<number, Command[][]>();
-  private hashes: Map<number, string>;
-  private designs: DesignLine[];
+  private hashes = new Map<number, string>();
+  /** Hashes that arrived after the run had passed their tick: checked the next time it stands there. */
+  private late = new Set<number>();
+  private designs: DesignLine[] = [];
   private wasm: Uint8Array[] = [];
   private snaps: MatchSnapshot[] = []; // by tick, ascending
   private checkedTo = 0;
@@ -109,17 +129,49 @@ export class Resim {
   private viewSnaps = new Map<number, ViewSnapshot[]>(); // by tick, beside `snaps`
   private tracking: boolean;
 
+  /** `replay` is read once, here. For a match in progress give what there is so far (a header is enough) and
+   *  `append` the rest as it comes; `replay` itself is not added to. */
   constructor(readonly replay: Replay, opts: ResimOptions = {}) {
-    this.length = replay.ticks.length;
     this.tracking = opts.views ?? true;
     this.every = Math.max(0, Math.floor(opts.snapshotEvery ?? 100));
-    for (const c of replay.cmds) { const l = this.cmds.get(c.tick) ?? []; l.push(c.commands); this.cmds.set(c.tick, l); }
-    this.hashes = new Map(replay.hashes.map((x) => [x.t, x.h]));
-    this.designs = [...replay.designs].sort((a, b) => a.id - b.id);
-    this.designs.forEach((d, i) => { if (d.id !== i) throw new Error(`the replay's designs are not numbered 0 to ${this.designs.length - 1}`); });
-    this.wasm = this.designs.map((d) => b64decode(d.wasm));
+    const designs = [...replay.designs].sort((a, b) => a.id - b.id);
+    designs.forEach((d, i) => { if (d.id !== i) throw new Error(`the replay's designs are not numbered 0 to ${designs.length - 1}`); });
     this.fresh();
+    this.append({ designs, cmds: replay.cmds, hashes: replay.hashes, ticks: replay.ticks.length });
     if (this.every) { this.snaps.push(this.match.snapshot()); this.viewSnaps.set(0, this.views.map(snapshotView)); }
+  }
+
+  /** More of a match in progress, in file order. Designs are registered with the match where it stands (a design
+   *  is recorded before the first command that names it, so nothing already run could have used it); snapshots
+   *  taken before stay good. A hash for a tick the run has already passed is checked when it next stands there. */
+  append(part: ResimPart): void {
+    for (const d of part.designs) {
+      if (d.id !== this.designs.length) throw new Error(`design ${d.id} arrived when design ${this.designs.length} was expected`);
+      const wasm = b64decode(d.wasm);
+      this.designs.push(d); this.wasm.push(wasm);
+      this.match.registerDesign({ faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm });
+      // A snapshot remembers how many designs its match had, and is refused by a match with more. Designs are only
+      // ever added, and a snapshot holds nothing that depends on how many there are, so the count is brought up to date.
+      for (const s of this.snaps) (s.data as { designs: number }).designs = this.designs.length;
+    }
+    for (const c of part.cmds) {
+      if (c.tick < this.tick) throw new Error(`commands for tick ${c.tick} arrived after it was run`);
+      const l = this.cmds.get(c.tick) ?? []; l.push(c.commands); this.cmds.set(c.tick, l);
+    }
+    for (const x of part.hashes) {
+      if (!this.hashes.has(x.t) && x.t <= this.checkedTo) { if (x.t === this.tick) { this.hashes.set(x.t, x.h); this.check(x.t); continue; } this.late.add(x.t); }
+      this.hashes.set(x.t, x.h);
+    }
+    this.length += part.ticks;
+  }
+
+  private check(t: number): void {
+    const want = this.hashes.get(t);
+    if (want === undefined) return;
+    this.late.delete(t);
+    this.checked++;
+    const got = stateHash(this.match);
+    if (got !== want) this.mismatches.push({ tick: t, want, got });
   }
 
   get tick(): number { return this.match.state.tick; }
@@ -140,15 +192,8 @@ export class Resim {
     m.tick();
     for (const v of this.views) v.track(m);
     const t = m.state.tick;
-    if (t > this.checkedTo) {
-      this.checkedTo = t;
-      const want = this.hashes.get(t);
-      if (want !== undefined) {
-        this.checked++;
-        const got = stateHash(m);
-        if (got !== want) this.mismatches.push({ tick: t, want, got });
-      }
-    }
+    if (t > this.checkedTo) { this.checkedTo = t; this.check(t); }
+    else if (this.late.has(t)) this.check(t);
     if (this.every && t % this.every === 0 && !this.snaps.some((s) => s.tick === t)) {
       const s = m.snapshot();
       let i = this.snaps.length;
@@ -170,6 +215,7 @@ export class Resim {
           if (!from) throw new Error('no snapshot');
           this.match.restore(from);
           this.views = this.viewSnaps.get(from.tick)!.map((v, i) => restoreView(i, v));
+          if (this.late.has(this.tick)) this.check(this.tick);
         } catch (e) {
           if (from) { this.snapshotProblem = `a snapshot could not be restored (${(e as Error).message}); seeking back now runs from the start`; this.snaps = []; this.viewSnaps.clear(); this.every = 0; }
           this.fresh();

@@ -1,6 +1,6 @@
 // The re-simulation engine, off the main thread. Loads the replay it is sent, checks all of the replay's hashes in
 // the background a slice at a time, and answers requests between slices. See resim-client.ts for the protocol.
-import { parseReplay } from '../../src/replay/reader';
+import { emptyReplay, parseReplay } from '../../src/replay/reader';
 import { Resim } from '../../src/replay/resim';
 import { handle, type Request, type Reply } from './resim-protocol';
 
@@ -28,9 +28,10 @@ function pump(): void {
     const req = queue.shift();
     if (req) {
       lastRequest = performance.now();
-      if (req.op === 'load') {
+      if (req.op === 'load' || req.op === 'open') {
         try {
-          engine = new Resim(parseReplay(new Uint8Array(req.bytes)));
+          if (req.op === 'load') engine = new Resim(parseReplay(new Uint8Array(req.bytes)));
+          else { engine = new Resim(emptyReplay(req.header)); engine.append(req.part); }
           checking = 0;
           post({ kind: 'result', id: req.id, ok: true, value: engine.status() });
         } catch (e) { post({ kind: 'result', id: req.id, ok: false, error: (e as Error).message }); }
