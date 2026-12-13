@@ -12,8 +12,9 @@ export const RULES = {
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
-  // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
-  base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
+  // base hp, tuned against the rush example on faultline (scripts/outcomes.ts ... rush:foreman, 16 games of 6000 ticks): at 400
+  // the rush destroyed the foreman's base in 15, at a median tick of 477; at 600 in 13, median 1922; at 800 in 7; at 1000 in 2.
+  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
   mineRate: 8,
   fuelRegen: 25, // fuel a fuel well refills per 100 ticks, when its map does not say
   scrapPct: 50,
