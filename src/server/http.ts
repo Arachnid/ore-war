@@ -2,6 +2,7 @@
 import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { warmCompiler } from '../bot/compile';
 import type { Lookup } from './net';
 import { LIMITS, type ErrorReply, type HealthReply, type MatchAccepted, type RunnerEvent } from './protocol';
 import { Runner, type RunnerOptions } from './runner';
@@ -83,7 +84,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://runner');
     const route = `${req.method} ${url.pathname}`;
-    const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/health': 'GET' };
+    const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };
     if (route === 'GET /health') return send(res, 200, { ok: true, phase: runner.phase, id: runner.id, tick: runner.tick } satisfies HealthReply);
     if (route === 'POST /match') {
       createMatch(req, res).catch((e) => { log(`internal error: ${String((e as Error)?.stack ?? e)}`); if (!res.headersSent) refuse(res, 500, 'internal error'); else res.end(); });
@@ -96,6 +97,13 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
       res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'no-store', 'content-length': String(bytes.length), 'x-match-phase': runner.phase });
       res.end(bytes);
       return;
+    }
+    if (route === 'GET /notes' || route === 'GET /shots') {
+      // The commentary's files, once it is over. Neither exists before that, without a commentary, or when it failed.
+      const what = route === 'GET /notes' ? 'notes' : 'shots', file = runner.finished ? runner[what]() : null;
+      if (file) return send(res, 200, file);
+      const c = runner.commentary;
+      return refuse(res, 404, !runner.busy ? 'there is no match' : c?.state === 'failed' ? `the commentary failed: ${c.message}` : runner.finished ? `this match has no ${what}` : `there are no ${what} yet`);
     }
     if (route === 'POST /stop') {
       req.resume();
@@ -125,5 +133,8 @@ export async function main(env: NodeJS.ProcessEnv = process.env, log: (line: str
   const allowPrivate = env.RUNNER_ALLOW_PRIVATE === '1';
   const s = await serve(port, { allowPrivate, log }, env.HOST || '0.0.0.0');
   log(`ore war runner listening on port ${s.port}${allowPrivate ? ' (RUNNER_ALLOW_PRIVATE=1: model endpoints may be private addresses; for testing only)' : ''}`);
+  // The first match should not wait for the compiler to load. A match that starts sooner waits for this same load.
+  const began = Date.now();
+  void warmCompiler().then((ok) => log(ok ? `compiler ready after ${Date.now() - began} ms` : 'the compiler could not be started'));
   return s.server;
 }

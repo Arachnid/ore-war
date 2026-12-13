@@ -19,7 +19,7 @@ import type { RunnerEvent, StatusEvent } from '../../src/server/protocol';
 export type { RunnerEvent };
 
 /** What a source says besides lines: the runner's status, with the spend as dollars per faction (null: no list price). */
-export interface SourceStatus { phase: StatusEvent['phase']; tick: number; tickCap: number; spend: (number | null)[]; message?: string }
+export interface SourceStatus { phase: StatusEvent['phase']; tick: number; tickCap: number; spend: (number | null)[]; message?: string; commentary?: StatusEvent['commentary'] }
 export interface LiveSource {
   /** Each batch of lines, in order, each line once. */
   onLines(cb: (lines: ReplayLine[]) => void): void;
@@ -47,7 +47,7 @@ abstract class Source implements LiveSource {
   protected emit(e: RunnerEvent): void {
     if (e.type === 'lines') { if (Array.isArray(e.lines) && e.lines.length) for (const cb of this.lines) cb(e.lines); }
     else if (e.type === 'status') {
-      const s: SourceStatus = { phase: e.phase, tick: e.tick, tickCap: e.tickCap, spend: (Array.isArray(e.spend) ? e.spend : []).map((f) => f.usd), message: e.message };
+      const s: SourceStatus = { phase: e.phase, tick: e.tick, tickCap: e.tickCap, spend: (Array.isArray(e.spend) ? e.spend : []).map((f) => f.usd), message: e.message, ...(e.commentary && typeof e.commentary === 'object' ? { commentary: e.commentary } : {}) };
       for (const cb of this.statuses) cb(s);
     }
     else if (e.type === 'error') this.error(String(e.message), false);

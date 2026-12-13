@@ -91,6 +91,10 @@ export class NotesView {
     scene.app.ticker.add(() => this.flush()); // after the scene's own draw, so units are where it has put them
   }
 
+  /** The replay file this page's match is in, when it was not opened from it: a match followed live to its end,
+   *  whose saved replay has now been fetched. Notes can be checked against it from here on. */
+  useReplay(bytes: Uint8Array): void { this.bytes = bytes; this.digest = null; }
+
   /** Fetch a notes file and show it. Resolves to whether it was taken. */
   async fromUrl(url: string): Promise<boolean> {
     this.status = 'loading';
