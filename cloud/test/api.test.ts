@@ -1,0 +1,344 @@
+import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { GalleryResponse, MatchInfo } from '../src/protocol';
+import { BASE, app, CLOSING, E, END, HEADER, KEY, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+
+afterEach(cleanUp);
+
+const roomEvents = (id: string): Promise<number> => runInDurableObject(roomOf(id), (_room, state) => state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM events').one().n);
+const stripSeq = (messages: Record<string, any>[]) => messages.map(({ seq: _seq, ...rest }) => rest);
+
+describe('a match from creation to the gallery', () => {
+  it('starts the runner, relays lines in order, saves the replay and the result, and lists the match', async () => {
+    const made = await create({ seed: 7 });
+    expect(made.id).toMatch(/^[a-z0-9]{16}$/);
+    expect(made.watchUrl).toBe(`/m/${made.id}`);
+    expect(made.stopToken).toMatch(/^[0-9a-f]{64}$/);
+
+    // The runner got the whole request, key included, with the server's default spend cap.
+    const seen = await fake(made.id).look();
+    expect(seen.booted).toBe(true);
+    expect(seen.request).toMatchObject({ map: 'faultline', seed: 7, rules: { tickCap: 300 }, spendCapUsd: 5 });
+    expect(seen.request!.factions[0]).toMatchObject({ name: 'Red', apiKey: KEY, baseUrl: 'https://api.example.com/v1' });
+    expect('public' in seen.request!).toBe(false);
+
+    expect((await info(made.id)).status).toBe('prep');
+    const watcher = await watch(made.id);
+    await push(made.id, OPENING);
+    await until(() => watcher.messages.length, (n) => n === 4, 'the opening');
+    expect(await info(made.id)).toMatchObject({ status: 'running', ticks: 0, tickCap: 300, replayUrl: `/api/matches/${made.id}/replay`, finished: null });
+
+    await push(made.id, [...MIDDLE, ...CLOSING]);
+    expect(await watcher.closed).toBe(1000);
+    expect(stripSeq(watcher.messages)).toEqual([...OPENING, ...MIDDLE, ...CLOSING]);
+    expect(watcher.messages.map((m) => m.seq)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+
+    // D1 and the status call.
+    const done = await until(() => info(made.id), (m) => m.status === 'done', 'done');
+    expect(done).toMatchObject({
+      id: made.id, status: 'done', map: 'faultline', seed: 7, ticks: 120, tickCap: 300, spend: SPEND, public: true, error: null,
+      replayUrl: `/api/matches/${made.id}/replay`,
+      factions: [
+        { name: 'Red', adapter: 'anthropic', model: 'claude-test-20261201', place: 1 },
+        { name: 'Blue', adapter: 'scripted', model: 'scripted', place: 0 },
+      ],
+    });
+    expect(done.finished).toBeGreaterThanOrEqual(done.created);
+    const row = await E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(made.id).first<Record<string, unknown>>();
+    expect(row).toMatchObject({ status: 'done', ticks: 120, replay_key: `replays/${made.id}.replay.gz`, public: 1 });
+
+    // R2, and the replay call.
+    const object = await E.REPLAYS.get(`replays/${made.id}.replay.gz`);
+    const saved = await object!.text();
+    expect(saved).toContain('"k":"end"');
+    expect(object!.customMetadata).toMatchObject({ complete: 'true' });
+    const replay = await get(`/api/matches/${made.id}/replay`);
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('content-type')).toBe('application/gzip');
+    expect(replay.headers.get('cache-control')).toContain('immutable');
+    expect(new TextDecoder().decode(await replay.arrayBuffer())).toBe(saved);
+
+    // The runner was shut down, and the gallery lists the match.
+    await until(() => fake(made.id).look(), (s) => s.halted, 'the runner to be shut down');
+    const gallery = (await (await get('/api/matches')).json()) as GalleryResponse;
+    expect(gallery.matches.map((m) => m.id)).toEqual([made.id]);
+    expect(gallery.cursor).toBeNull();
+    expect(gallery.matches[0]).toMatchObject({ status: 'done', ticks: 120 });
+    expect(gallery.running).toEqual([]);
+    expect(JSON.stringify(gallery)).not.toContain('stop');
+  });
+
+  it('keeps a private match out of the gallery', async () => {
+    const made = await create({ public: false });
+    await play(made.id);
+    expect((await info(made.id)).public).toBe(false);
+    expect(((await (await get('/api/matches')).json()) as GalleryResponse).matches).toEqual([]);
+  });
+
+  it('serves the replay so far from the runner while the match is live', async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    await until(() => info(made.id), (m) => m.status === 'running', 'running');
+    const replay = await get(`/api/matches/${made.id}/replay`);
+    expect(replay.status).toBe(200);
+    expect(replay.headers.get('cache-control')).toBe('no-store');
+    expect(new TextDecoder().decode(await replay.arrayBuffer())).toContain('"k":"header"');
+  });
+});
+
+describe('watching', () => {
+  it('a late joiner gets every line so far and the latest status, then the live events', async () => {
+    const made = await create();
+    await push(made.id, [...OPENING, ...MIDDLE]);
+    await until(() => info(made.id), (m) => m.ticks === 3, 'the middle');
+    const late = await watch(made.id);
+    // Both earlier statuses are superseded by the one at sequence 6; every lines event is there.
+    await until(() => late.messages.length, (n) => n === 5, 'the catch-up');
+    expect(late.messages.map((m) => [m.seq, m.type])).toEqual([[2, 'lines'], [4, 'lines'], [5, 'lines'], [6, 'status'], [7, 'lines']]);
+    expect(late.messages[3]).toMatchObject({ phase: 'running', tick: 3 });
+    await push(made.id, CLOSING);
+    await late.closed;
+    expect(late.messages.map((m) => m.seq)).toEqual([2, 4, 5, 6, 7, 8, 9]);
+    const lines = late.messages.filter((m) => m.type === 'lines').flatMap((m) => m.lines);
+    expect(lines).toEqual([HEADER, { k: 'design', id: 1, faction: 0, name: 'miner' }, tick(1), tick(2), tick(3), tick(4), tick(5), tick(120), END]);
+  });
+
+  it('resumes from a sequence number', async () => {
+    const made = await create();
+    await push(made.id, [...OPENING, ...MIDDLE]);
+    await until(() => info(made.id), (m) => m.ticks === 3, 'the middle');
+    const resumed = await watch(made.id, '?from=6');
+    await until(() => resumed.messages.length, (n) => n === 2, 'the tail');
+    expect(resumed.messages.map((m) => m.seq)).toEqual([6, 7]);
+    const ahead = await watch(made.id, '?from=8');
+    await push(made.id, CLOSING);
+    await Promise.all([resumed.closed, ahead.closed]);
+    expect(resumed.messages.map((m) => m.seq)).toEqual([6, 7, 8, 9]);
+    expect(ahead.messages.map((m) => m.seq)).toEqual([8, 9]);
+  });
+
+  it('a watcher who reconnects just after the end still gets the tail; later the stream is gone and the replay is the way', async () => {
+    const made = await create();
+    await play(made.id);
+    const after = await watch(made.id, '?from=8');
+    expect(await after.closed).toBe(1000);
+    expect(after.messages.map((m) => [m.seq, m.type])).toEqual([[8, 'lines'], [9, 'status']]);
+    expect(after.messages[1]).toMatchObject({ phase: 'done', tick: 120 });
+
+    // An alarm before the tail's time is up changes nothing; after it the buffered events are deleted.
+    await runDurableObjectAlarm(roomOf(made.id));
+    expect(await roomEvents(made.id)).toBeGreaterThan(0);
+    await runInDurableObject(roomOf(made.id), (room) => { (room as any).meta.purgeAt = Date.now() - 1; (room as any).save(); });
+    expect(await runDurableObjectAlarm(roomOf(made.id))).toBe(true);
+    expect(await roomEvents(made.id)).toBe(0);
+    expect(await runDurableObjectAlarm(roomOf(made.id))).toBe(false); // nothing left to wake for
+    const gone = await app.fetch(new Request(`${BASE}/api/matches/${made.id}/live`, { headers: { upgrade: 'websocket' } }));
+    expect(gone.status).toBe(410);
+    expect(await gone.json()).toEqual({ error: 'the match is over', replayUrl: `/api/matches/${made.id}/replay` });
+    expect((await info(made.id)).status).toBe('done');
+  });
+
+  it('sends a gap message once the buffer has dropped old lines', async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    const filler = 'x'.repeat(3000);
+    for (let i = 0; i < 12; i++) await push(made.id, [{ type: 'lines', lines: [{ k: 'tick', t: 10 + i, filler }, { k: 'tick', t: 100 + i, filler }] }]);
+    await until(() => fake(made.id).look(), (s) => s.events === 16, 'the pushes');
+    const kept = await until(() => runInDurableObject(roomOf(made.id), (_room, state) =>
+      state.storage.sql.exec<{ n: number; bytes: number; first: number }>("SELECT COUNT(*) AS n, SUM(bytes) AS bytes, MIN(seq) AS first FROM events WHERE type = 'lines'").one()), (k) => k.first > 2, 'the trim');
+    expect(kept.bytes).toBeLessThanOrEqual(20000);
+    const late = await watch(made.id);
+    await until(() => late.messages.length, (n) => n === kept.n + 2, 'the catch-up');
+    const [gap, status, first] = late.messages;
+    expect(status).toMatchObject({ seq: 3, type: 'status' });
+    // Four replay lines came before the filler; each dropped event carried two more.
+    expect(gap).toEqual({ type: 'gap', from: kept.first, line: 4 + 2 * (kept.first - 5), replayUrl: `/api/matches/${made.id}/replay` });
+    expect(first.seq).toBe(kept.first);
+    // A joiner who asks only for what is still there gets no gap.
+    const near = await watch(made.id, `?from=${kept.first}`);
+    await until(() => near.messages.length, (n) => n === kept.n, 'the near catch-up');
+    expect(near.messages.every((m) => m.type !== 'gap')).toBe(true);
+  });
+
+  it('stores an event larger than one storage row in parts and sends it whole', async () => {
+    const made = await create();
+    const big = { k: 'wake', text: 'é'.repeat(450_000) };
+    await runInDurableObject(roomOf(made.id), (room) => { (room as any).limits.bufferMaxBytes = 5_000_000; });
+    await push(made.id, [{ type: 'lines', lines: [big] }]);
+    await until(() => runInDurableObject(roomOf(made.id), (_room, state) => state.storage.sql.exec('SELECT part FROM events WHERE seq = 1').toArray().length), (n) => n === 2, 'the parts');
+    const late = await watch(made.id);
+    await until(() => late.messages.length, (n) => n === 1, 'the big event');
+    expect(late.messages[0]).toEqual({ seq: 1, type: 'lines', lines: [big] });
+  });
+
+  it('refuses a plain request on the live path and an unknown match', async () => {
+    const made = await create();
+    expect((await get(`/api/matches/${made.id}/live`)).status).toBe(426);
+    expect((await get('/api/matches/aaaaaaaaaaaaaaaa')).status).toBe(404);
+    expect((await get('/api/matches/aaaaaaaaaaaaaaaa/replay')).status).toBe(404);
+    expect((await get('/api/matches/not-an-id')).status).toBe(404);
+    expect((await get('/api/nothing')).status).toBe(404);
+  });
+});
+
+describe('stopping', () => {
+  it('refuses a wrong or missing token and stops with the right one', async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    const stop = (headers: Record<string, string>, body: unknown = {}) => post(`/api/matches/${made.id}/stop`, body, headers);
+
+    expect((await stop({})).status).toBe(403);
+    expect((await stop({ authorization: 'Bearer nope' })).status).toBe(403);
+    expect((await stop({ authorization: `Bearer ${made.stopToken.replace(/.$/, made.stopToken.endsWith('0') ? '1' : '0')}` })).status).toBe(403);
+    expect((await stop({}, { stopToken: 'wrong' })).status).toBe(403);
+    expect((await fake(made.id).look()).stopped).toBe(false);
+
+    const ok = await stop({ authorization: `Bearer ${made.stopToken}` });
+    expect(ok.status).toBe(202);
+    expect((await fake(made.id).look()).stopped).toBe(true);
+    // The token also works in the body, and stopping twice is harmless.
+    expect((await stop({}, { stopToken: made.stopToken })).status).toBe(202);
+
+    // The runner ends the match at its next wake-up; the replay is whole and the match counts as done.
+    await push(made.id, CLOSING);
+    await until(() => info(made.id), (m) => m.status === 'done', 'done');
+    expect((await stop({ authorization: `Bearer ${made.stopToken}` })).status).toBe(409);
+    expect((await post('/api/matches/aaaaaaaaaaaaaaaa/stop', {}, { authorization: `Bearer ${made.stopToken}` })).status).toBe(404);
+  });
+
+  it('stores only a hash of the token', async () => {
+    const made = await create();
+    const row = await E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(made.id).first<Record<string, unknown>>();
+    expect(JSON.stringify(row)).not.toContain(made.stopToken);
+    expect(row!.stop_token_hash).toMatch(/^[0-9a-f]{64}$/);
+    const stored = await runInDurableObject(roomOf(made.id), (_room, state) => JSON.stringify(state.storage.sql.exec('SELECT * FROM meta').toArray()));
+    expect(stored).not.toContain(made.stopToken);
+  });
+});
+
+describe('limits', () => {
+  it('runs only as many matches at once as allowed', async () => {
+    const first = await create();
+    const second = await create();
+    const third = await post('/api/matches', matchBody());
+    expect(third.status).toBe(503);
+    expect(third.headers.get('retry-after')).toBe('60');
+    await play(first.id);
+    const third2 = await create({ public: false }); // a slot is free again
+    // The gallery's first page names the public matches in progress.
+    const gallery = (await (await get('/api/matches')).json()) as GalleryResponse;
+    expect(gallery.running!.map((m) => [m.id, m.status])).toEqual([[second.id, 'prep']]);
+    expect(third2.id).not.toBe(second.id);
+  });
+
+  it('limits how many matches one address creates', async () => {
+    const from = { 'cf-connecting-ip': '198.51.100.7' };
+    for (let i = 0; i < 3; i++) expect((await post('/api/matches', matchBody({ map: 'no-such-map' }), from)).status).toBe(400);
+    const fourth = await post('/api/matches', matchBody(), from);
+    expect(fourth.status).toBe(429);
+    expect(Number(fourth.headers.get('retry-after'))).toBeGreaterThan(3500);
+    await create({}, { 'cf-connecting-ip': '198.51.100.8' }); // another address is not affected
+    // Only a salted hash of the address is kept.
+    const rows = (await E.DB.prepare('SELECT * FROM creations').all()).results;
+    expect(JSON.stringify(rows)).not.toContain('198.51.100');
+    // Once the window has passed the address may create again.
+    await E.DB.exec('UPDATE creations SET at = at - 3600001');
+    await create({}, from);
+  });
+
+  it('refuses a body over the size limit, declared or not', async () => {
+    const big = JSON.stringify(matchBody({ budgets: { padding: 1 }, map: 'a'.repeat(5000) }));
+    const declared = await post('/api/matches', big);
+    expect(declared.status).toBe(413);
+    // The same body as a stream, with no Content-Length to trust.
+    const stream = new Blob([big]).stream();
+    const streamed = await app.fetch(new Request(`${BASE}/api/matches`, { method: 'POST', body: stream, duplex: 'half', headers: { 'cf-connecting-ip': '203.0.113.251' } } as RequestInit));
+    expect(streamed.status).toBe(413);
+    expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
+  });
+
+  it('refuses a tick cap over 9000 and other bad requests, creating nothing', async () => {
+    const bad: [Record<string, unknown>, RegExp][] = [
+      [{ rules: { tickCap: 9001 } }, /tickCap: at most 9000/],
+      [{ rules: { tickCap: 0 } }, /tickCap/],
+      [{ rules: { tickCap: 100, fuelRegen: 99 } }, /unknown field "fuelRegen"/],
+      [{ map: '../etc/passwd' }, /map/],
+      [{ factions: [] }, /factions/],
+      [{ factions: [{ name: 'A', adapter: 'scripted' }, { name: 'A', adapter: 'scripted' }] }, /names must differ/],
+      [{ factions: [{ name: 'A', adapter: 'telnet' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
+      [{ factions: [{ name: 'A', adapter: 'openai' }, { name: 'B', adapter: 'scripted' }] }, /needs a model/],
+      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'http://api.example.com' }, { name: 'B', adapter: 'scripted' }] }, /https/],
+      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://169.254.169.254/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
+      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://localhost:8080' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
+      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://[::1]/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
+      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://db.internal/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
+      [{ spendCapUsd: 51 }, /spendCapUsd: at most 50/],
+      [{ spendCapUsd: -1 }, /spendCapUsd/],
+      [{ seed: 1.5 }, /seed/],
+      [{ budgets: { calls: 'many' } }, /budgets/],
+      [{ public: 'yes' }, /public/],
+      [{ owner: 'me' }, /unknown field "owner"/],
+    ];
+    for (const [over, message] of bad) {
+      const response = await post('/api/matches', matchBody(over));
+      const body = (await response.json()) as { error: string };
+      expect([response.status, body.error], JSON.stringify(over)).toEqual([400, expect.stringMatching(message)]);
+      expect(body.error).not.toContain(KEY);
+    }
+    expect((await post('/api/matches', 'not json')).status).toBe(400);
+    expect((await post('/api/matches', '[1]')).status).toBe(400);
+    expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
+    // At the limit is fine.
+    const made = await create({ rules: { tickCap: 9000 }, spendCapUsd: 50 });
+    expect((await fake(made.id).look()).request).toMatchObject({ rules: { tickCap: 9000 }, spendCapUsd: 50 });
+  });
+
+  it('passes on the runner\'s refusal and leaves nothing behind', async () => {
+    const response = await post('/api/matches', matchBody({ map: 'no-such-map' }));
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ error: 'unknown map "no-such-map"' });
+    expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);
+  });
+});
+
+describe('the gallery', () => {
+  it('pages through finished public matches, newest first', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key) VALUES (?, ?, ?, ?, 'faultline', 1, 50, '[]', ?, 'h', 'k')");
+    const id = (n: number) => `m${String(n).padStart(15, '0')}`;
+    const rows = [];
+    // 30 finished public matches (two pairs share a finishing time), one private, one failed, one still running.
+    for (let n = 0; n < 30; n++) rows.push(insert.bind(id(n), 1000, 5000 + Math.floor(n / 2), 'done', 1));
+    rows.push(insert.bind(id(100), 1000, 9000, 'done', 0), insert.bind(id(101), 1000, 9001, 'failed', 1), insert.bind(id(102), 1000, null, 'running', 1));
+    await E.DB.batch(rows);
+
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    let pages = 0;
+    do {
+      const page: GalleryResponse = await (await get(`/api/matches?limit=7${cursor ? `&cursor=${cursor}` : ''}`)).json();
+      expect(page.matches.length).toBeLessThanOrEqual(7);
+      seen.push(...page.matches.map((m: MatchInfo) => m.id));
+      cursor = page.cursor;
+      pages++;
+    } while (cursor);
+    expect(pages).toBe(5);
+    expect(seen).toEqual(Array.from({ length: 30 }, (_v, n) => id(29 - n)));
+    expect(((await (await get('/api/matches')).json()) as GalleryResponse).matches).toHaveLength(24);
+    expect((await get('/api/matches?cursor=nonsense')).status).toBe(400);
+    expect((await E.DB.prepare('SELECT 1').first())).toBeTruthy();
+    await E.DB.exec('DELETE FROM matches');
+  });
+});
+
+describe('pages', () => {
+  it('serves the watch page for /m/:id, the viewer\'s files beside it, and other paths from the assets', async () => {
+    expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /');
+    expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /');
+    expect(await (await get('/m/assets/main-abc.js')).text()).toBe('asset /assets/main-abc.js');
+    expect(await (await get('/')).text()).toBe('asset /gallery');
+    expect(await (await get('/?match=abcdefgh12345678')).text()).toBe('asset /');
+    expect(await (await get('/index.html?match=abcdefgh12345678')).text()).toBe('asset /');
+    expect(await (await get('/new')).text()).toBe('asset /new');
+    expect((await post('/api/matches/abcdefgh12345678', {})).status).toBe(405);
+  });
+});
