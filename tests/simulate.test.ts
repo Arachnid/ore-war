@@ -158,6 +158,40 @@ describe('simulateMatch', () => {
     expect((await t.call('simulate_match', { opponent: 'mirror' })).text).toContain('The match ran 700 ticks.');
   });
 
+  it('says which designs ran out of power or stood still, when the fuel store was empty and which deposits ran out', async () => {
+    const lib = await Library.withExamples();
+    // Little fuel anywhere and little ore: the stores and the deposits run out, and bots are left without power.
+    const POOR: MapFile = { ...SMALL, deposits: [{ x: 5, y: 4, kind: 'ore', amount: 40 }, { x: 26, y: 9, kind: 'ore', amount: 40 }, { x: 4, y: 5, kind: 'fuel', amount: 10, regen: 1, cap: 10 }, { x: 27, y: 8, kind: 'fuel', amount: 10, regen: 1, cap: 10 }] };
+    const r = report(simulateMatch([side(lib, { name: 'a' }), side(lib, { name: 'b' })], { map: POOR, ticks: 2500, seed: 2, rules: { base: { ...RULES.base, startFuel: 150 } } }));
+    const me = r.factions[0];
+    expect(me.fuelLow.ticks).toBeGreaterThan(0);
+    expect(me.fuelLow.first).toBeGreaterThan(0);
+    expect(r.exhausted.map((d) => d.kind).sort()).toEqual(['fuel', 'fuel', 'ore', 'ore']);
+    expect(r.exhausted.filter((d) => d.kind === 'fuel').every((d) => d.dryTicks > 0)).toBe(true);
+    const miner = me.bots.miner;
+    expect(miner.count).toBe(me.built.miner);
+    expect(miner.dryTicks).toBeGreaterThan(0);
+    expect(miner.firstDry).toBeGreaterThan(0);
+    expect(miner.botTicks).toBeGreaterThan(miner.dryTicks);
+    const text = describeSimulation(r);
+    expect(text).toMatch(/FUEL STORE NEARLY EMPTY \(under 20\) for \d+ of 2500 ticks, first at tick \d+/);
+    expect(text).toMatch(/  miner: \d+ \| no power \d+% of the time \(\d+ bot-ticks, first at tick \d+\) \| /);
+    expect(text).toContain('--- deposits that ran out (4)');
+    expect(text).toMatch(/fuel at \(4,5\): first empty at tick \d+, empty for \d+ ticks in all/);
+    expect(text).toMatch(/ore at \(5,4\): first empty at tick \d+\n/);
+    // The opponent's bots are not broken down: an agent is told of its own.
+    expect(text.match(/by design/g)).toHaveLength(1);
+    // Standing with power is counted; a bot that never stands long is not.
+    await lib.save('sleeper', 'base', null, 'export function tick(): void {}');
+    await lib.save('post', 'bot', BASIC, IDLE);
+    const parked = report(simulateMatch([side(lib, { base: 'sleeper', blueprints: [], opening: [{ design: 'post' }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 600 }));
+    expect(parked.factions[0].bots.post).toMatchObject({ count: 1, still: 1, longestDocked: true });
+    expect(parked.factions[0].bots.post.longest).toBeGreaterThan(500);
+    expect(describeSimulation(parked)).toMatch(/post: 1 \| never without power \| 1 stood still, the longest \d+ ticks from tick \d+ at \(\d+,\d+\), beside your base/);
+    expect(describeSimulation(parked)).not.toContain('deposits that ran out');
+    expect(parked.exhausted).toEqual([]);
+  });
+
   it('says when a factory stood idle with ore it could have spent', async () => {
     const lib = await Library.withExamples();
     await lib.save('sleeper', 'base', null, 'export function tick(): void {}');
