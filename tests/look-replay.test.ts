@@ -30,6 +30,11 @@ async function dressed(): Promise<PrepFile> {
   lib.setLivery({ primary: '#aa3300', accent: '#00ff88', base: BASE_LOOK() });
   return lib.toFile('scripted');
 }
+/** The example library as it was before looks: no look on any design, the default colours. */
+async function bare(): Promise<PrepFile> {
+  const file = (await Library.withExamples()).toFile('scripted');
+  return { ...file, livery: undefined, designs: file.designs.map(({ look: _look, ...d }) => d) };
+}
 /** Red builds a miner at tick 0, gives it a new look at tick 100 and builds another; then changes its colours at tick 200. */
 const red: Policy = async (obs, tools) => {
   if (obs.tick === 0) await tools.call('queue_build', { design: 'miner' });
@@ -37,7 +42,7 @@ const red: Policy = async (obs, tools) => {
   if (obs.tick === 200) await tools.call('set_livery', { primary: '#2255cc' });
 };
 const blue: Policy = async (obs, tools) => { if (obs.tick === 0) await tools.call('queue_build', { design: 'miner' }); };
-const play = async (prep: PrepFile | null) => runMatch({ map: MAP, seed: 9, sites: [0, 1], rules: { tickCap: 300 }, factions: [scripted('red', red, prep), scripted('blue', blue)] });
+const play = async (prep: PrepFile) => runMatch({ map: MAP, seed: 9, sites: [0, 1], rules: { tickCap: 300 }, factions: [scripted('red', red, prep), scripted('blue', blue, await bare())] });
 
 describe('looks in a replay', () => {
   it('writes each design\'s look, and each faction\'s style as the match starts', async () => {
@@ -74,7 +79,7 @@ describe('looks in a replay', () => {
     const withLooks = parseReplay((await play(await dressed())).replay);
     expect((await verifyReplay(withLooks)).ok).toBe(true);
     // The same match with no looks anywhere: red's set_look still makes a new version of the design, so the commands agree.
-    const plain = parseReplay((await play(null)).replay);
+    const plain = parseReplay((await play(await bare())).replay);
     expect(withLooks.hashes).toEqual(plain.hashes);
     expect(withLooks.cmds).toEqual(plain.cmds);
     const resim = new Resim(withLooks);
