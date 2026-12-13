@@ -104,4 +104,5 @@ export async function cleanUp(): Promise<void> {
   }
   await E.DB.exec('DELETE FROM matches');
   await E.DB.exec('DELETE FROM creations');
+  await E.DB.exec('DELETE FROM fixtures');
 }

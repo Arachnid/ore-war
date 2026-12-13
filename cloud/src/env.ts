@@ -13,6 +13,8 @@ export interface Env extends LimitVars {
   RUNNER: DurableObjectNamespace;
   ASSETS?: Fetcher;
 
+  /** What an /api/admin request must present as `Authorization: Bearer …`. A secret; with none set, every admin call is refused. */
+  ADMIN_TOKEN?: string;
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */
   IP_HASH_SALT?: string;
   /** The asset served for `/m/:id` (the viewer) and for `/` (the standings). */

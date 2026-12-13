@@ -65,5 +65,8 @@
     "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
 
+  // Every minute the Worker starts the scheduled matches (fixtures) that are due: src/fixtures.ts.
+  "triggers": { "crons": ["* * * * *"] },
+
   "observability": { "enabled": true }
 }

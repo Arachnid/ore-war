@@ -7,7 +7,7 @@ import type { Env } from '../src/env';
 import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 import type { RunnerTarget } from '../src/runner';
 
-export { default } from '../src/worker';
+export { default, runFixtures } from '../src/worker';
 export { MatchRoom } from '../src/room';
 
 export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; RUNNER: DurableObjectNamespace<FakeRunner> };

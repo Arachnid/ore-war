@@ -2,6 +2,18 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: scheduled matches (fixtures)
+
+Nick asked for an admin interface that schedules matches. Nothing scheduled matches before; this is the queue under that screen (`cloud/src/fixtures.ts`, API in `cloud/README.md`).
+
+- **[call]** A fixture is a whole match request and a start time, nothing more: no recurring schedules, no round robin generator and no monthly spend cap yet. Those are in the admin mockup but Nick has not decided them; a queue is what each of them would feed.
+- **[call]** A Cron Trigger every minute starts what is due, at most 4 a run. A due fixture that finds every slot taken waits for the next run, in order, and is never dropped.
+- **[call]** A fixture that cannot start (request refused, runner down) is marked failed with the reason and is not retried: a retry could start a match hours late, and the admin can schedule it again.
+- **[call]** Admin calls carry `Authorization: Bearer <ADMIN_TOKEN>`, the same secret the gateway work uses for model matches. With no token set every admin call is refused: an unset secret must not mean an open admin API.
+- **[call]** The list of fixtures to come is public (`GET /api/fixtures`), so the site can show what is on next; a fixture scheduled with `public: false` is left out.
+- **[call]** A started fixture's stop token is thrown away. The wall clock limit still ends a match that runs long.
+- **Revisit:** a stop button for the admin; the local stand-in (`scripts/dev-hosted.ts`) has no fixtures.
+
 ## 2026-12-13: base hit points retuned against the rush
 
 ### 400 to 600

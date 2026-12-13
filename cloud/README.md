@@ -34,6 +34,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 5. **Tables.** `npx wrangler d1 migrations apply ore-war --remote`.
 6. **R2.** `npx wrangler r2 bucket create ore-war-replays`.
 7. **The salt for address hashes.** `npx wrangler secret put IP_HASH_SALT` and type any long random text. (The rate limit stores a salted hash of the creator's address, never the address. The first time, Wrangler may ask to create the Worker so it can hold the secret; say yes, or do this step after step 8.)
+7a. **The admin token.** `npx wrangler secret put ADMIN_TOKEN` and type a long random text. It is what `/api/admin/*` (scheduled matches) asks for as `Authorization: Bearer …`; with none set, every admin call is refused with `403`.
 8. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 9. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
 10. **Later deploys.** The same two commands of step 8. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`; apply it before deploying the Worker that reads them). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
@@ -95,6 +96,22 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 **`GET /api/matches?cursor=&limit=`**: `{ matches: MatchInfo[], cursor: string|null, running?: MatchInfo[] }`. `matches` are the finished (`done`) public matches, newest first, 24 a page (`limit` up to 100); pass `cursor` back for the next page; `null` means the end. The first page also carries `running`: the public matches in progress.
 
 **Pages.** `/` is the standings (`home.html`), `/matches` the gallery (`matches.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
+
+### Fixtures (scheduled matches)
+
+A fixture is a match request and a time. The Worker's cron (every minute, `triggers.crons` in `wrangler.jsonc`) starts each one when it is due, exactly as `POST /api/matches` would, without the per-address rate limit. The code is `src/fixtures.ts`; the table is `fixtures` (`0004_fixtures.sql`; apply it before deploying the Worker that reads it).
+
+**`GET /api/fixtures`**: `{ fixtures: Fixture[] }`, the public scheduled matches still to come, soonest first. Anyone may read it.
+
+**`GET /api/admin/fixtures`**: the same shape: every fixture still to come, then the latest 30 that started, failed or were cancelled.
+
+**`POST /api/admin/fixtures`** with `{ runAt /* ms since 1970, at most 90 days ahead */, match /* as POST /api/matches takes it */ }`: `201` with the `Fixture` (`{ id, created, runAt, status, map, tickCap, factions: [{name, adapter, model}], commentary, public, matchId, error }`). The match is checked as `POST /api/matches` checks it, and again when it starts. `409` when 200 are already waiting.
+
+**`DELETE /api/admin/fixtures/:id`**: cancels one that has not started: `204`; `409` if it is no longer `scheduled`.
+
+Every `/api/admin` call needs `Authorization: Bearer <ADMIN_TOKEN>`: `401` without it or with a wrong one, `403` on a server with no token set.
+
+When a fixture is due: with a free slot it becomes a match (`status: started`, `matchId`); with every slot taken it waits, in order, for the next run; if the request is refused or the runner does not start it is `failed` with the reason in `error`. A run starts at most 4. A fixture taken by a run that died before finishing is marked `failed` ("the start was interrupted") after ten minutes, not started late.
 
 ### Ratings
 
