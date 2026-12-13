@@ -120,11 +120,12 @@ export class DevBox extends Container<Env> {
   }
 
   /** The match is over: stop the box (it saves its disk) and let the next match have it. Only that match's call counts. */
-  async release(matchId: string): Promise<void> {
+  async release(matchId: string, played = true): Promise<void> {
     const cfg = await this.config();
     if (!cfg || cfg.matchId !== matchId) return;
     await this.ctx.storage.put('config', { ...cfg, deadline: 0 });
-    await this.ctx.storage.put('played', true);
+    // Only a match that began counts: one refused or failed before its first line leaves the player new.
+    if (played) await this.ctx.storage.put('played', true);
     await this.shutDown(matchId);
   }
 
@@ -315,9 +316,10 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first };
 }
 
-/** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. */
-export async function releaseBox(env: DevBoxEnv, model: string, matchId: string): Promise<void> {
+/** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. `played`:
+ *  the match began (its replay has lines), so the player is no longer new and gets no setup turn again. */
+export async function releaseBox(env: DevBoxEnv, model: string, matchId: string, played = true): Promise<void> {
   if (!env.DEVBOX) return;
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repoName(model)))) as unknown as { release(matchId: string): Promise<void> };
-  await box.release(matchId);
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repoName(model)))) as unknown as { release(matchId: string, played: boolean): Promise<void> };
+  await box.release(matchId, played);
 }

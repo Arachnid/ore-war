@@ -105,7 +105,7 @@ describe('dev boxes', () => {
       get: async () => { if (!exists) throw new Error('not found'); return fakeRepo(files); },
       create: async (name) => { created.push(name); exists = true; },
     };
-    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return { first: true }; }, release: async (m: string) => { released.push(`${n} ${m}`); } }) } as unknown as DurableObjectNamespace;
+    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return { first: true }; }, release: async (m: string, played: boolean) => { released.push(`${n} ${m} ${played}`); } }) } as unknown as DurableObjectNamespace;
     const box = await bootBox({ ARTIFACTS, DEVBOX }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
     expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
@@ -122,7 +122,8 @@ describe('dev boxes', () => {
     expect(box.setup.baseProgram).toBe('base');
     expect(box.setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1');
-    expect(released).toEqual(['player:anthropic-claude-haiku-5-5 m1']);
+    await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1', false); // refused before it began: still new
+    expect(released).toEqual(['player:anthropic-claude-haiku-5-5 m1 true', 'player:anthropic-claude-haiku-5-5 m1 false']);
     await releaseBox({}, 'x', 'm1');
     await expect(bootBox({}, { matchId: 'm1', model: 'x', token: 't', deadline: 1 })).rejects.toThrow(/not set up/);
     expect(await artifactsSnapshot(fakeRepo(files), 'main').read('nope')).toBeNull();
