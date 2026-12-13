@@ -1,0 +1,278 @@
+// Shots: a directed cut of a match. A shots file is an ordered list of shots, each a stretch of the replay with
+// a camera, a speed and a line of narration; the viewer's director plays it and a headless browser records it.
+// Here: the file format, its validator, the timing rule, and the director itself as a state machine with no page
+// (given the file and the milliseconds played, it says what should be on screen). See viewer/src/director-view.ts
+// for the part that drives the viewer. A shots file is written by a model: nothing in it is trusted.
+
+/** Where a shot looks. */
+export type ShotCamera =
+  | { x: number; y: number; zoom: number }   // fixed: this map cell at the centre
+  | { follow: number; zoom: number }         // keep a unit centred while it lives; where it was last, after
+  | { fit: 'map' }                           // the whole map
+  | { fit: { x: number; y: number; width: number; height: number } }; // these cells, as large as they fit
+export interface Shot {
+  from: number;                // first tick shown
+  to: number;                  // last tick shown, >= from
+  speed: number;               // ticks per second, 1..400; 0 holds on `from` (a still)
+  holdMs?: number;             // extra time on the last frame (or the still), at most 20000
+  camera: ShotCamera;
+  view?: 'truth' | number;     // whose sight the map is drawn in; default the truth
+  select?: number;             // unit whose inspector is open
+  narration: string;           // at most 400 characters; the caption for the length of the shot
+  notes?: number[];            // ids of notes to show while the shot plays
+}
+export interface ShotsFile {
+  version: 1;
+  replay: string;              // sha-256 hex of the uncompressed replay
+  author: string;              // model name, or "hand"
+  title: string;               // at most 100 characters
+  shots: Shot[];               // played in order; ticks may jump backwards
+}
+
+export const SHOT_LIMITS = {
+  title: 100, author: 100, narration: 400, holdMs: 20_000, speedMin: 1, speedMax: 400, zoomMin: 0.1, zoomMax: 8,
+  /** Note ids on one shot. */
+  notes: 32,
+  /** The whole cut, title card included. */
+  cutMs: 15 * 60 * 1000,
+  /** No cut within `cutMs` can have more, as each shot takes at least `SHOT_MIN_MS`. */
+  shots: 450,
+};
+/** Reading time: this long for each character of narration (or of the title), and never less than SHOT_MIN_MS. */
+export const MS_PER_CHARACTER = 50, SHOT_MIN_MS = 2000;
+
+const readMs = (text: string) => Math.max(SHOT_MIN_MS, text.length * MS_PER_CHARACTER);
+/** How long a shot's ticks take to play: nothing for a still. */
+export function playMs(shot: Shot): number { return shot.speed > 0 ? ((shot.to - shot.from + 1) / shot.speed) * 1000 : 0; }
+/** How long a shot is on screen: its ticks at its speed, then its hold; and at least long enough to read its narration. */
+export function shotMs(shot: Shot): number { return Math.max(playMs(shot) + (shot.holdMs ?? 0), readMs(shot.narration)); }
+/** How long the title card is up before the first shot: reading time, as for narration. Nothing without a title. */
+export function titleMs(file: ShotsFile): number { return file.title.trim() ? readMs(file.title) : 0; }
+/** When each shot starts, in milliseconds from the start of the cut (the title card comes first). */
+export function shotStarts(file: ShotsFile): number[] {
+  let at = titleMs(file);
+  return file.shots.map((s) => { const start = at; at += shotMs(s); return start; });
+}
+/** The length of the whole cut: the title card and every shot. */
+export function cutMs(file: ShotsFile): number { return file.shots.reduce((sum, s) => sum + shotMs(s), titleMs(file)); }
+
+// ---- validation ----
+
+export type ShotsResult = { ok: true; file: ShotsFile; warnings: string[] } | { ok: false; errors: string[] };
+type Fields = Record<string, unknown>;
+const isObject = (v: unknown): v is Fields => typeof v === 'object' && v !== null && !Array.isArray(v);
+const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+const isIndex = (v: unknown): v is number => typeof v === 'number' && Number.isInteger(v) && v >= 0;
+const minutes = (ms: number) => `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
+
+/**
+ * Check a shots file that has been parsed from JSON, and give back a clean copy: only the fields of the format,
+ * every one within its bounds. One message for each fault, saying where it is. Fields that are not in the format
+ * are dropped, with a warning each. `replay`: how many ticks and factions the replay has, when it is to hand, so
+ * that ticks and views that are not in it are faults too.
+ */
+export function validateShots(input: unknown, replay?: { length: number; factions: number }): ShotsResult {
+  const errors: string[] = [], warnings: string[] = [];
+  /** Warn of the fields of `o` that are not in `known`. */
+  const extras = (o: Fields, known: string[], where: string) => {
+    for (const k of Object.keys(o)) if (!known.includes(k)) warnings.push(`${where}: unknown field ${JSON.stringify(k.slice(0, 40))} dropped`);
+  };
+  const text = (v: unknown, where: string, max: number): string => {
+    if (typeof v !== 'string') { errors.push(`${where}: must be a string`); return ''; }
+    if (v.length > max) errors.push(`${where}: ${v.length} characters; at most ${max}`);
+    return v;
+  };
+  if (!isObject(input)) return { ok: false, errors: ['a shots file must be a JSON object'] };
+  extras(input, ['version', 'replay', 'author', 'title', 'shots'], 'file');
+  if (input.version !== 1) errors.push('version: must be 1');
+  let replayName = '';
+  if (typeof input.replay !== 'string' || !/^[0-9a-f]{64}$/i.test(input.replay)) errors.push('replay: must be the SHA-256 of the replay, as 64 hex digits');
+  else replayName = input.replay.toLowerCase();
+  const author = text(input.author, 'author', SHOT_LIMITS.author), title = text(input.title, 'title', SHOT_LIMITS.title);
+  if (typeof input.author === 'string' && !author.trim()) errors.push('author: must not be empty (a model name, or "hand")');
+
+  const shots: Shot[] = [];
+  if (!Array.isArray(input.shots)) errors.push('shots: must be a list');
+  else if (!input.shots.length) errors.push('shots: must have at least one shot');
+  else if (input.shots.length > SHOT_LIMITS.shots) errors.push(`shots: ${input.shots.length} shots; at most ${SHOT_LIMITS.shots}`);
+  else input.shots.forEach((raw: unknown, i: number) => {
+    const where = `shots[${i}]`, before = errors.length;
+    if (!isObject(raw)) { errors.push(`${where}: must be an object`); return; }
+    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'view', 'select', 'narration', 'notes'], where);
+    const { from, to, speed, holdMs, view, select, notes } = raw;
+    const last = replay ? replay.length - 1 : Infinity;
+    if (!isIndex(from)) errors.push(`${where}.from: must be a tick (a whole number, 0 or more)`);
+    else if (from > last) errors.push(`${where}.from: tick ${from} is past the end of the replay (its last tick is ${last})`);
+    if (!isIndex(to)) errors.push(`${where}.to: must be a tick (a whole number, 0 or more)`);
+    else if (to > last) errors.push(`${where}.to: tick ${to} is past the end of the replay (its last tick is ${last})`);
+    else if (isIndex(from) && to < from) errors.push(`${where}.to: tick ${to} is before from (${from}); to replay a moment, add another shot`);
+    if (!isNumber(speed) || (speed !== 0 && (speed < SHOT_LIMITS.speedMin || speed > SHOT_LIMITS.speedMax))) errors.push(`${where}.speed: must be 0 (a still) or from ${SHOT_LIMITS.speedMin} to ${SHOT_LIMITS.speedMax} ticks a second`);
+    else if (speed === 0 && to !== from && isIndex(from) && isIndex(to)) warnings.push(`${where}: speed 0 is a still on from (${from}); to (${to}) is not shown`);
+    if (holdMs !== undefined && (!isNumber(holdMs) || holdMs < 0 || holdMs > SHOT_LIMITS.holdMs)) errors.push(`${where}.holdMs: must be from 0 to ${SHOT_LIMITS.holdMs}`);
+    const camera = cameraOf(raw.camera, `${where}.camera`, errors, extras);
+    if (view !== undefined && view !== 'truth' && !isIndex(view)) errors.push(`${where}.view: must be "truth" or a faction's number`);
+    else if (replay && typeof view === 'number' && view >= replay.factions) errors.push(`${where}.view: there is no faction ${view} (the replay has ${replay.factions})`);
+    if (select !== undefined && !isIndex(select)) errors.push(`${where}.select: must be a unit's id`);
+    const narration = text(raw.narration, `${where}.narration`, SHOT_LIMITS.narration);
+    if (notes !== undefined) {
+      if (!Array.isArray(notes) || !notes.every((n) => isIndex(n) && n >= 1)) errors.push(`${where}.notes: must be a list of note ids (whole numbers from 1)`);
+      else if (notes.length > SHOT_LIMITS.notes) errors.push(`${where}.notes: ${notes.length} notes; at most ${SHOT_LIMITS.notes}`);
+    }
+    if (errors.length > before || !camera) return;
+    shots.push({
+      from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera,
+      ...(view !== undefined ? { view: view as 'truth' | number } : {}), ...(select !== undefined ? { select: select as number } : {}),
+      narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}),
+    });
+  });
+  if (errors.length) return { ok: false, errors };
+  const file: ShotsFile = { version: 1, replay: replayName, author, title, shots };
+  const total = cutMs(file);
+  if (total > SHOT_LIMITS.cutMs) return { ok: false, errors: [`the cut is ${minutes(total)} long; at most ${minutes(SHOT_LIMITS.cutMs)}`] };
+  return { ok: true, file, warnings };
+}
+
+/** A clean copy of a camera, or null (with the faults added to `errors`). */
+function cameraOf(c: unknown, where: string, errors: string[], extras: (o: Fields, known: string[], where: string) => void): ShotCamera | null {
+  const before = errors.length;
+  const zoom = (v: unknown) => {
+    if (!isNumber(v) || v < SHOT_LIMITS.zoomMin || v > SHOT_LIMITS.zoomMax) errors.push(`${where}.zoom: must be from ${SHOT_LIMITS.zoomMin} to ${SHOT_LIMITS.zoomMax}`);
+    return v as number;
+  };
+  if (!isObject(c)) { errors.push(`${where}: must be {x, y, zoom}, {follow, zoom}, {fit: "map"} or {fit: {x, y, width, height}}`); return null; }
+  if ('fit' in c) {
+    extras(c, ['fit'], where);
+    const fit = c.fit;
+    if (fit === 'map') return { fit: 'map' };
+    if (!isObject(fit)) { errors.push(`${where}.fit: must be "map" or {x, y, width, height}`); return null; }
+    extras(fit, ['x', 'y', 'width', 'height'], `${where}.fit`);
+    const { x, y, width, height } = fit;
+    if (!isNumber(x) || !isNumber(y)) errors.push(`${where}.fit: x and y must be numbers (a map cell)`);
+    if (!isNumber(width) || !isNumber(height) || width <= 0 || height <= 0) errors.push(`${where}.fit: width and height must be more than 0 (in cells)`);
+    return errors.length > before ? null : { fit: { x: x as number, y: y as number, width: width as number, height: height as number } };
+  }
+  if ('follow' in c) {
+    extras(c, ['follow', 'zoom'], where);
+    if (!isIndex(c.follow)) errors.push(`${where}.follow: must be a unit's id`);
+    const z = zoom(c.zoom);
+    return errors.length > before ? null : { follow: c.follow as number, zoom: z };
+  }
+  extras(c, ['x', 'y', 'zoom'], where);
+  if (!isNumber(c.x) || !isNumber(c.y)) errors.push(`${where}: x and y must be numbers (a map cell)`);
+  const z = zoom(c.zoom);
+  return errors.length > before ? null : { x: c.x as number, y: c.y as number, zoom: z };
+}
+
+// ---- the camera ----
+
+/** The viewer's camera: the map position at the centre of the view, in cells (a cell's centre is at +0.5), and the zoom. */
+export interface CameraAt { x: number; y: number; zoom: number }
+/** The part of the map a fitted view leaves as margin, as the viewer's own Fit does. */
+const FIT_MARGIN = 0.96;
+
+/**
+ * Turn a shot's camera into the viewer's. `viewport`: the size of the map's part of the page in pixels, and how
+ * many pixels a cell is at zoom 1. `unit`: where the followed unit is (its cell, with fraction while it moves),
+ * or null if it is nowhere to be found, in which case the view is centred on the map.
+ */
+export function resolveCamera(camera: ShotCamera, viewport: { width: number; height: number; cell: number }, map: { width: number; height: number }, unit: { x: number; y: number } | null = null): CameraAt {
+  const clamp = (zoom: number) => Math.max(SHOT_LIMITS.zoomMin, Math.min(SHOT_LIMITS.zoomMax, zoom));
+  /** The zoom at which so many cells fit the view. */
+  const fit = (cols: number, rows: number) => (viewport.width > 0 && viewport.height > 0
+    ? clamp(Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN) : 1);
+  if ('fit' in camera) {
+    if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
+    const r = camera.fit;
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: fit(r.width, r.height) };
+  }
+  if ('follow' in camera) return unit ? { x: unit.x + 0.5, y: unit.y + 0.5, zoom: clamp(camera.zoom) } : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
+  return { x: camera.x + 0.5, y: camera.y + 0.5, zoom: clamp(camera.zoom) };
+}
+
+// ---- the director ----
+
+/** What should be on screen at a moment of the cut. */
+export interface DirectorState {
+  /** The title card is up; a shot is on; or the cut has ended (its last frame stays). */
+  phase: 'title' | 'shot' | 'done';
+  /** Which shot, from 0: the first during the title card, the last once done. */
+  shot: number;
+  /** Milliseconds into the cut, and its whole length. */
+  ms: number; total: number;
+  /** Milliseconds into this shot, and its length. */
+  shotMs: number; shotLength: number;
+  /** The tick to show; `time` is the same with the fraction of the way to the next, for smooth movement. */
+  tick: number; time: number;
+  /** The shot's ticks are running: false on a still, during a hold, on the title card and at the end. */
+  moving: boolean;
+  /** The shot's ticks per second (0: a still). */
+  speed: number;
+  camera: ShotCamera;
+  view: 'truth' | number;
+  /** The unit whose inspector is open, or null. */
+  select: number | null;
+  /** The title to show as a card, or '' when no card is up. */
+  title: string;
+  /** The narration to show, or '' (as during the title card). */
+  caption: string;
+  /** Ids of the notes to show with this shot. */
+  notes: number[];
+  playing: boolean; done: boolean;
+}
+
+/**
+ * Plays a cut, as a clock and nothing more: tell it how much time has passed (`advance`) and read `state`.
+ * It starts paused at the beginning, on the title card if the file has a title.
+ */
+export class Director {
+  /** When each shot starts, and how long the whole cut is, in milliseconds. */
+  readonly starts: number[];
+  readonly total: number;
+  private ms = 0;
+  private running = false;
+
+  /** `file`: a validated shots file (see `validateShots`). */
+  constructor(readonly file: ShotsFile) {
+    this.starts = shotStarts(file);
+    this.total = cutMs(file);
+  }
+
+  get playing(): boolean { return this.running; }
+  /** Play from where the cut stands; from the start, if it has ended. */
+  play(): void { if (this.ms >= this.total) this.ms = 0; this.running = true; }
+  pause(): void { this.running = false; }
+  toggle(): void { if (this.running) this.pause(); else this.play(); }
+  /** Go back to the start and play. */
+  restart(): void { this.ms = 0; this.running = true; }
+  /** Go to the start of a shot (the nearest there is, for a number out of range). Playing or paused, it stays so. */
+  seek(shot: number): void { this.seekMs(this.starts[Math.max(0, Math.min(this.starts.length - 1, Math.round(shot) || 0))]); }
+  /** Go to a moment of the cut, in milliseconds from its start. */
+  seekMs(ms: number): void { this.ms = Math.max(0, Math.min(this.total, ms || 0)); }
+  /** Time has passed: move on by so many milliseconds if playing, and stop at the end. Gives the new state. */
+  advance(ms: number): DirectorState {
+    if (this.running && ms > 0) {
+      this.ms = Math.min(this.total, this.ms + ms);
+      if (this.ms >= this.total) this.running = false;
+    }
+    return this.state;
+  }
+  get state(): DirectorState { return { ...this.at(this.ms), playing: this.running }; }
+
+  /** What is on screen at a moment of the cut, whatever the director is doing now. */
+  at(ms: number): DirectorState {
+    const { shots, title } = this.file, total = this.total;
+    const now = Math.max(0, Math.min(total, ms)), done = now >= total, onTitle = !done && now < this.starts[0];
+    let i = shots.length - 1;
+    while (i > 0 && this.starts[i] > now) i--;
+    const shot = shots[i], length = shotMs(shot), into = onTitle ? 0 : Math.min(length, now - this.starts[i]);
+    // Each tick is on for 1/speed seconds; the last one stays until the shot is over.
+    const time = shot.speed > 0 ? Math.min(shot.to, shot.from + (into * shot.speed) / 1000) : shot.from;
+    return {
+      phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
+      tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed: shot.speed,
+      camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
+      title: onTitle ? title : '', caption: onTitle ? '' : shot.narration, notes: shot.notes ? [...shot.notes] : [],
+      playing: false, done,
+    };
+  }
+}
