@@ -264,7 +264,7 @@ Copy `examples/models.json` and edit it. Each faction has:
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
 | `effort` | `low`, `medium` or `high`, sent as `reasoning_effort`. Left out by default: some models refuse it together with tools. |
 | `maxTokensParam` | With `baseUrl` only: `max_tokens` for servers that do not know `max_completion_tokens`. |
-| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5` and `anthropic/claude-fable-5` have built-in prices. |
+| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. Every text-generation model in Cloudflare's catalogue has a built-in list price (`src/harness/catalogue-prices.json`, refreshed by `npx tsx scripts/catalogue-prices.ts`; tiered prices keep the short-context tier). Workers AI (`@cf/…`) and custom providers have none. |
 
 Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
 
