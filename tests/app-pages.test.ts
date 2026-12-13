@@ -104,6 +104,54 @@ describe('home', () => {
   });
 });
 
+describe('a model', () => {
+  it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
+    await page.goto(`${api.url}/`);
+    await page.locator('#standings-rows a', { hasText: 'claude-opus-5-5' }).click();
+    await page.waitForSelector('#history a');
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models?name=claude-opus-5-5');
+    expect(await page.locator('#name').innerText()).toBe('claude-opus-5-5');
+    expect(await page.locator('#rating').innerText()).toBe('1104');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
+    expect(await page.locator('#spread').innerText()).toBe('±212');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated matches 4');
+    expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);
+    expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
+    expect(await page.locator('#graph circle').count()).toBe(4);
+    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated matches, with its uncertainty');
+    expect(await page.locator('#history a').count()).toBe(4);
+    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/m/${fakeId(103)}`);
+    expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-model-desktop.png'), fullPage: true });
+  });
+
+  it('fits a phone, the graph scrolling in its own box', async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    await page.waitForSelector('#history a');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
+  });
+
+  it('says so for a model with no rated matches, for no name, and for a failed load', async () => {
+    await page.goto(`${api.url}/models?name=${encodeURIComponent('<b>nobody</b>')}`);
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No rated matches for this model.');
+    expect(await page.locator('#profile').isHidden()).toBe(true);
+    await page.goto(`${api.url}/models`);
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No model named.');
+    expect(await page.locator('#state a').getAttribute('href')).toBe('/');
+    api.ratingsError = 'the database is asleep';
+    await page.goto(`${api.url}/models?name=scripted`);
+    await expect.poll(() => page.locator('#state [role="alert"]').innerText()).toBe('Could not load the model. the database is asleep');
+    api.ratingsError = null;
+    await page.locator('#state button').click();
+    await page.waitForSelector('#history a');
+    expect(await page.locator('#name').innerText()).toBe('scripted');
+  });
+});
+
 describe('gallery', () => {
   it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
     await page.goto(`${api.url}/matches`);

@@ -1,15 +1,15 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
 import { cutPath, watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
-import { ratingsPath, type ModelRating, type RatingsPage } from '../../../src/server/ratings';
+import { modelRatingPath, ratingsPath, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, ModelRating, RatingsPage };
+export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, ModelRating, ModelRatingPage, RatingChange, RatingsPage };
 
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', gallery: '/matches', newMatch: '/new', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', gallery: '/matches', model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -47,6 +47,13 @@ export async function listMatches(cursor?: string | null, doFetch: Fetch = theFe
 export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPage> {
   const page = await json<RatingsPage>(doFetch, ratingsPath, { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.models)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
+}
+
+/** One model's rating, its position and its rated matches, newest first. A model with none is a 404. */
+export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
+  const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
+  if (!page || !page.model || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
   return page;
 }
 
