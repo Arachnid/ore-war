@@ -40,7 +40,10 @@ async function standIn(delayMs: number) {
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-'));
   copyViewerDist(join(work, 'dist'));
-  model = await standIn(400);
+  // Slow on purpose. Red only ever holds position, so blue's raiders end the match on their own at about tick 2,300:
+  // two dozen wake-ups. At 400 ms a wake-up that left under ten seconds to load a second tab and press Stop, and a
+  // slow CI machine once lost that race (the match ended by itself, not 'stop-requested'). 1,200 ms leaves half a minute.
+  model = await standIn(1200);
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
   hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
   browser = await chromium.launch();
