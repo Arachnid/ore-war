@@ -2,6 +2,16 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: critics' review, acted on
+
+The owner asked for every recommendation of the critics' review (2026-12-13) except the fuel changes and revealing base sites. One feature per pull request; each adds its entry here.
+
+### Tiebreak at the cap: damage dealt to bases
+- **Chosen:** survivors with equal base hit points are ranked by the damage their own shots did to other factions' bases (`FactionState.baseDamage`; shots at one's own base do not count). Equal on both is still a draw. The replay version is now 3, since the state that is hashed has a new field.
+- **Why:** it was the tiebreak this log already named, and it rewards attacking, not hoarding.
+- **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
+- **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
