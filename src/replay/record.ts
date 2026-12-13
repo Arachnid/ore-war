@@ -4,6 +4,8 @@ import type { Match } from '../sim/sim';
 import type { Command, MapFile, TickRecord } from '../sim/types';
 import { REPLAY_VERSION, b64encode } from './format';
 import type { ReplayWriter } from './writer';
+import type { Livery, Look } from '../look/types';
+import { FACTION_COLOURS } from '../palette';
 
 /** Writes a match into a replay as it runs. */
 export class MatchRecorder {
@@ -13,9 +15,14 @@ export class MatchRecorder {
   header(map: MapFile, seed: number, factions: { name: string; site: number; model: string; instructions?: string }[], oneShot = false): void {
     this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: PARTS, factions, ...(oneShot ? { oneShot: true } : {}) });
   }
-  design(id: number): void {
+  /** `look`: how the design is drawn, when its agent gave it one. The simulator does not know of looks, so it comes from the caller. */
+  design(id: number, look?: Look | null): void {
     const d = this.m.designs[id];
-    this.w.push({ k: 'design', id, faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: b64encode(d.wasm) });
+    this.w.push({ k: 'design', id, faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: b64encode(d.wasm), ...(look ? { look } : {}) });
+  }
+  /** How a faction is drawn from the current tick on. */
+  style(faction: number, livery: Livery, baseLook: Look | null): void {
+    this.w.push({ k: 'style', tick: this.m.state.tick, faction, livery: { ...livery }, team: FACTION_COLOURS[faction % FACTION_COLOURS.length], ...(baseLook ? { baseLook } : {}) });
   }
   /** Call with the commands about to be applied at the current tick. */
   commands(commands: Command[]): void {

@@ -26,7 +26,7 @@ function tiny(ticks: TickLine[], wakes: Replay['wakes'] = []): Replay {
     header: { k: 'header', version: 1, map: { name: 'tiny', width: 40, height: 10, rows, deposits: [], sites: [] }, seed: 1, rules: RULES, parts: PARTS,
       factions: [{ name: 'red', site: 0, model: 'm' }, { name: 'blue', site: 1, model: 'm' }, { name: 'amber', site: 2, model: 'm' }] },
     designs: [10, 11, 12].map((id) => ({ k: 'design' as const, id, faction: id - 10, name: `scout${id - 10}`, kind: 'bot' as const, parts: parts(2), source: '', wasm: '' })),
-    cmds: [], wakes, ticks, mems: [], hashes: [],
+    cmds: [], wakes, ticks, mems: [], hashes: [], styles: [],
   };
 }
 

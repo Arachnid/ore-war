@@ -2,6 +2,7 @@
 // and everything needed to re-run it. Shared by the harness, the verifier and the viewer.
 import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
+import type { Livery, Look } from '../look/types';
 
 /** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command). */
 export const REPLAY_VERSION = 2;
@@ -12,7 +13,14 @@ export interface HeaderLine {
   /** True for a one-shot match: agents were woken at tick 0 only. */
   oneShot?: boolean;
 }
-export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string }
+/** `look`: how bots built from this design are drawn; left out, the default look for its parts. Not needed to re-run. */
+export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string; look?: Look }
+/**
+ * How a faction is drawn from this tick on: its two colours, the team colour the game gave it (0xRRGGBB), and
+ * the look of its base (left out: the default base). One per faction as the match starts, and one more each
+ * time its agent changes them. For spectators; not needed to re-run. Replays from before looks have none.
+ */
+export interface StyleLine { k: 'style'; tick: number; faction: number; livery: Livery; team: number; baseLook?: Look }
 /** Commands applied to the simulator at the start of this tick, in order. These are the match's only inputs. */
 export interface CmdLine { k: 'cmd'; tick: number; commands: Command[] }
 /** What one agent saw, said and did at one wake-up. For spectators and analysis; not needed to re-run. */
@@ -30,11 +38,12 @@ export interface HashLine { k: 'hash'; t: number; h: string }
  *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
  *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
 export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
-export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
+export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
 
 export interface Replay {
   header: HeaderLine; designs: DesignLine[]; cmds: CmdLine[]; wakes: WakeLine[];
   ticks: TickLine[]; mems: MemLine[]; hashes: HashLine[]; end?: EndLine;
+  styles: StyleLine[];
 }
 
 export function b64encode(bytes: Uint8Array): string {

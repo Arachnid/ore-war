@@ -137,7 +137,7 @@ export class ToolExecutor {
     const have = this.registered.get(d.name);
     if (have && have.design === d) return have.id; // a re-saved design is a new object
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
-    recorder?.design(id);
+    recorder?.design(id, d.look);
     this.registered.set(d.name, { id, design: d });
     return id;
   }
@@ -207,6 +207,7 @@ export class ToolExecutor {
           schema: obj({ primary: STR, accent: STR, base: LOOK_ARG }) },
         run: (a) => {
           const { warnings } = this.lib.setLivery(a);
+          this.link?.recorder?.style(this.link.faction, this.lib.livery, this.lib.baseLook); // spectators see the change from this tick
           const { primary, accent } = this.lib.livery;
           const look = a.base === undefined || a.base === null ? { text: warnings.length ? ` Not everything fitted:\n${warnings.map((w) => `- ${w}`).join('\n')}` : '', png: undefined } : this.looked(warnings, 'base');
           return ok(`livery: primary ${primary}, accent ${accent}; base look: ${this.lib.baseLook ? 'your own' : 'the default'}.${look.text}`, look.png);
