@@ -15,7 +15,9 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 | `src/room.ts` | `MatchRoom`: start, relay, buffer, finish, the clock |
 | `src/runner.ts` | `RunnerClient` (start, events, replay, stop, shutdown), the HTTP client for it, the event-stream parser |
 | `src/container.ts` | `RunnerContainer`: the runner image as a Durable Object |
-| `src/validate.ts`, `src/env.ts`, `src/protocol.ts` | Request checks, limits, wire types |
+| `src/validate.ts`, `src/limits.ts`, `src/routes.ts` | Request checks, limits, page routes: nothing from Workers in them, so `scripts/dev-hosted.ts` uses the same |
+| `src/env.ts` | Bindings |
+| `../src/server/api.ts`, `protocol.ts` | The wire types: the API's and the runner's. The Worker, the pages and the viewer all import these |
 | `test/` | Tests in the Workers runtime, with a fake runner in the Container's place |
 
 ## Deploying (the owner's steps)
@@ -55,11 +57,11 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/gallery` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the gallery, `gallery.html`). |
 | `IP_HASH_SALT` | (secret) | See step 7. |
 
-The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
+The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
 ## The API
 
-Errors are `{ "error": "<text>" }` with a 4xx or 5xx status. Ids are 16 characters, `a-z0-9`. Times are milliseconds since 1970.
+The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Errors are `{ "error": "<text>" }` with a 4xx or 5xx status. Ids are 16 characters, `a-z0-9`. Times are milliseconds since 1970.
 
 **`POST /api/matches`**: body is the spec's `MatchRequest` plus an optional `"public": false` to keep the match out of the gallery. Unknown fields are refused. Answers `201 { "id", "watchUrl": "/m/<id>", "stopToken" }`. The stop token is 64 hex characters, shown this once; only its SHA-256 is stored. The request is checked (shape, `rules.tickCap` at most 9000, `spendCapUsd`, `baseUrl` https and not an obviously private host), a seed is chosen if there is none, the default spend cap is added, then the room boots the Container and hands the request to the runner **before answering**, so a refusal by the runner (an unknown map, a base URL it will not call) comes back as `400` with the runner's words and nothing is left behind. Other answers: `413` body too large, `429` rate limit (`Retry-After`), `503` at the concurrency limit (`Retry-After: 60`), `502` the runner did not start (the match exists, as failed).
 
@@ -74,11 +76,11 @@ Errors are `{ "error": "<text>" }` with a 4xx or 5xx status. Ids are 16 characte
 
 `place` is 0 for the best and shared by factions that drew; `model` is the name the replay's header gives once the match has begun.
 
-**`GET /api/matches/:id/live`**: a WebSocket. Each message is one runner event as JSON, `{ seq, type: 'status'|'lines'|'error', ... }`, exactly as the runner sent it. A new watcher is first sent what the room has, in order: every `lines` event, `error` events, and the latest `status` only (older ones are superseded). `?from=<seq>` asks for events numbered `seq` and up, for a watcher that reconnects. The socket is closed with code 1000 after the final status (`done` or `failed`). The text message `ping` is answered `pong`. Once the match has been over for `LIVE_TAIL_S` the upgrade is refused with `410 { error, replayUrl }`: load the replay instead.
+**`GET /api/matches/:id/live`**: a WebSocket. Each message is one runner event as JSON, `{ seq, type: 'status'|'lines'|'error', ... }`, exactly as the runner sent it. A new watcher is first sent what the room has, in order: every `lines` event, `error` events, and the latest `status` only (older ones are superseded). `?from=<seq>` asks for events numbered `seq` and up (the runner counts from 1), for a watcher that reconnects: the viewer sends the number after the last one it saw. The socket is closed with code 1000 after the final status (`done` or `failed`). The text message `ping` is answered `pong`. Once the match has been over for `LIVE_TAIL_S` the upgrade is refused with `410 { error, replayUrl }`: load the replay instead.
 
 **`GET /api/matches/:id/replay`**: the gzip replay (`application/gzip`; a file, not a content encoding). From R2 once saved (cached for good when the match is `done`); while the match is live, the replay so far, straight from the runner. `404` if there is none.
 
-**`POST /api/matches/:id/stop`**: the stop token as `Authorization: Bearer <token>` or as `{ "stopToken": "<token>" }`. `202 { "ok": true }`: the match ends at its next wake-up and finishes as `done`, with its replay. `403` wrong or missing token (compared as hashes, in constant time), `409` the match is not running.
+**`POST /api/matches/:id/stop`**: the stop token as `Authorization: Bearer <token>` (what the watch page sends), or in a JSON body as `{ "stopToken": "<token>" }`. `202 { "ok": true }`: the match ends at its next wake-up and finishes as `done`, with its replay. `403` wrong or missing token (compared as hashes, in constant time), `409` the match is not running.
 
 **`GET /api/matches?cursor=&limit=`**: `{ matches: MatchInfo[], cursor: string|null, running?: MatchInfo[] }`. `matches` are the finished (`done`) public matches, newest first, 24 a page (`limit` up to 100); pass `cursor` back for the next page; `null` means the end. The first page also carries `running`: the public matches in progress.
 
@@ -106,7 +108,7 @@ When the buffer passes its bound the oldest `lines` events are deleted. A watche
 { "type": "gap", "from": 812, "line": 20455, "replayUrl": "/api/matches/<id>/replay" }
 ```
 
-meaning: the next `lines` event you get is number `from`, and its first line is line `line` of the replay file, counting from 0. The watcher fetches the replay so far from `replayUrl` (the runner's copy while the match is live), takes its first `line` lines, and continues from the stream. The message has no `seq` so it does not disturb a client's sequence bookkeeping. **The viewer does not handle `gap` yet**: the default bound (256 MB of event JSON) is meant to be more than a full match produces, so it should not occur, but that has not been measured against a 9000-tick match with model factions. If matches reach it, raise the bound or teach the viewer.
+meaning: the next `lines` event you get is number `from`, and its first line is line `line` of the replay file, counting from 0. The watcher fetches the replay so far from `replayUrl` (the runner's copy while the match is live), takes its first `line` lines, and continues from the stream. The message has no `seq` so it does not disturb a client's sequence bookkeeping. The viewer does exactly that (`SocketSource` in `viewer/src/live.ts`), holding back what arrives meanwhile. The default bound (256 MB of event JSON) is meant to be more than a full match produces, so a gap should be rare; that has not been measured against a 9000-tick match with model factions.
 
 Why not the alternatives: chunks in R2 would need the room to rebuild history from many objects for each joiner and cost a write per batch; keeping history only in memory loses it on eviction and is capped by the 128 MB isolate.
 
@@ -127,6 +129,10 @@ npx wrangler dev                                      # http://localhost:8787
 ```
 
 Without Docker, run the runner by itself (`npm run serve` at the repository root) and the tests here.
+
+## Without Cloudflare
+
+`npm run dev:hosted` (at the repository root) serves the same pages and API from one Node process, with a runner process per match in place of the Container and memory in place of D1; see the main README. It is for development and for the end-to-end test (`tests/hosted-e2e.test.ts`), which is where the pages, the viewer, this API's shapes and the real runner are run together. The Worker and the room themselves are only run by the tests below, against a fake runner.
 
 ## Tests
 
@@ -150,4 +156,3 @@ Covered: the full life of a match (create, live lines in order, done, replay in 
 - **Nothing is ever deleted** from D1 or R2. Add an R2 lifecycle rule or a cron Worker when storage matters.
 - **No CORS headers**: the API is for the app on the same origin.
 - **`public` on the create body** is an addition to the spec's `MatchRequest`.
-- **Types are mirrored** in `src/protocol.ts` from the runner's `src/server/protocol.ts`; unify them now that both exist.

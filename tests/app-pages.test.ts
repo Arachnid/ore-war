@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
-import { cannedMatches, cannedRunning, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
@@ -29,7 +29,7 @@ beforeEach(async () => {
   page = await context.newPage();
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
   // and not the viewer, which the last step of a create opens with no match behind it.
-  const ours = () => !page.url().includes('/index.html');
+  const ours = () => !page.url().includes('/m/');
   page.on('console', (m) => { consoleText.push(m.text()); if (m.type() === 'error' && ours() && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
   page.on('pageerror', (e) => { if (ours()) errors.push(String(e)); });
 });
@@ -46,14 +46,14 @@ describe('gallery', () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').count()).toBe(3);
-    expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual(['m-107', 'm-106', 'm-105']);
+    expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual([fakeId(107), fakeId(106), fakeId(105)]);
     const first = (await rowsOf('#matches').first().innerText()).replace(/\s+/g, ' ');
     expect(first).toContain('faultline');
     expect(first).toMatch(/red claude-opus-5-5 1st blue claude-sonnet-5-5 2nd/);
     expect(first).toContain('4,312 / 6,000');
     expect(first).toContain('$8.60');
     expect(await rowsOf('#matches').first().locator('time').getAttribute('datetime')).toBe('2026-12-13T18:30:00.000Z');
-    expect(await rowsOf('#matches').first().locator('a.watch').getAttribute('href')).toBe('/index.html?match=m-107');
+    expect(await rowsOf('#matches').first().locator('a.watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // a draw: both first, and a spend with one faction unpriced
     expect(await rowsOf('#matches').nth(1).locator('.place').allInnerTexts()).toEqual(['1st=', '1st=']);
     expect(await rowsOf('#matches').nth(1).innerText()).toContain('$3.05+');
@@ -84,7 +84,7 @@ describe('gallery', () => {
     await more.focus();
     await page.keyboard.press('Enter');
     await expect.poll(() => rowsOf('#matches').count()).toBe(6);
-    expect(await page.evaluate(() => document.activeElement?.closest('article')?.getAttribute('data-id'))).toBe('m-104'); // focus lands on the first new row
+    expect(await page.evaluate(() => document.activeElement?.closest('article')?.getAttribute('data-id'))).toBe(fakeId(104)); // focus lands on the first new row
     expect(await rowsOf('#matches').nth(3).innerText()).toMatch(/Failed/);
     await more.click();
     await expect.poll(() => rowsOf('#matches').count()).toBe(7);
@@ -98,7 +98,7 @@ describe('gallery', () => {
     api.pageSize = 10;
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#matches article.match');
-    const odd = page.locator('article.match[data-id="m-103"]');
+    const odd = page.locator(`article.match[data-id="${fakeId(103)}"]`);
     expect(await odd.locator('.name').first().innerText()).toBe('<img src=x onerror="window.__xss=1">');
     expect(await odd.locator('.model').first().innerText()).toBe('<b>bold</b>');
     expect(await odd.locator('img, b b').count()).toBe(0);
@@ -211,8 +211,9 @@ describe('new match form', () => {
       'Faction 1: enter the API key for this model.',
       'Faction 2: another faction is already called "red".',
       'Faction 2: the base URL must start with https://.',
+      'Faction 2: enter the API key for this model.',
       'The tick cap must be a whole number from 100 to 9000.',
-      'The spend cap must be an amount in dollars above 0 and no more than 100, for example 5.',
+      'The spend cap must be an amount in dollars above 0 and no more than 50, for example 5.',
       'The seed must be a whole number from 0 to 4294967295, or left empty.',
     ]);
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('errors');
@@ -222,7 +223,7 @@ describe('new match form', () => {
     expect(await model.getAttribute('aria-invalid')).toBe('true');
     expect(await page.locator(`#${await model.getAttribute('id')}-error`).innerText()).toMatch(/say which model plays/);
     // a link in the summary puts the keyboard in its field
-    await page.locator('#errors-list a').nth(4).click();
+    await page.locator('#errors-list a').nth(5).click();
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('tick-cap');
     expect(api.posts).toEqual([]);
     expect(await page.locator('#done').isHidden()).toBe(true);
@@ -270,9 +271,9 @@ describe('new match form', () => {
       ],
       spendCapUsd: 7.5,
     }]);
-    const id = 'm-201', token = api.tokens.get(id)!;
-    expect(await page.locator('#watch-link').innerText()).toBe(`${api.url}/index.html?match=${id}`);
-    expect(await page.locator('#watch-go').getAttribute('href')).toBe(`/index.html?match=${id}`);
+    const id = fakeId(201), token = api.tokens.get(id)!;
+    expect(await page.locator('#watch-link').innerText()).toBe(`${api.url}/m/${id}`);
+    expect(await page.locator('#watch-go').getAttribute('href')).toBe(`/m/${id}`);
     expect(await page.locator('#stop-token').innerText()).toBe(token);
     expect(await page.locator('#keep-note').innerText()).toMatch(/Keep this token/);
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('done');
@@ -295,14 +296,14 @@ describe('new match form', () => {
     // the helper the watch page will use works with what was kept: the token stops the match
     const stopped = await page.evaluate(async ([matchId, key]) => {
       const t = sessionStorage.getItem(key)!;
-      const res = await fetch(`/api/matches/${matchId}/stop`, { method: 'POST', headers: { authorization: `Bearer ${t}`, 'content-type': 'application/json' }, body: JSON.stringify({ stopToken: t }) });
+      const res = await fetch(`/api/matches/${matchId}/stop`, { method: 'POST', headers: { authorization: `Bearer ${t}` } });
       return res.status;
     }, [id, `orewar.stop.${id}`]);
-    expect(stopped).toBe(200);
+    expect(stopped).toBe(202);
 
     // and the watch link goes to the viewer, token still in the tab
     await page.locator('#watch-go').click();
-    await page.waitForURL(`${api.url}/index.html?match=${id}`);
+    await page.waitForURL(`${api.url}/m/${id}`);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
     expect(page.url()).not.toContain(marker);
   });
