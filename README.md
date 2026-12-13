@@ -23,7 +23,7 @@ npm run arena -- view out/scripted/match-1.replay.gz
 | Command | What it does |
 |---|---|
 | `arena run <config> [--out dir] [--ticks n] [--seed n] [--one-shot true\|false]` | Plays one match, or a series if the config has `"series": true`. One-shot (`"oneShot": true` in the config, or the flag) wakes each agent once, at tick 0. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
-| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
+| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. The file also holds the session's `transcript` (what the model said, its reasoning summaries, every tool call and result, practice matches included) for people to read; matches ignore it. |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 | `arena render <replay> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist dir]` | Records a cut of a match (a shots file) as a video, with its narration as WebVTT beside it. See "Video" below. |
