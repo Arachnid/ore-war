@@ -129,6 +129,26 @@ describe('arena render', () => {
     }
   }, 300_000);
 
+  it.runIf(ffmpeg && ffprobe)('records frame by frame with --fps: one frame for each step of the cut, none dropped', async () => {
+    const out = join(video, 'stepped.webm'), mp4 = join(video, 'stepped.mp4');
+    const { code, said } = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', out, '--mp4', mp4, '--width', '320', '--height', '180', '--fps', '10');
+    expect(code, said).toBe(0);
+    // Eight seconds at ten a second, and the last moment: 81 frames, whatever the machine's speed.
+    expect(said).toMatch(/81 frames at 10 a second/);
+    const probe = (file: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,nb_read_frames,r_frame_rate', '-of', 'json', file], { encoding: 'utf8' })).streams[0];
+    expect(probe(out)).toMatchObject({ codec_name: 'vp9', width: 320, height: 180, nb_read_frames: '81', r_frame_rate: '10/1' });
+    expect(probe(mp4)).toMatchObject({ codec_name: 'h264', width: 320, height: 180, nb_read_frames: '81', r_frame_rate: '10/1' });
+    expect(readFileSync(`${out}.vtt`, 'utf8')).toBe(vtt(cut));
+    // The cut moves between frames: the first shot plays 120 ticks in two seconds, so frames a second apart differ.
+    const frame = (n: number) => execFileSync('ffmpeg', ['-v', 'error', '-i', mp4, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { maxBuffer: 1 << 24 });
+    expect(frame(25).equals(frame(35))).toBe(false);
+  }, 300_000);
+
+  it('refuses a frame rate it cannot use', async () => {
+    for (const fps of [0, 61, 2.5]) await expect(render({ replay, shots, out: join(video, 'x.webm'), fps })).rejects.toThrow(/--fps must be a whole number from 1 to 60/);
+    await expect(render({ replay, shots, out: join(video, 'x.webm'), fps: 30, ffmpeg: 'no-such-ffmpeg-here' })).rejects.toThrow(/--fps records frame by frame and needs ffmpeg/);
+  });
+
   it('makes no MP4 from what is not a video, or without an ffmpeg, and says so', async () => {
     expect(haveFfmpeg('no-such-ffmpeg-here')).toBe(false);
     expect(haveFfmpeg()).toBe(ffmpeg);
