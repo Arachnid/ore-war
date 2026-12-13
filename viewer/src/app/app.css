@@ -196,6 +196,17 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .verdicts .who a { text-decoration: none; }
 
 /* admin */
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.tabs { display: flex; gap: 24px; border-bottom: 1px solid var(--edge-hi); margin: 0 0 24px; }
+.tabs a { color: var(--text); text-decoration: none; font-weight: 500; padding: 10px 0; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tabs a[aria-current="page"] { border-bottom-color: var(--text); }
+.field.wide { grid-column: 1 / -1; }
+.endpoints td, .endpoints th { vertical-align: middle; }
+.endpoints .who small { display: block; font: 13px var(--mono); color: var(--dim); }
+.endpoints .addr { font: 14px var(--mono); overflow-wrap: anywhere; }
+.endpoints .acts { display: flex; gap: 8px; justify-content: end; flex-wrap: wrap; }
+.endpoints tr.off .who, .endpoints tr.off .addr { color: var(--dim); }
+button.danger { border-color: var(--bad); color: var(--bad); }
 input[type="datetime-local"] { font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--edge-hi); border-radius: 0; min-height: 44px; padding: 8px 12px; width: 100%; }
 .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin: 0 0 32px; }
 .day h2 { font: 500 13px var(--mono); text-transform: uppercase; color: var(--dim); border-top: 2px solid var(--text); margin: 0 0 8px; padding-top: 8px; }
