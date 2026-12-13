@@ -1,10 +1,10 @@
 // Generates many random maps and measures them: terrain shares, walking distances from each site, whether every
 // site and deposit can be reached without felling trees, and how much shorter felling trees makes the way between
 // sites. Optionally draws a contact sheet of the first maps.
-// usage: npx tsx scripts/mapgen-survey.ts [count=200] [factions=2|4|both] [sheet.png] [sheetCount=12]
+// usage: npx tsx scripts/mapgen-survey.ts [count=200] [factions=2|3|4|both|all] [sheet.png] [sheetCount=12] [style]
 import { writeFileSync } from 'node:fs';
 import { PNG } from 'pngjs';
-import { generateMap, surveyMap } from '../src/sim/mapgen';
+import { generateMap, surveyMap, type MapGenOptions } from '../src/sim/mapgen';
 import { loadMap } from '../src/sim/map';
 import type { MapFile } from '../src/sim/types';
 
@@ -12,7 +12,8 @@ const count = Number(process.argv[2] ?? 200);
 const which = process.argv[3] ?? 'both';
 const sheet = process.argv[4];
 const sheetCount = Number(process.argv[5] ?? 12);
-const factionsList = which === 'both' ? [2, 4] as const : [Number(which) as 2 | 4];
+const style = process.argv[6] as MapGenOptions['style'];
+const factionsList = which === 'all' ? [2, 3, 4] as const : which === 'both' ? [2, 4] as const : [Number(which) as 2 | 3 | 4];
 
 const pct = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const fmt = (xs: number[], digits = 0) => `${pct(xs, 0).toFixed(digits)} / ${pct(xs, 0.5).toFixed(digits)} / ${pct(xs, 1).toFixed(digits)}`;
@@ -25,12 +26,12 @@ for (const factions of factionsList) {
   const maps: MapFile[] = [];
   for (let seed = 1; seed <= count; seed++) {
     const t = performance.now();
-    const map = generateMap({ seed, factions });
+    const map = generateMap({ seed, factions, ...(style ? { style } : {}) });
     add('ms to make', performance.now() - t);
     loadMap(map, factions);
     const s = surveyMap(map);
     biomes[map.biome!] = (biomes[map.biome!] ?? 0) + 1;
-    if (!s.symmetric || !s.fair || !s.nearestKept || s.unreachableSites || s.unreachableDeposits || s.cutOffByTrees > 12) {
+    if ((style === 'mirror' && (!s.symmetric || !s.fair)) || !s.nearestKept || s.unreachableSites || s.unreachableDeposits || s.cutOffByTrees > 12) {
       problems++;
       console.log(`PROBLEM ${map.name}: ${JSON.stringify({ ...s, siteProfiles: undefined })}`);
     }
