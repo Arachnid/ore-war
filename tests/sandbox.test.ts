@@ -1,6 +1,10 @@
 // Things a bot program must not be able to do to the host or the match. From the final review.
+import { copyFileSync, mkdtempSync, readdirSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { compileProgram, warmCompiler } from '../src/bot/compile';
+import { BOT_TARGET, compileProgram, warmCompiler } from '../src/bot/compile';
+import { precompileExamples } from '../src/server/precompile';
 import { BotInstance } from '../src/bot/runtime';
 import { addDesign, open, world } from './helpers';
 
@@ -167,6 +171,45 @@ export function tick(): void { move(g<i32>(0)); }`);
     expect(warm).toBe(true);
     expect(r.ok).toBe(true);
   }, 60_000);
+
+  it('compiler output kept on disk is used in place of the compiler, and is only written when asked', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ore-war-compile-'));
+    const before = { dir: process.env.ORE_WAR_COMPILE_CACHE, write: process.env.ORE_WAR_COMPILE_CACHE_WRITE };
+    const wasmOf = async (source: string, target = BOT_TARGET) => { const r = await compileProgram(source, target); if (!r.ok) throw new Error(r.errors); return [...r.wasm]; };
+    try {
+      process.env.ORE_WAR_COMPILE_CACHE = dir;
+      delete process.env.ORE_WAR_COMPILE_CACHE_WRITE;
+      const one = await wasmOf('// disk one\nexport function tick(): void { move(N); }');
+      expect(readdirSync(dir)).toEqual([]); // read-only without the write switch
+
+      process.env.ORE_WAR_COMPILE_CACHE_WRITE = '1';
+      const two = await wasmOf('// disk two\nexport function tick(): void { move(E); move(S); }');
+      const [file] = readdirSync(dir);
+      expect(readdirSync(dir)).toEqual([expect.stringMatching(/^[0-9a-f]{64}\.wasm$/)]);
+      expect(two).not.toEqual(one);
+
+      // The same text to compile, reached by another route (its first line moved into the prelude), so that this
+      // process's own memory of it is not what answers: the file is.
+      const moved = { ...BOT_TARGET, prelude: BOT_TARGET.prelude + '\n// disk two' };
+      expect(await wasmOf('export function tick(): void { move(E); move(S); }', moved)).toEqual(two);
+      // Proof it was read, not compiled again: put other output under that name, and that is what comes back,
+      // metered and checked like any other.
+      const moved3 = { ...BOT_TARGET, prelude: BOT_TARGET.prelude + '\n// disk three' };
+      await wasmOf('export function tick(): void {\n move(W); }', moved3);
+      const other = readdirSync(dir).find((f) => f !== file)!;
+      copyFileSync(join(dir, file), join(dir, other));
+      const moved3b = { ...BOT_TARGET, prelude: BOT_TARGET.prelude + '\n// disk three\nexport function tick(): void {' };
+      expect(await wasmOf(' move(W); }', moved3b)).toEqual(two);
+
+      // The examples, as the runner's image is built with them.
+      const n = await precompileExamples();
+      expect(n).toBeGreaterThanOrEqual(2 + 5);
+      await expect(precompileExamples({})).rejects.toThrow(/ORE_WAR_COMPILE_CACHE/);
+    } finally {
+      for (const [k, v] of [['ORE_WAR_COMPILE_CACHE', before.dir], ['ORE_WAR_COMPILE_CACHE_WRITE', before.write]] as const) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 120_000);
 
   it('source that keeps the compiler busy too long is rejected, and the next compile works', async () => {
     let src = '@inline function a0(x: i32): i32 { return x + 1; }\n';
