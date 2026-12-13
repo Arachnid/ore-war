@@ -42,7 +42,7 @@ for s in sites:
     assert grid[s['y']][s['x']] == '.'
 
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "ridge-four",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
+body = ['{', '  "name": "ridge-four",', '  "biome": "mesa",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(d) + (',' if i < len(deposits) - 1 else '') for i, d in enumerate(deposits)]

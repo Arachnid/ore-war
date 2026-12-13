@@ -1,5 +1,6 @@
 {
   "name": "faultline",
+  "biome": "meadow",
   "width": 64,
   "height": 44,
   "rows": [

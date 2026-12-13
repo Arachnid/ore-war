@@ -188,7 +188,7 @@ assert len(routes) >= 3 and gates(s0, s1) >= 3
 assert land - len(seen) - len(blocked) <= 20, 'too much open ground is cut off'
 
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "faultline",', f'  "width": {W},', f'  "height": {H},', '  "rows": [']
+body = ['{', '  "name": "faultline",', '  "biome": "meadow",', f'  "width": {W},', f'  "height": {H},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < H - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(dep) + (',' if i < len(deposits) - 1 else '') for i, dep in enumerate(deposits)]
