@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, headRead, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { artifactsSnapshot, bootBox, boxFetch, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -55,6 +55,31 @@ describe('dev boxes', () => {
     expect(seen[0].url).toBe('https://acct.artifacts.cloudflare.net/git/players/m.git/info/refs?service=git-upload-pack');
     expect(seen[0].headers.get('authorization')).toBe(`Basic ${btoa('x:art_v2_secret')}`);
     expect((await gitFetch(new Request('http://git.internal/other.git/info/refs'), fakeRepo(null), fetcher)).status).toBe(404);
+  });
+
+  it('never let a push delete main or a match branch, and keep a match branch head that a forced push drops', async () => {
+    const Z = '0'.repeat(40), C3 = 'c'.repeat(40);
+    const pkt = (line: string) => `${(line.length + 4).toString(16).padStart(4, '0')}${line}`;
+    const push = (...lines: string[]) => new Request('http://git.internal/repo.git/git-receive-pack', { method: 'POST', body: lines.map((l, i) => pkt(`${l}${i === 0 ? '\0report-status' : ''}\n`)).join('') + '0000PACK' });
+    expect(refUpdates(new Uint8Array(await push(`${C1} ${C2} refs/heads/match/m1`, `${Z} ${C1} refs/heads/x`).arrayBuffer()))).toEqual([{ old: C1, next: C2, ref: 'refs/heads/match/m1' }, { old: Z, next: C1, ref: 'refs/heads/x' }]);
+    const sent: string[] = [];
+    const fetcher = (async (input: RequestInfo, init?: RequestInit) => {
+      const r = new Request(input, init); const body = await r.text(); sent.push(body);
+      return new Response(body.includes('refs/keep/') ? '0030ok refs/keep/match/m1/' + C1 + '\n0000' : 'ok');
+    }) as typeof fetch;
+    for (const ref of ['refs/heads/main', 'refs/heads/match/m1']) {
+      const r = await gitFetch(push(`${C1} ${Z} ${ref}`), fakeRepo(null), fetcher);
+      expect([r.status, await r.text()]).toEqual([403, `${ref} cannot be deleted: main and match branches are kept for good`]);
+    }
+    expect(sent).toEqual([]);
+    // A fast-forward: nothing more. C1 is on C2's history.
+    await gitFetch(push(`${C1} ${C2} refs/heads/match/m1`), fakeRepo(null, { [C2]: [C2, C1] }), fetcher);
+    expect(sent).toHaveLength(1);
+    // Forced: C1 is not on C3's history, so it is kept under refs/keep/.
+    expect((await gitFetch(push(`${C1} ${C3} refs/heads/match/m1`), fakeRepo(null, { [C3]: [C3] }), fetcher)).status).toBe(200);
+    expect(sent).toHaveLength(3);
+    expect(sent[2]).toContain(`${Z} ${C1} refs/keep/match/m1/${C1}`);
+    expect(sent[2]).toContain('PACK');
   });
 
   it('are reached by the runner by player, and only for the match they are playing', async () => {

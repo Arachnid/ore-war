@@ -21,7 +21,8 @@ export interface RepoManifest {
   base: string | null;
   /** Bot designs the base starts each match holding, by slot. */
   blueprints?: string[];
-  designs: { name: string; kind: 'bot' | 'base'; source: string; parts?: Parts | null; look?: Look }[];
+  /** `slots`, for a base: the bot design it expects at each blueprint slot (its program builds by number). */
+  designs: { name: string; kind: 'bot' | 'base'; source: string; parts?: Parts | null; look?: Look; slots?: string[] }[];
   tests?: { name: string; source: string }[];
   livery?: Livery;
   baseLook?: Look;
@@ -49,7 +50,7 @@ export function repoFiles(file: PrepFile): Map<string, string> {
   const designs = file.designs.map((d) => {
     const source = `${d.kind === 'base' ? 'base' : 'bots'}/${d.name}.ts`;
     files.set(source, d.source.endsWith('\n') ? d.source : d.source + '\n');
-    return { name: d.name, kind: d.kind, source, ...(d.kind === 'bot' ? { parts: d.parts } : {}), ...(d.look ? { look: d.look } : {}) };
+    return { name: d.name, kind: d.kind, source, ...(d.kind === 'bot' ? { parts: d.parts } : {}), ...(d.look ? { look: d.look } : {}), ...(d.kind === 'base' && d.slots?.length ? { slots: [...d.slots] } : {}) };
   });
   const tests = file.tests.map((t) => {
     const source = `tests/${t.name}.ts`;
@@ -134,8 +135,14 @@ async function readDesign(snap: RepoSnapshot, d: RepoManifest['designs'][number]
   if (source === null) throw new RepoError(`${what}: ${path} is not in commit ${short(snap.commit)}`);
   return {
     name: d.name, kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, source, ...(d.look ? { look: d.look } : {}),
+    ...(d.kind === 'base' && d.slots !== undefined ? { slots: checkSlots(d.slots, what) } : {}),
     origin: { commit: snap.commit, path, blob: await blobHash(source) },
   };
+}
+
+function checkSlots(slots: unknown, what: string): string[] {
+  if (!Array.isArray(slots) || !slots.every((s) => typeof s === 'string')) throw new RepoError(`${what}: slots must be a list of bot design names, one per blueprint slot from 0`);
+  return slots as string[];
 }
 
 /**
@@ -147,7 +154,7 @@ export function starterSetup(): PrepFile {
   return {
     version: 1, model: 'starter', notes: '', baseProgram: 'base',
     blueprints: EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name),
-    designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: e.source, ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}) })),
+    designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: e.source, ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}), ...(e.slots ? { slots: [...e.slots] } : {}) })),
     livery: { ...EXAMPLE_LIVERY }, tests: [],
   };
 }

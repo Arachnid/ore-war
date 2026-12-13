@@ -9,7 +9,7 @@ import type { Match } from '../sim/sim';
 import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
-import { Library, type SavedDesign } from './library';
+import { Library, slotProblem, type SavedDesign } from './library';
 import type { DesignOrigin } from './prep-file';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
@@ -34,7 +34,9 @@ export interface Practice {
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
 /** What the game itself adds to a call, which no agent can send: where a design's source was read from. */
-export interface Trusted { origin?: DesignOrigin }
+/** What the game itself adds to a call. `origin`: where a design saved from a repository came from. `library`: the
+ *  setup simulate_match plays as yours, in place of this session's library (a repository's, at a commit). */
+export interface Trusted { origin?: DesignOrigin; library?: Library; /** set_base_program at the start of a match: the setup plays as it was left, slots or not. */ unchecked?: boolean }
 interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
@@ -232,10 +234,10 @@ export class ToolExecutor {
     const dumpArgs = { offset: INT, length: INT };
     return [
       {
-        def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost. look: optional, how a bot design is drawn (see Looks); left out, the design keeps the look it has.',
-          schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' }, look: LOOK_ARG }, ['name', 'kind', 'source']) },
+        def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost. look: optional, how a bot design is drawn (see Looks); left out, the design keeps the look it has. slots: optional, for a base program, the bot design it expects at each blueprint slot from 0 (its program builds by number, so set_base_program refuses blueprints that put something else there); left out, it keeps the slots it has; [] for none.',
+          schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' }, look: LOOK_ARG, slots: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['name', 'kind', 'source']) },
         run: async (a, t) => {
-          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin);
+          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin, a.slots);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
@@ -333,11 +335,12 @@ export class ToolExecutor {
             opponent: { type: 'string', enum: ['examples', 'rush', 'mirror', ...(this.practice.rivals ?? []).map((r) => r.name)] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
-        run: async (a) => {
+        run: async (a, t) => {
+          const lib = t?.library ?? this.lib;
           if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this ${this.link ? 'match' : 'session'} are used`);
           for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
           const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
-          const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
+          const mine = a.blueprints === undefined ? lib.blueprints : names(a.blueprints, 'blueprints');
           if (typeof mine === 'string') return err(mine);
           if (a.base !== undefined && typeof a.base !== 'string') return err('base must be the name of a saved base design');
           const opening: SimSide['opening'] = [];
@@ -352,7 +355,9 @@ export class ToolExecutor {
               opening.push({ design: o.design, count: count as number, ...(message ? { message } : {}) });
             }
           }
-          const me: SimSide = { name: 'you', designs: this.lib.designs, base: (a.base as string | undefined) ?? this.lib.baseProgram, blueprints: mine, opening };
+          const slotted = slotProblem(lib.designs.get((a.base as string | undefined) ?? lib.baseProgram ?? ''), mine);
+          if (slotted) return err(`not played: your setup's base program does not fit its blueprints: ${slotted}`);
+          const me: SimSide = { name: 'you', designs: lib.designs, base: (a.base as string | undefined) ?? lib.baseProgram, blueprints: mine, opening };
           const map = this.practice.map ?? practiceMap();
           const site = (a.site as number | undefined) ?? 0;
           let them: SimSide;
@@ -360,7 +365,7 @@ export class ToolExecutor {
             if (typeof a.opponent_base !== 'string') return err('opponent_base must be the name of a saved base design (opponent_blueprints goes with it)');
             const theirs = names(a.opponent_blueprints, 'opponent_blueprints');
             if (typeof theirs === 'string') return err(theirs);
-            them = { name: `your "${a.opponent_base}"`, designs: this.lib.designs, base: a.opponent_base, blueprints: theirs };
+            them = { name: `your "${a.opponent_base}"`, designs: lib.designs, base: a.opponent_base, blueprints: theirs };
           } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
           else if (a.opponent === undefined || a.opponent === 'examples') {
             const ex = await (this.examples ??= Library.withExamples());
@@ -390,9 +395,9 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. A base design saved with slots names the design it expects at each number, and blueprints that do not match are refused. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
-        run: (a) => {
+        run: (a, t) => {
           const d = this.design(a.design, 'base');
           if (typeof d === 'string') return err(d);
           let prints: SavedDesign[] | undefined;
@@ -401,6 +406,8 @@ export class ToolExecutor {
             prints = [];
             for (const name of a.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
           }
+          const slotted = slotProblem(d, prints ? prints.map((b) => b.name) : this.lib.blueprints);
+          if (slotted && !t?.unchecked) return err(`not set: ${slotted}`);
           if (this.link) {
             const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d), ...(prints ? { blueprints: prints.map((b) => this.idOf(b)) } : {}) });
             if (bad) return bad;

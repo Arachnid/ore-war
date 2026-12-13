@@ -45,6 +45,8 @@ export interface ArtifactsNamespace {
   get(name: string): Promise<ArtifactsRepo>;
   create(name: string, opts?: { description?: string; setDefaultBranch?: string }): Promise<unknown>;
 }
+export { gitFetch, refUpdates } from './git';
+import { gitFetch } from './git';
 /** A box's model calls in one match, counted by the Worker as it makes them. */
 export interface BoxUsage extends CompletionUsage { calls: number }
 const noUsage = (): BoxUsage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
@@ -188,16 +190,6 @@ export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig
 }
 
 /** The player's repository: git's smart HTTP to Artifacts, with a token minted for this request. */
-export async function gitFetch(request: Request, repo: ArtifactsRepo, fetcher: typeof fetch = fetch): Promise<Response> {
-  const url = new URL(request.url);
-  if (!url.pathname.startsWith('/repo.git/') && url.pathname !== '/repo.git') return refuse(404, 'the repository is at http://git.internal/repo.git');
-  const [{ remote }, t] = await Promise.all([repo.info(), repo.createToken('write', 3600)]);
-  const token = (typeof t === 'string' ? t : t.plaintext).split('?')[0];
-  const headers = new Headers(request.headers);
-  headers.set('authorization', `Basic ${btoa(`x:${token}`)}`);
-  return fetcher(new Request(remote + url.pathname.slice('/repo.git'.length) + url.search, { method: request.method, headers, body: request.body, ...(request.body ? { duplex: 'half' } : {}) } as RequestInit));
-}
-
 /** Where a box keeps its disk between matches: GET and PUT http://store.internal/home.tgz. */
 export async function storeFetch(request: Request, bucket: R2Bucket | undefined, repo: string): Promise<Response> {
   if (!bucket) return refuse(503, 'saved disks are not set up on this server');
