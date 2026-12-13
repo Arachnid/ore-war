@@ -2,7 +2,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchPath, replayPath } from '../src/server/api';
+import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, createMatch, listMatches, stopMatch, type MatchRequest } from '../viewer/src/app/api';
 import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
@@ -134,6 +134,14 @@ describe('setup form validation', () => {
     for (const bad of ['-1', '1.5', 'x', '4294967296']) expect(fields(form({ seed: bad })), bad).toEqual(['seed']);
     expect(fields(form({ seed: '4294967295' }))).toEqual([]);
     expect(LIMITS.maxTicks).toBe(9000);
+  });
+});
+
+describe('the addresses of a commentary', () => {
+  it('the cut is the watch page with the shots, and the notes when there are some', () => {
+    expect([notesPath('abc'), shotsPath('abc')]).toEqual(['/api/matches/abc/notes', '/api/matches/abc/shots']);
+    expect(ROUTES.cut('abc', true)).toBe('/m/abc?shots=%2Fapi%2Fmatches%2Fabc%2Fshots&notes=%2Fapi%2Fmatches%2Fabc%2Fnotes&play=1');
+    expect(cutPath('abc', false)).toBe('/m/abc?shots=%2Fapi%2Fmatches%2Fabc%2Fshots&play=1');
   });
 });
 
