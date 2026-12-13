@@ -8,6 +8,7 @@ import { verifyReplay } from '../src/replay/verify';
 import type { ReplayLine } from '../src/replay/format';
 import { main, serve, type ServiceOptions } from '../src/server/http';
 import type { LinesEvent, MatchRequest, RunnerEvent, StatusEvent } from '../src/server/protocol';
+import { LIMITS } from '../src/server/protocol';
 
 const closers: (() => void)[] = [];
 afterAll(() => { for (const c of closers.splice(0)) c(); });
@@ -250,7 +251,7 @@ describe('runner service: checking requests', () => {
 
   it('refuses what is not JSON, what is too big, and what it does not serve; and stays free for a good request', async () => {
     expect((await call(`${s.url}/match`, 'POST', '{"map":')).json.error).toMatch(/not valid JSON/);
-    expect((await call(`${s.url}/match`, 'POST', JSON.stringify({ map: 'x'.repeat(70_000) }))).status).toBe(413);
+    expect((await call(`${s.url}/match`, 'POST', JSON.stringify({ map: 'x'.repeat(LIMITS.bodyBytes + 1) }))).status).toBe(413);
     expect((await call(`${s.url}/nothing`)).status).toBe(404);
     const wrong = await call(`${s.url}/match`);
     expect(wrong.status).toBe(405);

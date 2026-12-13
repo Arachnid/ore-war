@@ -125,8 +125,9 @@ export interface ErrorReply { error: string }
 export const LIMITS = {
   /** Highest tick cap a request may ask for; the lowest is one wake interval. */
   tickCap: 9000,
-  /** Largest request body, in bytes. */
-  bodyBytes: 64 * 1024,
+  /** Largest request body, in bytes. Only the Worker reaches the runner (it caps public bodies itself), and a match
+   *  with dev-box players carries each player's whole setup from its repository's main branch, ~35 KB at the start. */
+  bodyBytes: 4 * 1024 * 1024,
   /** What `budgets` is clamped to. The per-wake numbers are the command line's defaults. */
   budgets: { toolCallsPerWake: 12, outputTokensPerWake: 12_000, maxTokensPerCall: 6_000, contextTokens: 1_000_000 } satisfies Budgets,
   /** Ticks per `lines` event at most, and about how many bytes of JSON (one line alone may be bigger). */
