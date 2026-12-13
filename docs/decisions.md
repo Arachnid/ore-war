@@ -2,6 +2,30 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: part levels that were not choices
+
+From the critics' review, section 7. Only what is priced in ore or is a plain stat is touched here; fuel prices belong to the work replacing fuel. One entry per pull request.
+
+### How it was measured: `scripts/part-duel.ts`
+- Equal ore of two designs on an open field, same plain program on both (shoot the enemy in range with the lowest id, else walk at the nearest), biggest tank so fuel never decides. 20 fights a pairing, sides swapped, budgets stepped from the starting ore to twice it so no design wins on rounding. Two sizes: 450 ore (2 to 5 bots a side, the size of fights in real matches) and 1,500 (8 to 20 a side).
+- The script confirmed the critics: before any change the higher armour level won 20 of 20 in every pairing, and weapon 2 beat weapon 1 20 to 0.
+
+### Armour: 0/15/35/60 ore for 10/20/35/55 hit points becomes 0/30/55/85 for 20/40/50/60
+- **Why it was a trap:** each level added more hit points per ore than the one before, and the rest of a fighter (about 135 ore) costs the same whatever it wears, so the top level was always the cheapest hit points.
+- **Chosen:** every level now adds less per ore than the one before, and the first step is the big one.
+
+| Pairing | 450 ore | 1,500 ore |
+| --- | --- | --- |
+| armour 1 v 2 | 12 to 8 | 8 to 7, 5 level |
+| armour 2 v 3 | 8 to 12 | 12 to 6, 2 level |
+| armour 1 v 3 | 14 to 4, 2 level | 7 to 8, 5 level |
+| armour 0 v 1 | 0 to 20 | 0 to 20 |
+
+- **Armour 0 still loses on a fighter, on purpose:** it is for bots that are not meant to be shot at. It has 20 hit points, not 10, so a miner takes four hits from a weapon 2, not two: the rush example lost a third of its early games to two dead miners.
+- **Knock-on:** the examples cost more (raider 165 to 185, fighter 180 to 205). The rush still beats the foreman 12 to 4 on faultline (16 games, 4,000 ticks, median end tick 2,493), so base hit points stay at 600.
+- **Not settled by this:** on narrow ground fewer, tougher bots do better than on an open field, and anything charged per bot (a tank of fuel today) favours the top level. The fuel replacement may put a crystal price on armour 2 and 3; if it does, re-run the table.
+- **Revisit if:** agents all settle on one level again.
+
 ## 2026-12-13: base hit points retuned against the rush
 
 ### 400 to 600
@@ -26,7 +50,7 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 From the critics' review, section 8: a plain script of two miners and a stream of armoured fighters beat the shipped examples 8 to 0, and base hit points and prep practice were tuned against those examples.
 
 ### A rush example ships beside the foreman
-- **Chosen:** two more example designs. `fighter` (drive 2, tank 2, armour 3, weapon 2, sensor 2, cpu 1, no antenna; 180 ore) fills its tank, drives to the point opposite its own base and shoots the base there, then any bot in range. It never comes home: on faultline a tank is 54 fuel of travel and 32 shots, against 14 shots for a round trip. `rusher` is a base program on the blueprints miner, fighter: two miners, then fighters while ore and fuel allow.
+- **Chosen:** two more example designs. `fighter` (drive 2, tank 2, armour 3, weapon 2, sensor 2, cpu 1, no antenna; 180 ore, 205 since the armour change) fills its tank, drives to the point opposite its own base and shoots the base there, then any bot in range. It never comes home: on faultline a tank is 54 fuel of travel and 32 shots, against 14 shots for a round trip. `rusher` is a base program on the blueprints miner, fighter: two miners, then fighters while ore and fuel allow.
 - **Miners are replaced:** the first version lost 4 of 12 to the foreman because passing raiders killed both miners and the rush had no income. The rusher now builds a miner when no ore has come in for 240 ticks, and keeps the last 70 ore for one unless ore is still arriving. With that it beats the foreman 15 of 16 on faultline (3,000 ticks, either site; base down at a median tick of 477) and the woken scripted baseline 16 of 16. Rush against rush splits 8 to 7.
 - **No base where the mirror says:** maps will not always be symmetric (the owner's call on fog), so a fighter that finds nothing at the mirror point wanders the map looking for the base rather than stopping.
 - **Practice:** `simulate_match` takes `opponent: "rush"`, and the rulebook says a setup that has not survived it is not ready. `examples` (the foreman) stays the default so old prep sessions read the same.
