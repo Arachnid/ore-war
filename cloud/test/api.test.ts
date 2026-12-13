@@ -7,6 +7,7 @@ afterEach(cleanUp);
 
 const roomEvents = (id: string): Promise<number> => runInDurableObject(roomOf(id), (_room, state) => state.storage.sql.exec<{ n: number }>('SELECT COUNT(*) AS n FROM events').one().n);
 const stripSeq = (messages: Record<string, any>[]) => messages.map(({ seq: _seq, ...rest }) => rest);
+const SCRIPTED = [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }];
 
 describe('a match from creation to the gallery', () => {
   it('starts the runner, relays lines in order, saves the replay and the result, and lists the match', async () => {
@@ -220,7 +221,7 @@ describe('limits', () => {
   it('runs only as many matches at once as allowed', async () => {
     const first = await create();
     const second = await create();
-    const third = await post('/api/matches', matchBody());
+    const third = await post('/api/admin/matches', matchBody());
     expect(third.status).toBe(503);
     expect(third.headers.get('retry-after')).toBe('60');
     await play(first.id);
@@ -233,17 +234,19 @@ describe('limits', () => {
 
   it('limits how many matches one address creates', async () => {
     const from = { 'cf-connecting-ip': '198.51.100.7' };
-    for (let i = 0; i < 3; i++) expect((await post('/api/matches', matchBody({ map: 'no-such-map' }), from)).status).toBe(400);
-    const fourth = await post('/api/matches', matchBody(), from);
+    for (let i = 0; i < 3; i++) expect((await post('/api/matches', matchBody({ map: 'no-such-map', factions: SCRIPTED }), from)).status).toBe(400);
+    const fourth = await post('/api/matches', matchBody({ factions: SCRIPTED }), from);
     expect(fourth.status).toBe(429);
     expect(Number(fourth.headers.get('retry-after'))).toBeGreaterThan(3500);
-    await create({}, { 'cf-connecting-ip': '198.51.100.8' }); // another address is not affected
+    await create({ factions: SCRIPTED }, { 'cf-connecting-ip': '198.51.100.8' }); // another address is not affected
+    // The admin is not held to it: Access has said who they are (the runner, not the limit, refuses this one).
+    expect((await post('/api/admin/matches', matchBody({ map: 'no-such-map' }), from)).status).toBe(400);
     // Only a salted hash of the address is kept.
     const rows = (await E.DB.prepare('SELECT * FROM creations').all()).results;
     expect(JSON.stringify(rows)).not.toContain('198.51.100');
     // Once the window has passed the address may create again.
     await E.DB.exec('UPDATE creations SET at = at - 3600001');
-    await create({}, from);
+    await create({ factions: SCRIPTED }, from);
   });
 
   it('refuses a body over the size limit, declared or not', async () => {
@@ -292,7 +295,7 @@ describe('limits', () => {
   });
 
   it('passes on the runner\'s refusal and leaves nothing behind', async () => {
-    const response = await post('/api/matches', matchBody({ map: 'no-such-map' }));
+    const response = await post('/api/admin/matches', matchBody({ map: 'no-such-map' }));
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ error: 'unknown map "no-such-map"' });
     expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0);

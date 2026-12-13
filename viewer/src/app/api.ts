@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
 import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from '../../../src/server/series';
@@ -34,6 +34,8 @@ async function failure(res: Response): Promise<ApiError> {
 async function json<T>(doFetch: Fetch, url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try { res = await doFetch(url, init); } catch { throw new ApiError('Could not reach the server. Check your connection and try again.', 0); }
+  // An admin address asked with `redirect: 'manual'` by someone Cloudflare Access has not signed in: it sends them to its sign-in page.
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new ApiError(`Only the admin can do this. Sign in at ${ROUTES.admin} first, then try again.`, 401);
   if (!res.ok) throw await failure(res);
   try { return await res.json() as T; } catch { throw new ApiError('The server sent an answer this page could not read.', res.status); }
 }
@@ -131,12 +133,12 @@ export async function getNotes(url: string, doFetch: Fetch = theFetch): Promise<
   return file;
 }
 
-/** Starts a match. The server's access code, for a match that spends its AI credits, goes in the Authorization
- *  header, never in the address or the body. */
-export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, accessCode = ''): Promise<CreateMatchResponse> {
-  const res = await json<CreateMatchResponse>(doFetch, `${API}/matches`, {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...(accessCode ? { authorization: `Bearer ${accessCode}` } : {}) }, body: JSON.stringify(request),
-    cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer',
+/** Starts a match. One that spends the server's AI credits (a model, a commentary) goes to the admin address, which
+ *  Cloudflare Access lets through only for the admin: their sign-in at /admin goes with it as a cookie. */
+export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, admin = false): Promise<CreateMatchResponse> {
+  const res = await json<CreateMatchResponse>(doFetch, admin ? ADMIN_MATCHES_PATH : `${API}/matches`, {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(request),
+    cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'manual',
   });
   if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string' || typeof res.stopToken !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
   return res;

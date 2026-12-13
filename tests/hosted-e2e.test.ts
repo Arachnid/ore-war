@@ -122,7 +122,7 @@ async function watch(page: Page, id: string): Promise<void> {
 /** Make red a model faction on the setup page: its model's name is all the form asks for. Returns what the form posted. */
 async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   let posted = '';
-  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/matches')) posted = r.postData()!; });
+  page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
   await page.goto(`${hosted.url}/new`);
   await page.waitForSelector('#maps input[name="map"]');
   const red = faction(page, 1);
