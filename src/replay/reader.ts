@@ -23,7 +23,7 @@ export function checkHeader(line: HeaderLine): HeaderLine {
 
 /** A replay with a header and nothing else yet: the start of one that grows by `addLine` (a match in progress). */
 export function emptyReplay(header: HeaderLine): Replay {
-  return { header: checkHeader(header), designs: [], cmds: [], wakes: [], ticks: [], mems: [], hashes: [] };
+  return { header: checkHeader(header), designs: [], cmds: [], wakes: [], ticks: [], mems: [], hashes: [], styles: [] };
 }
 
 /** Put one more line, the next in file order, into a replay. A second header is refused. */
@@ -31,6 +31,7 @@ export function addLine(r: Replay, line: ReplayLine): void {
   switch (line?.k) {
     case 'header': throw new Error('this file is not a replay (a second header)');
     case 'design': r.designs.push(line); break;
+    case 'style': r.styles.push(line); break;
     case 'cmd': r.cmds.push(line); break;
     case 'wake': r.wakes.push(line); break;
     case 'tick': r.ticks.push(line); break;
