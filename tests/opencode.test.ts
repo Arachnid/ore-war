@@ -81,6 +81,26 @@ describe('OpenCode as the harness', () => {
     expect(await h.turn('again', stop.signal)).toEqual({});
   });
 
+  it('takes a turn\'s usage from the box\'s meter when there is one, which also counts a call stopped half way', async () => {
+    const fake = fakeOpenCode(async () => ({ parts: [step(3, 4)] }));
+    open = fake.server;
+    const url = await fake.listen();
+    const counts = [
+      { calls: 3, input: 300, output: 30, cacheRead: 200, cacheWrite: 0 },
+      { calls: 5, input: 500, output: 50, cacheRead: 300, cacheWrite: 1 },
+      { calls: 4, input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, // went down: not believed
+    ];
+    let i = 0;
+    const real = fetch;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === 'http://meter/'
+      ? Response.json(counts[i++]) : real(input, init)) as typeof fetch;
+    const h = new OpenCodeHarness({ url, directory: '/w', model: 'm', meter: 'http://meter/', fetch: fetcher });
+    expect((await h.turn('a', new AbortController().signal)).usage).toEqual(counts[0]);
+    expect((await h.turn('b', new AbortController().signal)).usage).toEqual({ calls: 2, input: 200, output: 20, cacheRead: 100, cacheWrite: 1 });
+    // A meter that makes no sense leaves OpenCode's own count.
+    expect((await h.turn('c', new AbortController().signal)).usage).toEqual({ calls: 1, input: 15, output: 5, cacheRead: 10, cacheWrite: 2 });
+  });
+
   it('reports a model error or a server failure as the turn\'s error', async () => {
     let fail = false, shape = 0;
     const errors = [{ message: 'Provider request failed with HTTP 401' }, { name: 'APIError', data: { message: 'Forbidden', statusCode: 403 } }, { name: 'UnknownError' }];

@@ -16,6 +16,10 @@ export interface OpenCodeOptions {
   provider?: string;
   /** OPENCODE_SERVER_PASSWORD, when the server has one. */
   password?: string;
+  /** Where the box's model calls are counted as they are made (a GET answering a Usage, the match's total so far). With
+   *  it, a turn's usage is what that count grew by. Without it, or when it does not answer, the usage is what OpenCode
+   *  recorded, which leaves out a call that was stopped half way (as when the game ends the turn during a tool). */
+  meter?: string;
   /** For tests. */
   fetch?: typeof fetch;
 }
@@ -35,6 +39,7 @@ const KEEP = 4000;
 
 export class OpenCodeHarness implements OutsideHarness {
   private session: string | null = null;
+  private metered: Usage = noUsage();
   private readonly http: typeof fetch;
   constructor(private o: OpenCodeOptions) { this.http = o.fetch ?? fetch; }
 
@@ -61,11 +66,28 @@ export class OpenCodeHarness implements OutsideHarness {
     finally { signal.removeEventListener('abort', stop); }
 
     const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
-    const usage = noUsage();
-    const transcript = fresh.flatMap((m) => forReplay(m, usage));
+    const recorded = noUsage();
+    const transcript = fresh.flatMap((m) => forReplay(m, recorded));
+    const usage = (await this.meterSince()) ?? recorded;
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
     const error = failed ?? (last?.info.error && !signal.aborted ? errorText(last.info.error) : undefined);
     return { transcript, usage, ...(error ? { error } : {}) };
+  }
+
+  /** What the meter grew by since it was last read; null without a meter, or when it does not answer sensibly. */
+  private async meterSince(): Promise<Usage | null> {
+    if (!this.o.meter) return null;
+    try {
+      const res = await this.http(this.o.meter);
+      if (!res.ok) return null;
+      const now = (await res.json()) as Partial<Usage>;
+      const keys = ['calls', 'input', 'cacheRead', 'cacheWrite', 'output'] as const;
+      if (!keys.every((k) => typeof now[k] === 'number' && now[k]! >= this.metered[k])) return null;
+      const grew = noUsage();
+      for (const k of keys) grew[k] = now[k]! - this.metered[k];
+      this.metered = now as Usage;
+      return grew;
+    } catch { return null; }
   }
 }
 

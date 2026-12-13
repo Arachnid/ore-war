@@ -14,6 +14,8 @@ export interface DevBoxRef {
   url: string; token: string; setup: BoxSetup; directory?: string;
   /** The branch the box has checked out for this match. Named to the agent when the match is over, in its debrief. */
   branch?: string;
+  /** Where the box's model calls are counted as the hosted app makes them (a GET answering a Usage). */
+  meter?: string;
 }
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */
