@@ -1,7 +1,7 @@
 // The viewer's handle on re-simulation. `WorkerResim` runs the engine in a Web Worker so that the page never
 // waits on it; `LocalResim` runs it in the page (for tests, and where a worker cannot be started).
-import type { Replay } from '../../src/replay/format';
-import { Resim, type FactionSight, type Inspection, type ResimStatus } from '../../src/replay/resim';
+import type { HeaderLine, Replay } from '../../src/replay/format';
+import { Resim, type FactionSight, type Inspection, type ResimPart, type ResimStatus } from '../../src/replay/resim';
 import { handle, type Reply, type Request } from './resim-protocol';
 
 export type { FactionSight, Inspection, ResimStatus };
@@ -16,6 +16,7 @@ export interface ResimSource {
   factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]>;
   /** The latest hash-check report, or null before the first. */
   status(): ResimStatus | null;
+
   /** Called with each new report. Returns a function that stops the calls. */
   onStatus(cb: (s: ResimStatus) => void): () => void;
 }
@@ -25,6 +26,9 @@ abstract class Base implements ResimSource {
   private listeners = new Set<(s: ResimStatus) => void>();
   abstract inspect(frame: number, unit: number): Promise<Inspection | null>;
   abstract factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]>;
+  /** A match in progress: what the lines that have just arrived add (see `resimPart`). Frames up to the new
+   *  last one can be asked for straight away; requests are answered in the order they were made. */
+  abstract append(part: ResimPart): void;
   factionView(frame: number, faction: number): Promise<FactionSight> { return this.factionViews(frame, faction, 1).then((l) => l[0]); }
   status(): ResimStatus | null { return this.last; }
   onStatus(cb: (s: ResimStatus) => void): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
@@ -36,7 +40,8 @@ export class WorkerResim extends Base {
   private waiting = new Map<number, { ok: (v: any) => void; fail: (e: Error) => void }>();
   readonly ready: Promise<ResimStatus>;
 
-  constructor(private worker: Worker, bytes: Uint8Array) {
+  /** `from`: a replay file's bytes, or for a match in progress its header and what there is of it so far. */
+  constructor(private worker: Worker, from: Uint8Array | { header: HeaderLine; part: ResimPart }) {
     super();
     worker.onmessage = (e: MessageEvent<Reply>) => {
       const r = e.data;
@@ -45,9 +50,11 @@ export class WorkerResim extends Base {
       this.waiting.delete(r.id);
       if (r.ok) w?.ok(r.value); else w?.fail(new Error(r.error));
     };
-    const copy = bytes.slice();
-    this.ready = this.call<ResimStatus>({ op: 'load', bytes: copy.buffer }, [copy.buffer]).then((s) => { this.report(s); return s; });
+    const copy = from instanceof Uint8Array ? from.slice() : null;
+    this.ready = (copy ? this.call<ResimStatus>({ op: 'load', bytes: copy.buffer }, [copy.buffer]) : this.call<ResimStatus>({ op: 'open', ...(from as { header: HeaderLine; part: ResimPart }) }))
+      .then((s) => { this.report(s); return s; });
   }
+  append(part: ResimPart): void { void this.call<ResimStatus>({ op: 'append', part }).then((s) => this.report(s), () => {}); }
   private call<T>(req: DistributiveOmit<Request, 'id'>, transfer: Transferable[] = []): Promise<T> {
     const id = this.next++;
     return new Promise<T>((ok, fail) => { this.waiting.set(id, { ok, fail }); this.worker.postMessage({ ...req, id }, transfer); });
@@ -64,7 +71,9 @@ export class LocalResim extends Base {
     this.engine = new Resim(replay);
     this.last = this.engine.status();
   }
-  private ask<T>(req: DistributiveOmit<Exclude<Request, { op: 'load' }>, 'id'>): Promise<T> {
+  /** `replay` is read as it stands; what is added to it later must be given to `append`. */
+  append(part: ResimPart): void { this.engine.append(part); this.report(this.engine.status()); }
+  private ask<T>(req: DistributiveOmit<Exclude<Request, { op: 'load' | 'open' }>, 'id'>): Promise<T> {
     const r = handle(this.engine, { ...req, id: 0 });
     this.report(this.engine.status());
     return r.kind === 'result' && r.ok ? Promise.resolve(r.value as T) : Promise.reject(new Error(r.kind === 'result' && !r.ok ? r.error : 'no answer'));

@@ -90,86 +90,154 @@ export function eventsNear(buckets: readonly Bucket[], lane: number, px: number,
 }
 
 /** Every timeline event in a replay, in frame order (ties keep the order the simulator recorded them). */
-export function timelineEvents(model: ReplayModel): TimelineEvent[] {
-  const { replay } = model, name = (f: number | undefined) => model.factions[f ?? -1]?.name ?? 'unknown';
-  const out: Omit<TimelineEvent, 'index'>[] = [];
-  const unitName = (id: number) => { const k = model.known(id); return k ? `${k.kind === 'base' ? 'base' : k.design} #${id}` : `#${id}`; };
-  const ticks = replay.ticks;
-  // Which faction a unit was on at a frame (a unit that died this tick is still in the previous frame).
-  const factionAt = (frame: number, id: number): number | undefined => {
-    for (const f of [frame, frame - 1]) { const row = ticks[f]?.units.find((r) => r[0] === id); if (row) return row[2]; }
-    return model.known(id)?.faction;
-  };
-  const bases = new Map<number, number>(); // base id -> faction
-  for (const t of ticks) for (const r of t.units) if (r[1]) bases.set(r[0], r[2]);
-  const list = (fs: Iterable<number | undefined>) => [...new Set([...fs].filter((f): f is number => f !== undefined))].sort((a, b) => a - b);
-  const names = (fs: number[]) => fs.map(name).join(' and ');
+export function timelineEvents(model: ReplayModel): TimelineEvent[] { return [...new TimelineBuilder(model).events()]; }
 
-  // Agent wake-ups.
-  for (const w of replay.wakes) {
-    const frame = frameOfTick(model, w.tick);
-    const parts = w.skipped ? [`skipped: ${w.skipped}`] : [`${w.commands.length} command${w.commands.length === 1 ? '' : 's'}`, ...(w.dms.length ? [`${w.dms.length} message${w.dms.length === 1 ? '' : 's'} sent`] : [])];
-    out.push({ kind: 'wake', frame, faction: w.faction, text: `${name(w.faction)}'s agent woke (${parts.join(', ')})` });
+type Raw = Omit<TimelineEvent, 'index'>;
+/** An event with its place among those of the same frame: wake-ups (0, in the replay's order), then what the
+ *  simulator recorded and bursts of shots (1, in the order they were recorded or ended), then first contacts (2). */
+interface Keyed { e: TimelineEvent; cls: number; seq: number }
+const before = (a: Keyed, b: Keyed) => a.e.frame - b.e.frame || a.cls - b.cls || a.seq - b.seq;
+const LATER = 2 ** 40; // sorts what is not settled yet after everything that is
+
+/**
+ * The timeline's events, kept up to date as the model grows. `update()` reads only the wake-ups and ticks that
+ * have arrived since the last call, so following a match in progress costs what the new lines cost. For the
+ * same lines the list is the same however they arrived, in one piece or many.
+ *
+ * Two kinds of event are not settled while a match runs, and are worked out afresh at each call from what there
+ * is: a wake-up whose tick has not been recorded yet (it stands at the last frame), and a burst of shots at a
+ * base that may still go on. Because a burst is filed at the frame of its first shot once it ends, `index` is a
+ * stable handle only for a finished match.
+ */
+export class TimelineBuilder {
+  private fixed: Keyed[] = []; // in order
+  private list: TimelineEvent[] = [];
+  private seq = 0;
+  private wakesDone = 0; // wake-ups whose frame is settled
+  private ticksDone = 0;
+  private open = new Map<number, Raw & { from: Set<number> }>(); // base id -> burst in progress
+  private bases = new Map<number, number>(); // base id -> faction
+  private found = new Set<string>(); // pairs of factions that have met
+  private sightOf = new Map<string, number>();
+  private seenVersion = -1;
+
+  constructor(private model: ReplayModel) { this.update(); }
+
+  /** The events, in order. The array is replaced, not changed, by an `update` that finds something new. */
+  events(): readonly TimelineEvent[] { return this.list; }
+
+  private name(f: number | undefined): string { return this.model.factions[f ?? -1]?.name ?? 'unknown'; }
+  private names(fs: number[]): string { return fs.map((f) => this.name(f)).join(' and '); }
+  private unitName(id: number): string { const k = this.model.known(id); return k ? `${k.kind === 'base' ? 'base' : k.design} #${id}` : `#${id}`; }
+  /** Which faction a unit was on at a frame (a unit that died this tick is still in the previous frame). */
+  private factionAt(frame: number, id: number): number | undefined {
+    const ticks = this.model.replay.ticks;
+    for (const f of [frame, frame - 1]) { const row = ticks[f]?.units.find((r) => r[0] === id); if (row) return row[2]; }
+    return this.model.known(id)?.faction;
   }
 
-  // Simulator events, and shots at bases gathered into bursts.
-  const open = new Map<number, Omit<TimelineEvent, 'index'> & { from: Set<number> }>(); // base id -> burst in progress
-  const close = (id: number) => {
-    const b = open.get(id)!;
-    open.delete(id);
-    const other = list(b.from);
-    const span = b.endFrame! > b.frame ? `ticks ${model.tickOf(b.frame)}–${model.tickOf(b.endFrame!)}` : `tick ${model.tickOf(b.frame)}`;
-    out.push({ kind: 'baseHit', frame: b.frame, endFrame: b.endFrame, faction: b.faction, other, id, x: b.x, y: b.y, shots: b.shots, damage: b.damage,
-      text: `${name(b.faction)}'s base hit ${b.shots} time${b.shots === 1 ? '' : 's'} for ${b.damage} damage by ${names(other)} (${span})` });
-  };
-  ticks.forEach((t, frame) => {
-    for (const [id, b] of open) if (frame - b.endFrame! > BURST_GAP) close(id);
+  private put(e: Raw, cls: number, seq: number): void {
+    const k: Keyed = { e: { index: -1, ...e }, cls, seq };
+    let lo = 0, hi = this.fixed.length; // nearly always the end
+    if (hi && before(this.fixed[hi - 1], k) <= 0) lo = hi;
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (before(this.fixed[mid], k) <= 0) lo = mid + 1; else hi = mid; }
+    this.fixed.splice(lo, 0, k);
+  }
+
+  private wake(w: ReplayModel['replay']['wakes'][number], frame: number): Raw {
+    const parts = w.skipped ? [`skipped: ${w.skipped}`] : [`${w.commands.length} command${w.commands.length === 1 ? '' : 's'}`, ...(w.dms.length ? [`${w.dms.length} message${w.dms.length === 1 ? '' : 's'} sent`] : [])];
+    return { kind: 'wake', frame, faction: w.faction, text: `${this.name(w.faction)}'s agent woke (${parts.join(', ')})` };
+  }
+
+  private burst(id: number): Raw {
+    const { from, ...b } = this.open.get(id)!;
+    const other = list(from), m = this.model;
+    const span = b.endFrame! > b.frame ? `ticks ${m.tickOf(b.frame)}–${m.tickOf(b.endFrame!)}` : `tick ${m.tickOf(b.frame)}`;
+    return { ...b, other, text: `${this.name(b.faction)}'s base hit ${b.shots} time${b.shots === 1 ? '' : 's'} for ${b.damage} damage by ${this.names(other)} (${span})` };
+  }
+  private close(id: number): void { const e = this.burst(id); this.open.delete(id); this.put(e, 1, this.seq++); }
+
+  /** Simulator events of one frame, and shots at bases gathered into bursts. */
+  private tick(frame: number): void {
+    const ticks = this.model.replay.ticks, t = ticks[frame];
+    for (const r of t.units) if (r[1]) this.bases.set(r[0], r[2]);
+    for (const [id, b] of this.open) if (frame - b.endFrame! > BURST_GAP) this.close(id);
     for (const [from, to, damage] of t.shots) {
-      const owner = bases.get(to);
+      const owner = this.bases.get(to);
       if (owner === undefined) continue;
-      let b = open.get(to);
+      let b = this.open.get(to);
       if (!b) {
         const row = t.units.find((r) => r[0] === to) ?? ticks[frame - 1]?.units.find((r) => r[0] === to);
-        open.set(to, (b = { kind: 'baseHit', frame, endFrame: frame, faction: owner, id: to, x: row?.[3], y: row?.[4], shots: 0, damage: 0, text: '', from: new Set() }));
+        this.open.set(to, (b = { kind: 'baseHit', frame, endFrame: frame, faction: owner, id: to, x: row?.[3], y: row?.[4], shots: 0, damage: 0, text: '', from: new Set() }));
       }
       b.endFrame = frame; b.shots!++; b.damage! += damage;
-      const f = factionAt(frame, from);
+      const f = this.factionAt(frame, from);
       if (f !== undefined) b.from.add(f);
     }
+    const push = (e: Raw) => this.put(e, 1, this.seq++);
     for (const e of t.ev) {
       const at = { frame, faction: e.faction ?? -1, id: e.id, x: e.x, y: e.y };
       switch (e.type) {
         case 'died': {
-          const by = list(t.shots.filter((s) => s[1] === e.id).map((s) => factionAt(frame, s[0])));
-          out.push({ kind: 'destroyed', ...at, other: by, text: `${name(e.faction)} lost ${unitName(e.id!)}${by.length ? ` (shot by ${names(by)})` : ''}` });
+          const by = list(t.shots.filter((s) => s[1] === e.id).map((s) => this.factionAt(frame, s[0])));
+          push({ kind: 'destroyed', ...at, other: by, text: `${this.name(e.faction)} lost ${this.unitName(e.id!)}${by.length ? ` (shot by ${this.names(by)})` : ''}` });
           break;
         }
         case 'eliminated': {
-          if (open.has(e.id!)) close(e.id!);
+          if (this.open.has(e.id!)) this.close(e.id!);
           const row = ticks[frame - 1]?.units.find((r) => r[0] === e.id);
-          out.push({ kind: 'eliminated', ...at, x: row?.[3], y: row?.[4], text: `${name(e.faction)}'s base was destroyed: ${name(e.faction)} is eliminated` });
+          push({ kind: 'eliminated', ...at, x: row?.[3], y: row?.[4], text: `${this.name(e.faction)}'s base was destroyed: ${this.name(e.faction)} is eliminated` });
           break;
         }
         case 'flashed':
-          if (e.from !== undefined && e.from !== e.faction) out.push({ kind: 'seized', ...at, other: [e.from], text: `${name(e.faction)} flashed ${name(e.from)}'s ${unitName(e.id!)}, which changed side` });
-          else out.push({ kind: 'reflashed', ...at, text: `${name(e.faction)} reflashed its own ${unitName(e.id!)} in the field` });
+          if (e.from !== undefined && e.from !== e.faction) push({ kind: 'seized', ...at, other: [e.from], text: `${this.name(e.faction)} flashed ${this.name(e.from)}'s ${this.unitName(e.id!)}, which changed side` });
+          else push({ kind: 'reflashed', ...at, text: `${this.name(e.faction)} reflashed its own ${this.unitName(e.id!)} in the field` });
           break;
         case 'delivered': {
-          const k = model.known(e.id!), from = k?.faction;
-          out.push({ kind: 'delivered', ...at, other: from === undefined ? [] : [from], text: `${name(e.faction)} hauled in the wreck of ${from === undefined ? '' : name(from) + "'s "}${unitName(e.id!)}` });
+          const k = this.model.known(e.id!), from = k?.faction;
+          push({ kind: 'delivered', ...at, other: from === undefined ? [] : [from], text: `${this.name(e.faction)} hauled in the wreck of ${from === undefined ? '' : this.name(from) + "'s "}${this.unitName(e.id!)}` });
           break;
         }
         case 'consumed':
-          out.push({ kind: 'consumed', ...at, other: e.from === undefined ? [] : [e.from], text: `${name(e.faction)} hauled in ${name(e.from)}'s dry ${unitName(e.id!)}` });
+          push({ kind: 'consumed', ...at, other: e.from === undefined ? [] : [e.from], text: `${this.name(e.faction)} hauled in ${this.name(e.from)}'s dry ${this.unitName(e.id!)}` });
           break;
       }
     }
-  });
-  for (const id of [...open.keys()]) close(id);
-  out.push(...firstContacts(model));
-  const sorted = out.map((e, i) => ({ e, i })).sort((a, b) => a.e.frame - b.e.frame || a.i - b.i);
-  return sorted.map(({ e }, index) => ({ index, ...e }));
+    const n = this.model.factions.length;
+    if (this.found.size < (n * (n - 1)) / 2) for (const c of contactsAt(this.model, frame, this.found, this.sightOf)) this.put(c, 2, this.seq++);
+  }
+
+  /** Take in what the model has gained since the last call. Returns whether there was anything. */
+  update(): boolean {
+    const m = this.model, { wakes, ticks } = m.replay;
+    if (this.seenVersion === m.version && this.ticksDone === ticks.length && this.wakesDone === wakes.length) return false;
+    this.seenVersion = m.version;
+    for (; this.ticksDone < ticks.length; this.ticksDone++) this.tick(this.ticksDone);
+    // Wake-ups whose tick has been recorded (or passed) have their frame for good.
+    const lastTick = ticks.length ? ticks[ticks.length - 1].t : -Infinity;
+    while (this.wakesDone < wakes.length && wakes[this.wakesDone].tick <= lastTick) {
+      const w = wakes[this.wakesDone];
+      this.put(this.wake(w, frameOfTick(m, w.tick)), 0, this.wakesDone++);
+    }
+    // The rest stand where a reading of the replay so far would put them.
+    const loose: Keyed[] = [];
+    for (let i = this.wakesDone; i < wakes.length; i++) loose.push({ e: { index: -1, ...this.wake(wakes[i], frameOfTick(m, wakes[i].tick)) }, cls: 0, seq: i });
+    let k = 0;
+    for (const id of this.open.keys()) loose.push({ e: { index: -1, ...this.burst(id) }, cls: 1, seq: LATER + k++ });
+    loose.sort(before);
+    const out: TimelineEvent[] = [];
+    let j = 0;
+    for (const f of this.fixed) {
+      while (j < loose.length && before(loose[j], f) < 0) out.push(loose[j++].e);
+      out.push(f.e);
+    }
+    while (j < loose.length) out.push(loose[j++].e);
+    for (let i = 0; i < out.length; i++) out[i].index = i;
+    this.list = out;
+    return true;
+  }
 }
+const list = (fs: Iterable<number | undefined>) => [...new Set([...fs].filter((f): f is number => f !== undefined))].sort((a, b) => a - b);
 
 /** The frame of the first recorded tick at or after `tick`. */
 export function frameOfTick(model: ReplayModel, tick: number): number {
@@ -183,36 +251,40 @@ export function frameOfTick(model: ReplayModel, tick: number): number {
  *  within its sensor radius (a base's sight for a base) with no mountain between, as the simulator decides sight,
  *  taken at the positions the tick record holds. Whether the faction was told (its unit linked) does not matter. */
 export function firstContacts(model: ReplayModel): Omit<TimelineEvent, 'index'>[] {
-  const map = model.map, n = model.factions.length;
+  const n = model.factions.length, pairs = (n * (n - 1)) / 2;
+  const found = new Set<string>(), sightOf = new Map<string, number>(), out: Omit<TimelineEvent, 'index'>[] = [];
+  for (let frame = 0; frame < model.length && found.size < pairs; frame++) out.push(...contactsAt(model, frame, found, sightOf));
+  return out;
+}
+
+/** The first contacts made at one frame between factions not yet in `found`, which they are added to. */
+function contactsAt(model: ReplayModel, frame: number, found: Set<string>, sightOf: Map<string, number>): Omit<TimelineEvent, 'index'>[] {
+  const map = model.map;
   const clear = (x: number, y: number) => x >= 0 && y >= 0 && x < map.width && y < map.height && map.rows[y][x] !== '#';
-  const sightOf = new Map<string, number>();
   const sight = (kind: number, partsDesign: number) => {
     const key = `${kind}:${partsDesign}`;
     let r = sightOf.get(key);
     if (r === undefined) sightOf.set(key, (r = model.sight({ parts: kind ? null : model.design(partsDesign)?.parts ?? null } as UnitView)));
     return r;
   };
-  const found = new Set<string>(), out: Omit<TimelineEvent, 'index'>[] = [];
-  const pairs = (n * (n - 1)) / 2;
+  const out: Omit<TimelineEvent, 'index'>[] = [];
   const name = (f: number) => model.factions[f]?.name ?? 'unknown';
-  for (let frame = 0; frame < model.length && found.size < pairs; frame++) {
-    const units = model.replay.ticks[frame].units;
-    const seen: { a: number[]; b: number[] }[] = [];
-    // In the order the tick record lists units, seer first: the first pair found for two factions is the one reported.
-    for (const a of units) for (const b of units) {
-      if (a[2] === b[2]) continue;
-      const key = `${Math.min(a[2], b[2])}:${Math.max(a[2], b[2])}`;
-      if (found.has(key) || seen.some((s) => `${Math.min(s.a[2], s.b[2])}:${Math.max(s.a[2], s.b[2])}` === key)) continue;
-      const r = sight(a[1], a[13]);
-      if (dist2(a[3], a[4], b[3], b[4]) > r * r || !lineOfSight(clear, a[3], a[4], b[3], b[4])) continue;
-      seen.push({ a, b });
-    }
-    for (const { a, b } of seen) {
-      found.add(`${Math.min(a[2], b[2])}:${Math.max(a[2], b[2])}`);
-      const what = (r: number[]) => `${name(r[2])} ${r[1] ? 'base' : model.design(r[13])?.name ?? 'bot'} #${r[0]}`;
-      out.push({ kind: 'contact', frame, faction: a[2], other: [b[2]], id: b[0], x: b[3], y: b[4],
-        text: `First contact between ${name(a[2])} and ${name(b[2])}: ${what(a)} at ${a[3]}, ${a[4]} had ${what(b)} at ${b[3]}, ${b[4]} within sight` });
-    }
+  const units = model.replay.ticks[frame].units;
+  const seen: { a: number[]; b: number[] }[] = [];
+  // In the order the tick record lists units, seer first: the first pair found for two factions is the one reported.
+  for (const a of units) for (const b of units) {
+    if (a[2] === b[2]) continue;
+    const key = `${Math.min(a[2], b[2])}:${Math.max(a[2], b[2])}`;
+    if (found.has(key) || seen.some((s) => `${Math.min(s.a[2], s.b[2])}:${Math.max(s.a[2], s.b[2])}` === key)) continue;
+    const r = sight(a[1], a[13]);
+    if (dist2(a[3], a[4], b[3], b[4]) > r * r || !lineOfSight(clear, a[3], a[4], b[3], b[4])) continue;
+    seen.push({ a, b });
+  }
+  for (const { a, b } of seen) {
+    found.add(`${Math.min(a[2], b[2])}:${Math.max(a[2], b[2])}`);
+    const what = (r: number[]) => `${name(r[2])} ${r[1] ? 'base' : model.design(r[13])?.name ?? 'bot'} #${r[0]}`;
+    out.push({ kind: 'contact', frame, faction: a[2], other: [b[2]], id: b[0], x: b[3], y: b[4],
+      text: `First contact between ${name(a[2])} and ${name(b[2])}: ${what(a)} at ${a[3]}, ${a[4]} had ${what(b)} at ${b[3]}, ${b[4]} within sight` });
   }
   return out;
 }

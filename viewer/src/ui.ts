@@ -28,7 +28,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 export class Ui {
   private dirty = true;
-  private last = { tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false, sight: undefined as unknown };
+  private last = { version: -1, tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false, sight: undefined as unknown };
   private terrain: HTMLCanvasElement;
   private scale: number;
   private inspector: Inspector;
@@ -85,7 +85,7 @@ export class Ui {
     else if (e.key === 'ArrowLeft') this.ctl.step(-big);
     else if (e.key === 'ArrowRight') this.ctl.step(big);
     else if (e.key === 'Home') this.ctl.step(-this.model.length);
-    else if (e.key === 'End') this.ctl.step(this.model.length);
+    else if (e.key === 'End') this.ctl.follow(true); // the last tick; in a live match, stay with the newest
     else if (e.key === 'f') this.fit();
     else if (e.key === 'i') this.ctl.openInspector(!this.ctl.state.inspector);
     else if (e.key === 'v') this.ctl.cycleView();
@@ -102,11 +102,14 @@ export class Ui {
     const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected;
     $('play').textContent = s.playing ? 'Pause' : 'Play';
     for (const b of $('speeds').children) b.classList.toggle('on', Number((b as HTMLElement).dataset.speed) === s.speed);
-    if (tickChanged) {
+    // A match in progress: the model has grown since the last draw.
+    const grown = this.model.version !== this.last.version;
+    if (grown) $<HTMLInputElement>('scrub').max = String(this.model.length - 1);
+    if (tickChanged || grown) {
       $<HTMLInputElement>('scrub').value = String(s.tick);
       $('tick').textContent = `${this.model.tickOf(s.tick)} / ${this.model.tickOf(this.model.length - 1)}`;
-      this.factions();
-      this.feed();
+      if (tickChanged || this.model.replay.end) this.factions();
+      if (tickChanged) this.feed();
       this.banner();
     }
     if (tickChanged || selChanged || s.inspector !== this.last.inspector) this.panel();
@@ -115,7 +118,7 @@ export class Ui {
     this.viewNote(seen);
     if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);
     this.inspector.update();
-    this.last = { tick: s.tick, selected: s.selected, cam, inspector: s.inspector, sight: sightKey };
+    this.last = { version: this.model.version, tick: s.tick, selected: s.selected, cam, inspector: s.inspector, sight: sightKey };
   }
 
   /** Says whose view the map shows, and what the fog and the grey bots mean. */
