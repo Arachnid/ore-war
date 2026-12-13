@@ -19,7 +19,7 @@ describe('set_parts', () => {
     const r = await tools.call('set_parts', { design: 'w', parts: { cargo: 2, weapon: 1 } });
     expect(r.isError).toBeUndefined();
     const parts = { ...BASIC, cargo: 2, weapon: 1 };
-    expect(r.text).toMatch(new RegExp(`^parts of "w" changed \\(weapon 0 to 1, cargo 1 to 2\\): cost ${designCost(parts)} ore \\(was 60\\), .*weapon range \\d+ damage \\d+\\. Bots already built keep the parts they were built with\\.$`));
+    expect(r.text).toMatch(new RegExp(`^parts of "w" changed \\(weapon 0 to 1, cargo 1 to 2\\): cost ${designCost(parts)} ore \\(was 75\\), .*weapon range \\d+ damage \\d+\\. Bots already built keep the parts they were built with\\.$`));
     const d = lib.designs.get('w')!;
     expect(d.parts).toEqual(parts);
     expect(d.cost).toBe(designCost(parts));
