@@ -130,7 +130,7 @@ export class Match {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
       fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
-      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, did: 0, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
     fs.baseId = base.id;
     this.addUnit(base);
@@ -186,7 +186,7 @@ export class Match {
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
-      partsDesign: designId, programDesign: designId, believed: designId, flashTarget: 0, flashCount: 0,
+      partsDesign: designId, programDesign: designId, believed: designId, did: 0, flashTarget: 0, flashCount: 0,
       firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
@@ -366,6 +366,7 @@ export class Match {
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
+    for (const u of acting) u.did = 0;
     // A bot under tow does not move itself: it follows its tug into the cell the tug left.
     this.resolveMoves(acting.filter((u) => act(u).move !== undefined && !this.towerOf(u.id)));
     // Mining.
@@ -467,6 +468,7 @@ export class Match {
       damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
       if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += st.weaponDamage;
       rec.shots.push([u.id, v.id, st.weaponDamage]);
+      u.did |= 2;
     }
     for (const [id, dmg] of damage) {
       const v = this.byId.get(id)!;
@@ -900,6 +902,7 @@ export class Match {
       this.occ.set(c, u.id);
       if (hauled.includes(u)) continue; // pulled, not driven: no fuel, no cooldown, same facing
       u.facing = this.acts.get(u.id)!.move!;
+      u.did |= 1;
       this.draw(u, R.fuelPerMove * R.stepsPerFuel);
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
@@ -1093,7 +1096,8 @@ export class Match {
         // friend coming the other way, passes it). Only the four cells: it plans around what touches it, not traffic.
         const near = new Set<number>();
         for (const [dx, dy] of DIRS) { const nx = u.x + dx, ny = u.y + dy; if (this.inside(nx, ny) && this.occ.has(this.cell(nx, ny))) near.add(this.cell(nx, ny)); }
-        if (plain.dir < 0 || !near.size) return plain.dir;
+        if (plain.dir < 0) return u.x === tx && u.y === ty ? -1 : -2;
+        if (!near.size) return plain.dir;
         const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
         return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
       },
@@ -1109,6 +1113,7 @@ export class Match {
       touchFrom: (i) => touch(i)?.from ?? 0, touchFaction: (i) => touch(i)?.faction ?? -1,
       touchLen: (i) => touch(i)?.bytes.length ?? 0, touchByte: (i, j) => touch(i)?.bytes[j] ?? 0,
       touchSend: (target, ptr, len) => (len < 0 || len > R.touchBytes ? 0 : once('touch', [target, inst.readBytes(ptr, len)])),
+      moved: () => u.did & 1, fired: () => (u.did >> 1) & 1,
       move: (d) => (isBot && dir(d) ? once('move', d) : 0),
       fire: (id) => (isBot && this.statsOf(u).weaponRange > 0 ? once('fire', id) : 0),
       mine: (d) => (isBot && dir(d) ? once('mine', d) : 0),

@@ -55,6 +55,12 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Why:** each was true in the simulator and unstated, and the prep transcripts show agents unsure of the first two (one kept an antenna "in case").
 - **Left for later pull requests:** failure results from `move()` and `fire()`, a count of living bots for the base, and which rules a one-shot ranking match needs at all.
 
+### Bot API: results a program can act on
+- **Chosen:** `moved()` and `fired()` say whether the move and the shot a bot asked for on its last tick were carried out (actions are settled after every program has run, so the answer comes a tick later). `pathDir` now answers -1 only for "already there" and -2 for "no way over the ground it knows". Replay version 4 (a unit has a new field).
+- **Why:** agents wrote in prep that they could not tell a blocked move from a made one.
+- **Dropped:** a `fleet(slot)` count of a base's living bots was written for this and removed before merging: the base's `fleet()` list (one-shot full-game view) landed first and answers the same need without telling a base of losses out of contact.
+- **Revisit if:** programs need the same result for mine, transfer and tow.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
