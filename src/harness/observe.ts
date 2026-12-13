@@ -109,7 +109,7 @@ const table = (rows: (string | number)[][]): string => {
 };
 
 /** Build the wake-up report for one faction. Consumes its inbox and advances its "since last wake-up" mark. */
-export function observe(m: Match, view: FactionView, lib: Library, opts: { image: boolean }): Observation {
+export function observe(m: Match, view: FactionView, lib: Library, opts: { image: boolean; oneShot?: boolean }): Observation {
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
   const name = (i: number) => `${s.factions[i]?.name ?? '?'} (faction ${i})`;
@@ -119,7 +119,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   data.map = { width: m.map.width, height: m.map.height };
   data.others = s.factions.filter((o, i) => i !== fi && o.alive && o.baseId).map((o) => o.name);
 
-  out.push(`=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. Next wake-up in ${m.rules.wakeInterval} ticks. ===`);
+  out.push(`=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up in ${m.rules.wakeInterval} ticks`}. ===`);
   out.push(`Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
