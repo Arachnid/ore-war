@@ -2,7 +2,7 @@
 // An API key typed here lives only in its input and in the body of the one request: never in the address, storage or the console.
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createMatch, watchUrlFor, type Adapter, type CreateMatchResponse } from './api';
+import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
@@ -195,7 +195,8 @@ function clearKeys(): void {
 }
 
 function showStarted(res: CreateMatchResponse): void {
-  const href = watchUrlFor(res), token = typeof res.stopToken === 'string' ? res.stopToken : '';
+  // The address is made here from the id, not taken from the answer: the same path, and never somewhere else.
+  const href = ROUTES.watch(res.id), token = res.stopToken;
   if (token) saveStopToken(res.id, token);
   const link = $<HTMLAnchorElement>('watch-link');
   link.href = href; link.textContent = new URL(href, location.href).href;

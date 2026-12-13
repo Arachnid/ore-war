@@ -81,6 +81,17 @@ The owner asked that prep use the same mechanism: "the agents are encouraged to 
 - **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).
 - **No accounts in M3.** A match's creator gets a stop token; keys are per match, in memory only. **Revisit** when spend or abuse needs identities.
 - **One match per Container, single matches only, prep run per match.** A prep cache per model is the obvious follow-up.
+- **To revisit, from building M3** (each was the simplest thing that worked):
+  - The spend cap counts only models with a list price (`PRICES`); an unpriced model's spend is unknown and uncapped, and only the tick cap limits it. The setup form says so.
+  - One match per runner process, for its whole life: a new process or Container per match (about 6 to 8 seconds before the first tick, and a 1.6 to 1.75 GiB peak, hence a 4 GiB instance type).
+  - `POST /api/matches` waits for the Container to boot and the runner to accept the request, so a refusal leaves nothing behind and the key waits nowhere, at the price of a slow create on a cold start.
+  - Limits are guesses: 4 matches at once, 6 creations an hour per address, 90 minutes of wall clock, spend cap 5 dollars by default and 50 at most, 16 KB bodies. All are vars in `cloud/wrangler.jsonc`.
+  - Nothing is ever deleted from D1 or R2.
+  - Failed matches are not in the gallery (their status and partial replay are still at their own address).
+  - The runner has no login of its own; it relies on only the match's Durable Object being able to reach its Container.
+  - The runner image runs TypeScript through `tsx` at run time rather than a compiled build.
+  - Joining the pieces: places are 0-based on the wire and turned into "1st" only when shown; the live socket's `from` is the first event wanted; a watcher who joins after the room has trimmed its buffer fills the gap from the replay so far; the setup form refuses what the runner refuses (names, model names, keys of 8 characters or more) and caps spend at the Worker's 50 dollars.
+  - `npm run dev:hosted` is a second implementation of the Worker's API (in Node, for development). It shares the Worker's request checks, limits and page routes, but the room's logic is written twice; the end-to-end test runs against the stand-in, not against the Worker.
 - **PRs are merged to master when CI is green**, since the owner asked for everything on main and to keep going milestone by milestone. Say if you want them held for review.
 
 ## 2026-12-13
