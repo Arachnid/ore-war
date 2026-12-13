@@ -1,7 +1,7 @@
 import { parseReplay } from '../../src/replay/reader';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
-import { openCut, type CutHost } from './director-view';
+import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
@@ -17,6 +17,12 @@ import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
 const message = document.getElementById('message')!;
+/** A dropped file larger than this is no shots file (the director refuses one over 2 MB as it is). */
+const MAX_DROPPED = 4_000_000;
+/** A recording waits this long at most for its notes file before it starts without. */
+const NOTES_WAIT_MS = 10_000;
+/** Settles when the notes file the page was asked for (`?notes=`) has been loaded or refused. */
+let notesAsked: Promise<unknown> = Promise.resolve();
 
 function say(text: string, extra?: Node): void {
   const p = document.createElement('div');
@@ -43,8 +49,26 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
   // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
-  const arena = (window as unknown as { __arena: CutHost & { director?: unknown } }).__arena;
+  const arena = (window as unknown as { __arena: CutHost & { director?: DirectorView | null } }).__arena;
+  // A recording starts by itself: the notes it was given are there before it does (or have been refused).
+  if (params.get('record') === '1' || params.get('record') === 'wait') await Promise.race([notesAsked, new Promise((ok) => setTimeout(ok, NOTES_WAIT_MS))]);
   arena.director = await openCut(params, bytes, arena, message);
+  // A shots file dropped on the page plays over this replay at once, in place of any cut there was. It is told
+  // from a notes file as notes-view.ts tells them (`shots` and no `notes`); every other file is left to that.
+  window.addEventListener('drop', async (e) => {
+    const file = e.dataTransfer?.files[0];
+    if (!file || file.size > MAX_DROPPED) return;
+    try { const j = JSON.parse(await file.text()); if (!j || typeof j !== 'object' || !('shots' in j) || 'notes' in j) return; } catch { return; }
+    const url = URL.createObjectURL(file);
+    try {
+      const cut = await openCut(new URLSearchParams({ shots: url, play: '1' }), bytes, arena, message);
+      if (!cut) return; // refused, with the reasons on the page: a cut that was playing stays
+      arena.director?.destroy();
+      arena.director = cut;
+      delete message.dataset.cut;
+      message.hidden = true;
+    } finally { URL.revokeObjectURL(url); }
+  });
 }
 
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
@@ -99,7 +123,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   scene.onFrame(() => agents.flush());
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);
-  if (params.get('notes')) void notes.fromUrl(params.get('notes')!);
+  if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);
 
   // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);

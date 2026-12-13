@@ -157,6 +157,7 @@ export class Scene {
 
   /** Call `f` once for each frame, before the map moves the match on and draws it: for what decides what the frame shows. */
   beforeFrame(f: () => void): void { this.befores.push(f); }
+  removeBeforeFrame(f: () => void): void { this.befores = this.befores.filter((b) => b !== f); }
   /** Call `f` once for each frame drawn, after the map has put everything where it is for that frame. */
   onFrame(f: () => void): void { this.frames.push(f); }
 

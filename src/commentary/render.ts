@@ -1,0 +1,236 @@
+// Video: a cut of a match (a shots file, see shots.ts) recorded as a WebM file, with its narration as WebVTT
+// beside it. The built viewer is served from this machine with the replay, the shots and the notes; headless
+// Chromium opens the director with `record=wait` (viewer/src/director-view.ts), which loads everything and holds
+// on the cut's first frame; the recording is started, then the cut, and the recording is stopped when the page
+// says the cut is done. So the video has no loading in it and is as long as the cut, in real time.
+// Playwright is loaded only when a video is made: the rest of the command line works without it.
+import { execFileSync } from 'node:child_process';
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, extname, join, resolve, sep } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { parseReplay } from '../replay/reader';
+import { replayDigest } from './digest';
+import { parseNotes } from './notes';
+import { cutMs, shotMs, shotStarts, validateShots, type ShotsFile } from './shots';
+
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+/** Something the person asking can put right: said plainly, with no stack. */
+export class RenderError extends Error {}
+
+// ---- narration as WebVTT ----
+
+/** A WebVTT time: hh:mm:ss.mmm. */
+function stamp(ms: number): string {
+  const t = Math.max(0, Math.round(ms)), two = (n: number) => String(n).padStart(2, '0');
+  return `${two(Math.floor(t / 3_600_000))}:${two(Math.floor(t / 60_000) % 60)}:${two(Math.floor(t / 1000) % 60)}.${String(t % 1000).padStart(3, '0')}`;
+}
+
+/**
+ * A cut's narration as a WebVTT file: one cue for each shot that has narration, numbered as the shot is (from 1),
+ * on for as long as the shot is on screen. The title card has no cue: it is in the picture, and is not narration.
+ * Narration is a model's text: it goes in as text (no cue tags), and a blank line in it cannot end the cue.
+ */
+export function vtt(file: ShotsFile): string {
+  const starts = shotStarts(file), cues: string[] = [];
+  file.shots.forEach((shot, i) => {
+    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean)
+      .map((l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    if (lines.length) cues.push(`${i + 1}\n${stamp(starts[i])} --> ${stamp(starts[i] + shotMs(shot))}\n${lines.join('\n')}\n`);
+  });
+  return ['WEBVTT\n', ...cues].join('\n');
+}
+
+// ---- the server ----
+
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json', '.wasm': 'application/wasm' };
+
+/** What the page is given beside the build, and where: /replay.gz, /shots.json and (if there are notes) /notes.json. */
+export interface CutFiles { replay: Uint8Array; shots: string; notes?: string }
+
+/**
+ * Serve a viewer build and one cut's files, to this machine only, on a port the system chooses. The files are
+ * given as bytes, so what is served is what was checked; nothing else on the disk can be asked for.
+ */
+export function serveCut(dist: string, files: CutFiles): Promise<http.Server> {
+  const base = resolve(dist);
+  const given: Record<string, [string, Uint8Array | string]> = {
+    '/replay.gz': ['application/octet-stream', files.replay], '/shots.json': ['application/json', files.shots],
+    ...(files.notes !== undefined ? { '/notes.json': ['application/json', files.notes] as [string, string] } : {}),
+  };
+  const server = http.createServer((req, res) => {
+    const none = (status: number) => { res.writeHead(status); res.end(); };
+    if (req.method !== 'GET' && req.method !== 'HEAD') return none(405);
+    let path: string;
+    try { path = decodeURIComponent((req.url ?? '/').split('?')[0]); } catch { return none(400); }
+    const body = (type: string, bytes: Uint8Array | string) => { res.writeHead(200, { 'content-type': type, 'cache-control': 'no-store' }); res.end(req.method === 'HEAD' ? undefined : bytes); };
+    if (Object.hasOwn(given, path)) return body(...given[path]);
+    const file = resolve(base, '.' + (path === '/' ? '/index.html' : path));
+    if (path.includes('\0') || !file.startsWith(base + sep) || !existsSync(file) || !statSync(file).isFile()) return none(404);
+    body(MIME[extname(file)] ?? 'application/octet-stream', readFileSync(file));
+  });
+  return new Promise((ok, fail) => { server.once('error', fail); server.listen(0, '127.0.0.1', () => ok(server)); });
+}
+
+// ---- the recording ----
+
+/** As much of Playwright as is used here. */
+type Playwright = Pick<typeof import('playwright'), 'chromium'>;
+const loadPlaywright = (): Promise<Playwright> => import('playwright');
+
+/** Is there an ffmpeg to run? */
+export function haveFfmpeg(command = 'ffmpeg'): boolean {
+  try { execFileSync(command, ['-version'], { stdio: 'ignore' }); return true; } catch { return false; }
+}
+
+/** Transcode a video to H.264 MP4, which plays where WebM does not. Needs ffmpeg. */
+export function toMp4(from: string, to: string, command = 'ffmpeg'): void {
+  try {
+    // yuv420p and faststart: plays in every browser and phone, and starts before it has all arrived.
+    execFileSync(command, ['-y', '-loglevel', 'error', '-i', from, '-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', '-an', to], { stdio: ['ignore', 'ignore', 'pipe'] });
+  } catch (e) {
+    rmSync(to, { force: true });
+    throw new RenderError(`ffmpeg could not make ${to}: ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 400) || (e as Error).message}`);
+  }
+}
+
+export const RENDER = {
+  width: 1280, height: 720, minSize: 160, maxSize: 3840,
+  /** How long the page may take to load the replay and draw the cut's first frame. */
+  loadMs: 60_000,
+  /** How much longer than its length a cut may take to play before the recording is given up. */
+  marginMs: 30_000,
+};
+
+export interface RenderOptions {
+  replay: string; shots: string; notes?: string;
+  /** Where the video goes; the narration goes beside it, as `<out>.vtt`. */
+  out: string;
+  /** Also make an H.264 MP4 here, with ffmpeg. */
+  mp4?: string;
+  width?: number; height?: number;
+  /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
+  dist?: string;
+  loadMs?: number; marginMs?: number;
+  /** For tests: the ffmpeg to run, and how Playwright is come by. */
+  ffmpeg?: string; playwright?: () => Promise<Playwright>;
+}
+export interface RenderResult { out: string; vtt: string; mp4?: string; cutMs: number; recordMs: number; width: number; height: number }
+
+const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
+function read(path: string, what: string): Buffer {
+  if (!path || !existsSync(path) || !statSync(path).isFile()) throw new RenderError(`no such ${what} file: ${path}`);
+  return readFileSync(path);
+}
+const faults = (head: string, errors: string[]) => new RenderError([head, ...errors.slice(0, 20).map((e) => `  ${e}`), ...(errors.length > 20 ? [`  and ${errors.length - 20} more`] : [])].join('\n'));
+
+/**
+ * Check a cut against its replay before anything is built or recorded: the replay reads, the shots file is
+ * valid, names this replay and stays within it; the same for the notes, if any. Gives what the page is to be served.
+ */
+export async function checkCut(o: Pick<RenderOptions, 'replay' | 'shots' | 'notes'>, log: (line: string) => void = () => {}): Promise<{ file: ShotsFile; files: CutFiles }> {
+  const bytes = new Uint8Array(read(o.replay, 'replay'));
+  let length: number, factions: number;
+  try { const r = parseReplay(bytes); length = r.ticks.length; factions = r.header.factions.length; }
+  catch (e) { throw new RenderError(`${o.replay} is not a replay: ${(e as Error).message}`); }
+  if (!length) throw new RenderError(`${o.replay} has no ticks in it`);
+  const digest = await replayDigest(bytes), other = (what: string, path: string, names: string) =>
+    new RenderError(`${path}: this ${what} file was made for another replay (it names ${names.slice(0, 16)}…; ${o.replay} is ${digest.slice(0, 16)}…)`);
+
+  const text = read(o.shots, 'shots').toString('utf8');
+  let json: unknown;
+  try { json = JSON.parse(text); } catch (e) { throw new RenderError(`${o.shots} is not valid JSON: ${(e as Error).message}`); }
+  // In this order, as the viewer does: a file for another replay is called that, not faulted for ticks this one lacks.
+  const loose = validateShots(json);
+  if (!loose.ok) throw faults(`${o.shots}: this shots file cannot be played:`, loose.errors);
+  if (loose.file.replay !== digest) throw other('shots', o.shots, loose.file.replay);
+  const strict = validateShots(json, { length, factions });
+  if (!strict.ok) throw faults(`${o.shots}: this shots file cannot be played:`, strict.errors);
+  for (const w of strict.warnings) log(`render: ${o.shots}: ${w}`);
+
+  let notes: string | undefined;
+  if (o.notes !== undefined) {
+    notes = read(o.notes, 'notes').toString('utf8');
+    const n = parseNotes(notes);
+    if (!n.ok) throw faults(`${o.notes}: this notes file cannot be shown:`, n.errors);
+    if (n.file.replay !== digest) throw other('notes', o.notes, n.file.replay);
+  }
+  return { file: strict.file, files: { replay: bytes, shots: text, ...(notes !== undefined ? { notes } : {}) } };
+}
+
+/**
+ * Record a cut as a video. Everything is checked first, and the video is made in a temporary folder: if anything
+ * fails, a RenderError says why and nothing is written to `out`.
+ */
+export async function render(o: RenderOptions, log: (line: string) => void = () => {}): Promise<RenderResult> {
+  const width = o.width ?? RENDER.width, height = o.height ?? RENDER.height, out = resolve(o.out);
+  for (const [name, v] of [['--width', width], ['--height', height]] as const)
+    if (!Number.isInteger(v) || v < RENDER.minSize || v > RENDER.maxSize || v % 2) throw new RenderError(`${name} must be an even whole number from ${RENDER.minSize} to ${RENDER.maxSize}`);
+  if (extname(out).toLowerCase() !== '.webm') throw new RenderError(`--out must be a .webm file (the recording is WebM; add --mp4 <file.mp4> for an MP4 as well): ${o.out}`);
+  if (o.mp4 !== undefined && extname(o.mp4).toLowerCase() !== '.mp4') throw new RenderError(`--mp4 must be a .mp4 file: ${o.mp4}`);
+  const { file, files } = await checkCut(o, log);
+  if (o.dist !== undefined && !existsSync(join(o.dist, 'index.html'))) throw new RenderError(`no viewer build in ${o.dist} (there is no index.html); leave --dist out to have one built`);
+  if (o.mp4 !== undefined && !haveFfmpeg(o.ffmpeg)) throw new RenderError('--mp4 needs ffmpeg, and there is none on the PATH. Leave --mp4 out for the WebM alone.');
+  let pw: Playwright;
+  try { pw = await (o.playwright ?? loadPlaywright)(); }
+  catch (e) { throw new RenderError(`arena render records the viewer in a browser, and needs Playwright for it: ${(e as Error).message.split('\n')[0]}\nInstall it with: npm install && npx playwright install chromium`); }
+
+  const total = cutMs(file), tmp = mkdtempSync(join(tmpdir(), 'arena-render-')), video = join(tmp, 'cut.webm');
+  let server: http.Server | null = null, browser: Awaited<ReturnType<Playwright['chromium']['launch']>> | null = null;
+  try {
+    let dist = o.dist;
+    if (dist === undefined) {
+      dist = join(tmp, 'dist');
+      log('render: building the viewer…');
+      execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: ROOT, stdio: 'inherit' });
+    }
+    server = await serveCut(dist, files);
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait`;
+    try { browser = await pw.chromium.launch(); }
+    catch (e) { throw new RenderError(`Chromium could not be started: ${(e as Error).message.split('\n')[0]}\nInstall it with: npx playwright install chromium`); }
+    const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
+    // A script that throws on the page ends the recording at once, whatever is being waited for.
+    let broke: (e: Error) => void = () => {};
+    const broken = new Promise<never>((_ok, no) => { broke = no; });
+    broken.catch(() => {});
+    page.on('pageerror', (e) => broke(new RenderError(`the viewer failed while the cut was being recorded: ${e.message}`)));
+    /** Wait until the page's `__cut` says so; a cut the page refuses is an error, with the page's reasons. */
+    const until = async (what: 'ready' | 'done', timeout: number, late: string) => {
+      const wait = page.waitForFunction(`window.__cut && (window.__cut.error || window.__cut.${what} === true)`, undefined, { timeout, polling: 50 })
+        .then(() => page.evaluate('window.__cut.error || ""') as Promise<string>, (e: Error) => { throw e.name === 'TimeoutError' ? new RenderError(late) : e; });
+      const error = await Promise.race([broken, wait]);
+      if (error) throw new RenderError(`the viewer would not play the cut: ${error}`);
+    };
+    log(`render: ${file.shots.length} shot(s), ${seconds(total)}, at ${width}x${height}`);
+    await Promise.race([broken, page.goto(url)]);
+    await until('ready', o.loadMs ?? RENDER.loadMs, `the viewer did not load the replay and the cut within ${seconds(o.loadMs ?? RENDER.loadMs)}`);
+    // The video begins here, on the cut's first frame (its title card, if it has a title), and then the cut does.
+    await page.screencast.start({ path: video, size: { width, height } });
+    const began = Date.now();
+    await page.evaluate('window.__cutStart()');
+    const margin = o.marginMs ?? RENDER.marginMs;
+    await until('done', total + margin, `the cut is ${seconds(total)} long and had not ended ${seconds(margin)} after that; the recording was given up`);
+    await page.screencast.stop();
+    const recordMs = Date.now() - began;
+    await browser.close();
+    browser = null;
+    if (!existsSync(video) || !statSync(video).size) throw new RenderError('the browser recorded no video');
+
+    const captions = `${out}.vtt`, mp4 = o.mp4 !== undefined ? resolve(o.mp4) : undefined;
+    if (mp4) { mkdirSync(dirname(mp4), { recursive: true }); toMp4(video, mp4, o.ffmpeg); }
+    mkdirSync(dirname(out), { recursive: true });
+    copyFileSync(video, out);
+    writeFileSync(captions, vtt(file));
+    log(`render: recorded ${seconds(recordMs)} of video  ->  ${out}`);
+    log(`render: narration  ->  ${captions}`);
+    if (mp4) log(`render: MP4  ->  ${mp4}`);
+    return { out, vtt: captions, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height };
+  } finally {
+    await browser?.close().catch(() => {});
+    server?.close();
+    rmSync(tmp, { recursive: true, force: true });
+  }
+}
