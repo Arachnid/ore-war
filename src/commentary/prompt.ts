@@ -14,6 +14,8 @@ export interface CommentatorPromptOptions {
   priced?: boolean;
   /** Extra text from whoever ordered the commentary. */
   instructions?: string;
+  /** The commentator can see its shots (look_at_shot). */
+  sees?: boolean;
 }
 
 const clip = (text: string, n: number): string => (text.length > n ? text.slice(0, n - 1) + '…' : text);
@@ -116,7 +118,11 @@ The cut is for someone who will watch for a few minutes and never open the explo
 
 The narration and the notes must agree: say nothing in a caption that goes beyond what a note supports, and if a caption rests on a guess, word it as one.
 
-# Finishing
+${o.sees ? `# Seeing the cut
+
+look_at_shot shows you a shot as the recording will: the map from the camera you chose, the graphics and the caption. The tools tell you where things are; only a look tells you whether the picture works. Look at a shot when you have made it, and fix what is wrong: the action off the edge or too small to see, a callout or card over the thing that matters, a view so close the context is lost, an angle that hides a unit behind a cliff. Before finish, every shot must have been looked at as it now stands (a shot you change must be looked at again): that is your review of the whole cut, in order. A look costs about as much as a long tool answer; three or four for a shot you are fixing is fine.
+
+` : ''}# Finishing
 
 finish is accepted when there is a summary, a title, at least one note and at least one shot, and every note id a shot names exists; otherwise it says what is missing. After finish nothing more can be changed.
 
