@@ -20,7 +20,21 @@ export interface SimSide {
   /** Builds queued by hand at tick 0, in order. */
   opening?: { design: string; count?: number; message?: number[] }[];
 }
-export interface SimOptions { map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number; /** Starting site of the first side; the other gets the next. */ site?: number }
+export interface SimOptions {
+  map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number;
+  /** Starting site of the first side; the other gets the other. */
+  site?: number;
+  /** The longest a game may be. Default: what an agent's practice match is held to (HARNESS.simulate.maxTicks). */
+  maxTicks?: number;
+}
+
+/** The example setup as a side starting at `site`: the example `foreman` base program with the example bots, and a
+ *  relay sent out a few steps towards the middle of the map, as the example base expects. */
+export function exampleSide(designs: ReadonlyMap<string, SavedDesign>, blueprints: string[], map: MapFile, site: number): Omit<SimSide, 'name'> {
+  const home = map.sites[site] ?? map.sites[0];
+  const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+}
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
@@ -74,7 +88,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, o.maxTicks ?? S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });
@@ -97,6 +111,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
     for (const u of m.state.units) owner.set(u.id, u.faction);
     const names = new Map<number, string>();
     for (const u of m.state.units) names.set(u.id, nameOf(u.id));
+    const heardBefore = m.state.factions.map((f) => f.logs.length);
     const rec = m.tick();
     view.track(m);
     for (const e of rec.ev) {
@@ -122,9 +137,15 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       bump(f.traps, `${who}: ${kind}`);
       if (why !== 'budget' && f.trapSamples.length < S.samples) f.trapSamples.push(`t${rec.t} ${who} (unit ${id}): ${why}`);
     }
+    // Lines that reached the faction's side are in its turn updates. The rest were written out of radio contact:
+    // no report carries them, so the first few are kept for the agent to debug by.
+    const heard = m.state.factions.map((f, i) => f.logs.slice(heardBefore[i]).map((l) => `${l.id}:${l.text}`));
     for (const [id, text] of rec.logs) {
       const fi = owner.get(id) ?? m.unit(id)?.faction;
-      if (fi !== undefined && factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
+      if (fi === undefined) continue;
+      const at = heard[fi].indexOf(`${id}:${text}`);
+      if (at >= 0) heard[fi].splice(at, 1);
+      else if (factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
     }
   }
   for (const l of logs) l.step(m, true);
@@ -174,7 +195,7 @@ export function describeSimulation(r: SimReport, o: { every?: number; chars?: nu
   out.push(`program trouble (ticks): ${counts(me.traps)}`);
   for (const t of me.trapSamples) out.push(`  ${t}`);
   for (const t of me.stopped) out.push(`  never ran again: ${t}`);
-  if (me.logs.length) out.push(`first log lines of your units:`, ...me.logs.map((l) => `  ${l}`));
+  if (me.logs.length) out.push(`first log lines your bots wrote out of radio contact (these reach no report; the lines of your base and of bots in contact are in the updates below):`, ...me.logs.map((l) => `  ${l}`));
   const u = chooseUpdates(r, o);
   out.push(`--- the match as your wake-up reports would have shown it, one update every ${u.every} ticks${u.every === r.wakeInterval ? '' : ` (a woken agent gets one every ${r.wakeInterval})`} ---`);
   out.push(UPDATES_KEY + (u.every === r.wakeInterval ? '' : ` Each update covers everything since the one before. This is the shortest interval at which the whole match fits here${o.every === undefined ? '' : ', or the one you asked for'}.`));

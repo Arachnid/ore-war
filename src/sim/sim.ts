@@ -3,9 +3,9 @@ import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, type Tx, type Rx } from './radio';
-import { visibleFrom, linkedIds, KIND, type Seen } from './vision';
+import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
-  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit,
+  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered,
 } from './types';
 
 const ORE = 4, CRYSTAL = 5;
@@ -33,6 +33,7 @@ interface SnapshotData {
   radioIn: [number, Rx[]][]; touchIn: [number, TouchPacket[]][]; orders: [number, TouchPacket[]][]; injected: Tx[]; pendingEv: SimEvent[];
   maps: [number, Uint8Array][]; fresh: [number, number[]][]; factionMaps: Uint8Array[]; factionMapVersion: number[];
   taken: [number, number][]; sighted: number[][];
+  memory: { own: OwnRow[]; deposits: [number, Remembered][]; eventsRead: number }[];
 }
 /** Bytes kept as their non-zero 1 KB chunks: a program's 64 KB memory is mostly zeros. */
 interface Packed { length: number; chunks: [number, Uint8Array][] }
@@ -55,7 +56,7 @@ const cloneUnit = (u: Unit): Unit => ({ ...u, lastLinked: u.lastLinked && { ...u
 const cloneWreck = (w: Wreck): Wreck => ({ ...w, globals: w.globals.map((g) => [g[0], g[1]]) });
 const cloneFaction = (f: FactionState): FactionState => ({
   ...f, blueprints: [...f.blueprints], queue: f.queue.map((q) => ({ ...q, message: q.message && [...q.message] })),
-  captures: [...f.captures], heard: [...f.heard], events: [...f.events],
+  captures: [...f.captures], heard: [...f.heard], events: [...f.events], logs: [...f.logs],
 });
 
 export interface MatchOptions {
@@ -96,6 +97,9 @@ export class Match {
   private taken = new Map<number, number>();
   /** Per faction, the ids of other factions' units it has been told it has seen. */
   private sighted: Set<number>[] = [];
+  /** What each faction's side remembers: its own bots as last known, and deposits as last seen. Brought up to date
+   *  at the end of every tick. */
+  private memory: FactionMemory[] = [];
   /** Per running program, what its last scan saw. */
   private scans = new WeakMap<BotInstance, { seen: Seen[] }>();
 
@@ -106,7 +110,8 @@ export class Match {
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
-      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, blueprints: [], queue: [], captures: [], heard: [], events: [] };
+      this.memory.push({ own: new Map(), deposits: new Map(), eventsRead: 0 });
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, blueprints: [], queue: [], captures: [], heard: [], events: [], logs: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
       const s = this.map.sites[f.site];
@@ -124,7 +129,7 @@ export class Match {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
       crystal: this.rules.base.startCrystal, ore: this.rules.base.startOre, cargoCrystal: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
-      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, did: 0, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
     fs.baseId = base.id;
     this.addUnit(base);
@@ -180,7 +185,7 @@ export class Match {
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, crystal: 0, ore: 0, cargoCrystal: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: this.perWt(charge ?? st.battery),
-      partsDesign: designId, programDesign: designId, believed: designId, flashTarget: 0, flashCount: 0,
+      partsDesign: designId, programDesign: designId, believed: designId, did: 0, flashTarget: 0, flashCount: 0,
       firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
@@ -362,6 +367,7 @@ export class Match {
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
+    for (const u of acting) u.did = 0;
     this.resolveMoves(acting.filter((u) => act(u).move !== undefined));
     // Mining.
     for (const u of acting) {
@@ -426,6 +432,7 @@ export class Match {
       damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
       if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += st.weaponDamage;
       rec.shots.push([u.id, v.id, st.weaponDamage]);
+      u.did |= 2;
     }
     for (const [id, dmg] of damage) {
       const v = this.byId.get(id)!;
@@ -570,7 +577,78 @@ export class Match {
       rec.units.push([u.id, u.kind === 'base' ? 1 : 0, u.faction, u.x, u.y, u.hp, u.kind === 'base' ? u.crystal : this.chargeOf(u), u.ore, u.cargoCrystal, u.facing, u.towing, u.linked ? 1 : 0, u.programDesign, u.partsDesign, u.firmware]);
     for (const w of s.wrecks) rec.wrecks.push([w.id, w.x, w.y, w.faction, w.carriedBy]);
     s.tick = t + 1;
+    for (let fi = 0; fi < s.factions.length; fi++) this.remember(fi);
     return rec;
+  }
+
+  /** What a faction's side remembers. Its agent's report is drawn from this, and its base's program can ask for it. */
+  recall(faction: number): FactionMemory { return this.memory[faction]; }
+
+  /** Everything in sight of a faction's base or of one of its bots in radio contact, right now. Nothing if its base is gone. */
+  sightOf(faction: number): Seen[] {
+    const s = this.state, f = s.factions[faction];
+    const base = this.byId.get(f.baseId);
+    if (!f.alive || !base) return [];
+    const out = new Map<string, Seen>();
+    for (const u of s.units) {
+      if (u.faction !== faction || (u.kind === 'bot' && !u.linked)) continue;
+      const radius = u.kind === 'base' ? this.rules.base.sight : this.statsOf(u).sight;
+      for (const v of visibleFrom(s, this.notWall, u.x, u.y, radius, u.id, this.map)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
+    }
+    return [...out.values()];
+  }
+
+  /** Is a cell in plain view of a faction's base or of one of its bots in contact? */
+  cellSeenBy(faction: number, x: number, y: number): boolean {
+    for (const u of this.state.units) {
+      if (u.faction !== faction || (u.kind === 'bot' && !u.linked)) continue;
+      const r = u.kind === 'base' ? this.rules.base.sight : this.statsOf(u).sight;
+      if (dist2(u.x, u.y, x, y) <= r * r && lineOfSight(this.notWall, u.x, u.y, x, y)) return true;
+    }
+    return false;
+  }
+
+  /** The name a faction reads for one of its bots: its parts, and the program its base last gave it if that is another's. */
+  private designName(u: Unit): string {
+    const parts = this.designs[u.partsDesign]?.name ?? '?', prog = this.designs[u.believed]?.name ?? '?';
+    return parts === prog ? parts : `${parts}>${prog}`;
+  }
+
+  /** Bring one faction's memory up to date with the tick just played. */
+  private remember(fi: number): void {
+    const s = this.state, f = s.factions[fi], mem = this.memory[fi];
+    for (; mem.eventsRead < f.events.length; mem.eventsRead++) {
+      const e = f.events[mem.eventsRead];
+      const base = this.byId.get(f.baseId);
+      if (e.type === 'built' && e.id !== undefined && base)
+        mem.own.set(e.id, { id: e.id, design: this.designs[e.designId!]?.name ?? '?', linked: false, x: base.x, y: base.y, tick: e.tick, believed: e.designId });
+      if ((e.type === 'lost' || e.type === 'scrapped') && e.id !== undefined) mem.own.delete(e.id);
+      // A bot one of ours took over: known from that moment, at the place it happened.
+      if (e.type === 'seized' && e.id !== undefined) { const u = this.byId.get(e.id); mem.own.set(e.id, { id: e.id, design: u ? this.designName(u) : '?', linked: false, x: e.x!, y: e.y!, tick: e.tick, believed: u?.believed }); }
+    }
+    const linkedNow = new Set<number>();
+    for (const u of s.units) {
+      if (u.faction !== fi || !u.linked) continue;
+      linkedNow.add(u.id);
+      if (u.kind === 'bot') mem.own.set(u.id, { id: u.id, design: this.designName(u), linked: true, x: u.x, y: u.y, tick: s.tick, believed: u.believed });
+    }
+    for (const row of mem.own.values()) if (!linkedNow.has(row.id)) row.linked = false;
+
+    const seen = this.sightOf(fi);
+    // An own bot with no radio link is still seen, like anyone else's, while it is in view.
+    for (const v of seen) {
+      const row = v.kind === KIND.BOT && v.faction === fi ? mem.own.get(v.id) : undefined;
+      if (row && !row.linked) { row.x = v.x; row.y = v.y; row.tick = s.tick; }
+    }
+    const inView = new Set<number>();
+    for (const v of seen) {
+      if (v.kind !== KIND.ORE && v.kind !== KIND.CRYSTAL) continue;
+      const key = this.cell(v.x, v.y);
+      inView.add(key);
+      mem.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'crystal', amount: v.hp, tick: s.tick });
+    }
+    // A remembered deposit whose cell is in plain view and empty has been mined out.
+    for (const [key, d] of mem.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeenBy(fi, d.x, d.y)) mem.deposits.delete(key);
   }
 
   /** The tick from which bases wear away, or -1 when the collapse is off. */
@@ -623,7 +701,7 @@ export class Match {
     return [
       s.tick, this.rng.state, s.units, s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
-      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length })),
+      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
       [...this.maps].sort((a, b) => a[0] - b[0]).map(([id, m]) => [id, sum(m), this.fresh.get(id)!.length]), this.factionMaps.map((m) => sum(m)),
       // what each unit will hear and be handed next tick, or when its program next runs
@@ -654,6 +732,7 @@ export class Match {
       maps, fresh: [...this.fresh].map(([id, l]) => [id, [...l]]),
       factionMaps: this.factionMaps.map((m) => m.slice()), factionMapVersion: [...this.factionMapVersion],
       taken: [...this.taken], sighted: this.sighted.map((x) => [...x]),
+      memory: this.memory.map((m) => ({ own: [...m.own.values()].map((r) => ({ ...r })), deposits: [...m.deposits].map(([k, d]) => [k, { ...d }] as [number, Remembered]), eventsRead: m.eventsRead })),
     };
     return { tick: s.tick, bytes, data };
   }
@@ -676,6 +755,7 @@ export class Match {
     this.fresh = new Map(d.fresh.map(([id, l]) => [id, [...l]]));
     this.factionMaps = d.factionMaps.map((m) => m.slice()); this.factionMapVersion = [...d.factionMapVersion];
     this.taken = new Map(d.taken); this.sighted = d.sighted.map((x) => new Set(x));
+    this.memory = d.memory.map((m) => ({ own: new Map(m.own.map((r) => [r.id, { ...r }])), deposits: new Map(m.deposits.map(([k, x]) => [k, { ...x }])), eventsRead: m.eventsRead }));
     this.instances = new Map();
     for (const x of d.instances) {
       const u = this.byId.get(x.id);
@@ -768,6 +848,7 @@ export class Match {
       u.x = c % this.map.width; u.y = (c - u.x) / this.map.width;
       this.occ.set(c, u.id);
       u.facing = this.acts.get(u.id)!.move!;
+      u.did |= 1;
       this.draw(u, this.perWt(R.moveEnergy));
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
@@ -892,6 +973,15 @@ export class Match {
     // What the program's last scan saw; it can still read it in later ticks, until it scans again.
     const box: { seen: Seen[] } = { seen: [] };
     this.scans.set(inst, box);
+    // A base's lists of its faction's bots and known deposits, as last asked for.
+    let fleet: OwnRow[] = [], known: Seen[] = [];
+    const mem = (): FactionMemory => this.memory[u.faction];
+    const live = (i: number): Unit | undefined => (fleet[i]?.linked ? this.byId.get(fleet[i].id) : undefined);
+    const say = (text: string): void => {
+      if (this.logs.filter((l) => l[0] === u.id).length >= 16) return;
+      this.logs.push([u.id, text]);
+      if (!isBot || u.linked) s.factions[u.faction].logs.push({ tick: s.tick, id: u.id, text });
+    };
     const a = (): Acts => { let x = this.acts.get(u.id); if (!x) this.acts.set(u.id, (x = {})); return x; };
     const once = <K extends keyof Acts>(k: K, v: Acts[K]): number => { const x = a(); if (x[k] !== undefined) return 0; x[k] = v; return 1; };
     const radio = (i: number): Rx | undefined => this.radioIn.get(u.id)?.[i];
@@ -926,7 +1016,8 @@ export class Match {
         // friend coming the other way, passes it). Only the four cells: it plans around what touches it, not traffic.
         const near = new Set<number>();
         for (const [dx, dy] of DIRS) { const nx = u.x + dx, ny = u.y + dy; if (this.inside(nx, ny) && this.occ.has(this.cell(nx, ny))) near.add(this.cell(nx, ny)); }
-        if (plain.dir < 0 || !near.size) return plain.dir;
+        if (plain.dir < 0) return u.x === tx && u.y === ty ? -1 : -2;
+        if (!near.size) return plain.dir;
         const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
         return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
       },
@@ -942,6 +1033,7 @@ export class Match {
       touchFrom: (i) => touch(i)?.from ?? 0, touchFaction: (i) => touch(i)?.faction ?? -1,
       touchLen: (i) => touch(i)?.bytes.length ?? 0, touchByte: (i, j) => touch(i)?.bytes[j] ?? 0,
       touchSend: (target, ptr, len) => (len < 0 || len > R.touchBytes ? 0 : once('touch', [target, inst.readBytes(ptr, len)])),
+      moved: () => u.did & 1, fired: () => (u.did >> 1) & 1,
       move: (d) => (isBot && dir(d) ? once('move', d) : 0),
       fire: (id) => (isBot && this.statsOf(u).weaponRange > 0 ? once('fire', id) : 0),
       mine: (d) => (isBot && dir(d) ? once('mine', d) : 0),
@@ -966,8 +1058,31 @@ export class Match {
       cancelBuild: (index) => (isBot || !s.factions[u.faction].queue[index] ? 0 : once('cancel', index)),
       reflash: (id, slot, fw, ptr, len) => (isBot || !slotOk(slot) || !fwOk(fw) || len < 0 || len > R.touchBytes || !dockedBot(id) ? 0 : once('reflash', [id, slot, fw, inst.readBytes(ptr, len)])),
       scrap: (id) => (isBot || !dockedBot(id) ? 0 : once('scrap', id)),
-      log: (ptr) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, inst.readString(ptr).slice(0, 200)]); },
-      logi: (tag, value) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, `${tag}: ${value}`]); },
+      // A base's view of the map: what its agent's report would show.
+      survey: () => {
+        if (isBot) return 0;
+        box.seen = this.sightOf(u.faction).filter((v) => v.id !== u.id).map((v) => ({ ...v, d2: dist2(u.x, u.y, v.x, v.y) })).sort(nearestFirst(u.x, u.y, this.map));
+        return box.seen.length;
+      },
+      fleet: () => { fleet = isBot ? [] : [...mem().own.values()].sort((p, q) => p.id - q.id); return fleet.length; },
+      fleetId: (i) => fleet[i]?.id ?? 0,
+      fleetSlot: (i) => (fleet[i]?.believed === undefined ? -1 : s.factions[u.faction].blueprints.indexOf(fleet[i].believed!)),
+      fleetLinked: (i) => (fleet[i]?.linked ? 1 : 0),
+      fleetX: (i) => live(i)?.x ?? fleet[i]?.x ?? -1, fleetY: (i) => live(i)?.y ?? fleet[i]?.y ?? -1,
+      fleetTick: (i) => fleet[i]?.tick ?? -1,
+      fleetHp: (i) => live(i)?.hp ?? -1, fleetCharge: (i) => { const b = live(i); return b ? this.chargeOf(b) : -1; },
+      fleetOre: (i) => live(i)?.ore ?? -1, fleetCargoCrystal: (i) => live(i)?.cargoCrystal ?? -1,
+      deposits: () => {
+        known = isBot ? [] : [...mem().deposits.values()].map((d) => ({ kind: d.kind === 'ore' ? KIND.ORE : KIND.CRYSTAL, id: d.tick, faction: -1, x: d.x, y: d.y, hp: d.amount, d2: dist2(u.x, u.y, d.x, d.y) }));
+        // Nearest first, like scan; when it was seen plays no part in the order.
+        const order = nearestFirst(u.x, u.y, this.map);
+        known.sort((p, q) => order({ ...p, id: 0 }, { ...q, id: 0 }));
+        return known.length;
+      },
+      depositKind: (i) => known[i]?.kind ?? 0, depositX: (i) => known[i]?.x ?? -1, depositY: (i) => known[i]?.y ?? -1,
+      depositAmount: (i) => known[i]?.hp ?? -1, depositTick: (i) => known[i]?.id ?? -1,
+      log: (ptr) => say(inst.readString(ptr).slice(0, 200)),
+      logi: (tag, value) => say(`${tag}: ${value}`),
     };
   }
 }

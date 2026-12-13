@@ -60,9 +60,9 @@ describe('match summary', () => {
     // The economy table: a few rows, the first and the last tick among them, one column per faction.
     const rows = text.split('\n').filter((l) => /^  \d+ +(\d+\/\d+\/\d+\/\d+|out)/.test(l));
     expect(rows.length).toBe(LIMITS.curve);
-    expect(rows[0]).toMatch(/^  0 +0\/\d+\/150\/400 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1999 /);
-    const base = scripted.ticks[1999].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[1999].units.filter((u) => u[1] === 0 && u[2] === 0).length;
-    expect(rows[rows.length - 1]).toContain(base ? `${bots}/${base[7]}/${base[6]}/${base[5]}` : 'out');
+    expect(rows[0]).toMatch(/^  0 +0\/\d+\/150\/600 +0\//); expect(rows[rows.length - 1]).toMatch(/^  2199 /);
+    const base = scripted.ticks[2199].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[2199].units.filter((u) => u[1] === 0 && u[2] === 0).length;
+    expect(rows[rows.length - 1]).toContain(`${bots}/${base[7]}/${base[6]}/${base[5]}`);
     expect(text).toMatch(/tick \d+: first contact between \w+ and \w+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) had #\d+ \(\w+ \w+\) at \(\d+,\d+\) within sight/);
     expect(text).toMatch(/  red: \d+ "base" \(base\)|  red: \d+ "\w+" \(bot, built \d+\)/);
     expect(text.length).toBeLessThanOrEqual(LIMITS.answer);
@@ -207,7 +207,7 @@ describe('the map around a cell', () => {
     expect(lines.slice(1, 13)).toEqual(['  0 ............', '  1 ............', '  2 ..........#~', '  3 ............', '  4 ............', '  5 ...A........', '  6 ...a........', '  7 ............', '  8 ............', '  9 ......$.....', ' 10 ............', ' 11 ............']);
     expect(lines[13]).toContain('Legend: . open, # mountain, ~ water, $ ore, % crystal, x wreck'); expect(lines[13]).toContain('A/a red, B/b blue');
     expect(lines[14]).toBe('In it: 2 units, 1 other thing.');
-    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 400, ore 280, crystal 150$/);
+    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 600, ore 280, crystal 150$/);
     expect(lines[16]).toMatch(/^#\d+ \(red caller\) at \(3,6\): hp 20, battery \d+ Wt, ore 0, cargo crystal 0, in contact, runs "caller"$/);
     expect(lines[17]).toBe('ore deposit at (6,9): 50 left');
     // The other side of the map, a smaller radius, the edge.

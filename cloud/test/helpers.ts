@@ -4,7 +4,6 @@ import type { TestEnv } from './worker';
 
 export const E = env as unknown as TestEnv;
 export const app = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default;
-export const KEY = 'sk-test-FAKEKEY-0123456789abcdef';
 export const BASE = 'https://ore.example';
 
 let address = 0;
@@ -15,7 +14,7 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
     map: 'faultline',
     rules: { tickCap: 300 },
     factions: [
-      { name: 'Red', adapter: 'anthropic', model: 'claude-test', apiKey: KEY, baseUrl: 'https://api.example.com/v1' },
+      { name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' },
       { name: 'Blue', adapter: 'scripted' },
     ],
     ...over,

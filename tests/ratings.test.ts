@@ -99,7 +99,8 @@ describe('which matches count', () => {
   it('a match can count unless it is private or a faction brings its own base URL', () => {
     expect(rateable([{}, {}], true)).toBe(true);
     expect(rateable([{}, {}], false)).toBe(false);
-    expect(rateable([{}, { baseUrl: 'https://models.example/v1' }], true)).toBe(false);
+    expect(rateable([{ model: 'anthropic/claude-opus-5.5' }, {}], true)).toBe(true);
+    expect(rateable([{}, { model: 'custom-lab/some-model' }], true)).toBe(false);
   });
 
   it('it does count once it has finished with a place for everyone and nobody stopped it', () => {

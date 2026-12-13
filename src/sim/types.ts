@@ -36,6 +36,8 @@ export interface Unit {
   partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
   programDesign: number; // design whose program it runs (-1 for none)
   believed: number;      // the program its own base last gave it; all that its owner is told
+  /** What it did in the last tick it acted: 1 a move carried out, 2 a shot that landed. Programs read it with moved() and fired(). */
+  did: number;
   flashTarget: number; flashCount: number; // the bot it is flashing and for how many ticks in a row
   cost: number;
   reflashUntil: number;
@@ -63,6 +65,15 @@ export interface FactionEvent {
   /** 'sighted': the faction and kind of the unit seen */
   faction?: number; kind?: 'bot' | 'base';
 }
+/** A line a unit's program logged while its faction could hear it: the base's always, a bot's while it was in radio contact. */
+export interface FactionLog { tick: number; id: number; text: string }
+/** One of a faction's own bots as its side last knew it: where and when it was last in contact or in sight. `design` is
+ *  the name its agent reads; `believed` the program its base last gave it. */
+export interface OwnRow { id: number; design: string; linked: boolean; x: number; y: number; tick: number; believed?: number }
+/** A deposit as a faction last saw it. */
+export interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }
+/** What a faction's side remembers of the match: what its agent's report is drawn from, and what its base's program can ask. */
+export interface FactionMemory { own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number }
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   /** Damage this faction's shots have done to other factions' bases: the tiebreak between survivors with equal base hit points. */
@@ -70,6 +81,8 @@ export interface FactionState {
   /** Bot designs the base holds for its own program to build and reflash from, by slot. Loaded with the base program. */
   blueprints: number[];
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
+  /** Log lines that reached the faction's side, oldest first. */
+  logs: FactionLog[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
 export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed' and 'consumed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }

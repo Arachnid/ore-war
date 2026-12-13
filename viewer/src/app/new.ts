@@ -1,19 +1,17 @@
 // The setup form: map, factions, limits; sends one MatchRequest and shows where to watch.
-// An API key typed here lives only in its input and in the body of the one request: never in the address, storage or the console.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
 import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
-import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type CommentaryForm, type FactionForm, type FieldError, type MatchForm } from './request';
+import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
-const commentaryOn = $<HTMLInputElement>('commentary-on'), cAdapter = $<HTMLSelectElement>('c-adapter'), cModel = $<HTMLInputElement>('c-model');
-const cBaseUrl = $<HTMLInputElement>('c-base-url'), cKey = $<HTMLInputElement>('c-key'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
+const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
@@ -72,9 +70,8 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
       h('p', { class: 'hint', id: `${id}-${key}-hint` }, hint ?? ''), h('p', { class: 'error', id: `${id}-${key}-error`, hidden: true }));
   };
   const select = h('select', {},
-    h('option', { value: 'scripted' }, 'Scripted bot (no model, no key)'),
-    h('option', { value: 'anthropic' }, 'Anthropic model'),
-    h('option', { value: 'openai' }, 'OpenAI-compatible model'));
+    h('option', { value: 'scripted' }, 'Scripted bot (no model)'),
+    h('option', { value: 'gateway' }, 'A model'));
   select.value = adapter;
   const vision = h('input', { type: 'checkbox', id: `${id}-vision`, 'data-f': 'vision', 'aria-describedby': `${id}-vision-hint` });
   const remove = h('button', { type: 'button', class: 'small remove' }, 'Remove');
@@ -82,10 +79,7 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
     h('div', { class: 'grid' },
       field('Name', 'name', h('input', { type: 'text', value: name, maxlength: LIMITS.nameChars, required: true, autocomplete: 'off' })),
       field('Played by', 'adapter', select),
-      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'The model name as the provider spells it.'),
-      field('Base URL (optional)', 'baseUrl', h('input', { type: 'url', maxlength: LIMITS.urlChars, autocomplete: 'off', spellcheck: 'false', placeholder: 'https://api.openai.com/v1' }), 'For another OpenAI-compatible provider. It must be https and a public host.'),
-      // No name attribute: the key is read by the script only, so the browser never submits or remembers it as form data.
-      field('API key', 'apiKey', h('input', { type: 'password', autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', autocorrect: 'off', maxlength: LIMITS.keyChars, 'data-key': true }), 'Used for this match only. See the note below.'),
+      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'Its name in Cloudflare\'s model catalogue, such as anthropic/claude-opus-5.5.'),
       h('div', { class: 'field', 'data-wrap': 'vision' }, h('span', { class: 'label', 'aria-hidden': 'true' }, 'Vision'),
         h('label', { class: 'check', for: vision.id }, vision, 'Send map images'),
         h('p', { class: 'hint', id: `${id}-vision-hint` }, 'For models that read images. Costs more tokens.')),
@@ -105,12 +99,10 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
 function syncRow(row: HTMLFieldSetElement): void {
   const adapter = part<HTMLSelectElement>(row, 'adapter').value as Adapter;
   const wrap = (key: string) => row.querySelector<HTMLElement>(`[data-wrap="${key}"]`)!;
-  for (const key of ['model', 'apiKey', 'vision']) wrap(key).hidden = adapter === 'scripted';
-  wrap('baseUrl').hidden = adapter !== 'openai';
+  for (const key of ['model', 'vision']) wrap(key).hidden = adapter === 'scripted';
   const model = part(row, 'model');
-  if (adapter === 'anthropic') { model.setAttribute('list', 'known-models'); if (!model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? ''; }
-  else model.removeAttribute('list');
-  if (adapter === 'scripted') part(row, 'apiKey').value = ''; // a key that no longer applies is not kept around
+  model.setAttribute('list', 'known-models');
+  if (adapter === 'gateway' && !model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? '';
 }
 
 /** Renumbers the rows and holds their count to what the chosen map has room for. */
@@ -142,13 +134,10 @@ function addFaction(adapter: Adapter = 'scripted'): HTMLFieldSetElement {
 
 // ---- commentary ----
 
-/** Shows the commentator's inputs when a commentary is wanted, and of those the ones that apply. */
+/** Shows the commentator's inputs when a commentary is wanted. */
 function syncCommentary(): void {
   $('commentary-fields').hidden = !commentaryOn.checked;
-  $('c-base-url-wrap').hidden = cAdapter.value !== 'openai';
-  if (cAdapter.value === 'anthropic') { cModel.setAttribute('list', 'known-models'); if (!cModel.value) cModel.value = KNOWN_MODELS[0] ?? ''; }
-  else cModel.removeAttribute('list');
-  if (!commentaryOn.checked) cKey.value = ''; // a key that no longer applies is not kept around
+  if (commentaryOn.checked && !cModel.value) cModel.value = KNOWN_MODELS[0] ?? '';
 }
 
 // ---- reading, checking, sending ----
@@ -158,9 +147,9 @@ function readForm(): MatchForm {
     map: chosenMap()?.name ?? '', seed: seed.value, tickCap: tickCap.value, spendCapUsd: spendCap.value,
     factions: rows().map((row): FactionForm => ({
       name: part(row, 'name').value, adapter: part<HTMLSelectElement>(row, 'adapter').value as Adapter, model: part(row, 'model').value,
-      baseUrl: part(row, 'baseUrl').value, apiKey: part(row, 'apiKey').value, vision: part(row, 'vision').checked,
+      vision: part(row, 'vision').checked,
     })),
-    commentary: { on: commentaryOn.checked, adapter: cAdapter.value as CommentaryForm['adapter'], model: cModel.value, baseUrl: cBaseUrl.value, apiKey: cKey.value, maxUsd: cMaxUsd.value },
+    commentary: { on: commentaryOn.checked, model: cModel.value, maxUsd: cMaxUsd.value },
   };
 }
 
@@ -169,7 +158,7 @@ function updateEstimate(): void {
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
   const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
   const lines = estimateNote(ticks, models);
-  if (f.commentary?.on) lines.push(`The commentary is paid for with its own key, apart from the match: one session of at most ${LIMITS.commentaryToolCalls} tool calls, which stops once it has cost its spending limit (where its model has a list price).`);
+  if (f.commentary?.on) lines.push(`The commentary is counted apart from the match: one session of at most ${LIMITS.commentaryToolCalls} tool calls, which stops once it has cost its spending limit (where its model has a list price).`);
   $('estimate').replaceChildren(...lines.map((line) => h('li', {}, line)));
   spendCap.disabled = models.length === 0;
 }
@@ -183,7 +172,7 @@ function target(field: string): { input: HTMLElement | null; note: HTMLElement |
   if (field === 'spendCapUsd') return byId('spend-cap', 'spend-cap-error');
   if (field === 'seed') return byId('seed', 'seed-error');
   const c = /^commentary\.(\w+)$/.exec(field)?.[1];
-  if (c) { const id = { model: 'c-model', baseUrl: 'c-base-url', apiKey: 'c-key', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
+  if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
   const m = /^factions\.(\d+)\.(\w+)$/.exec(field), row = m ? rows()[Number(m[1])] : undefined;
   const input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
   return { input, note: input ? document.getElementById(`${input.id}-error`) : null };
@@ -207,10 +196,6 @@ function showErrors(errors: FieldError[]): void {
     errorsList.append(item);
   }
   if (errors.length) errorsBox.focus();
-}
-
-function clearKeys(): void {
-  for (const input of form.querySelectorAll<HTMLInputElement>('input[data-key]')) input.value = '';
 }
 
 function showStarted(res: CreateMatchResponse): void {
@@ -237,11 +222,7 @@ form.addEventListener('submit', (ev) => {
   showErrors(errors);
   if (errors.length) return;
   sending = true; start.disabled = true; progress.textContent = 'Starting the match…';
-  createMatch(buildRequest(values)).then((res) => {
-    clearKeys();
-    showStarted(res);
-  }, (e: unknown) => {
-    // Keys stay in their fields so a refused request can be corrected and sent again; they are cleared once a match starts.
+  createMatch(buildRequest(values)).then(showStarted, (e: unknown) => {
     showErrors([{ field: '', message: `The match was not started. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
 });
@@ -262,8 +243,7 @@ mapsBox.addEventListener('change', fitFactions);
 addButton.addEventListener('click', () => { const row = addFaction(); fitFactions(); part(row, 'name').focus(); });
 form.addEventListener('input', updateEstimate);
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
-cAdapter.addEventListener('change', syncCommentary);
 syncCommentary();
-addFaction('anthropic'); addFaction('scripted');
+addFaction('gateway'); addFaction('scripted');
 fitFactions();
 void loadMaps();

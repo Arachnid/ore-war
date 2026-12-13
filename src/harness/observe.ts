@@ -3,13 +3,12 @@
 import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import { lineOfSight } from '../sim/geometry';
 import type { Match } from '../sim/sim';
-import type { Unit } from '../sim/types';
+import type { OwnRow, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
 import type { Library } from './library';
 
-export interface OwnRow { id: number; design: string; linked: boolean; x: number; y: number; tick: number }
+export type { OwnRow };
 export interface ObsData {
   ore: number; crystal: number; hp: number; queue: number;
   own: OwnRow[];
@@ -20,9 +19,8 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'radio' | 'captures' | 'dms' | 'notes'; text: string }
+export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
-interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
 export class FactionView {
@@ -39,72 +37,21 @@ export class FactionView {
   constructor(readonly faction: number) {}
 
   /** Everything in sight of the base or a linked unit right now. */
-  sightings(m: Match): Seen[] {
-    const s = m.state, f = s.factions[this.faction];
-    const base = m.unit(f.baseId);
-    if (!f.alive || !base) return [];
-    const open = (x: number, y: number) => x >= 0 && y >= 0 && x < m.map.width && y < m.map.height && !m.map.walls[y * m.map.width + x];
-    const out = new Map<string, Seen>();
-    for (const u of s.units) {
-      if (u.faction !== this.faction || (u.kind === 'bot' && !u.linked)) continue;
-      const radius = u.kind === 'base' ? m.rules.base.sight : m.statsOf(u).sight;
-      for (const v of visibleFrom(s, open, u.x, u.y, radius, u.id, m.map)) out.set(`${v.kind}:${v.id}:${v.x}:${v.y}`, v);
-    }
-    return [...out.values()];
-  }
+  sightings(m: Match): Seen[] { return m.sightOf(this.faction); }
 
-  /** Call after every tick. */
+  /** Call after every tick. The simulator keeps each faction's memory, since a base's program can ask for it too;
+   *  this takes a copy, so that a view is still what was known at the tick it was last brought up to. */
   track(m: Match): void {
-    const s = m.state, f = s.factions[this.faction];
-    for (; this.eventsRead < f.events.length; this.eventsRead++) {
-      const e = f.events[this.eventsRead];
-      const base = m.unit(f.baseId);
-      if (e.type === 'built' && e.id !== undefined && base)
-        this.own.set(e.id, { id: e.id, design: m.designs[e.designId!]?.name ?? '?', linked: false, x: base.x, y: base.y, tick: e.tick });
-      if ((e.type === 'lost' || e.type === 'scrapped') && e.id !== undefined) this.own.delete(e.id);
-      // A bot one of ours took over: known from that moment, at the place it happened.
-      if (e.type === 'seized' && e.id !== undefined) { const u = m.unit(e.id); this.own.set(e.id, { id: e.id, design: u ? designName(m, u) : '?', linked: false, x: e.x!, y: e.y!, tick: e.tick }); }
-    }
-    for (const u of s.units) {
-      if (u.faction !== this.faction || u.kind !== 'bot' || !u.linked) continue;
-      this.own.set(u.id, { id: u.id, design: designName(m, u), linked: true, x: u.x, y: u.y, tick: s.tick });
-    }
-    const linkedNow = new Set(s.units.filter((u) => u.faction === this.faction && u.linked).map((u) => u.id));
-    for (const row of this.own.values()) if (!linkedNow.has(row.id)) row.linked = false;
-
-    const seen = this.sightings(m);
-    // An own bot with no radio link is still seen, like anyone else's, while it is in view.
-    for (const v of seen) {
-      const row = v.kind === KIND.BOT && v.faction === this.faction ? this.own.get(v.id) : undefined;
-      if (row && !row.linked) { row.x = v.x; row.y = v.y; row.tick = s.tick; }
-    }
-    const inView = new Set<number>();
-    for (const v of seen) {
-      if (v.kind !== KIND.ORE && v.kind !== KIND.CRYSTAL) continue;
-      const key = v.y * m.map.width + v.x;
-      inView.add(key);
-      this.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'crystal', amount: v.hp, tick: s.tick });
-    }
-    // A remembered deposit whose cell is in plain view and empty has been mined out.
-    for (const [key, d] of this.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeen(m, d.x, d.y)) this.deposits.delete(key);
+    const mem = m.recall(this.faction);
+    this.own.clear(); this.deposits.clear();
+    for (const [id, row] of mem.own) this.own.set(id, { ...row });
+    for (const [key, d] of mem.deposits) this.deposits.set(key, { ...d });
+    this.eventsRead = mem.eventsRead;
   }
 
-  cellSeen(m: Match, x: number, y: number): boolean {
-    const open = (cx: number, cy: number) => cx >= 0 && cy >= 0 && cx < m.map.width && cy < m.map.height && !m.map.walls[cy * m.map.width + cx];
-    for (const u of m.state.units) {
-      if (u.faction !== this.faction || (u.kind === 'bot' && !u.linked)) continue;
-      const r = u.kind === 'base' ? m.rules.base.sight : m.statsOf(u).sight;
-      if ((u.x - x) ** 2 + (u.y - y) ** 2 <= r * r && lineOfSight(open, u.x, u.y, x, y)) return true;
-    }
-    return false;
-  }
+  cellSeen(m: Match, x: number, y: number): boolean { return m.cellSeenBy(this.faction, x, y); }
 }
 
-const designName = (m: Match, u: Unit): string => {
-  // The program its owner last knew it to have. A bot flashed in the field by its own side looks no different from here.
-  const parts = m.designs[u.partsDesign]?.name ?? '?', prog = m.designs[u.believed]?.name ?? '?';
-  return parts === prog ? parts : `${parts}>${prog}`;
-};
 const table = (rows: (string | number)[][]): string => {
   const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => String(r[i]).length)));
   return rows.map((r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd()).join('\n');
@@ -196,6 +143,14 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   put('radio', `Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
+  // What its programs logged where its side could hear: the base always, a bot while in radio contact.
+  const logs = f.logs.filter((l) => l.tick >= view.lastWake);
+  if (logs.length) {
+    const shown = logs.slice(-HARNESS.logsInReport);
+    const who = (id: number) => (id === f.baseId ? 'base' : `unit ${id}${view.own.get(id) ? ` (${view.own.get(id)!.design})` : ''}`);
+    put('logs', `Log lines from your base and your bots in contact since the last wake-up (${logs.length}${shown.length < logs.length ? `, the last ${shown.length} shown` : ''}):\n` +
+      shown.map((l) => `tick ${l.tick} ${who(l.id)}: ${l.text}`).join('\n'));
+  }
   if (f.captures.length) put('captures', `Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
   put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');

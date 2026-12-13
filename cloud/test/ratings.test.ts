@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MatchInfo } from '../../src/server/api';
 import { rateAll, type MatchRatingsPage, type ModelRatingPage, type RatingsPage } from '../../src/server/ratings';
-import { E, KEY, cleanUp, create, get, info, post, push, until } from './helpers';
+import { E, cleanUp, create, get, info, post, push, until } from './helpers';
 
 afterEach(cleanUp);
 
-const OPUS = { name: 'Red', adapter: 'anthropic', model: 'opus', apiKey: KEY };
-const SONNET = { name: 'Blue', adapter: 'anthropic', model: 'sonnet', apiKey: KEY };
+const OPUS = { name: 'Red', adapter: 'gateway', model: 'anthropic/opus' };
+const SONNET = { name: 'Blue', adapter: 'gateway', model: 'anthropic/sonnet' };
 const SCRIPTED = { name: 'Grey', adapter: 'scripted' };
-type Faction = { name: string; model?: string; baseUrl?: string };
+type Faction = { name: string; model?: string };
 
 /** Plays a match to its end with the given places; the runner reports each model under its dated name. */
 async function played(factions: Faction[], places: number[], over: Record<string, unknown> = {}, result: Record<string, unknown> = {}): Promise<MatchInfo> {
   const made = await create({ factions, ...over });
-  const models = factions.map((f) => (f.model ? `claude-${f.model}-5` : 'scripted'));
+  const models = factions.map((f) => (f.model ? `claude-${f.model.split('/').pop()}-5` : 'scripted'));
   const spend = factions.map((f, i) => ({ name: f.name, model: models[i], usd: 0.1 }));
   await push(made.id, [
     { type: 'lines', lines: [{ k: 'header', version: 2, seed: 7, factions: factions.map((f, i) => ({ name: f.name, site: i, model: models[i] })) }] },
@@ -58,9 +58,9 @@ describe('model ratings', () => {
     expect(changes.changes[1].after).toBeGreaterThan(changes.changes[1].before);
   });
 
-  it('does not rate a private match, one with a base URL of its own, or one that was stopped by hand', async () => {
+  it('does not rate a private match, one with a custom endpoint, or one that was stopped by hand', async () => {
     const hidden = await played([OPUS, SONNET], [0, 1], { public: false });
-    const own = await played([{ ...OPUS, baseUrl: 'https://models.example.com/v1' }, SONNET], [0, 1]);
+    const own = await played([{ ...OPUS, model: 'custom-lab/opus' }, SONNET], [0, 1]);
     const stopped = await played([OPUS, SONNET], [0, 1], {}, { stopped: 'stop-requested' });
     const capped = await played([OPUS, SONNET], [1, 0], {}, { stopped: 'spend-cap' });
     expect([hidden.rated, own.rated, stopped.rated, capped.rated]).toEqual([false, false, false, true]);

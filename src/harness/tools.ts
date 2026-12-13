@@ -3,7 +3,7 @@
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
 import { practiceMap } from './practice';
-import { describeSimulation, simulateMatch, type SimSide } from './simulate';
+import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
 import type { Command, MapFile, Unit } from '../sim/types';
@@ -351,9 +351,7 @@ export class ToolExecutor {
           } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
           else if (a.opponent === undefined || a.opponent === 'examples') {
             const ex = await (this.examples ??= Library.withExamples());
-            const home = map.sites[1 - site] ?? map.sites[0];
-            const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-            them = { name: 'examples', designs: ex.designs, base: 'foreman', blueprints: ex.blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+            them = { name: 'examples', ...exampleSide(ex.designs, ex.blueprints, map, 1 - site) };
           } else if (a.opponent === 'rush') {
             const ex = await (this.examples ??= Library.withExamples());
             them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };

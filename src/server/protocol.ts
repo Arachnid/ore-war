@@ -4,22 +4,20 @@ import type { Budgets, CommentaryBudgets } from '../config';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
-export type AdapterName = 'anthropic' | 'openai' | 'scripted';
+/** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. */
+export type AdapterName = 'gateway' | 'scripted';
 
 export interface FactionRequest {
   name: string;
   adapter: AdapterName;
-  model?: string; baseUrl?: string;
-  /** Used in memory only; never logged, stored, or written to a replay. */
-  apiKey?: string;
+  /** The model's name in Cloudflare's catalogue ("anthropic/claude-opus-5.5"), or "custom-{slug}/{model}". */
+  model?: string;
   vision?: boolean; effort?: string;
 }
-/** The commentator for a match: a model in the same shape as a faction's, with what it may use. */
+/** The commentator for a match: a model called through the gateway, as a faction's is, with what it may use. */
 export interface CommentaryRequest {
-  adapter: Exclude<AdapterName, 'scripted'>;
-  model: string; baseUrl?: string;
-  /** Handled as a faction's key is: used in memory only; never logged, stored, or written to notes, shots or a replay. */
-  apiKey: string;
+  /** Its name in Cloudflare's catalogue. */
+  model: string;
   effort?: string;
   /** What the session may use. Left out: LIMITS.commentary.defaults. Each is clamped to LIMITS.commentary.max. */
   budgets?: Partial<CommentaryCaps>;

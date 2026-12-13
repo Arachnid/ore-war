@@ -19,36 +19,32 @@
   "factions": [
     {
       "name": "red",
-      "adapter": "anthropic",
-      "model": "claude-sonnet-5-5",
-      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "adapter": "gateway",
+      "model": "anthropic/claude-sonnet-5.5",
       "vision": true,
       "effort": "medium",
       "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and crystal are coming in steadily. Attack only when you clearly out-produce your target."
     },
     {
       "name": "blue",
-      "adapter": "anthropic",
-      "model": "claude-opus-5-5",
-      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "adapter": "gateway",
+      "model": "anthropic/claude-opus-5.5",
       "vision": true,
       "effort": "medium",
       "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and crystal are coming in steadily. Attack only when you clearly out-produce your target."
     },
     {
       "name": "amber",
-      "adapter": "anthropic",
-      "model": "claude-opus-5-5",
-      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "adapter": "gateway",
+      "model": "anthropic/claude-opus-5.5",
       "vision": true,
       "effort": "medium",
       "instructions": "Apply pressure from the start. Alongside your first miner, build a cheap armed scout, find the nearest enemy base and harass its miners. Keep at least one combat robot in the field at all times."
     },
     {
       "name": "green",
-      "adapter": "anthropic",
-      "model": "claude-sonnet-5-5",
-      "apiKeyEnv": "ANTHROPIC_API_KEY",
+      "adapter": "gateway",
+      "model": "anthropic/claude-sonnet-5.5",
       "vision": true,
       "effort": "medium",
       "instructions": "Apply pressure from the start. Alongside your first miner, build a cheap armed scout, find the nearest enemy base and harass its miners. Keep at least one combat robot in the field at all times."

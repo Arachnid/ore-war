@@ -12,8 +12,9 @@ export const RULES = {
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
-  // base hp: at 1000 the scripted baseline never destroyed a base on faultline; at 400 it does in about 40% of 6000-tick games (scripts/outcomes.ts)
-  base: { hp: 400, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
+  // base hp, tuned against the rush example on faultline with fuel (scripts/outcomes.ts): 400 to 600. Measured again with
+  // power and crystal in docs/decisions.md.
+  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
   mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
@@ -151,6 +152,7 @@ export const HARNESS = {
   toolResultChars: 6_000,
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
+  logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
   sourceChars: 40_000,
   maxDesigns: 24,
   compileTimeoutMs: 20_000, // a program whose compile takes longer is rejected
