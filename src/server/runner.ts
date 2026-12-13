@@ -10,17 +10,19 @@ import { HARNESS, type Budgets } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
 import { LlmAgent } from '../harness/agent';
-import { debriefPrompt } from '../devbox/debrief';
+import { debriefPrompt, setupPrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
-import { TurnDoor } from '../harness/door';
+import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
+import { RepoError } from '../harness/repo';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
-import type { PrepFile } from '../harness/library';
+import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup } from '../harness/match';
 import { runPrep } from '../harness/prep';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
+import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
-import type { ReplayLine } from '../replay/format';
+import type { ReplayLine, SetupLine } from '../replay/format';
 import { packLines } from '../replay/writer';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
@@ -42,6 +44,8 @@ export interface RunnerOptions {
   commentaryMs?: number;
   /** How long a dev-box agent's debrief may take. Default: HARNESS.devbox.debriefMs. */
   debriefMs?: number;
+  /** How long a new dev-box player's setup turn may take. Default: HARNESS.devbox.setupMs. */
+  setupMs?: number;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -87,7 +91,13 @@ export class Runner {
   /** Aborted when a stop is requested: ends a dev-box debrief in hand. */
   private stopper = new AbortController();
   /** The dev-box agents of the match in hand, debriefed when it is over. */
-  private boxAgents: { agent: OutsideAgent; faction: number; branch?: string }[] = [];
+  private boxAgents: { agent: OutsideAgent; faction: number; branch?: string; setup: PrepFile }[] = [];
+  /** Each dev-box faction's door slot and harness, made once. */
+  private boxes: ({ slot: DoorSlot; harness: OutsideHarness } | undefined)[] = [];
+  /** A new player's setup as its setup turn left it, read at its match branch's head. */
+  private boxStart: ({ commit: string; setup: PrepFile } | undefined)[] = [];
+  /** Setup turns, written into the replay after its header. */
+  private setupLines: SetupLine[] = [];
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
   private meters: (Metered | null)[] = [];
@@ -121,8 +131,8 @@ export class Runner {
       this.o.adapterFor?.(f) ?? makeAdapter({ model: f.model!, effort: f.effort, metadata: { app: 'ore-war', match: this.id!, faction: f.name } }, gateway),
       // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
       () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
-    // Dev-box factions have no prep here: their repository is their preparation.
-    const model = this.meters.some((m) => m);
+    // Dev-box factions have no prep here, their repository is their preparation, except a new player's setup turn.
+    const model = this.meters.some((m) => m) || match.factions.some((f) => f.box?.firstMatch);
     this.setPhase(model ? 'prep' : 'running');
     this.done = this.run(match, model).catch((e) => this.fail(e));
     return this.id;
@@ -206,6 +216,7 @@ export class Runner {
       const P = { ...HARNESS.prep, ...this.o.prep };
       const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: match.budgets.maxTokensPerCall, contextTokens: P.contextTokens };
       await Promise.all(match.factions.map(async (f, i) => {
+        if (f.box?.firstMatch) { await this.setupTurn(f, i); return; }
         const meter = this.meters[i];
         if (!meter) return;
         const agent = new LlmAgent(meter, { system: systemPrompt({ mode: 'prep', budgets, rules: match.rules }), model: f.model!, vision: !!f.vision, budgets });
@@ -233,7 +244,8 @@ export class Runner {
     });
     const r = await runMatch({
       map: match.map, seed: match.seed, factions, sites: factions.map((_f, i) => i), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
-      onLine: (line) => this.onLine(line),
+      // Setup turns come just after the header: they happened before the match, and the header names what they made.
+      onLine: (line) => { this.onLine(line); if (line.k === 'header') for (const s of this.setupLines.splice(0)) this.onLine(s); },
       shouldStop: () => (why = this.stopRequested ? 'stop-requested' : this.overCap() ? 'spend-cap' : undefined),
       onProgress: (tick) => { this.tick = tick; this.flush(); this.status(); },
       // Between batches the event loop gets a turn: watchers are sent what they are owed and a stop request is heard.
@@ -255,19 +267,58 @@ export class Runner {
     this.setPhase('done', { result });
   }
 
-  /** A faction played by an agent in its dev box: OpenCode there, `orewar` commands back here through the door. */
-  private boxFaction(f: ValidMatch['factions'][number], i: number, match: ValidMatch): FactionSetup {
+  /** A dev box's door slot and its OpenCode session, one of each for the whole match, setup turn included. */
+  private boxOf(f: ValidMatch['factions'][number], i: number): { slot: DoorSlot; harness: OutsideHarness } {
+    const made = this.boxes[i];
+    if (made) return made;
     const box = f.box!, used = this.boxUsage[i]!;
     const slot = this.door.slot(box.token);
+    if (box.repo) slot.repo = httpRepo(box.repo);
     const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
     const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
     this.secrets.push(box.token);
+    return (this.boxes[i] = { slot, harness });
+  }
+
+  /**
+   * A new player's setup turn, before its first match: its prep, done in its repository with prep's tools. Then the
+   * setup is read again at the head of its match branch, and that is what it plays. If that cannot be read, it plays
+   * the setup it was sent, and the match says so.
+   */
+  private async setupTurn(f: ValidMatch['factions'][number], i: number): Promise<void> {
+    const box = f.box!, { slot, harness } = this.boxOf(f, i);
+    const ms = this.o.setupMs ?? HARNESS.devbox.setupMs;
+    const P = HARNESS.prep;
+    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules });
+    const prompt = setupPrompt({ rules, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls });
+    const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls });
+    this.log(`match ${this.id}: ${f.name}: setup turn ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
+    let error = r.error ? this.scrub(r.error).slice(0, 300) : undefined;
+    try {
+      const made = await readHead(box.head!);
+      this.boxStart[i] = made;
+    } catch (e) {
+      const why = `its setup could not be read after its setup turn, so it plays the one it started with: ${this.scrub((e as Error).message).slice(0, 200)}`;
+      error = error ? `${error}; ${why}` : why;
+      if (!this.stopRequested) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": ${why}` });
+    }
+    const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
+    this.setupLines.push({ k: 'setup', faction: i, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
+  }
+
+  /** A faction played by an agent in its dev box: OpenCode there, `orewar` commands back here through the door. */
+  private boxFaction(f: ValidMatch['factions'][number], i: number, match: ValidMatch): FactionSetup {
+    const box = f.box!, { slot, harness } = this.boxOf(f, i);
+    // After a setup turn: what it made. Otherwise what the box was sent.
+    const setup = this.boxStart[i]?.setup ?? box.setup, commit = this.boxStart[i]?.commit ?? box.commit;
     return {
-      name: f.name, model: f.model!, prep: box.setup,
+      name: f.name, model: f.model!, prep: setup, simulate: true,
+      ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
-        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs });
-        this.boxAgents.push({ agent, faction: i, ...(box.branch ? { branch: box.branch } : {}) });
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs });
+        this.boxAgents.push({ agent, faction: i, setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },
     };
@@ -284,12 +335,21 @@ export class Runner {
     if (!agents.length || this.stopRequested) return;
     const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
     const names = match.factions.map((f) => f.name);
-    await Promise.all(agents.map(async ({ agent, faction, branch }) => {
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)) });
-      const r = await agent.debrief(prompt, ms, this.stopper.signal);
+    await Promise.all(agents.map(async ({ agent, faction, branch, setup }) => {
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls });
+      // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
+      let practice: { tools: ToolExecutor; limit: number } | undefined;
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup)), limit: HARNESS.prep.toolCalls }; }
+      catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
+      const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice);
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
+      // Kept in the replay, after its end, with the prompt first as a wake-up's report is.
+      const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
+      this.onLine({ k: 'debrief', faction, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(r.error ? { error: this.scrub(r.error).slice(0, 300) } : {}), ...(r.late ? { late: true } : {}) });
     }));
+    this.flush();
+    if (this.lines) this.finalReplay = packLines(this.lines);
   }
 
   /** The commentary on the finished replay. Whatever comes of it, the match is done and its replay stands. */
@@ -343,4 +403,28 @@ export class Runner {
     this.commentator = null;
     this.secrets = [];
   }
+}
+
+/** A player's repository as the hosted app serves it to the runner (DevBoxRef.repo), read one file at a time. */
+export function httpRepo(base: string, fetcher: typeof fetch = fetch): RepoReader {
+  return (commit) => ({
+    commit,
+    read: async (path) => {
+      const res = await fetcher(`${base}?commit=${encodeURIComponent(commit)}&path=${encodeURIComponent(path)}`);
+      if (res.status === 404) return null;
+      if (!res.ok) throw new RepoError((await res.text()).slice(0, 300) || `the repository answered ${res.status}`);
+      return res.text();
+    },
+  });
+}
+
+/** A dev box's setup as its match branch's head has it: GET `url` answers { commit, setup }. Throws if it cannot. */
+export async function readHead(url: string, fetcher: typeof fetch = fetch): Promise<{ commit: string; setup: PrepFile }> {
+  const res = await fetcher(url, { signal: AbortSignal.timeout(60_000) });
+  const text = await res.text();
+  if (!res.ok) throw new Error(`${res.status}: ${text.slice(0, 200)}`);
+  const v = JSON.parse(text) as { commit?: unknown; setup?: { version?: unknown; designs?: unknown } };
+  if (typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit)) throw new Error('the answer has no commit');
+  if (!v.setup || v.setup.version !== 1 || !Array.isArray(v.setup.designs)) throw new Error('the answer has no setup');
+  return { commit: v.commit, setup: v.setup as PrepFile };
 }

@@ -10,6 +10,7 @@ import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
 import { Library, type SavedDesign } from './library';
+import type { DesignOrigin } from './prep-file';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 
@@ -19,6 +20,8 @@ export interface MatchLink {
   applied?: Command[];
   /** A one-shot match: there is no later wake-up, so nothing that waits for one (direct messages) is offered. */
   oneShot?: boolean;
+  /** simulate_match is offered in this match too (a dev-box faction): the same runs as a prep session, for the whole match. */
+  simulate?: boolean;
 }
 /** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
 export interface Practice {
@@ -30,7 +33,9 @@ export interface Practice {
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args) => Promise<ToolResult> | ToolResult }
+/** What the game itself adds to a call, which no agent can send: where a design's source was read from. */
+export interface Trusted { origin?: DesignOrigin }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
@@ -127,29 +132,32 @@ export class ToolExecutor {
   }
 
   /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? !t.prepOnly : !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? this.inMatch(t) : !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
+
+  /** Whether a tool is offered in the match this executor plays. */
+  private inMatch(t: Tool): boolean { return !t.prepOnly || (!!t.simulation && !!this.link?.simulate); }
 
   beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
 
-  async call(name: string, input: unknown): Promise<ToolResult> {
-    const r = await this.dispatch(name, input);
+  async call(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
+    const r = await this.dispatch(name, input, trusted);
     const room = this.tools.find((t) => t.def.name === name)?.maxChars ?? HARNESS.toolResultChars;
     if (r.text.length > room) r.text = r.text.slice(0, room) + '\n… (cut off)';
     this.log.push({ name, input, result: r.text, ...(r.isError ? { isError: true } : {}) });
     return r;
   }
 
-  private async dispatch(name: string, input: unknown): Promise<ToolResult> {
+  private async dispatch(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
-    if (tool.prepOnly && this.link) return err(`"${name}" is only available during prep`);
+    if (this.link && !this.inMatch(tool)) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
     const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
     for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
     for (const k of Object.keys(input)) if (!(k in schema.properties)) return err(`unknown argument "${k}"`);
-    try { return await tool.run(input as Args); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
+    try { return await tool.run(input as Args, trusted); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
   }
 
   // ---------- helpers ----------
@@ -168,7 +176,7 @@ export class ToolExecutor {
     const have = this.registered.get(d.name);
     if (have && have.design === d) return have.id; // a re-saved design is a new object
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
-    recorder?.design(id, d.look);
+    recorder?.design(id, d.look, d.origin);
     this.registered.set(d.name, { id, design: d });
     return id;
   }
@@ -226,8 +234,8 @@ export class ToolExecutor {
       {
         def: { name: 'save_design', description: 'Compile and save a design in your library under a name (replacing any design of that name). A bot design needs parts; a base program has none. Returns compile errors, or the ore cost. look: optional, how a bot design is drawn (see Looks); left out, the design keeps the look it has.',
           schema: obj({ name: STR, kind: { type: 'string', enum: ['bot', 'base'] }, parts, source: { type: 'string', description: 'AssemblyScript source exporting tick(): void' }, look: LOOK_ARG }, ['name', 'kind', 'source']) },
-        run: async (a) => {
-          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
+        run: async (a, t) => {
+          const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
@@ -315,10 +323,10 @@ export class ToolExecutor {
         },
       },
       {
-        prepOnly: true,
+        prepOnly: true, simulation: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -326,7 +334,7 @@ export class ToolExecutor {
             ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
         run: async (a) => {
-          if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this session are used`);
+          if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this ${this.link ? 'match' : 'session'} are used`);
           for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
           const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
           const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
@@ -370,7 +378,7 @@ export class ToolExecutor {
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;
           const left = HARNESS.simulate.runs - this.simulations;
-          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r, { every: a.updates_every as number | undefined })}`);
+          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this ${this.link ? 'match' : 'session'}.\n${describeSimulation(r, { every: a.updates_every as number | undefined })}`);
         },
       },
       {

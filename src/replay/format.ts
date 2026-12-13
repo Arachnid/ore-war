@@ -3,6 +3,11 @@
 import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
 import type { Livery, Look } from '../look/types';
+import type { DesignOrigin } from '../harness/prep-file';
+export type { DesignOrigin } from '../harness/prep-file';
+
+/** A faction's repository in a match: the branch it played on, and the commit of main it started from. */
+export interface FactionRepo { branch: string; commit: string }
 
 /** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command).
  *  7: forests ('^' in the map, `trees` in tick records; `chops`, who shot which tree, from soon after: a replay
@@ -14,12 +19,14 @@ export const OLDEST_READABLE_VERSION = 6;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
-  factions: { name: string; site: number; model: string; instructions?: string }[];
+  /** `repo`: for a faction whose setup came from its repository, the branch it played on and the commit it started from. */
+  factions: { name: string; site: number; model: string; instructions?: string; repo?: FactionRepo }[];
   /** True for a one-shot match: agents were woken at tick 0 only. */
   oneShot?: boolean;
 }
 /** `look`: how bots built from this design are drawn; left out, the default look for its parts. Not needed to re-run. */
-export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string; look?: Look }
+/** `origin`: the repository commit, file and blob hash the source was read from, for a design from a player's repository. */
+export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string; look?: Look; origin?: DesignOrigin }
 /**
  * How a faction is drawn from this tick on: its two colours, the team colour the game gave it (0xRRGGBB), and
  * the look of its base (left out: the default base). One per faction as the match starts, and one more each
@@ -36,6 +43,20 @@ export interface WakeLine {
   /** Tokens this wake-up used, when a model was called. */
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
 }
+/** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
+ *  and how it ended. Written after the end line; nothing in it changes the match. */
+export interface DebriefLine {
+  k: 'debrief'; faction: number; transcript: unknown[];
+  usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+  error?: string; late?: boolean;
+}
+/** A new dev-box player's setup turn, before its first match (like prep): written just after the header. `commit`:
+ *  where its match branch stood afterwards, the commit the match was played from (the header's repo.commit). */
+export interface SetupLine {
+  k: 'setup'; faction: number; transcript: unknown[];
+  usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+  error?: string; late?: boolean; commit?: string;
+}
 export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
@@ -43,12 +64,15 @@ export interface HashLine { k: 'hash'; t: number; h: string }
  *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
  *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
 export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
-export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
+export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine | DebriefLine | SetupLine;
 
 export interface Replay {
   header: HeaderLine; designs: DesignLine[]; cmds: CmdLine[]; wakes: WakeLine[];
   ticks: TickLine[]; mems: MemLine[]; hashes: HashLine[]; end?: EndLine;
   styles: StyleLine[];
+  /** Dev-box debriefs, after the end (none in older replays). */
+  debriefs?: DebriefLine[];
+  setups?: SetupLine[];
 }
 
 export function b64encode(bytes: Uint8Array): string {

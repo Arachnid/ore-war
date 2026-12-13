@@ -16,6 +16,16 @@ export interface DevBoxRef {
   branch?: string;
   /** Where the box's model calls are counted as the hosted app makes them (a GET answering a Usage). */
   meter?: string;
+  /** Where the runner reads the player's repository: GET <repo>?commit=<id>&path=<path> answers the file at that
+   *  commit, once the commit is on the match's branch. With it, designs are saved from the repository only. */
+  repo?: string;
+  /** The commit of main the setup was read from. */
+  commit?: string;
+  /** A new player: before its first match it gets a setup turn (its prep), after which the runner reads its setup
+   *  again, at the head of its match branch, from `head`. */
+  firstMatch?: boolean;
+  /** GET answers { commit, setup }: the match branch's head and the setup in it. */
+  head?: string;
 }
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */

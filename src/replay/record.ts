@@ -2,7 +2,7 @@ import { PARTS } from '../config';
 import { stateHash } from '../sim/hash';
 import type { Match } from '../sim/sim';
 import type { Command, MapFile, TickRecord } from '../sim/types';
-import { REPLAY_VERSION, b64encode } from './format';
+import { REPLAY_VERSION, b64encode, type DesignOrigin, type HeaderLine } from './format';
 import type { ReplayWriter } from './writer';
 import type { Livery, Look } from '../look/types';
 import { FACTION_COLOURS } from '../palette';
@@ -12,13 +12,13 @@ export class MatchRecorder {
   private hashed = -1;
   constructor(private w: ReplayWriter, private m: Match) {}
 
-  header(map: MapFile, seed: number, factions: { name: string; site: number; model: string; instructions?: string }[], oneShot = false): void {
+  header(map: MapFile, seed: number, factions: HeaderLine['factions'], oneShot = false): void {
     this.w.push({ k: 'header', version: REPLAY_VERSION, map, seed, rules: this.m.rules, parts: PARTS, factions, ...(oneShot ? { oneShot: true } : {}) });
   }
   /** `look`: how the design is drawn, when its agent gave it one. The simulator does not know of looks, so it comes from the caller. */
-  design(id: number, look?: Look | null): void {
+  design(id: number, look?: Look | null, origin?: DesignOrigin): void {
     const d = this.m.designs[id];
-    this.w.push({ k: 'design', id, faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: b64encode(d.wasm), ...(look ? { look } : {}) });
+    this.w.push({ k: 'design', id, faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: b64encode(d.wasm), ...(look ? { look } : {}), ...(origin ? { origin } : {}) });
   }
   /** How a faction is drawn from the current tick on. */
   style(faction: number, livery: Livery, baseLook: Look | null): void {

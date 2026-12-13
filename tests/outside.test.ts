@@ -100,6 +100,27 @@ describe('agents outside the process', () => {
     expect(w.skipped).toBeUndefined();
   });
 
+  it('gives the harness a moment to finish the command that ended the turn before stopping it', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    const seen: boolean[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, endGraceMs: 150, harness: harness(async (_p, signal) => {
+      await sh(slot, 'end');
+      seen.push(signal.aborted);
+      await new Promise<void>((ok) => signal.addEventListener('abort', () => ok(), { once: true }));
+      seen.push(signal.aborted);
+    }) });
+    const t0 = Date.now();
+    await agent.wake(obs, tools);
+    expect(seen).toEqual([false, true]);
+    expect(Date.now() - t0).toBeGreaterThanOrEqual(140);
+    // A harness that finishes by itself within the grace is not kept waiting for it.
+    const quick = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, endGraceMs: 10_000, harness: harness(async () => { await sh(slot, 'end'); }) });
+    const t1 = Date.now();
+    await quick.wake(obs, fakeTools());
+    expect(Date.now() - t1).toBeLessThan(5_000);
+  });
+
   it('ends the turn when the agent ends it, and refuses what comes after', async () => {
     const slot = door.slot();
     const tools = fakeTools();
@@ -139,19 +160,33 @@ describe('agents outside the process', () => {
     const slot = door.slot();
     const waits = harness(async (_p, signal) => { await new Promise((ok) => signal.addEventListener('abort', ok)); return { error: 'aborted' }; });
     const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: waits });
-    expect((await agent.debrief('over', 20)).late).toBe(true);
+    expect((await agent.extraTurn('over', 20)).late).toBe(true);
     const stop = new AbortController();
-    const going = agent.debrief('over', 30_000, stop.signal);
+    const going = agent.extraTurn('over', 30_000, stop.signal);
     stop.abort();
     expect(await going).toMatchObject({ late: false, error: 'aborted' });
     stop.abort();
-    expect((await agent.debrief('over', 30_000, stop.signal)).late).toBe(false); // already stopped: over at once
+    expect((await agent.extraTurn('over', 30_000, stop.signal)).late).toBe(false); // already stopped: over at once
     let game = '';
     const done = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => { game = (await sh(slot, 'ping')).out; return { usage: { calls: 1 } as never }; }) });
-    expect(await done.debrief('over', 30_000)).toMatchObject({ late: false, usage: { calls: 1 } });
+    expect(await done.extraTurn('over', 30_000)).toMatchObject({ late: false, usage: { calls: 1 } });
     expect(game).toMatch(/not your turn/);
     const throwing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => { throw new Error('crashed'); } } });
-    expect((await throwing.debrief('over', 30_000)).error).toBe('crashed');
+    expect((await throwing.extraTurn('over', 30_000)).error).toBe('crashed');
+  });
+
+  it('opens practice tools for the debrief when given them, without ending it when they are spent', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => {
+      for (let i = 0; i < 3; i++) outs.push((await sh(slot, 'ping')).out);
+      return {};
+    }) });
+    const r = await agent.extraTurn('over', 30_000, undefined, { tools: fakeTools(), limit: 2 });
+    expect(r.late).toBe(false);
+    expect(outs[0]).toBe('did ping');
+    expect(outs[2]).toMatch(/budget/);
+    expect(slot.isOpen).toBe(false);
   });
 });
 

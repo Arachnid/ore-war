@@ -52,14 +52,19 @@ function checkModel(f: Record<string, unknown>, what: string, who: string, o: Va
 /** Where a dev-box faction's harness is. Sent by the hosted app, which made the box; checked all the same. */
 function checkBox(b: unknown, what: string): DevBoxRef {
   if (!isObject(b)) return bad(`${what}: must be an object`);
-  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch', 'meter'], what);
+  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch', 'meter', 'repo', 'commit', 'firstMatch', 'head'], what);
   if (typeof b.url !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.url)) return bad(`${what}.url: must be an http(s) address`);
   if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(b.token)) return bad(`${what}.token: must be 16 to 200 letters, digits, "_" or "-"`);
   if (!isObject(b.setup) || b.setup.version !== 1 || !Array.isArray(b.setup.designs)) return bad(`${what}.setup: must be a setup (a prep file)`);
   if (b.directory !== undefined && (typeof b.directory !== 'string' || !b.directory.startsWith('/'))) return bad(`${what}.directory: must be an absolute path`);
   if (b.branch !== undefined && (typeof b.branch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(b.branch))) return bad(`${what}.branch: must be a branch name`);
   if (b.meter !== undefined && (typeof b.meter !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.meter))) return bad(`${what}.meter: must be an http(s) address`);
-  return { url: b.url, token: b.token, setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}), ...(b.meter ? { meter: b.meter as string } : {}) };
+  if (b.repo !== undefined && (typeof b.repo !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.repo))) return bad(`${what}.repo: must be an http(s) address`);
+  if (b.commit !== undefined && (typeof b.commit !== 'string' || !/^[0-9a-f]{40}$/.test(b.commit))) return bad(`${what}.commit: must be a full commit id`);
+  if (b.head !== undefined && (typeof b.head !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.head))) return bad(`${what}.head: must be an http(s) address`);
+  if (b.firstMatch !== undefined && typeof b.firstMatch !== 'boolean') return bad(`${what}.firstMatch: must be true or false`);
+  if (b.firstMatch && !b.head) return bad(`${what}.firstMatch: needs head, to read the setup it makes`);
+  return { url: b.url, token: b.token, ...(b.firstMatch ? { firstMatch: true } : {}), ...(b.head ? { head: b.head as string } : {}), setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}), ...(b.meter ? { meter: b.meter as string } : {}), ...(b.repo ? { repo: b.repo as string } : {}), ...(b.commit ? { commit: b.commit as string } : {}) };
 }
 
 /** The commentator a request asks for, with every budget filled in and none above the server's. */

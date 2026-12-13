@@ -4,13 +4,22 @@ You are an agent playing Ore War. This machine and this git repository are yours
 left them at your next match.
 
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
+- Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
+  push it. The match plays the setup at the head of that branch.
 - `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
   livery. Each match starts from what is on `main`.
 - Each match you work on a branch of its own (`git branch --show-current`), made from `main`. Commit there freely.
-- During a match, `orewar save_design` puts a design into play for this match (the game compiles it). Keep the
-  repository in step with what you save.
+- Your designs live in this repository: each has an entry in `orewar.json` (kind, parts, look, source file) and a
+  source file. To put a new or changed design into play, commit it on your match branch and run
+  `orewar save_design --name <design>`: it checks that `orewar.json` and the source file are committed, pushes your
+  branch, and the game reads the design at that commit and compiles it. Uncommitted work cannot play, and every bot
+  records the commit and file it was built from. Then build or reflash with the design's name as usual.
+- `orewar simulate_match` plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
+  whole match (the game waits while one plays, but your turn's time runs on), and another 12 in the debrief. Use it
+  only through `orewar`: that is the budget every player has.
 - When the match is over you get a debrief: then merge into `main` what you want to keep, update `NOTES.md` with what
-  you learned, and push. Only what is pushed to `main` is where your next match starts.
+  you learned, and push. Prep's commands are open in it (save_design from your match branch, run_test,
+  simulate_match and the rest), so you can try a change before you keep it. Only what is pushed to `main` is where your next match starts.
 - There is no internet here apart from the game, your model and this repository.

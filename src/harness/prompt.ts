@@ -17,6 +17,8 @@ export interface PromptOptions {
   instructions?: string;
   /** The match is one-shot (in prep: the matches to come are): one wake-up at tick 0, then no agent until the end. */
   oneShot?: boolean;
+  /** simulate_match is offered in the match too (a dev box), within one session's runs for the whole match. */
+  simulate?: boolean;
 }
 
 const partsTable = (): string => PART_NAMES.map((n) => {
@@ -231,7 +233,7 @@ ${LOOKS}
 
 # Your turn
 
-- Tools: save_design, edit_design, set_parts, set_look, set_livery, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : ''}.
+- Tools: save_design, edit_design, set_parts, set_look, set_livery, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : o.simulate ? `, and simulate_match (practice matches on the practice map, ${HARNESS.simulate.runs} runs for this whole match; the game waits while one plays, but your turn's time runs on)` : ''}.
 ${match1
   ? `- In your one wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends, and with it your part in the match. Call end_turn when you are done.`
   : `- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.\n- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.`}
