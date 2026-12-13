@@ -44,8 +44,8 @@ describe('the practice map', () => {
 describe('simulateMatch', () => {
   it('plays two setups to the tick cap and reports what each built, lost and held', async () => {
     const lib = await Library.withExamples();
-    const r = report(simulateMatch([side(lib, { name: 'a' }), side(lib, { name: 'b' })], { map: SMALL, ticks: 900, seed: 3 }));
-    expect(r.ticks).toBe(900);
+    const r = report(simulateMatch([side(lib, { name: 'a' }), side(lib, { name: 'b' })], { map: SMALL, ticks: 600, seed: 3 }));
+    expect(r.ticks).toBe(600);
     expect(r.factions.map((f) => f.name)).toEqual(['a', 'b']);
     for (const f of r.factions) {
       expect(f.built.miner).toBeGreaterThanOrEqual(4);
@@ -56,8 +56,8 @@ describe('simulateMatch', () => {
     // The first side's turn updates: one for every wake-up report it would have had, and one at the end.
     expect(r.wakeInterval).toBe(RULES.wakeInterval);
     expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
-    expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 9 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 900, the end of the match ===']);
-    expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600 ===', '=== Tick 800 ===', '=== Tick 900, the end of the match ===']);
+    expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 6 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 600, the end of the match ===']);
+    expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600, the end of the match ===']);
     expect(r.updates[0].text[0]).toContain(', 400 hp, 400 ore, 150 crystal, program: foreman');
     expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });

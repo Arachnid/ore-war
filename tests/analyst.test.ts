@@ -439,9 +439,11 @@ describe('counterfactual re-runs', () => {
     expect(G.counterfactual({ tick: 50 })).toContain('Re-run of ticks 50 to 139 (90 ticks; the match ends there)'); expect(G.counterfactual({ tick: 5, ticks: 3 })).toMatch(/\(3 ticks\) without: nothing[^]*Result: no difference\. Every tick record of the re-run is the record's, and its state after every tick is the re-simulated match's\.$/);
   });
   it('reproduce a stretch of a busy match, agent commands included', () => {
-    expect(scripted.cmds.some((c) => c.tick >= 960 && c.tick < 1040)).toBe(true);
-    expect(scripted.ticks.slice(960, 1040).reduce((n, t) => n + t.tx.length + t.shots.length, 0)).toBeGreaterThan(10);
-    identical(S, 960, 80);
+    // The first 80-tick stretch, counted in steps of 40, that has an agent command and plenty of radio and shooting in it.
+    const busy = (at: number) => scripted.cmds.some((c) => c.tick >= at && c.tick < at + 80) && scripted.ticks.slice(at, at + 80).reduce((n, t) => n + t.tx.length + t.shots.length, 0) > 10;
+    const at = Array.from({ length: 40 }, (_, i) => 200 + i * 40).find(busy);
+    expect(at).toBeDefined();
+    identical(S, at!, 80);
   });
   it('reproduce a match played by agents', () => { identical(A, 80, 150); });
   it('a removal that matches nothing sent changes nothing', () => {

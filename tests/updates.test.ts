@@ -11,7 +11,7 @@ import { loadMap } from '../src/sim/map';
 import { Match } from '../src/sim/sim';
 import { BASIC, IDLE, addDesign, open, world } from './helpers';
 
-const TICKS = 1500;
+const TICKS = 700;   // practice matches between the examples end soon after this
 
 /** The same match simulateMatch plays, with the first side woken (and doing nothing) at every interval. */
 function woken(lib: Library, side: SimSide, ticks: number, seed: number): { reports: Observation[]; maps: string[][]; deposits: Map<string, number>[] } {
@@ -95,17 +95,17 @@ describe('turn updates', () => {
   it('at a longer interval, each update covers everything since the one before', async () => {
     const lib = await Library.withExamples();
     const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'] };
-    const r = simulateMatch([side, side], { map: practiceMap(), ticks: 900, seed: 4 }) as SimReport;
+    const r = simulateMatch([side, side], { map: practiceMap(), ticks: 700, seed: 4 }) as SimReport;
     const built = (u: { text: string[] }) => u.text.join('\n').match(/tick \d+: built unit \d+ \(\w+\)/g);
     expect(built(r.updates[0])!.length).toBeGreaterThan(4);
     for (const u of r.updates) expect(built(u)).toEqual(built(r.updates[0]));
-    expect(r.updates[4].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 900, the end of the match ===']);
+    expect(r.updates[4].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 700, the end of the match ===']);
   });
 
   it('the shortest interval that fits is shown, a longer one if asked for, and what does not fit is counted', async () => {
     const lib = await Library.withExamples();
     const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'] };
-    const r = simulateMatch([side, side], { map: practiceMap(), ticks: 900, seed: 4 }) as SimReport;
+    const r = simulateMatch([side, side], { map: practiceMap(), ticks: 700, seed: 4 }) as SimReport;
     const size = (i: number) => r.updates[i].text.join('\n\n').length;
     expect(size(0)).toBeLessThan(HARNESS.simulate.recordChars);
     expect(chooseUpdates(r)).toEqual({ every: 100, text: r.updates[0].text.join('\n\n'), cut: 0 });

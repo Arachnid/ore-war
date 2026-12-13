@@ -64,7 +64,7 @@ function go(x: i32, y: i32): void {
 }`;
 
 const MINER = `// Miner: works a deposit, carries the load home, repeats. It remembers the nearest ore and the
-// nearest crystal it has seen. Every third load is crystal, and every load while the base
+// nearest crystal it has seen. Every fourth load is crystal, and every load while the base
 // signals that its crystal store is short of what the next build takes.
 ${SIGNING}
 ${MOVING}
@@ -97,8 +97,8 @@ export function tick(): void {
   if (!sawCry && cryX >= 0 && within(cryX, cryY, 2)) cryX = -1;
 
   const home = near(bx, by);
-  // Crystal when called for, on every third load, or when it knows of no ore; a load once begun is finished.
-  const getCry = cargoOre() == 0 && (((want == CRYSTAL || loads % 3 == 2 || cargoCrystal() > 0) && cryX >= 0) || oreX < 0);
+  // Crystal when called for and on every fourth load; a load once begun is finished. Ore the rest of the time.
+  const getCry = cargoOre() == 0 && cryX >= 0 && (want == CRYSTAL || loads % 4 == 3 || cargoCrystal() > 0);
   const tx = getCry ? cryX : oreX, ty = getCry ? cryY : oreY;
   const loaded = cargoOre() + cargoCrystal();
   if (cargoFree() == 0 || (loaded > 0 && tx < 0)) {
@@ -244,7 +244,7 @@ export function tick(): void {
     }
   }
   // Short of crystal for the next raider: miners that hear this fetch crystal instead of ore for a while.
-  if (t % 60 == 20 && miners >= 4 && blueprints() > RAIDER && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL, 12); return; }
+  if (t % 60 == 20 && blueprints() > RAIDER && cargoOre() >= blueprintCost(RAIDER) && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL, 12); return; }
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
@@ -256,15 +256,15 @@ let roamX: i32 = -1; let roamY: i32 = -1;
 
 export function tick(): void {
   const bx = baseX(), by = baseY();
-  let shoot = 0; let baseSeen = false; let ex = 0; let ey = 0;
+  let shoot = 0; let botShot = false; let baseSeen = false; let ex = 0; let ey = 0;
   const n = scan();
   for (let i = 0; i < n; i++) {                       // nearest first
     const k = seenKind(i);
     if ((k != BOT && k != BASE) || seenFaction(i) == faction()) continue;
     const dx = seenX(i) - posX(), dy = seenY(i) - posY();
     const inRange = dx * dx + dy * dy <= 9;
-    if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange) shoot = seenId(i); }
-    else if (shoot == 0 && inRange) shoot = seenId(i);
+    if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange && shoot == 0) shoot = seenId(i); }
+    else if (inRange && !botShot) { botShot = true; shoot = seenId(i); }
   }
   if (shoot != 0) { fire(shoot); return; }
   if (baseSeen) { go(ex, ey); return; }
@@ -308,7 +308,7 @@ function factory(): void {
 export function tick(): void {
   const t = now();
   if (t % 5 == 0) factory();
-  if (t % 60 == 20 && miners >= 2 && blueprints() > FIGHTER && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL, 12); return; }
+  if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL, 12); return; }
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
