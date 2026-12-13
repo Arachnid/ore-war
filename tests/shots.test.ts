@@ -168,6 +168,13 @@ describe('resolveCamera', () => {
     expect(resolveCamera({ fit: 'map' }, view, map)).toEqual({ x: 20, y: 10, zoom: 0.96 });
     // a tall view: the width decides
     expect(resolveCamera({ fit: 'map' }, { width: 480, height: 960, cell: 24 }, map).zoom).toBeCloseTo(0.48);
+    // a viewport with its own rule for what fits (the viewer's map is seen at a tilt) is asked, and held to the limits
+    const asked: number[][] = [], own = { ...view, fit: (cols: number, rows: number) => { asked.push([cols, rows]); return 0.7; } };
+    expect(resolveCamera({ fit: 'map' }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });
+    expect(resolveCamera({ fit: { x: 2, y: 3, width: 6, height: 4 } }, own, map)).toEqual({ x: 5, y: 5, zoom: 0.7 });
+    expect(asked).toEqual([[40, 20], [6, 4]]);
+    expect(resolveCamera({ fit: 'map' }, { ...view, fit: () => 1000 }, map).zoom).toBe(SHOT_LIMITS.zoomMax);
+    expect(resolveCamera({ fit: 'map' }, { width: 0, height: 0, cell: 24, fit: () => 3 }, map).zoom).toBe(1);
     const r = resolveCamera({ fit: { x: 10, y: 4, width: 10, height: 4 } }, view, map);
     expect(r).toMatchObject({ x: 15, y: 6 });
     expect(r.zoom).toBeCloseTo(3.84);
