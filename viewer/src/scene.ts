@@ -8,7 +8,8 @@
 // a 2D canvas over it, where each unit is on the screen. One map cell is one unit of the world, x across and z
 // down the map, y up.
 import {
-  AmbientLight, BoxGeometry, DataTexture, NearestFilter, PlaneGeometry, RGBAFormat, SRGBColorSpace, BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, Quaternion,
+  AlwaysStencilFunc, AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, DirectionalLight, GreaterDepth, Group, HemisphereLight, InstancedMesh,
+  KeepStencilOp, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NotEqualStencilFunc, PlaneGeometry, Quaternion, RGBAFormat, ReplaceStencilOp, SRGBColorSpace,
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
@@ -30,6 +31,8 @@ export const CELL = 32;
 const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
+/** Units mark the stencil where they are seen; see-through shapes (xray) are drawn only where no unit is seen. */
+const SEEN = { stencilWrite: true, stencilRef: 1, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp } as const;
 const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
 
 /** What the map is drawing, as data: for tests and scripts. */
@@ -73,7 +76,9 @@ export class Scene {
   private world = new World();
   private eye = new PerspectiveCamera(FOV, 1, 0.1, 1000);
   private lit = new MeshLambertMaterial({ vertexColors: true });
-  private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f });
+  private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f, ...SEEN });
+  /** Live units: as `lit`, and marking where they are seen, so that their see-through shapes are not drawn over them. */
+  private unitLit = new MeshLambertMaterial({ vertexColors: true, ...SEEN });
   private faint = new MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 });
   private ghostly = new MeshLambertMaterial({ color: GHOST, transparent: true, opacity: 0.45 });
   /** The glowing blocks of a look (lamps, engines): drawn again over the model, unlit, so that they shine in shadow too. */
@@ -90,6 +95,7 @@ export class Scene {
   /** A tree in each forest cell, leaning from a pivot at its foot, and the stump it leaves when felled. */
   private trees: { cell: number; x: number; y: number; tree: Mesh; stump: Mesh }[] = [];
   /** Trees and stumps a faction remembers but cannot see now: dimmed as the ground is. */
+  private xrays = new Map<number, Material>();
   private treeDim = new MeshLambertMaterial({ vertexColors: true, color: new Color(FOG_UNSEEN, FOG_UNSEEN, FOG_UNSEEN) });
   private fogOn = false;
   /** Marks on the ground, under the units; marks in the air among them; marks drawn over everything. */
@@ -122,7 +128,7 @@ export class Scene {
   async init(canvas: HTMLCanvasElement, host: HTMLElement): Promise<void> {
     this.canvas = canvas;
     this.host = host;
-    this.renderer = new WebGLRenderer({ canvas, antialias: true });
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
     this.biome = biomeOf(this.model.map);
     this.renderer.setClearColor(this.biome.clear);
     this.renderer.shadowMap.enabled = true;
@@ -153,7 +159,8 @@ export class Scene {
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
     this.plant();
     for (const d of this.model.map.deposits) {
-      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
+      const tint = d.kind === 'ore' ? this.biome.ore : this.biome.crystal;
+      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(tint, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
       s.rotation.y = hash(d.x, d.y) * Math.PI * 2;
       s.castShadow = true;
@@ -397,6 +404,19 @@ export class Scene {
   }
 
   /** The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north. */
+  /** The see-through material for a faction's units behind something: drawn only where something nearer hides them. */
+  private xray(faction: number): Material {
+    let m = this.xrays.get(faction);
+    if (!m) {
+      m = new MeshBasicMaterial({
+        color: this.model.factions[faction]?.colour ?? GHOST, transparent: true, opacity: 0.45, depthFunc: GreaterDepth, depthWrite: false,
+        stencilWrite: true, stencilRef: 1, stencilFunc: NotEqualStencilFunc, stencilZPass: KeepStencilOp,
+      });
+      this.xrays.set(faction, m);
+    }
+    return m;
+  }
+
   private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null } {
     const style = this.model.factionStyle(u.faction, tick), isBase = u.kind === 'base', key = this.keyOf(u, tick);
     const look = isBase ? style.baseLook : this.model.lookOf(u.partsDesign);
@@ -406,13 +426,19 @@ export class Scene {
       const mesh = new Mesh(this.shape(`${name}:${key}`, make), material);
       mesh.position.set(x, y, z);
       mesh.castShadow = true; mesh.receiveShadow = true;
+      // Where rock or a tree hides it, a live unit shows through as a shape in its team's colour.
+      if (material === this.unitLit) {
+        const through = new Mesh(mesh.geometry, this.xray(u.faction));
+        through.renderOrder = 10;
+        mesh.add(through);
+      }
       group.add(mesh);
       meshes.push(mesh);
       return mesh;
     };
     /** The glowing blocks of a part, over the part itself and moving with it. Not for a ghost. */
     const lamps = (on: Mesh, name: string, grid: Grid, dx: number, dz: number) => {
-      if (material !== this.lit || !grid.colour.some((row) => row.includes('G'))) return;
+      if (material !== this.unitLit || !grid.colour.some((row) => row.includes('G'))) return;
       on.add(new Mesh(this.shape(`${name}:glow:${key}`, () => geometry(gridMesh(grid, style.livery, style.team, 'G')).translate(dx, 0, dz)), this.glowing));
     };
     lamps(add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2)), 'hull', look, -hull.w / 2, -hull.d / 2);
@@ -429,7 +455,7 @@ export class Scene {
   }
 
   private make(u: UnitView, tick: number): UnitModel {
-    const box = new Group(), turn = new Group(), b = this.body(u, tick, this.lit);
+    const box = new Group(), turn = new Group(), b = this.body(u, tick, this.unitLit);
     turn.add(b.group);
     box.add(turn);
     this.world.add(box);
@@ -445,7 +471,7 @@ export class Scene {
       if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
-      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.lit; // battery empty: dulled
+      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.unitLit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
@@ -727,7 +753,9 @@ export class Scene {
     for (const s of this.units.values()) {
       if (!s.box.visible) continue;
       const r = (s.view.kind === 'base' ? BASE_SIZE : BOT_SIZE) * 0.56 * s.box.scale.x;
-      under.ring(s.box.position.x, s.box.position.z, r, Math.max(0.07 * s.box.scale.x, 1.5 * px), colourOf(s.view.faction), 0.9);
+      const w = Math.max(0.07 * s.box.scale.x, 1.5 * px);
+      under.ring(s.box.position.x, s.box.position.z, r, w + 2.5 * px, 0x101214, 0.55); // a dark edge, so the ring reads on ground of any colour
+      under.ring(s.box.position.x, s.box.position.z, r, w, colourOf(s.view.faction), 0.9);
     }
 
     for (const g of this.ghosts.values()) // a dashed-looking ring: its owner does not know it is still there

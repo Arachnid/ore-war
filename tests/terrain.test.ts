@@ -107,3 +107,17 @@ describe('voxelMesh', () => {
     expect(voxelMesh(new Map([['0,0,0', 1]])).index.length / 6).toBe(6);
   });
 });
+
+describe('biome readability', () => {
+  const lin = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
+  const lum = (h: number) => 0.2126 * lin(((h >> 16) & 255) / 255) + 0.7152 * lin(((h >> 8) & 255) / 255) + 0.0722 * lin((h & 255) / 255);
+  const contrast = (a: number, b: number) => (Math.max(lum(a), lum(b)) + 0.05) / (Math.min(lum(a), lum(b)) + 0.05);
+  for (const p of Object.values(PALETTES)) {
+    it(`tints ore and crystal to stand out from ${p.name} ground`, () => {
+      for (const g of p.ground) {
+        expect(contrast(p.ore, g)).toBeGreaterThanOrEqual(2);
+        expect(contrast(p.crystal, g)).toBeGreaterThanOrEqual(2);
+      }
+    });
+  }
+});
