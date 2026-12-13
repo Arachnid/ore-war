@@ -20,12 +20,14 @@
     "bindings": [
       { "name": "ROOM", "class_name": "MatchRoom" },
       { "name": "RUNNER", "class_name": "RunnerContainer" },
-      { "name": "DEVBOX", "class_name": "DevBox" }
+      { "name": "DEVBOX", "class_name": "DevBox" },
+      { "name": "JOBS", "class_name": "CommentaryJob" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["MatchRoom", "RunnerContainer"] },
-    { "tag": "v2", "new_sqlite_classes": ["DevBox"] }
+    { "tag": "v2", "new_sqlite_classes": ["DevBox"] },
+    { "tag": "v3", "new_sqlite_classes": ["CommentaryJob"] }
   ],
 
   // The runner image, built from the repository's Dockerfile with the repository as its build context.

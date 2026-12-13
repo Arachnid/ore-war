@@ -79,7 +79,7 @@ describe('a match with a commentary', () => {
     for (const [what, text] of [['notes', NOTES], ['shots', SHOTS]]) {
       const r = await get(`/api/matches/${made.id}/${what}`);
       expect([r.status, r.headers.get('content-type'), r.headers.get('x-content-type-options')]).toEqual([200, 'application/json', 'nosniff']);
-      expect(r.headers.get('cache-control')).toContain('immutable');
+      expect(r.headers.get('cache-control')).toBe('no-cache'); // a later commentary replaces them
       expect(await r.text()).toBe(text);
       expect((await post(`/api/matches/${made.id}/${what}`, {})).status).toBe(405);
     }

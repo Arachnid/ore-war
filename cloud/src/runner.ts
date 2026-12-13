@@ -1,6 +1,6 @@
 // The room's view of the runner: a handful of calls and a shutdown. The real client speaks the runner's HTTP API to
 // the Container's Durable Object; tests bind a fake runner in its place (or hand the room another RunnerClient).
-import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
+import type { CommentaryRequest, HealthReply, MatchRequest, RunnerEvent } from '../../src/server/protocol';
 
 export interface RunnerClient {
   /** Boots the runner if needed and starts the match. The request carries the API keys; it is not kept. */
@@ -106,6 +106,25 @@ export class HttpRunnerClient implements RunnerClient {
     }));
     if (!response.ok) throw new RunnerError(response.status, await errorText(response));
     return (await response.json()) as { id: string };
+  }
+
+  /** Boots the runner and starts a commentary on a finished match, whose replay (gzip) is sent to it. */
+  async commentary(replay: ArrayBuffer, c: CommentaryRequest): Promise<{ id: string }> {
+    await this.target.boot();
+    this.booted = true;
+    const response = await this.target.fetch(new Request(`${BASE}/commentary`, {
+      method: 'POST', headers: { 'content-type': 'application/gzip', 'x-commentary': JSON.stringify(c) }, body: replay,
+    }));
+    if (!response.ok) throw new RunnerError(response.status, await errorText(response));
+    return (await response.json()) as { id: string };
+  }
+
+  /** How the runner stands: its phase, and its commentary's status once there is one. */
+  async health(): Promise<HealthReply> {
+    if (!(await this.target.alive())) throw new RunnerGone('the runner is not running');
+    const response = await this.target.fetch(new Request(`${BASE}/health`));
+    if (!response.ok) throw new RunnerError(response.status, await errorText(response));
+    return (await response.json()) as HealthReply;
   }
 
   async *events(from: number, signal?: AbortSignal): AsyncGenerator<RunnerEvent> {

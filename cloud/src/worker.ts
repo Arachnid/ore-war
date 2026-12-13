@@ -10,7 +10,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { MATCH_ID as ID, pagePath } from './routes';
-import { BadRequest, readLimitedJson, validateCreate } from './validate';
+import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
@@ -182,7 +182,8 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
   return new Response(object.body, {
     headers: {
       'content-type': 'application/json', 'content-length': String(object.size), etag: object.httpEtag, 'x-content-type-options': 'nosniff',
-      'cache-control': row.status === 'done' ? 'public, max-age=31536000, immutable' : 'no-store',
+      // A later commentary on the match replaces the files: asked again each time, answered 304 while they stand.
+      'cache-control': row.status === 'done' ? 'no-cache' : 'no-store',
     },
   });
 }
@@ -361,6 +362,12 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
     return asAdmin(request, env, () => createMatch(request, env, true));
   }
+  const after = /^\/api\/admin\/matches\/([^/]+)\/commentary$/.exec(path);
+  if (after) {
+    if (method !== 'POST' && method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
+    if (!ID.test(after[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, () => afterword(request, env, after[1]));
+  }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
@@ -378,6 +385,23 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
+
+/** `POST /api/admin/matches/:id/commentary` (the admin only): a commentary on a finished match, body as a match
+ *  request's `commentary`. `GET` there says how the latest one stands. Answers 202 once the runner has it. */
+async function afterword(request: Request, env: Env, id: string): Promise<Response> {
+  const job = env.JOBS.get(env.JOBS.idFromName(id));
+  if (request.method === 'GET') { const s = await job.status(); return s ? json(s) : fail(404, 'no commentary has been asked for on this match afterwards'); }
+  const limits = limitsOf(env);
+  const c = validateCommentary(await readLimitedJson(request, limits.maxBodyBytes), limits);
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a commentary afterwards');
+  if (row.commentary === 'running') return fail(409, 'a commentary on this match is already being written');
+  const started = await job.start(id, row.replay_key, c);
+  if (!started.ok) return fail(started.status, started.error);
+  return json({ ok: true, model: c.model }, 202);
+}
+
 
 /** The pages: see routes.ts for which built file answers which address. */
 function page(request: Request, env: Env, path: string): Promise<Response> | Response {

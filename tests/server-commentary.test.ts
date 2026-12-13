@@ -305,3 +305,45 @@ describe('runner service: a match with a commentary', () => {
     expect(await everything(a, done.raw)).not.toContain(KEY);
   });
 });
+
+describe('runner service: a commentary on a finished match', () => {
+  /** POST /commentary: the replay as the body, the commentary asked for in a header. */
+  function commentaryCall(url: string, replay: Uint8Array, asked: string): Promise<Answer> {
+    return new Promise((ok, fail) => {
+      const req = http.request(`${url}/commentary`, { method: 'POST', headers: { 'x-commentary': asked, 'content-type': 'application/gzip' } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => { const bytes = Buffer.concat(chunks), text = bytes.toString('utf8'); ok({ status: res.statusCode!, headers: res.headers, text, bytes, json: JSON.parse(text) }); });
+      });
+      req.on('error', fail);
+      req.end(Buffer.from(replay));
+    });
+  }
+
+  it('writes one on a replay it is given, plays nothing, and serves the files as after a match', async () => {
+    // A finished match of the scripted factions, with no commentary: its replay is what is given.
+    const played = await service();
+    await call(`${played.url}/match`, 'POST', { ...match(), commentary: undefined });
+    await stream(played.url);
+    const replay = (await call(`${played.url}/replay`)).bytes;
+
+    const model = new Scripted(shortCommentary('A late word.'));
+    const s = await service({ commentatorFor: () => model });
+    expect((await commentaryCall(s.url, replay, 'nope')).json.error).toMatch(/x-commentary/);
+    expect((await commentaryCall(s.url, replay, JSON.stringify({ model: 'anthropic/claude-opus-5.5', apiKey: 'x' }))).json.error).toMatch(/apiKey/);
+    expect((await commentaryCall(s.url, new Uint8Array([1, 2, 3]), JSON.stringify(COMMENTARY))).status).toBe(400);
+    const made = await commentaryCall(s.url, replay, JSON.stringify(COMMENTARY));
+    expect(made.status).toBe(202);
+    const { events } = await stream(s.url);
+    const st = statuses(events);
+    expect([...new Set(st.map((x) => x.phase))]).toEqual(['commentary', 'done']);
+    expect(events.some((e) => e.type === 'lines')).toBe(false);
+    expect(st.pop()).toMatchObject({ phase: 'done', tick: 200, result: { ticks: 200 }, spend: [], commentary: { state: 'done', hasNotes: true, hasShots: true } });
+    expect((await call(`${s.url}/replay`)).bytes.equals(replay)).toBe(true);
+    expect((await call(`${s.url}/notes`)).json.notes[0].text).toBe('A late word.');
+    expect((await call(`${s.url}/shots`)).status).toBe(200);
+    // One per runner, as a match is.
+    expect((await commentaryCall(s.url, replay, JSON.stringify(COMMENTARY))).status).toBe(409);
+    expect((s.runner as any).secrets).toEqual([]);
+  });
+});

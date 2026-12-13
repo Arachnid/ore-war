@@ -1,5 +1,6 @@
 // Bindings and settings. Every limit is a var in wrangler.jsonc so the owner can change it without a code change;
 // limits.ts reads them.
+import type { CommentaryJob } from './afterword';
 import type { AiEnv } from './ai';
 import type { DevBoxEnv } from './devbox';
 import type { AccessVars } from './admin';
@@ -15,6 +16,8 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   ROOM: DurableObjectNamespace<MatchRoom>;
   /** The runner Container's Durable Object namespace (a fake runner in tests). */
   RUNNER: DurableObjectNamespace;
+  /** Commentaries on finished matches, one object per match (afterword.ts). */
+  JOBS: DurableObjectNamespace<CommentaryJob>;
   ASSETS?: Fetcher;
 
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */

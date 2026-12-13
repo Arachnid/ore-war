@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
@@ -461,5 +461,22 @@ describe('the endpoint editor', () => {
     expect(buildEndpoint(form({ removeKey: true }), made)).toEqual({ update: { key: null } });
     expect(buildEndpoint(form({ removeKey: true }), { ...made, hasKey: false })).toEqual({ update: {} });
     expect(buildEndpoint(form({ slug: '' }), made)).toEqual({ update: {} });
+  });
+});
+
+describe('a commentary on a finished match, from the admin page', () => {
+  it('finds the match id in an id or a link', () => {
+    expect(matchIdIn(' 86yu24nhpfchwrhc ')).toBe('86yu24nhpfchwrhc');
+    expect(matchIdIn('https://ore-war.example/m/86yu24nhpfchwrhc')).toBe('86yu24nhpfchwrhc');
+    expect(matchIdIn('https://ore-war.example/match?id=86yu24nhpfchwrhc')).toBe('86yu24nhpfchwrhc');
+    expect(matchIdIn('86yu24nhpfchwrh')).toBeNull();
+    expect(matchIdIn('')).toBeNull();
+  });
+  it('posts the model to the match\'s commentary address', async () => {
+    const seen: [string, RequestInit | undefined][] = [];
+    const answer = await commentateMatch('86yu24nhpfchwrhc', 'anthropic/claude-opus-5.5', async (url, init) => { seen.push([url, init]); return new Response('{"ok":true,"model":"anthropic/claude-opus-5.5"}', { status: 202 }); });
+    expect(answer).toEqual({ ok: true, model: 'anthropic/claude-opus-5.5' });
+    expect(seen[0][0]).toBe('/api/admin/matches/86yu24nhpfchwrhc/commentary');
+    expect(JSON.parse(String(seen[0][1]!.body))).toEqual({ model: 'anthropic/claude-opus-5.5' });
   });
 });
