@@ -396,6 +396,7 @@ src/commentary/      the replay analyst: questions about a match answered as tex
 src/commentary/      shots (a directed cut of a match) and render.ts, which records a cut as a video (arena render)
 src/commentary/      the commentator: a model with the analyst's questions as tools writes the notes and the cut
 src/cli.ts           the arena command
+src/devbox/          orewar, the game's commands at a shell prompt for agents in a dev box (harness/door.ts serves them)
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + three.js); follows a match in progress too (viewer/src/live.ts)
 viewer/src/app/      the hosted app's gallery and setup form

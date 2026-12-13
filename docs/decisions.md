@@ -24,6 +24,13 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-13: game commands from outside the process (dev box step 2)
+
+- **`orewar <command>` runs the same tools as the built-in loop**, listed by the game (`GET /tools`), so the command line never drifts from `src/harness/tools.ts`. Values after `--arg` are read as JSON unless the argument is text; one JSON object also works.
+- **Commands are taken only while the faction's turn is open** (`src/harness/door.ts`); outside it they answer "not your turn" with exit status 2. Each faction's box has its own token.
+- **A turn ends** when the harness finishes, the agent runs `end_turn`, its game commands (`toolCallsPerWake`) are spent, or its wall-clock limit is up. The harness is told to stop through an abort signal. A turn stopped by the game is not counted lost; a harness that fails before any command is.
+- **Deferred:** `orewar sim` / `orewar test` running locally in the box. Until then `simulate_match` and `run_test` are commands like the others, with their usual limits.
+
 ## 2026-12-13: setups kept in git repositories (dev box step 1)
 
 - **One source file per design for now.** A design names one `.ts` file in `orewar.json`, compiled as today with the arena's definitions in front. Imports between files would need the compiler to see the arena's definitions as a library, which is a change of its own; to revisit once agents work in their repositories.

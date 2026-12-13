@@ -1,0 +1,184 @@
+import { readFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { orewar, parseArgs } from '../src/devbox/orewar';
+import type { Toolbox } from '../src/harness/agent';
+import { TurnDoor, type DoorSlot } from '../src/harness/door';
+import { runMatch } from '../src/harness/match';
+import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
+import { ScriptedAgent } from '../src/harness/scripted';
+import { parseReplay } from '../src/replay/reader';
+import { verifyReplay } from '../src/replay/verify';
+import type { MapFile } from '../src/sim/types';
+
+const map: MapFile = JSON.parse(readFileSync(join(__dirname, '../maps/faultline.json'), 'utf8'));
+const door = new TurnDoor();
+let server: http.Server, url = '';
+beforeAll(async () => {
+  server = http.createServer(door.handler());
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+afterAll(() => { server.close(); });
+
+/** Run `orewar` in this process, as a box would at its shell. */
+async function sh(slot: DoorSlot, ...argv: string[]): Promise<{ code: number; out: string }> {
+  const lines: string[] = [];
+  const code = await orewar(argv, { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, (t) => lines.push(t));
+  return { code, out: lines.join('\n') };
+}
+/** A harness that runs `body` for each turn. */
+const harness = (body: (prompt: string, signal: AbortSignal, n: number) => Promise<HarnessTurn | void>): OutsideHarness => {
+  let n = 0;
+  return { turn: async (prompt, signal) => (await body(prompt, signal, n++)) ?? {} };
+};
+/** Tools that answer every call with its name; `end` ends the turn like end_turn. */
+function fakeTools(): Toolbox & { names: string[] } {
+  const t = { names: [] as string[], ended: false, defs: () => [{ name: 'ping', description: 'Answer. More text.', schema: { type: 'object', properties: { n: { type: 'integer' }, s: { type: 'string' } }, required: [] } }],
+    call: async (name: string) => { t.names.push(name); if (name === 'end') t.ended = true; return { text: `did ${name}`, ...(name === 'bad' ? { isError: true } : {}) }; } };
+  return t;
+}
+const obs = { text: 'report' } as never;
+
+describe('agents outside the process', () => {
+  it('plays a whole match through orewar commands, which reach the game only during its own turns', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({
+      model: 'outside', slot, budgets: { toolCallsPerWake: 12 }, turnMs: 30_000,
+      harness: harness(async (prompt, _signal, n) => {
+        expect(prompt).toMatch(/tick/i);
+        if (n === 0) {
+          const q = await sh(slot, 'queue_build', '--design', 'miner', '--count', '2');
+          expect(q.code, q.out).toBe(0);
+          const bad = await sh(slot, 'queue_build', '{"design":"nope"}');
+          expect(bad.code).toBe(1);
+          expect(bad.out).toMatch(/no design named "nope"/);
+        }
+        if (n === 1) expect((await sh(slot, 'end_turn')).code).toBe(0);
+        return { transcript: [{ role: 'assistant', content: [{ type: 'text', text: `turn ${n}` }] }], usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
+      }),
+    });
+    const r = await runMatch({
+      map, seed: 4, sites: [0, 1], rules: { tickCap: 300 },
+      factions: [
+        { name: 'box', model: 'outside', prep: null, makeAgent: () => agent },
+        { name: 'scripted', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(async () => {}) },
+      ],
+    });
+    // Something left running after its turns finds the door shut.
+    const late = await sh(slot, 'queue_build', '--design', 'miner');
+    expect(late.code).toBe(2);
+    expect(late.out).toMatch(/^not your turn/);
+    const replay = parseReplay(r.replay);
+    const wakes = replay.wakes.filter((w) => w.faction === 0);
+    expect(wakes[0].commands.filter((c) => c.t === 'build')).toHaveLength(2);
+    expect(wakes[0].transcript).toEqual([{ role: 'assistant', content: [{ type: 'text', text: 'turn 0' }] }]);
+    expect(wakes[0].usage).toMatchObject({ output: 5 });
+    expect(r.usage[0].calls).toBe(wakes.length);
+    expect((await verifyReplay(replay)).ok).toBe(true);
+  });
+
+  it('ends the turn when its game commands are spent, telling the harness to stop', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    let aborted = false;
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 2 }, turnMs: 30_000, harness: harness(async (_p, signal) => {
+      expect((await sh(slot, 'ping', '--n', '1')).out).toBe('did ping');
+      const last = await sh(slot, 'ping');
+      expect(last.out).toMatch(/last game command/);
+      aborted = signal.aborted;
+      const over = await sh(slot, 'ping');
+      expect(over.code).toBe(2);
+      expect(over.out).toMatch(/budget/);
+    }) });
+    const w = await agent.wake(obs, tools);
+    expect(aborted).toBe(true);
+    expect(w.calls).toBe(2);
+    expect(w.skipped).toBeUndefined();
+  });
+
+  it('ends the turn when the agent ends it, and refuses what comes after', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (_p, signal) => {
+      await sh(slot, 'end');
+      expect(signal.aborted).toBe(true);
+      expect((await sh(slot, 'ping')).out).toMatch(/you ended it/);
+      expect((await sh(slot, 'bad')).code).toBe(2);
+    }) });
+    await agent.wake(obs, tools);
+    expect(tools.names).toEqual(['end']);
+  });
+
+  it('stops a turn that runs out of time, without counting it lost', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return { error: 'aborted' };
+    }) });
+    const w = await agent.wake(obs, fakeTools());
+    expect(w.skipped).toBeUndefined();
+    expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
+    expect(slot.isOpen).toBe(false);
+  });
+
+  it('counts a turn lost when the harness fails before doing anything', async () => {
+    const slot = door.slot();
+    const failing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => ({ error: 'model said no' })) });
+    expect((await failing.wake(obs, fakeTools())).skipped).toBe('harness failed: model said no');
+    const throwing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => { throw new Error('crashed'); } } });
+    const w = await throwing.wake(obs, fakeTools());
+    expect(w.skipped).toBe('harness failed: crashed');
+    expect(w.tokens).toEqual({ input: 0, output: 0 });
+  });
+});
+
+describe('the orewar command line', () => {
+  it('lists the game commands of the latest turn, and explains one', async () => {
+    const slot = door.slot();
+    expect((await sh(slot)).out).toMatch(/once you have been woken/);
+    slot.open(fakeTools(), 5);
+    slot.close();
+    const list = await sh(slot, 'help');
+    expect(list.out).toMatch(/ping\s+Answer\./);
+    const one = await sh(slot, 'help', 'ping');
+    expect(one.out).toContain('--n <integer>');
+    expect((await sh(slot, 'help', 'nope')).code).toBe(2);
+  });
+
+  it('reads --arg values as JSON unless the argument is text', () => {
+    const schema = { properties: { n: { type: 'integer' }, s: { type: 'string' }, o: { type: 'object' } } };
+    expect(parseArgs(['--n', '3', '--s', '3', '--o', '{"a":1}', '--x=true', '--w', 'plain'], schema)).toEqual({ n: 3, s: '3', o: { a: 1 }, x: true, w: 'plain' });
+    expect(parseArgs(['{"n": 1}'], schema)).toEqual({ n: 1 });
+    expect(parseArgs([], schema)).toEqual({});
+    expect(parseArgs(['--s', 'a b'], { properties: { s: { type: ['string'] } } })).toEqual({ s: 'a b' });
+    expect(() => parseArgs(['{bad'], schema)).toThrow(/not valid JSON/);
+    expect(() => parseArgs(['n', '3'], schema)).toThrow(/expected --argument/);
+    expect(() => parseArgs(['--n'], schema)).toThrow(/needs a value/);
+  });
+
+  it('says what went wrong without running anything', async () => {
+    const slot = door.slot();
+    expect((await sh(slot, 'ping', 'oops')).code).toBe(2);
+    const lines: string[] = [];
+    expect(await orewar(['help'], { OREWAR_GAME_URL: url, OREWAR_TOKEN: 'wrong' }, (t) => lines.push(t))).toBe(2);
+    expect(lines.join()).toMatch(/unknown faction token/);
+    expect(await orewar(['help'], { OREWAR_GAME_URL: 'http://127.0.0.1:1' }, (t) => lines.push(t))).toBe(2);
+    expect(lines.at(-1)).toMatch(/cannot reach the game/);
+  });
+
+  it('the door refuses what is not a call', async () => {
+    const slot = door.slot();
+    const req = (method: string, path: string, body?: string) => fetch(url + path, { method, headers: { authorization: `Bearer ${slot.token}` }, body });
+    expect((await req('GET', '/nope')).status).toBe(404);
+    expect((await req('POST', '/call', '{bad')).status).toBe(400);
+    slot.open(fakeTools(), 5);
+    expect((await req('POST', '/call', '{}')).status).toBe(400);
+    expect((await req('POST', '/call', 'x'.repeat((1 << 20) + 1))).status).toBe(413);
+    const ok = await req('POST', '/call', JSON.stringify({ name: 'ping' }));
+    expect(await ok.json()).toEqual({ text: 'did ping' });
+    slot.close();
+  });
+});
