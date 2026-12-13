@@ -172,7 +172,7 @@ describe('test bench', () => {
   it('stops a test whose bots use too much computing in total', async () => {
     const designs = await lib();
     const src = `let n: i32 = 0; export function tick(): void { while (true) { n++; } }`;
-    designs.push({ name: 'burner', kind: 'bot', parts: { ...BASIC, cpu: 3 }, source: src, wasm: await wasmOf(src) });
+    designs.push({ name: 'burner', kind: 'bot', parts: { ...BASIC, cpu: 2 }, source: src, wasm: await wasmOf(src) });
     const started = Date.now();
     const r = await runTest(`export function run(): void {
       world(30, 30);

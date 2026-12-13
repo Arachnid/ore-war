@@ -64,6 +64,10 @@ beforeAll(async () => {
   ] };
   cuts.set('main.json', JSON.stringify(mainCut));
   cuts.set('tour.json', JSON.stringify(tourCut));
+  cuts.set('angles.json', JSON.stringify({ ...head, title: '', shots: [
+    { from: 50, to: 50, speed: 0, holdMs: 4000, camera: { fit: { x: 4, y: 2, width: 12, height: 6 } }, angle: { yaw: 90, tilt: 35, turn: 60 }, narration: '' },
+    still(50, { x: 10, y: 5, zoom: 2 }, 'The plain view again.'),
+  ] }));
   // The recording is given notes too (&notes=): a notes file for this replay, with nothing in it.
   cuts.set('none.json', JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: '', notes: [] }));
   cuts.set('wait.json', JSON.stringify({ ...head, title: 'Wait for it', shots: [{ from: 300, to: 300, speed: 0, camera: { fit: 'map' }, view: 1, narration: 'As blue knew it.' }] }));
@@ -326,6 +330,29 @@ describe('viewer, director', () => {
     expect(Date.now() - started).toBeGreaterThan(3900);
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: true, shot: 0, ms: 4000, total: 4000 });
     expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
+  });
+
+  it('puts the camera at a shot\'s angle, turns it through the shot, and fits a region as seen from there', async () => {
+    await page.goto(`${url}?shots=cuts/angles.json`);
+    await settled();
+    const cam = () => arena<{ x: number; y: number; zoom: number; yaw: number; tilt: number }>('c.state.camera');
+    await arena('d.director.seek(0)'); await frames();
+    const start = await cam();
+    expect(start).toMatchObject({ x: 10, y: 5, yaw: 90, tilt: 35 });
+    expect(start.zoom).toBeCloseTo(await arena<number>('a.scene.fitBox(12, 6)'));
+    // from the west, the region is 6 cells across the view and 12 deep: all four corners are still on the page
+    const box = (await page.locator('#map').boundingBox())!;
+    for (const p of await arena<{ x: number; y: number }[]>('[a.scene.screenOf(3.5, 1.5), a.scene.screenOf(15.5, 7.5), a.scene.screenOf(3.5, 7.5), a.scene.screenOf(15.5, 1.5)]')) {
+      expect(p.x).toBeGreaterThanOrEqual(box.x); expect(p.x).toBeLessThanOrEqual(box.x + box.width); expect(p.y).toBeGreaterThanOrEqual(box.y); expect(p.y).toBeLessThanOrEqual(box.y + box.height);
+    }
+    // half way through its four seconds it has gone half way round its turn; the point it looks at has not moved
+    await arena('d.director.seekMs(2000)'); await frames();
+    const mid = await cam();
+    expect(mid.yaw).toBeCloseTo(120);
+    expect(mid).toMatchObject({ x: 10, y: 5, tilt: 35 });
+    // a shot that gives no angle is the plain view, whatever the shot before it did
+    await arena('d.director.seek(1)'); await frames();
+    expect(await cam()).toEqual({ x: 10.5, y: 5.5, zoom: 2, yaw: 0, tilt: 58 });
   });
 
   it('resolves a rectangle, a unit that is gone, one not built yet and one on the move to a camera; play=1 starts at once', async () => {

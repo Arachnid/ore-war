@@ -199,6 +199,9 @@ export class DirectorView {
       if (ctl.state.playing) ctl.pause();
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
     }
+    // The angle first: how much of the map fits the view depends on where the camera stands.
+    const had = ctl.state.camera;
+    if (Math.abs(had.yaw - s.yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(s.yaw, s.tilt);
     const { width, height } = this.scene.screen, map = this.model.map;
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
     const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;

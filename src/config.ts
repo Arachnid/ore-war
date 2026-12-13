@@ -64,10 +64,11 @@ export const PARTS = {
   // A shot takes the same energy at either level, since it does the same damage.
   weapon: { min: 0, cost: [0, 25, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 300, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
-  hitch: { min: 0, cost: [0, 15], crystal: [0, 0] },
+  hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
   antenna: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },
   sensor: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], radius: [0, 3, 5, 7] },
-  cpu: { min: 1, cost: [0, 5, 20, 45], crystal: [0, 0, 0, 30], steps: [0, 2000, 6000, 20000] },
+  // cpu: two levels. A third (45 ore, 20000 steps) was dropped: the examples fit in 2000 steps and nothing needed more than 6000
+  cpu: { min: 1, cost: [0, 5, 20], crystal: [0, 0, 0], steps: [0, 2000, 6000] },
 } as const;
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];

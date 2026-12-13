@@ -14,7 +14,7 @@ The owner asked to evaluate removing fuel and giving a second resource another j
 - **Revisit:** all the numbers after live matches; whether a base should need power; whether an empty-battery bot should be easier to capture, now that it cannot be towed.
 
 ### Crystal: a second resource that runs out
-- **Chosen:** fuel wells are crystal deposits, mined, carried and stored like ore, and gone when mined out (the owner's rule: not renewable). Only top part levels take crystal, with their ore, when a build starts: weapon 2 takes 60, armour 2 and 3 take 20 and 50, cpu 3 takes 30, level 3 of the other parts 20 (`crystal` in `PARTS`). The factory waits while the store is short of either. A base starts with 150. Scrap and wrecks give no crystal back.
+- **Chosen:** fuel wells are crystal deposits, mined, carried and stored like ore, and gone when mined out (the owner's rule: not renewable). Only top part levels take crystal, with their ore, when a build starts: weapon 2 takes 60, armour 2 and 3 take 20 and 50, level 3 of the other parts 20 (`crystal` in `PARTS`). The factory waits while the store is short of either. A base starts with 150. Scrap and wrecks give no crystal back.
 - **Why:** scarcity moves from keeping bots alive to making them better. A side with no crystal can still build, move and shoot.
 - **Maps:** faultline has 300 in each home deposit and 1,200 in each pass; highlands and ridge-four keep their deposits at a tenth of the old fuel amounts.
 - **Examples:** the miner brings crystal on every fourth load, and on every load while the foreman calls NEED_CRYSTAL (its store is short of a raider's price). The raider no longer goes home.
@@ -52,6 +52,17 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Tried and dropped:** the critics' 20 ore with damage left at 3 (lost 0 to 20), 20 ore for 4 damage (2 to 16), 20 ore for 5 damage (won 18 to 2: too cheap). Slowing weapon 2 would have changed how long the rush example takes and needed a new rule; a price did not.
 - **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
 - **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
+
+### cpu 3 dropped
+- **Chosen:** the cpu part has two levels (5 ore for 2,000 steps a tick, 20 ore for 6,000). The third (45 ore, 20,000 steps) is gone, and a design that asks for it is refused with the usual message.
+- **Why:** 19 of 20 agent designs in the live matches used cpu 1; every example fits in 2,000 steps. The critics' choice was to drop it or give it a second use, and a second use would be a new rule in a rulebook the same review calls too long.
+- **Cost:** a prep file saved with a cpu 3 design no longer loads that design. None of the kept ones has one.
+- **Revisit if:** a program with real need for more than 6,000 steps a tick turns up (own path-finding over the whole map is the likely one); then bring the level back at a price that is a real trade.
+
+### Hitch: 15 ore becomes 5
+- **Why it went unused:** a wreck pays half its build cost in ore and its program to read, but only to a bot that happens to be beside it with a hitch. At 15 ore on every bot that might pass one, nobody paid.
+- **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
+- **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
 
 ## 2026-12-13: base hit points retuned against the rush
 
@@ -207,6 +218,14 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **[call]** Tilt stops at 20 degrees: lower, and the far edge of the view runs off to the horizon, where the minimap's outline of the view and "fit" stop meaning much. It stops at 89 so that "up the page" is always defined.
 - **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
 - **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
+
+### Camera angles in commentary shots
+- **Chosen:** a shot takes an optional `angle`: `{ yaw, tilt, turn }` in degrees, each optional. `yaw` and `tilt` are the viewer's own (0 and 58 when left out); `turn` is how far the camera goes round its point over the shot, at most 360 either way. It is on the shot, beside `camera`, and not inside it: `camera` says what to look at in four different ways, and the angle applies to all four alike.
+- **[call]** A shot with no angle is the plain view, whatever the shot before did, so a cut written before angles plays as it did, and the commentator never has to "put the camera back".
+- **[call]** A turn runs evenly over the shot's whole time on screen, hold and reading time included, so it never stops dead while a caption is still up. No easing, and no moving of the point looked at within a shot: one more thing for a model to get wrong, for little gain over two shots.
+- **[call]** "Fit" in a shot is worked out from where the camera stands at that moment, so a region stays in frame at any angle (and the zoom breathes a little as a fitted shot turns).
+- **Told to the commentator:** what each part does, three uses (low for a fight, nearly straight down to read positions, along a column on the move), to keep turns gentle and rare, and that most shots need none. The shots file's version stays 1: the field is optional and older files are unchanged.
+- **Revisit if:** cuts come back seasick (cap `turn` by the shot's length), or the commentator ignores angles altogether (show it a picture of a tilted view in its prompt).
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).

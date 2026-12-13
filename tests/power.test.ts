@@ -17,11 +17,11 @@ describe('the numbers', () => {
   it('the smallest plant makes less than the slowest drive draws flat out, and the largest more than the fastest', () => {
     const w = peakWatts();
     expect(w.drive.slice(1)).toEqual([33.3, 50, 100]);
-    expect(w.cpu.slice(1)).toEqual([12.5, 37.5, 125]);
+    expect(w.cpu.slice(1)).toEqual([12.5, 37.5]);
     expect(w.weapon.slice(1)).toEqual([300, 300]);   // both levels do the same damage, so a shot costs the same
     expect(PLANT[1]).toBeLessThan(w.drive[1]);
     expect(PLANT[3]).toBeGreaterThan(w.drive[3]);
-    expect(PLANT[3]).toBeLessThan(w.drive[3] + w.cpu[3]); // but not a fast drive and a big cpu together
+    expect(PLANT[3]).toBeLessThan(w.drive[3] + w.cpu[2]); // but not a fast drive and a big cpu together
     const st = designStats({ drive: 1, plant: 2, battery: 3, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 });
     expect([st.plant, st.battery]).toEqual([PLANT[2], BATTERY[3]]);
     expect(txCost(5)).toBe(25);
@@ -100,7 +100,7 @@ describe('what the battery pays for', () => {
   });
   it('the program is paid first: a big cpu on a small plant thinks its charge away and never moves', async () => {
     const m = world(open(40, 12));
-    const u = m.spawn(0, await addDesign(m, 0, THINK(19000), { cpu: 3 }), 3, 6);
+    const u = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 6);
     m.setCharge(u, 0);
     const steps = stepsOf(run(m, 60), u.id);
     expect(u.x).toBe(3);
@@ -109,11 +109,11 @@ describe('what the battery pays for', () => {
   });
   it('with nothing in the battery a program gets only the steps the tick\'s charge pays for', async () => {
     const m = world(open(40, 12));
-    const full = m.spawn(0, await addDesign(m, 0, THINK(19000), { cpu: 3 }), 3, 4);
-    const dry = m.spawn(0, await addDesign(m, 0, THINK(19000), { cpu: 3 }), 3, 8);
+    const full = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 4);
+    const dry = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 8);
     m.setCharge(dry, 0);
     const recs = run(m, 1);
-    expect(stepsOf(recs, full.id)[0]).toBeGreaterThan(15000);
+    expect(stepsOf(recs, full.id)[0]).toBeGreaterThan(5000);
     expect(stepsOf(recs, dry.id)[0]).toBeLessThanOrEqual(PLANT[1] * RULES.stepsPerWt + 50);
   });
   it('a shot costs the weapon\'s energy: from empty, a gun fires as often as the plant can pay for', async () => {
