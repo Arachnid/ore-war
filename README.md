@@ -157,6 +157,10 @@ docker build -t ore-war-runner .           # Node 22, the service as an unprivil
 docker run --rm -p 8080:8080 --memory 2g ore-war-runner
 ```
 
+## Hosted on Cloudflare
+
+`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
+
 ## Layout
 
 ```
@@ -169,6 +173,7 @@ src/harness/         model adapters, tools, the agent's view, prompts, prep, mat
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS)
+cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files
 examples/            example configs
 scripts/             screenshot helper
@@ -181,9 +186,11 @@ tests/               npm test (the viewer tests drive a real browser through Pla
 npm test               # the vitest suite, viewer tests included (they need Playwright's Chromium)
 npx tsc --noEmit       # type check (also: npm run typecheck)
 npm run coverage       # the suite with v8 coverage of src/; fails below the thresholds
+npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (a separate Vitest project under cloud/)
+npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`, then the two `cloud` commands.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 
