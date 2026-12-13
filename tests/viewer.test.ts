@@ -171,17 +171,17 @@ describe('viewer', () => {
     // Filtering through the menu hides marks, and the controller reports the same filter.
     await page.locator('#tl-filter').click();
     await page.locator('#tl-menu input[data-kind=wake]').uncheck();
-    expect(await marks()).toBeLessThan(all);
+    await expect.poll(marks).toBeLessThan(all); // the strip is drawn again on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.timeline.hideKinds)).toEqual(['wake']);
     await page.locator('#tl-menu input[data-faction="0"]').uncheck();
     expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
     for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
-    expect(await marks()).toBe(0);
-    expect(await page.locator('#tl-filter').innerText()).toMatch(/filtered/);
+    await expect.poll(marks).toBe(0);
+    await expect.poll(() => page.locator('#tl-filter').innerText()).toMatch(/filtered/);
     // A script can set the filter too, and the menu follows.
     await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
-    expect(await marks()).toBe(all);
-    expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
+    await expect.poll(marks).toBe(all);
+    await expect.poll(() => page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
     await page.locator('#tl-filter').click();
     // Hover a bot-destroyed mark for its text, then click it.
     // Marks a pixel or two apart count as under the pointer together, and how wide the strip is depends on the
@@ -194,8 +194,7 @@ describe('viewer', () => {
     });
     const box = (await page.locator('#marks').boundingBox())!;
     await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
-    const tip = await page.locator('#tl-tip').innerText();
-    expect(target.near.some((e: { text: string }) => tip.includes(e.text))).toBe(true);
+    await expect.poll(async () => { const tip = await page.locator('#tl-tip').innerText(); return target.near.some((e: { text: string }) => tip.includes(e.text)); }).toBe(true);
     await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
     const at = await tick(), sel = await page.evaluate(() => (window as any).__arena.controller.state.selected);
     expect(target.near.some((e: { frame: number; id: number }) => e.frame === at && e.id === sel)).toBe(true);
