@@ -615,6 +615,53 @@ describe('arena commentate', () => {
   }
   const withKey = <T>(run: () => Promise<T>): Promise<T> => withEnv({ AI_GATEWAY_URL: gatewayUrl, CLOUDFLARE_API_TOKEN: KEY }, run);
 
+  it('arena script: writes the lines for the cast over a cut, and a report of the call, with no key in either', async () => {
+    const api = await fakeGateway([
+      [use('write_script', { lines: [{ shot: 1, speaker: 0, text: '[excited] Here they go!', notes: [] }, { shot: 1, speaker: 1, text: 'Red sends a word.', notes: [1] }, { shot: 1, speaker: 7, text: 'Who?', notes: [] }] })],
+      [use('write_script', { lines: [{ shot: 1, speaker: 0, text: '[excited] Here they go!', notes: [] }, { shot: 1, speaker: 1, text: 'Red sends a word.', notes: [1] }] })],
+    ]);
+    const { dir, replayPath, cfg } = setup(api.url);
+    const notesPath = join(dir, 'n.json'), shotsPath = join(dir, 's.json'), out = join(dir, 'spoken.json');
+    writeFileSync(notesPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: 'S', notes: [{ id: 1, ...NOTE }] }));
+    writeFileSync(shotsPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [SHOT] }));
+    try {
+      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out));
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain("writers' room: 2 line(s), 40 characters");
+      const spoken = JSON.parse(readFileSync(out, 'utf8'));
+      expect(spoken.cast.map((c: { name: string }) => c.name)).toEqual(HARNESS.commentary.cast.map((c) => c.name));
+      expect(spoken.shots[0].lines).toEqual([{ speaker: 0, text: '[excited] Here they go!', notes: [] }, { speaker: 1, text: 'Red sends a word.', notes: [1] }]);
+      expect(validateShots(spoken).ok).toBe(true);
+      const report = readFileSync(`${out}.writers.json`, 'utf8');
+      expect(JSON.parse(report)).toMatchObject({ model: 'anthropic/claude-opus-5.5', dropped: [] });
+      expect(report).not.toContain(KEY);
+      expect(r.out).not.toContain(KEY);
+      // The second request carried the faults of the first.
+      expect(JSON.stringify(api.calls[1].body.messages)).toContain('speaker must be 0 to 1');
+      // What it needs, and what it cannot use.
+      expect((await cli('script', replayPath)).out).toMatch(/^usage: arena script/);
+      expect((await cli('script', replayPath, '--notes', join(dir, 'none.json'), '--shots', shotsPath, '--config', cfg, '--out', out)).out).toBe(`no such notes file: ${join(dir, 'none.json')}`);
+      writeFileSync(join(dir, 'bad.json'), JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [{ ...SHOT, to: 99999 }] }));
+      expect((await cli('script', replayPath, '--notes', notesPath, '--shots', join(dir, 'bad.json'), '--config', cfg, '--out', out)).out).toContain('this cut cannot be used:');
+      writeFileSync(join(dir, 'nomodel.json'), JSON.stringify({}));
+      expect((await cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', join(dir, 'nomodel.json'), '--out', out)).out).toContain('config: "commentator" must name the model');
+    } finally { api.close(); }
+  });
+
+  it('arena script: says so when no script comes back', async () => {
+    const api = await fakeGateway([[say('No.')], [say('Still no.')]]);
+    const { dir, replayPath, cfg } = setup(api.url);
+    const notesPath = join(dir, 'n.json'), shotsPath = join(dir, 's.json'), out = join(dir, 'spoken.json');
+    writeFileSync(notesPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: 'S', notes: [{ id: 1, ...NOTE }] }));
+    writeFileSync(shotsPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [SHOT] }));
+    try {
+      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out));
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`writers' room: the model did not hand in a script  ->  ${out}.writers.json`);
+      expect(existsSync(out)).toBe(false);
+    } finally { api.close(); }
+  });
+
   it('writes notes, shots and a commentary report beside the replay, with no key in any of them', async () => {
     const api = await fakeGateway([
       [use('match_summary')],
