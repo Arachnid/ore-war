@@ -64,6 +64,8 @@
     "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
     "AI_GATEWAY_ID": "default",           // the AI Gateway model calls are logged and billed under
+    "ACCESS_TEAM_DOMAIN": "https://summer-snowflake-4a1f.cloudflareaccess.com", // the Zero Trust team (see below)
+    "ACCESS_AUD": "f7369a3ed3fddacbb5ae7a6adb0232e2bebc042b460dc70c60f99ac4a5a38a24",  // the "Ore War admin" Access application
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
     "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
@@ -73,9 +75,8 @@
 
   // The admin interface (/admin and /api/admin/*) is behind a Cloudflare Access application; the Worker checks the
   // token Access adds to each request (src/admin.ts). Until both are set, every admin call is refused.
-  //   ACCESS_TEAM_DOMAIN: "https://<team>.cloudflareaccess.com"
+  //   ACCESS_TEAM_DOMAIN: "https://<team>.cloudflareaccess.com" (in vars above)
   //   ACCESS_AUD: the application's audience tag (Zero Trust, Access, Applications, the application, Additional settings)
-  // Set them as vars here or in the dashboard.
 
   "observability": { "enabled": true }
 }

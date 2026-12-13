@@ -84,7 +84,7 @@ describe('when the runner fails', () => {
   });
 
   it('fails a match whose runner does not start, and says so', async () => {
-    const response = await post('/api/matches', matchBody({ map: 'runner-down' }));
+    const response = await post('/api/admin/matches', matchBody({ map: 'runner-down' }));
     expect(response.status).toBe(502);
     expect(((await response.json()) as { error: string }).error).toMatch(/the runner did not start/);
     const row = await E.DB.prepare('SELECT * FROM matches').first<Record<string, unknown>>();

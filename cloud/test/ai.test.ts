@@ -1,8 +1,8 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
-import { modelGate, spendsCredits } from '../src/admin';
+import { spendsCredits } from '../src/admin';
 import { AI_HOST, AI_URL, aiFetch, type AiEnv } from '../src/ai';
-import { ACCESS, E, cleanUp, matchBody, post } from './helpers';
+import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
 
@@ -84,31 +84,17 @@ describe('who may start a match that spends AI credits', () => {
     expect([spendsCredits(scripted), spendsCredits(model), spendsCredits(commented)]).toEqual([false, true, true]);
   });
 
-  it('asks for the access code only when the match spends, and compares it whole', () => {
-    expect(modelGate(scripted, null, 'code-1', true)).toBeNull();
-    expect(modelGate(model, 'Bearer code-1', 'code-1', true)).toBeNull();
-    expect(modelGate(commented, 'Bearer code-1', 'code-1', true)).toBeNull();
-    expect(modelGate(model, null, 'code-1', true)).toMatchObject({ status: 401, error: expect.stringMatching(/needs the access code/) });
-    expect(modelGate(model, 'Basic code-1', 'code-1', true)).toMatchObject({ status: 401 });
-    for (const wrong of ['code-2', 'code-', 'code-11', 'c']) expect(modelGate(model, `Bearer ${wrong}`, 'code-1', true), wrong).toEqual({ status: 401, error: 'the access code is wrong' });
-  });
-
-  it('with no code set: refused on the deployed Worker, let through on the local stand-in', () => {
-    expect(modelGate(model, 'Bearer anything', undefined, true)).toMatchObject({ status: 403, error: expect.stringMatching(/switched off/) });
-    expect(modelGate(model, null, '', true)).toMatchObject({ status: 403 });
-    expect(modelGate(model, null, undefined, false)).toBeNull();
-    expect(modelGate(scripted, null, undefined, true)).toBeNull();
-  });
-
-  it('the API holds a model match to it, and leaves a scripted one open', async () => {
-    const none = await post('/api/matches', matchBody(), { authorization: '' });
-    expect([none.status, ((await none.json()) as { error: string }).error]).toEqual([401, expect.stringMatching(/needs the access code/)]);
-    const wrong = await post('/api/matches', matchBody(), { authorization: 'Bearer not-the-code' });
-    expect([wrong.status, ((await wrong.json()) as { error: string }).error]).toEqual([401, 'the access code is wrong']);
-    const commentary = await post('/api/matches', matchBody({ factions: scripted.factions, commentary: { model: 'lab/m' } }), { authorization: '' });
-    expect(commentary.status).toBe(401);
+  it('only the admin starts a match that spends: anyone may start a scripted one', async () => {
+    for (const body of [matchBody(), matchBody({ factions: scripted.factions, commentary: { model: 'lab/m' } })]) {
+      const open = await post('/api/matches', body);
+      expect([open.status, ((await open.json()) as { error: string }).error]).toEqual([403, expect.stringMatching(/only the admin starts one \(\/api\/admin\/matches/)]);
+      const forged = await post('/api/admin/matches', body, { 'cf-access-jwt-assertion': await accessToken({}, await forgersKey()) });
+      expect(forged.status).toBe(401);
+      expect((await post('/api/admin/matches', body, { 'cf-access-jwt-assertion': '' })).status).toBe(401);
+    }
     expect((await E.DB.prepare('SELECT COUNT(*) AS n FROM matches').first<{ n: number }>())!.n).toBe(0); // nothing was begun
-    expect((await post('/api/matches', matchBody({ factions: scripted.factions }), { authorization: '' })).status).toBe(201);
-    expect((await post('/api/matches', matchBody(), { authorization: `Bearer ${ACCESS}` })).status).toBe(201);
+    expect((await post('/api/matches', matchBody({ factions: scripted.factions }))).status).toBe(201);
+    expect((await post('/api/admin/matches', matchBody())).status).toBe(201);
+    expect((await app.fetch(new Request(`${BASE}/api/admin/matches`, { headers: await asAdmin() }))).status).toBe(405);
   });
 });
