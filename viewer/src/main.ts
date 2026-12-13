@@ -37,7 +37,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   message.hidden = true;
 
-  const controller = new Controller(model.length, { x: model.map.width / 2, y: model.map.height / 2, zoom: 1 });
+  const controller = new Controller(model.length, { x: model.map.width / 2, y: model.map.height / 2, zoom: 1 }, model.factions.length);
   // Re-simulation, for the inspector: in a worker, or in the page if a worker cannot be had.
   let resim: ResimSource | null = null;
   try { resim = new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes); }
@@ -54,7 +54,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
   scene.app.ticker.add(() => agents.flush());
 
-  // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1
+  // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
   const t = num('t'), select = num('select'), speed = num('speed'), cam = controller.state.camera;
   if (t !== undefined) controller.goTo(t);
@@ -65,12 +65,15 @@ async function start(bytes: Uint8Array): Promise<void> {
   const agent = params.get('agent');
   if (agent === 'dms') controller.showAgent('dms');
   else if (agent !== null && Number.isInteger(Number(agent)) && Number(agent) >= 0 && Number(agent) < model.factions.length) controller.showAgent(Number(agent));
+  // ?view=0 draws the map as faction 0 knew it (fog and all); the agent panel's tab is chosen separately.
+  const view = params.get('view');
+  if (view !== null && view !== '' && Number.isInteger(Number(view))) controller.setView(Number(view));
   if (params.get('play') === '1') controller.play();
   if (params.get('inspect') === '1') controller.openInspector(true);
   ui.flush();
   agents.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, sight: scene.sight, ready: true };
 }
 
 async function load(): Promise<void> {

@@ -1,15 +1,19 @@
 // The viewer's handle on re-simulation. `WorkerResim` runs the engine in a Web Worker so that the page never
 // waits on it; `LocalResim` runs it in the page (for tests, and where a worker cannot be started).
 import type { Replay } from '../../src/replay/format';
-import { Resim, type Inspection, type ResimStatus } from '../../src/replay/resim';
+import { Resim, type FactionSight, type Inspection, type ResimStatus } from '../../src/replay/resim';
 import { handle, type Reply, type Request } from './resim-protocol';
 
-export type { Inspection, ResimStatus };
+export type { FactionSight, Inspection, ResimStatus };
 type DistributiveOmit<T, K extends keyof any> = T extends unknown ? Omit<T, K> : never;
 
 export interface ResimSource {
   /** A unit or wreck as viewer frame `frame` shows it, or null if neither is there. */
   inspect(frame: number, unit: number): Promise<Inspection | null>;
+  /** What one faction knew and could see as viewer frame `frame` shows it (src/replay/faction.ts). */
+  factionView(frame: number, faction: number): Promise<FactionSight>;
+  /** The same for `count` frames in a row from `frame` (at most MAX_VIEWS, and no further than the last frame). */
+  factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]>;
   /** The latest hash-check report, or null before the first. */
   status(): ResimStatus | null;
   /** Called with each new report. Returns a function that stops the calls. */
@@ -20,6 +24,8 @@ abstract class Base implements ResimSource {
   protected last: ResimStatus | null = null;
   private listeners = new Set<(s: ResimStatus) => void>();
   abstract inspect(frame: number, unit: number): Promise<Inspection | null>;
+  abstract factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]>;
+  factionView(frame: number, faction: number): Promise<FactionSight> { return this.factionViews(frame, faction, 1).then((l) => l[0]); }
   status(): ResimStatus | null { return this.last; }
   onStatus(cb: (s: ResimStatus) => void): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
   protected report(s: ResimStatus): void { this.last = s; for (const l of this.listeners) l(s); }
@@ -47,6 +53,7 @@ export class WorkerResim extends Base {
     return new Promise<T>((ok, fail) => { this.waiting.set(id, { ok, fail }); this.worker.postMessage({ ...req, id }, transfer); });
   }
   inspect(frame: number, unit: number): Promise<Inspection | null> { return this.call({ op: 'inspect', frame, unit }); }
+  factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]> { return this.call({ op: 'factionView', frame, faction, count }); }
   terminate(): void { this.worker.terminate(); }
 }
 
@@ -57,9 +64,11 @@ export class LocalResim extends Base {
     this.engine = new Resim(replay);
     this.last = this.engine.status();
   }
-  inspect(frame: number, unit: number): Promise<Inspection | null> {
-    const r = handle(this.engine, { id: 0, op: 'inspect', frame, unit });
+  private ask<T>(req: DistributiveOmit<Exclude<Request, { op: 'load' }>, 'id'>): Promise<T> {
+    const r = handle(this.engine, { ...req, id: 0 });
     this.report(this.engine.status());
-    return r.kind === 'result' && r.ok ? Promise.resolve(r.value as Inspection | null) : Promise.reject(new Error(r.kind === 'result' && !r.ok ? r.error : 'no answer'));
+    return r.kind === 'result' && r.ok ? Promise.resolve(r.value as T) : Promise.reject(new Error(r.kind === 'result' && !r.ok ? r.error : 'no answer'));
   }
+  inspect(frame: number, unit: number): Promise<Inspection | null> { return this.ask({ op: 'inspect', frame, unit }); }
+  factionViews(frame: number, faction: number, count: number): Promise<FactionSight[]> { return this.ask({ op: 'factionView', frame, faction, count }); }
 }

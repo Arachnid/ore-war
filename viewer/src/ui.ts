@@ -7,6 +7,7 @@ import type { Controller } from './controller';
 import { Inspector } from './inspector';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import type { Scene } from './scene';
+import type { SightNow } from './sight';
 import { CELL } from './sprites';
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
@@ -27,7 +28,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 export class Ui {
   private dirty = true;
-  private last = { tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false };
+  private last = { tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false, sight: undefined as unknown };
   private terrain: HTMLCanvasElement;
   private scale: number;
   private inspector: Inspector;
@@ -47,6 +48,16 @@ export class Ui {
       b.addEventListener('click', () => ctl.setSpeed(s));
       $('speeds').append(b);
     }
+    const views = $('views');
+    const truth = h('button', { 'data-view': 'truth', title: 'Everything, whoever could see it (v steps through the views)' }, 'Truth');
+    truth.addEventListener('click', () => ctl.setView('truth'));
+    views.append(truth);
+    model.factions.forEach((f, i) => {
+      const b = h('button', { 'data-view': String(i), style: `--c:${css(f.colour)}`, title: `The match as ${f.name} knew it: fog over what was off its map, and only what its base and linked bots could see` }, h('i'), f.name);
+      b.addEventListener('click', () => ctl.setView(i));
+      views.append(b);
+    });
+    scene.sight.onUpdate(() => { this.dirty = true; });
     $('source-close').addEventListener('click', () => $<HTMLDialogElement>('source').close());
     window.addEventListener('keydown', (e) => this.key(e));
     window.addEventListener('resize', () => { this.dirty = true; });
@@ -77,6 +88,7 @@ export class Ui {
     else if (e.key === 'End') this.ctl.step(this.model.length);
     else if (e.key === 'f') this.fit();
     else if (e.key === 'i') this.ctl.openInspector(!this.ctl.state.inspector);
+    else if (e.key === 'v') this.ctl.cycleView();
     else if (e.key === 'Escape') this.ctl.select(null);
     else return;
     e.preventDefault();
@@ -98,9 +110,27 @@ export class Ui {
       this.banner();
     }
     if (tickChanged || selChanged || s.inspector !== this.last.inspector) this.panel();
-    if (tickChanged || selChanged || cam !== this.last.cam) this.minimap();
+    const seen = this.scene.sight.now(), sightKey = seen.faction === null ? null : seen.sight ?? seen.faction;
+    for (const b of $('views').children) b.classList.toggle('on', (b as HTMLElement).dataset.view === String(s.view));
+    this.viewNote(seen);
+    if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);
     this.inspector.update();
-    this.last = { tick: s.tick, selected: s.selected, cam, inspector: s.inspector };
+    this.last = { tick: s.tick, selected: s.selected, cam, inspector: s.inspector, sight: sightKey };
+  }
+
+  /** Says whose view the map shows, and what the fog and the grey bots mean. */
+  private viewNote(seen: SightNow): void {
+    const note = $('viewnote'), f = seen.faction === null ? undefined : this.model.factions[seen.faction];
+    note.hidden = !f;
+    if (!f) return;
+    const text = seen.error ? `cannot be shown: ${seen.error}.`
+      : seen.waiting ? 're-simulating…'
+      : 'black: not on its map · dimmed: out of sight now (the line is the edge of what it sees) · grey bots: its own, out of contact, where it last knew of them';
+    const key = `${seen.faction}|${text}`;
+    if (note.dataset.key === key) return;
+    note.dataset.key = key;
+    note.style.setProperty('--c', css(f.colour));
+    note.replaceChildren(h('b', {}, `As ${f.name} knew it`), ' · ', text);
   }
 
   private place(faction: number): string | null {
@@ -188,7 +218,8 @@ export class Ui {
           h('span', {}, h('i', { style: `background:${css(COLOURS.fuel)}` }), 'fuel'),
           h('span', {}, h('i', { style: 'background:#0e1013;border-color:#cbd5e1;border-radius:50%' }), 'out of contact with its base'),
           h('span', {}, h('i', { style: 'background:#ef4444;border-radius:50%' }), 'out of fuel'),
-          h('span', {}, 'rings: radio transmissions, in the sender’s colour')));
+          h('span', {}, 'rings: radio transmissions, in the sender’s colour'),
+          h('span', {}, 'in a faction’s view (V): only its own units’ rings, and a tick beside its base towards each signal the base heard; deposits as it last saw them')));
       return;
     }
     const u = this.model.unit(tick, selected);
@@ -258,15 +289,28 @@ export class Ui {
     return c;
   }
 
-  private minimap(): void {
+  private minimap(seen: SightNow): void {
     const g = $<HTMLCanvasElement>('minimap').getContext('2d')!, s = this.scale, { tick, camera, selected } = this.ctl.state;
+    const m = this.model.map, truth = seen.faction === null, v = seen.sight;
     g.drawImage(this.terrain, 0, 0);
-    for (const d of this.model.deposits(tick)) {
-      if (!d.amount) continue;
+    if (!truth) { // the same fog as the map: dark where the faction's map has nothing, dimmer where it is not looking
+      for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+        const c = y * m.width + x;
+        if (v?.visible[c]) continue;
+        g.fillStyle = v?.known[c] ? 'rgba(6,8,10,0.55)' : 'rgba(6,8,10,0.94)';
+        g.fillRect(x * s, y * s, s, s);
+      }
+    }
+    const deposits = truth ? this.model.deposits(tick) : v?.deposits ?? [];
+    for (const d of deposits) {
+      if (truth && !d.amount) continue;
       g.fillStyle = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel);
       g.fillRect(d.x * s, d.y * s, Math.ceil(s), Math.ceil(s));
     }
+    const shown = v && new Set(v.units);
+    for (const gh of v?.ghosts ?? []) { g.strokeStyle = '#9aa5b4'; g.lineWidth = 1; g.strokeRect((gh.x + 0.5) * s - 1.5, (gh.y + 0.5) * s - 1.5, 3, 3); }
     for (const u of this.model.units(tick)) {
+      if (!truth && !shown?.has(u.id)) continue;
       g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);
       const k = u.kind === 'base' ? 2.4 : 1.2, size = Math.max(3, s * k);
       g.fillRect((u.x + 0.5) * s - size / 2, (u.y + 0.5) * s - size / 2, size, size);

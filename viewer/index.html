@@ -59,7 +59,12 @@
   #tl-menu label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
   #tl-menu label i { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; }
   #tick { min-width: 104px; text-align: right; }
-  #speeds { display: flex; gap: 3px; }
+  #speeds, #views { display: flex; gap: 3px; }
+  #views { padding-left: 8px; border-left: 1px solid var(--edge); }
+  #views button i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: var(--c); border: 1px solid #000; }
+  #viewnote { position: absolute; top: 8px; left: 8px; max-width: min(520px, 60%); background: rgba(14, 16, 19, 0.88); border: 1px solid var(--edge-hi); border-left: 5px solid var(--c); border-radius: 3px; padding: 4px 10px; font-size: 12px; color: var(--dim); pointer-events: none; }
+  #viewnote b { color: var(--text); }
+  #viewnote[hidden] { display: none; }
 
   #hud { display: grid; grid-template-columns: 176px minmax(0, 1fr) minmax(220px, 300px); gap: 8px; height: 204px; padding: 8px 10px; background: linear-gradient(var(--bar), #14171c); border-top: 1px solid var(--edge); }
   #hud > * { background: #101317; border: 1px solid var(--edge); border-radius: 3px; min-height: 0; }
@@ -139,6 +144,7 @@
     <canvas id="map"></canvas>
     <div id="banner"></div>
     <aside id="inspector" hidden aria-label="Inspector"></aside>
+    <div id="viewnote" hidden></div>
     <div id="resim" hidden></div>
     <div id="message" hidden></div>
     <aside id="agents" hidden aria-label="Agent feed"></aside>
@@ -151,6 +157,7 @@
     <div id="tl-wrap"><button id="tl-filter" title="Choose which events the timeline marks">Events</button><div id="tl-menu" hidden></div></div>
     <div id="tick" class="mono">0 / 0</div>
     <div id="speeds" role="group" aria-label="Speed"></div>
+    <div id="views" role="group" aria-label="Whose view the map shows (v)"></div>
     <button id="fit" title="Show the whole map">Fit</button>
     <button id="agents-toggle" title="What the agents saw, thought and did (a)">Agents</button>
   </div>
