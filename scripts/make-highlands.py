@@ -153,7 +153,7 @@ from forests import add_forests
 print(f'forest cells: {add_forests(grid, lambda x, y: [(x, y), turn(x, y), turn(*turn(x, y)), turn(*turn(*turn(x, y)))], sites, deposits, seed=12)}')
 
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "highlands",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
+body = ['{', '  "name": "highlands",', '  "biome": "frost",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(dep) + (',' if i < len(deposits) - 1 else '') for i, dep in enumerate(deposits)]

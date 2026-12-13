@@ -63,3 +63,27 @@ export function turretSeat(look: Grid & { turret?: Grid & { pivot_row: number; m
   const under = hull.cell(hull.w / 2, row) ?? hull.cell(hull.w / 2 - 1, row);
   return { x: hull.w / 2, y: under ? under.height : 0, z: row + 0.5, pivotX: t.w / 2, pivotZ: look.turret.pivot_row + 0.5 };
 }
+
+/** Free blocks, overhangs allowed, keyed "x,y,z" with their colour (0xRRGGBB): the faces that have no block beside them. */
+export function voxelMesh(blocks: ReadonlyMap<string, number>): MeshData {
+  const position: number[] = [], normal: number[] = [], colour: number[] = [], index: number[] = [];
+  for (const [k, c] of blocks) {
+    const [x, y, z] = k.split(',').map(Number), rgb = linear(c);
+    for (const [n, p] of FACES) {
+      if (blocks.has(`${x + n[0]},${y + n[1]},${z + n[2]}`)) continue;
+      const base = position.length / 3;
+      for (const v of p) { position.push(x + v[0], y + v[1], z + v[2]); normal.push(n[0], n[1], n[2]); colour.push(rgb[0], rgb[1], rgb[2]); }
+      index.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    }
+  }
+  return { position: new Float32Array(position), normal: new Float32Array(normal), colour: new Float32Array(colour), column: new Uint32Array(position.length / 3), index: new Uint32Array(index) };
+}
+/** A unit cube's six faces: the way each looks and its corners, wound to face outwards. */
+const FACES: [number[], number[][]][] = [
+  [[0, 1, 0], [[0, 1, 0], [0, 1, 1], [1, 1, 1], [1, 1, 0]]],
+  [[0, -1, 0], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]]],
+  [[0, 0, -1], [[1, 0, 0], [0, 0, 0], [0, 1, 0], [1, 1, 0]]],
+  [[0, 0, 1], [[0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]]],
+  [[-1, 0, 0], [[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]]],
+  [[1, 0, 0], [[1, 0, 1], [1, 0, 0], [1, 1, 0], [1, 1, 1]]],
+];

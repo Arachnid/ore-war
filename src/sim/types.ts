@@ -1,7 +1,13 @@
 import type { Parts } from '../config';
 
+/** How a map looks: its ground, rock, water and scenery. Looks only; no rule depends on it. */
+export const BIOMES = ['meadow', 'mesa', 'frost'] as const;
+export type Biome = typeof BIOMES[number];
+
 export interface MapFile {
   name: string; width: number; height: number;
+  /** How the map is drawn; drawn as meadow when left out. */
+  biome?: Biome;
   rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only), '^' forest (a mountain that can be shot down)
   /** Ore and crystal deposits: both are finite and are gone when mined out. */
   deposits: { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }[];

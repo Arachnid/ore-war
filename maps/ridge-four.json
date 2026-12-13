@@ -1,5 +1,6 @@
 {
   "name": "ridge-four",
+  "biome": "mesa",
   "width": 48,
   "height": 48,
   "rows": [

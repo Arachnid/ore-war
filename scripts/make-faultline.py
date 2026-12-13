@@ -191,7 +191,7 @@ from forests import add_forests
 print(f'forest cells: {add_forests(grid, lambda x, y: [(x, y), half(x, y)], sites, deposits, seed=11)}')
 
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "faultline",', f'  "width": {W},', f'  "height": {H},', '  "rows": [']
+body = ['{', '  "name": "faultline",', '  "biome": "meadow",', f'  "width": {W},', f'  "height": {H},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < H - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(dep) + (',' if i < len(deposits) - 1 else '') for i, dep in enumerate(deposits)]

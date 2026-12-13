@@ -1,5 +1,5 @@
 import { RULES } from '../config';
-import type { MapFile, GameMap } from './types';
+import { BIOMES, type MapFile, type GameMap } from './types';
 
 /** Validate a map file and turn it into the form the simulator uses. Throws with a message naming the problem.
  *  Each forest cell gets `RULES.forestHp`; a match started with other rules gives its trees its own. */
@@ -8,6 +8,8 @@ export function loadMap(file: MapFile, factions: number): GameMap {
   const { width, height } = file;
   if (!Number.isInteger(width) || !Number.isInteger(height) || width < 8 || height < 8 || width > 128 || height > 128)
     throw new Error(`map "${file.name}": width and height must be integers between 8 and 128`);
+  if (file.biome !== undefined && !(BIOMES as readonly string[]).includes(file.biome))
+    throw new Error(`map "${file.name}": unknown biome "${file.biome}" (expected one of ${BIOMES.join(', ')})`);
   if (!Array.isArray(file.rows) || file.rows.length !== height)
     throw new Error(`map "${file.name}": expected ${height} rows, found ${file.rows?.length ?? 0}`);
   const walls = new Uint8Array(width * height), water = new Uint8Array(width * height), forest = new Uint8Array(width * height);
