@@ -1,4 +1,4 @@
-import { RULES, collapseOf, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
+import { RULES, designCost, designStats, siegePct, siegeStart, txFuelCost, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
@@ -465,24 +465,17 @@ export class Match {
       if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) continue;
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
       this.draw(u, st.weaponFuel * R.stepsPerFuel);
-      damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
-      if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += st.weaponDamage;
-      rec.shots.push([u.id, v.id, st.weaponDamage]);
+      // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
+      const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
+      damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
+      if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += dmg;
+      rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
     for (const [id, dmg] of damage) {
       const v = this.byId.get(id)!;
       v.hp -= dmg;
       if (v.kind === 'base') s.factions[v.faction].events.push({ tick: t, type: 'base_hit', amount: dmg });
-    }
-    // The collapse: late in a match every base wears away, except that of the faction holding the middle of the map.
-    const col = collapseOf(R);
-    if (col && t >= col.start && (t - col.start) % col.every === 0) {
-      const holder = this.centreHolder();
-      s.factions.forEach((f, fi) => {
-        const base = this.byId.get(f.baseId);
-        if (f.alive && base && fi !== holder) base.hp -= 1;
-      });
     }
     // Radio and touch, sent now, delivered next tick.
     const txs: Tx[] = this.injected;
@@ -688,23 +681,6 @@ export class Match {
     }
     // A remembered deposit whose cell is in plain view and empty has been mined out.
     for (const [key, d] of mem.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeenBy(fi, d.x, d.y)) mem.deposits.delete(key);
-  }
-
-  /** The tick from which bases wear away, or -1 when the collapse is off. */
-  collapseStart(): number {
-    return collapseOf(this.rules)?.start ?? -1;
-  }
-
-  /** The faction holding the middle of the map: the one with more bots than any other within `collapse.radius` cells
-   *  (straight-line) of the map's centre point. -1 when nobody is there or the most numerous are level. */
-  centreHolder(): number {
-    const { width, height } = this.map, r2 = 4 * this.rules.collapse.radius ** 2;
-    const n = this.state.factions.map(() => 0);
-    // doubled coordinates, so the centre of an even-sided map (between four cells) needs no fractions
-    for (const u of this.state.units)
-      if (u.kind === 'bot' && (2 * u.x - (width - 1)) ** 2 + (2 * u.y - (height - 1)) ** 2 <= r2) n[u.faction]++;
-    const most = Math.max(0, ...n);
-    return most > 0 && n.filter((c) => c === most).length === 1 ? n.indexOf(most) : -1;
   }
 
   finished(): boolean {
@@ -1076,7 +1052,7 @@ export class Match {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
       posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel, charge: () => this.chargeOf(u),
       cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
-      now: () => s.tick, collapseAt: () => this.collapseStart(), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
+      now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
       terrain: (x, y) => (!this.inside(x, y) ? 2 : !knows(this.cell(x, y)) ? 4 : this.map.walls[this.cell(x, y)] ? 1 : this.map.water[this.cell(x, y)] ? 3 : 0),
