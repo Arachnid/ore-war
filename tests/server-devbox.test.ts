@@ -79,7 +79,7 @@ describe('dev-box factions', () => {
     const setup = { version: 1, designs: [] };
     expect(validateMatchRequest(req({ box: { url: 'http://box.internal/1/0', token: TOKEN, setup } }), o).factions[0].box?.url).toBe('http://box.internal/1/0');
     for (const [box, msg] of [[undefined, /needs one/], [7, /must be an object/], [{ url: 'ftp://x', token: TOKEN, setup }, /url/], [{ url: 'http://x', token: 'short', setup }, /token/],
-      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/]] as const)
+      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/], [{ url: 'http://x', token: TOKEN, setup, meter: 'nope' }, /meter/]] as const)
       expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
     expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
   });

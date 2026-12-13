@@ -74,7 +74,19 @@ export function asStream(completion: unknown): Response {
   return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
 }
 
-export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch): Promise<Response> {
+/** The token counts of a chat completion, as this app counts them: every prompt token in `input`, cached or not. */
+export interface CompletionUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
+export function usageOf(completion: unknown): CompletionUsage | null {
+  const u = isObject(completion) && isObject(completion.usage) ? completion.usage : null;
+  if (!u) return null;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {};
+  return { input: n(u.prompt_tokens), output: n(u.completion_tokens), cacheRead: n(details.cached_tokens), cacheWrite: n(details.cache_write_tokens) };
+}
+
+/** `counted`, if given, hears of each answer the binding gives, with its usage: a dev box's calls are metered here,
+ *  where they are made, rather than by the box's harness, which loses a call it is stopped in the middle of. */
+export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch, counted?: (usage: CompletionUsage | null) => Promise<void>): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/v1/chat/completions') return answer(404, 'only /v1/chat/completions is served here');
   if (request.method !== 'POST') return answer(405, 'use POST');
@@ -90,8 +102,13 @@ export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetc
   const { model, ...input } = whole;
   try {
     const out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
-    if (stream) return asStream(out instanceof Response ? await out.json() : out);
-    return out instanceof Response ? out : Response.json(out);
+    if (!counted) {
+      if (stream) return asStream(out instanceof Response ? await out.json() : out);
+      return out instanceof Response ? out : Response.json(out);
+    }
+    const completion: unknown = out instanceof Response ? await out.json() : out;
+    await counted(usageOf(completion));
+    return stream ? asStream(completion) : Response.json(completion);
   } catch (e) {
     // The binding throws for a refusal by the gateway or the model's maker alike. What it says is for the runner's
     // log and the match's error; a bad request (the gateway's 7003, or a model it does not know) is not worth a retry.

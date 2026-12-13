@@ -15,7 +15,7 @@
 import { Container, type OutboundHandlerContext } from '@cloudflare/containers';
 import { prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
 import type { PrepFile } from '../../src/harness/prep-file';
-import { AI_HOST, aiFetch } from './ai';
+import { AI_HOST, aiFetch, type CompletionUsage } from './ai';
 import type { Env } from './env';
 
 export const BOX_PORT = 4096;
@@ -45,6 +45,15 @@ export interface ArtifactsNamespace {
   get(name: string): Promise<ArtifactsRepo>;
   create(name: string, opts?: { description?: string; setDefaultBranch?: string }): Promise<unknown>;
 }
+/** A box's model calls in one match, counted by the Worker as it makes them. */
+export interface BoxUsage extends CompletionUsage { calls: number }
+const noUsage = (): BoxUsage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
+/** Where the runner reads it: http://box.internal/<player>/<match>/<USAGE_PATH>, answered here, not by the box. */
+export const USAGE_PATH = '/_orewar/usage';
+/** Sampling settings a harness may add on its own (OpenCode sends a temperature); some models refuse them, and every
+ *  player gets its model's defaults. */
+const SAMPLING = ['temperature', 'top_p', 'top_k'];
+
 export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; REPLAYS?: R2Bucket }
 
 /** A player's repository name: its model, made safe. One repository per model. */
@@ -86,6 +95,22 @@ export class DevBox extends Container<Env> {
   }
   async config(): Promise<BoxConfig | undefined> { return this.ctx.storage.get<BoxConfig>('config'); }
 
+  /** Counts one model call of the box in a match. */
+  async addUsage(matchId: string, u: CompletionUsage | null): Promise<void> {
+    const kept = await this.ctx.storage.get<BoxUsage & { matchId: string }>('usage');
+    const sum = kept?.matchId === matchId ? kept : { matchId, ...noUsage() };
+    sum.calls++;
+    if (u) { sum.input += u.input; sum.output += u.output; sum.cacheRead += u.cacheRead; sum.cacheWrite += u.cacheWrite; }
+    await this.ctx.storage.put('usage', sum);
+  }
+  /** The box's model calls in a match so far. */
+  async usage(matchId: string): Promise<BoxUsage> {
+    const kept = await this.ctx.storage.get<BoxUsage & { matchId: string }>('usage');
+    if (kept?.matchId !== matchId) return noUsage();
+    const { matchId: _m, ...u } = kept;
+    return u;
+  }
+
   /** The match is over: stop the box (it saves its disk) and let the next match have it. Only that match's call counts. */
   async release(matchId: string): Promise<void> {
     const cfg = await this.config();
@@ -126,24 +151,30 @@ export class DevBox extends Container<Env> {
   }
 }
 
-async function configOf(env: Env, ctx: OutboundHandlerContext): Promise<BoxConfig> {
+type BoxStub = { config(): Promise<BoxConfig | undefined>; addUsage(matchId: string, u: CompletionUsage | null): Promise<void>; usage(matchId: string): Promise<BoxUsage> };
+const stubOf = (env: Env, ctx: OutboundHandlerContext): BoxStub => {
   const ns = (env as unknown as DevBoxEnv).DEVBOX!;
-  const stub = ns.get(ns.idFromString(ctx.containerId)) as unknown as { config(): Promise<BoxConfig | undefined> };
-  const cfg = await stub.config();
+  return ns.get(ns.idFromString(ctx.containerId)) as unknown as BoxStub;
+};
+async function configOf(env: Env, ctx: OutboundHandlerContext): Promise<BoxConfig> {
+  const cfg = await stubOf(env, ctx).config();
   if (!cfg) throw new Error('this box was never booted');
   return cfg;
 }
 const refuse = (status: number, message: string) => new Response(message, { status });
 
-/** The box's model calls: chat completions for its own model only, made with the Worker's AI binding and tagged with
- *  the match and the player in the gateway's log. */
-export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig, 'matchId' | 'repo' | 'model'>): Promise<Response> {
+/** The box's model calls: chat completions for its own model only, made with the Worker's AI binding, tagged with
+ *  the match and the player in the gateway's log, and each counted with `count`. */
+export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig, 'matchId' | 'repo' | 'model'>, count?: (u: CompletionUsage | null) => Promise<void>): Promise<Response> {
   let body: unknown;
   try { body = await request.clone().json(); } catch { body = null; }
-  if (body && typeof body === 'object' && (body as { model?: unknown }).model !== cfg.model) return refuse(403, `this box may call ${cfg.model} only`);
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return aiFetch(request, env);
+  if ((body as { model?: unknown }).model !== cfg.model) return refuse(403, `this box may call ${cfg.model} only`);
+  const clean = Object.fromEntries(Object.entries(body).filter(([k]) => !SAMPLING.includes(k)));
   const headers = new Headers(request.headers);
   headers.set('cf-aig-metadata', JSON.stringify({ app: 'ore-war', match: cfg.matchId, player: cfg.repo, via: 'devbox' }));
-  return aiFetch(new Request(request, { headers }), env);
+  headers.delete('content-length');
+  return aiFetch(new Request(request.url, { method: request.method, headers, body: JSON.stringify(clean) }), env, fetch, count);
 }
 
 /** The player's repository: git's smart HTTP to Artifacts, with a token minted for this request. */
@@ -175,7 +206,10 @@ export async function storeFetch(request: Request, bucket: R2Bucket | undefined,
 }
 
 DevBox.outboundByHost = {
-  [AI_HOST]: async (request, env, ctx) => modelFetch(request, env as Env, await configOf(env as Env, ctx)),
+  [AI_HOST]: async (request, env, ctx) => {
+    const stub = stubOf(env as Env, ctx), cfg = await configOf(env as Env, ctx);
+    return modelFetch(request, env as Env, cfg, (u) => stub.addUsage(cfg.matchId, u));
+  },
   [GAME_HOST]: async (request, env, ctx) => {
     const e = env as Env, cfg = await configOf(e, ctx);
     const url = new URL(request.url);
@@ -195,8 +229,9 @@ export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Respon
   const url = new URL(request.url);
   const m = /^\/([^/]+)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (!m || !env.DEVBOX) return refuse(404, 'no such box');
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & { config(): Promise<BoxConfig | undefined> };
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & BoxStub;
   if ((await box.config())?.matchId !== decodeURIComponent(m[2])) return refuse(409, 'that box is not playing this match');
+  if (m[3] === USAGE_PATH) return Response.json(await box.usage(decodeURIComponent(m[2])));
   return box.fetch(new Request(`http://box${m[3] ?? '/'}${url.search}`, request));
 }
 
@@ -206,7 +241,7 @@ export function artifactsSnapshot(repo: ArtifactsRepo, commit: string): RepoSnap
 }
 
 /** What the room tells the runner about a dev-box faction. */
-export interface BootedBox { url: string; branch: string; setup: PrepFile }
+export interface BootedBox { url: string; meter: string; branch: string; setup: PrepFile }
 
 /**
  * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
@@ -224,7 +259,8 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   const branch = matchBranch(o.matchId);
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
   await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
-  return { url: `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`, branch, setup: await prepFromRepo(artifactsSnapshot(handle, 'main'), o.model) };
+  const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
+  return { url, meter: url + USAGE_PATH, branch, setup: await prepFromRepo(artifactsSnapshot(handle, 'main'), o.model) };
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. */
