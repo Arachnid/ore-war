@@ -1,5 +1,6 @@
 import { designCost, designCrystal } from '../config';
 import { EXAMPLES } from './examples';
+import { relayPost } from './simulate';
 import type { Agent, WakeRecord } from './agent';
 import type { Observation } from './observe';
 import type { ToolExecutor } from './tools';
@@ -26,8 +27,7 @@ export const oneShotPolicy: Policy = async (obs, tools, wake) => {
   const d = obs.data;
   await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] });
   if (d.base && d.map) {
-    const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-    await tools.call('queue_build', { design: 'relay', message: [step(d.base.x, d.map.width >> 1), step(d.base.y, d.map.height >> 1)] });
+    await tools.call('queue_build', { design: 'relay', message: relayPost(d.base, d.map) });
   }
 };
 
@@ -43,8 +43,7 @@ export const defaultPolicy: Policy = async (obs, tools, wake) => {
   if (wake === 0) {
     await tools.call('queue_build', { design: 'miner', count: 2 });
     if (d.base && d.map) {
-      const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-      await tools.call('queue_build', { design: 'relay', message: [step(d.base.x, d.map.width >> 1), step(d.base.y, d.map.height >> 1)] });
+      await tools.call('queue_build', { design: 'relay', message: relayPost(d.base, d.map) });
     }
     await tools.call('write_notes', { text: 'Opening: two miners, a relay, then raiders.' });
     return;
