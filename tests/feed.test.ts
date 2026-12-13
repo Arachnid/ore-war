@@ -121,7 +121,7 @@ describe('agent feed of a match', () => {
     expect(calls(red.items)[0].result).toContain('miner');
     expect(red.commands).toEqual(['build miner']);
     expect(red.observation.image).toMatch(/^[A-Za-z0-9+/]+=*$/);
-    expect(feed.wakes(0)[0].commands).toEqual(['run base on the base', 'build miner']);
+    expect(feed.wakes(0)[0].commands).toEqual(['run base on the base with blueprints miner, relay, raider', 'build miner']);
     expect(feed.wakes(2)[0].observation.image).toBeUndefined();
   });
 

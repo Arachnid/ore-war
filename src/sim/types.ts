@@ -66,6 +66,8 @@ export interface FactionEvent {
 }
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
+  /** Bot designs the base holds for its own program to build and reflash from, by slot. Loaded with the base program. */
+  blueprints: number[];
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
@@ -92,7 +94,8 @@ export interface TickRecord {
 export type Command =
   | { t: 'build'; faction: number; designId: number; message?: number[]; firmware?: number }
   | { t: 'cancel'; faction: number; index: number }
-  | { t: 'baseProgram'; faction: number; designId: number }
+  /** `blueprints`: the bot designs the base's program can build and reflash, by slot. Left out, the base keeps those it has. */
+  | { t: 'baseProgram'; faction: number; designId: number; blueprints?: number[] }
   | { t: 'reflash'; faction: number; unitId: number; designId: number; message?: number[]; firmware?: number }
   /** The base touch-sends a docked bot these bytes: read the next time the bot's program runs. */
   | { t: 'touch'; faction: number; unitId: number; message: number[] }

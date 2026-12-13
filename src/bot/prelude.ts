@@ -65,6 +65,15 @@ export const BOT_API: ApiFn[] = [
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
   f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
   f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  // base only: the factory and the dock
+  f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
+  f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),
+  f('queueLen(): i32', 'Base only. Builds in the factory queue, counting the one under way.'),
+  f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore is taken when the build starts. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
+  f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore already taken comes back. One per tick.'),
+  f('reflash(target: i32, slot: i32, firmware: i32, ptr: i32, len: i32): i32', 'Base only. Load a blueprint\'s program into one of your bots in the 8 cells around the base, as the reflash tool does: its memory is wiped and it is idle for a few ticks. firmware and the message are as for build. One per tick. Use reflashBot() or reflashBotWith().'),
+  f('scrap(target: i32): i32', `Base only. Break up one of your bots in the 8 cells around the base for ${RULES.scrapPct}% of its build cost in ore, plus its cargo and tank fuel. One per tick.`),
+  f('seenSlot(i: i32): i32', 'Base only. For a bot of yours in the last scan: the blueprint slot of the program your base believes it runs, or -1 if that is not one of the blueprints.'),
   f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];
@@ -89,7 +98,11 @@ export function declarations(api: ApiFn[]): string {
 /** One line, so the agent's source keeps its own line numbers (shifted by exactly one). */
 export const BOT_PRELUDE =
   declarations(BOT_API) + ' ' + BOT_CONSTANTS +
-  'function touchSendBytes(target: i32, data: StaticArray<u8>): i32 { return touchSend(target, changetype<i32>(data), data.length); }';
+  'function touchSendBytes(target: i32, data: StaticArray<u8>): i32 { return touchSend(target, changetype<i32>(data), data.length); } ' +
+  'function buildBot(slot: i32): i32 { return build(slot, -1, 0, 0); } ' +
+  'function buildBotWith(slot: i32, data: StaticArray<u8>): i32 { return build(slot, -1, changetype<i32>(data), data.length); } ' +
+  'function reflashBot(target: i32, slot: i32): i32 { return reflash(target, slot, -1, 0, 0); } ' +
+  'function reflashBotWith(target: i32, slot: i32, data: StaticArray<u8>): i32 { return reflash(target, slot, -1, changetype<i32>(data), data.length); }';
 
 export function apiReference(api: ApiFn[] = BOT_API): string {
   return api.map((a) => `${a.name}(${a.params.join(', ')}): ${a.ret}  // ${a.doc}`).join('\n');

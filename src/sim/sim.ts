@@ -15,6 +15,9 @@ const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0
 interface Acts {
   move?: number; fire?: number; mine?: number; refuel?: number; tow?: number; release?: boolean; flash?: number;
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
+  // A base program's orders. Slots are positions in its faction's blueprints; a firmware slot of -1 is "its own".
+  build?: [slot: number, firmware: number, message: Uint8Array]; cancel?: number;
+  reflash?: [unit: number, slot: number, firmware: number, message: Uint8Array]; scrap?: number;
 }
 interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
 
@@ -51,7 +54,7 @@ const cloneUnit = (u: Unit): Unit => ({ ...u, lastLinked: u.lastLinked && { ...u
 // Memories, captures, heard signals and events are never changed once made, so copies share them.
 const cloneWreck = (w: Wreck): Wreck => ({ ...w, globals: w.globals.map((g) => [g[0], g[1]]) });
 const cloneFaction = (f: FactionState): FactionState => ({
-  ...f, queue: f.queue.map((q) => ({ ...q, message: q.message && [...q.message] })),
+  ...f, blueprints: [...f.blueprints], queue: f.queue.map((q) => ({ ...q, message: q.message && [...q.message] })),
   captures: [...f.captures], heard: [...f.heard], events: [...f.events],
 });
 
@@ -104,7 +107,7 @@ export class Match {
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
-      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, queue: [], captures: [], heard: [], events: [] };
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, blueprints: [], queue: [], captures: [], heard: [], events: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
       const s = this.map.sites[f.site];
@@ -222,25 +225,21 @@ export class Match {
       if (c.t === 'baseProgram') {
         const d = own(c.designId, 'base');
         if (typeof d === 'string') return { ok: false, error: d };
+        if (c.blueprints) {
+          if (c.blueprints.length > this.rules.blueprintMax) return { ok: false, error: `a base holds at most ${this.rules.blueprintMax} blueprints` };
+          for (const id of c.blueprints) { const bd = own(id, 'bot'); if (typeof bd === 'string') return { ok: false, error: `blueprints: ${bd}` }; }
+        }
         const inst = this.start(d, base);
         if (inst.dead) return { ok: false, error: `the program was not installed: its ${inst.dead}` };
         base.programDesign = base.believed = c.designId;
         this.instances.set(base.id, inst);
+        if (c.blueprints) f.blueprints = [...c.blueprints];
         return { ok: true };
       }
       const u = this.byId.get(c.unitId);
       if (!u || u.faction !== c.faction || u.kind !== 'bot') return { ok: false, error: 'no such bot of yours' };
       if (!this.adjacent(u, base)) return { ok: false, error: 'the bot is not docked at your base' };
-      if (c.t === 'scrap') {
-        // Broken up at the dock: part of its cost comes back as ore, with whatever it held. No wreck is left.
-        if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
-        const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, fuel = u.fuel + u.cargoFuel;
-        base.ore += ore; base.fuel += fuel;
-        f.events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
-        this.pendingEv.push({ type: 'scrapped', id: u.id, faction: u.faction, x: u.x, y: u.y });
-        this.removeUnit(u);
-        return { ok: true };
-      }
+      if (c.t === 'scrap') { this.scrapAtDock(u, base, this.pendingEv); return { ok: true }; }
       if (c.t === 'touch') {
         if (c.message.length > this.rules.touchBytes) return { ok: false, error: tooLong };
         this.handTouch(u.id, base.id, c.message);
@@ -250,15 +249,68 @@ export class Match {
       if (typeof d === 'string') return { ok: false, error: d };
       const x = extras(c);
       if (typeof x === 'string') return { ok: false, error: x };
-      const inst = this.start(d, u);
-      if (inst.dead) return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` };
-      u.programDesign = u.believed = c.designId;
-      u.firmware = x.firmware ?? c.designId;
-      u.reflashUntil = this.state.tick + this.rules.reflashTicks;
-      this.instances.set(u.id, inst);
-      if (x.message) this.handTouch(u.id, base.id, x.message);
-      return { ok: true };
+      const bad = this.reflashAtDock(u, base, c.designId, d, x);
+      return bad ? { ok: false, error: bad } : { ok: true };
     });
+  }
+
+  /** Break a docked bot up: part of its cost comes back as ore, with whatever it held. No wreck is left. */
+  private scrapAtDock(u: Unit, base: Unit, ev: SimEvent[]): void {
+    if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
+    const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, fuel = u.fuel + u.cargoFuel;
+    base.ore += ore; base.fuel += fuel;
+    this.state.factions[u.faction].events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
+    ev.push({ type: 'scrapped', id: u.id, faction: u.faction, x: u.x, y: u.y });
+    this.removeUnit(u);
+  }
+
+  /** Start a design's program on a docked bot. Returns why not, if its start-up code fails. */
+  private reflashAtDock(u: Unit, base: Unit, designId: number, d: Design, x: { message?: ArrayLike<number>; firmware?: number }): string | null {
+    const inst = this.start(d, u);
+    if (inst.dead) return `the bot was not reflashed: the program's ${inst.dead}`;
+    u.programDesign = u.believed = designId;
+    u.firmware = x.firmware ?? designId;
+    u.reflashUntil = this.state.tick + this.rules.reflashTicks;
+    this.instances.set(u.id, inst);
+    if (x.message) this.handTouch(u.id, base.id, x.message);
+    return null;
+  }
+
+  /**
+   * What base programs asked for this tick: scrap, reflash, cancel, then build, each base in turn. The same things
+   * an agent orders by command, under the same rules, but from the base's blueprints. Done before anything else
+   * acts, so a bot scrapped or reflashed this tick does nothing more in it.
+   */
+  private baseOrders(rec: TickRecord): void {
+    const s = this.state, R = this.rules;
+    for (const base of [...s.units]) {
+      const x = base.kind === 'base' ? this.acts.get(base.id) : undefined;
+      if (!x) continue;
+      const f = s.factions[base.faction];
+      const docked = (id: number): Unit | undefined => {
+        const u = this.byId.get(id);
+        return u && u.kind === 'bot' && u.faction === base.faction && this.adjacent(u, base) ? u : undefined;
+      };
+      const firmware = (slot: number): { firmware?: number } | null => (slot < 0 ? {} : f.blueprints[slot] === undefined ? null : { firmware: f.blueprints[slot] });
+      if (x.scrap !== undefined) {
+        const u = docked(x.scrap);
+        if (u) { this.acts.delete(u.id); this.scrapAtDock(u, base, rec.ev); }
+      }
+      if (x.reflash) {
+        const [id, slot, fw, message] = x.reflash;
+        const u = docked(id), designId = f.blueprints[slot], fx = firmware(fw);
+        if (u && designId !== undefined && fx && !this.reflashAtDock(u, base, designId, this.designs[designId], { ...fx, ...(message.length ? { message } : {}) })) this.acts.delete(u.id);
+      }
+      if (x.cancel !== undefined) {
+        const item = f.queue[x.cancel];
+        if (item) { if (item.started) base.ore += item.cost; f.queue.splice(x.cancel, 1); }
+      }
+      if (x.build && f.queue.length < R.baseQueueMax) {
+        const [slot, fw, message] = x.build;
+        const designId = f.blueprints[slot], fx = firmware(fw);
+        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
+      }
+    }
   }
 
   // ---------- the tick ----------
@@ -295,6 +347,7 @@ export class Match {
     this.radioIn = new Map();
     this.touchIn = new Map();
 
+    this.baseOrders(rec);
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
@@ -866,6 +919,9 @@ export class Match {
     const touch = (i: number): TouchPacket | undefined => this.touchIn.get(u.id)?.[i];
     const isBot = u.kind === 'bot';
     const dir = (d: number) => Number.isInteger(d) && d >= 0 && d < 4;
+    const slotOk = (slot: number): boolean => s.factions[u.faction].blueprints[slot] !== undefined;
+    const fwOk = (slot: number): boolean => slot < 0 || slotOk(slot);
+    const dockedBot = (id: number): boolean => { const v = this.byId.get(id); return !!v && v.kind === 'bot' && v.faction === u.faction && this.adjacent(u, v); };
     const knows = (c: number): boolean => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c] === 1;
     return {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
@@ -919,6 +975,18 @@ export class Match {
         if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || u.fuel < R.flashFuel || !once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
+      // A base's own orders, from its blueprints.
+      blueprints: () => (isBot ? 0 : s.factions[u.faction].blueprints.length),
+      blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!); },
+      queueLen: () => (isBot ? 0 : s.factions[u.faction].queue.length),
+      seenSlot: (i) => {
+        const x = box.seen[i], v = x && x.kind === KIND.BOT && x.faction === u.faction ? this.byId.get(x.id) : undefined;
+        return isBot || !v ? -1 : s.factions[u.faction].blueprints.indexOf(v.believed);
+      },
+      build: (slot, fw, ptr, len) => (isBot || !slotOk(slot) || !fwOk(fw) || len < 0 || len > R.touchBytes || s.factions[u.faction].queue.length >= R.baseQueueMax ? 0 : once('build', [slot, fw, inst.readBytes(ptr, len)])),
+      cancelBuild: (index) => (isBot || !s.factions[u.faction].queue[index] ? 0 : once('cancel', index)),
+      reflash: (id, slot, fw, ptr, len) => (isBot || !slotOk(slot) || !fwOk(fw) || len < 0 || len > R.touchBytes || !dockedBot(id) ? 0 : once('reflash', [id, slot, fw, inst.readBytes(ptr, len)])),
+      scrap: (id) => (isBot || !dockedBot(id) ? 0 : once('scrap', id)),
       log: (ptr) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, inst.readString(ptr).slice(0, 200)]); },
       logi: (tag, value) => { if (this.logs.filter((l) => l[0] === u.id).length < 16) this.logs.push([u.id, `${tag}: ${value}`]); },
     };
