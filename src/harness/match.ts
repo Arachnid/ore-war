@@ -90,6 +90,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot }), agent: f.makeAgent(system) };
   }));
 
+  sides.forEach((s, i) => rec.style(i, s.lib.livery, s.lib.baseLook));
+
   let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());
   while (!match.finished()) {

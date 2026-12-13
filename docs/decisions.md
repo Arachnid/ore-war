@@ -23,6 +23,13 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Told to the agents:** a "Looks" section in the rules, close to the wording of the trial brief, in prep, match and one-shot play. It says looks are optional, cosmetic and worth only a little attention.
 - **Revisit if:** agents spend many calls polishing looks (cap picture-returning calls per session, or say more firmly to move on).
 
+### Looks in replays (step 4)
+- **Chosen:** a design line carries the design's `look` when it has one. A new line kind, `style`, carries a faction's livery, the team colour the game gave it, and its base look: one per faction as the match starts, and one more, with its tick, each time `set_livery` is called in the match. The viewer's model answers `lookOf(designId)` and `factionStyle(faction, tick)`, with defaults for a replay that has neither.
+- **Changed from the design:** it said livery was fixed at match start and a mid-match `set_livery` applied "from the next match". A match never writes its library back to the prep file, so that would have been never, and a faction playing without prep (a one-shot match on the example library) could not have chosen colours at all. A change now shows from its tick.
+- **The header is untouched and the replay version stays 2.** Looks and styles are not hashed, the verifier and the re-simulation ignore them, and a match plays tick for tick as it does without them (a test holds it to that). A program that reads replays and meets a `style` line must be this version or later; older replays read as before.
+- **A look changed mid-match** makes a new version of the design, as saving it again does, so bots built afterwards wear it and living bots keep theirs. Nothing was added for this.
+- **Revisit if:** a viewer wants a base to change appearance smoothly rather than at a tick, or styles should be shown before the first tick is drawn.
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
