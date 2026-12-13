@@ -24,6 +24,7 @@ const STYLE = `
   #cut-bar button:hover { background: #343c47; }
   #cut-bar input { width: 180px; margin: 0; accent-color: var(--accent); }
   #cut-bar span { color: var(--dim); font-size: 12px; min-width: 150px; }
+  #cut-caption .who { font-weight: 700; margin-right: 0.5em; }
   #cut-title[hidden], #cut-caption[hidden] { display: none; }
   body.record #app { grid-template-rows: 1fr; }
   body.record #top, body.record #transport, body.record #hud, body.record #cut-bar, body.record #banner, body.record #inspector,
@@ -49,6 +50,7 @@ export class DirectorView {
   private heading = document.createElement('h1');
   private byline = document.createElement('span');
   private caption = document.createElement('div');
+  private captionKey = '';
   private bar = document.createElement('div');
   private playButton = document.createElement('button');
   private scrub = document.createElement('input');
@@ -210,7 +212,20 @@ export class DirectorView {
     // Text from the shots file: as text.
     if (this.heading.textContent !== s.title) { this.heading.textContent = s.title; this.byline.textContent = s.title ? this.director.file.author : ''; }
     this.card.hidden = !s.title;
-    if (this.caption.textContent !== s.caption) this.caption.textContent = s.caption;
+    // A line goes up with its speaker's name, in their colour. Names and lines are a model's text: as text.
+    const key = `${s.line ? `${s.line.name}|${s.line.colour}` : ''}|${s.caption}`;
+    if (this.captionKey !== key) {
+      this.captionKey = key;
+      this.caption.replaceChildren();
+      if (s.line?.name && s.caption) {
+        const who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = s.line.name;
+        if (s.line.colour) who.style.color = s.line.colour;
+        this.caption.append(who);
+      }
+      this.caption.append(document.createTextNode(s.caption));
+    }
     this.caption.hidden = !s.caption;
     this.playButton.textContent = s.playing ? 'Pause' : 'Play';
     this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';

@@ -202,6 +202,11 @@ export const HARNESS = {
     notes: 60, shots: 40,    // the most of each one commentary may hold
     // What the prompt asks of the cut. Advice, not a rule: a short match may need less.
     cut: { shotsMin: 6, shotsMax: 20, minutesMin: 2, minutesMax: 6 },
+    // The two voices of a spoken cut: a caller and an analyst. Voices are ElevenLabs premade voices (Liam, Charlotte).
+    cast: [
+      { name: 'Jax Calder', role: 'play-by-play: says what is happening, with energy', colour: '#ffd23f', voice: 'TX3LPaxmHKxFdv7VOQHJ' },
+      { name: 'Ada Voss', role: 'analyst: explains why, from the programs and the agents\' reasoning; dry', colour: '#7fd1ff', voice: 'XB0fDUnXU5powFXDhCwa' },
+    ],
   },
   // looks: whether saving one returns a picture (to models that take images). Off to measure a model's first attempt.
   look: { preview: true },

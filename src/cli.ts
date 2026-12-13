@@ -1,4 +1,4 @@
-// arena prep | run | rate | revise | publish | view | verify | commentate | render
+// arena prep | run | rate | revise | publish | view | verify | commentate | render | voice
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -7,6 +7,8 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
+import { validateShots } from './commentary/shots';
+import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
 import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
@@ -111,7 +113,8 @@ const USAGE = `Usage:
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
-  arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60]
+  arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>]
+  arena voice <shots.json> --out <dir> [--cast <cast.json>]
                [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
                                                                      narration as <file.webm>.vtt beside it`;
 
@@ -573,11 +576,36 @@ async function view(args: string[], flags: Record<string, string>, log: Log): Pr
 
 /** Record a cut as a video (src/commentary/render.ts). */
 async function renderCut(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
-  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--mp4 [file.mp4]] [--dist <dir>]');
+  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--mp4 [file.mp4]] [--dist <dir>]');
   const size = (name: string) => (flags[name] !== undefined ? int(flags[name], `--${name}`) : undefined);
   // --mp4 alone: beside the video, under the same name.
   const mp4 = flags.mp4 === undefined ? undefined : flags.mp4 || flags.out.replace(/\.webm$/i, '') + '.mp4';
-  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), dist: flags.dist }, log);
+  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, dist: flags.dist }, log);
+  return 0;
+}
+
+/** Voice a cut's lines (src/commentary/voice.ts): a clip for each line in `--out`, and the voiced shots file there. */
+async function voice(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const [path] = args;
+  if (!path || !flags.out) throw new UserError('usage: arena voice <shots.json> --out <dir> [--cast <cast.json>]');
+  if (!existsSync(path)) throw new UserError(`no such shots file: ${path}`);
+  let json: Record<string, unknown>;
+  try { json = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
+  if (flags.cast) {
+    if (!existsSync(flags.cast)) throw new UserError(`no such cast file: ${flags.cast}`);
+    try { json = { ...json, cast: JSON.parse(readFileSync(flags.cast, 'utf8')) }; } catch (e) { throw new UserError(`${flags.cast} is not valid JSON: ${(e as Error).message}`); }
+  } else if (json && typeof json === 'object' && json.cast === undefined) json = { ...json, cast: DEFAULT_CAST };
+  const checked = validateShots(json);
+  if (!checked.ok) throw new UserError([`${path}: this shots file cannot be voiced:`, ...checked.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  if (!checked.file.shots.some((s) => s.lines?.length)) throw new UserError(`${path}: no shot has lines to speak`);
+  let g: GatewayConfig | null;
+  try { g = gatewayFromEnv(process.env); } catch (e) { throw new UserError((e as Error).message); }
+  if (!g?.accountId || !g.token) throw new UserError('arena voice speaks through Cloudflare AI Gateway: set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN');
+  const r = await voiceCut(checked.file, cloudflareTts(g), flags.out, { onLine: (p) => { if (p.made) log(`voice: shot ${p.shot + 1} line ${p.line + 1}`); } });
+  const out = join(flags.out, 'shots.json');
+  writeFileSync(out, JSON.stringify(r.file, null, 1));
+  // ElevenLabs v3 through the gateway: $0.10 for 1,000 characters (list price, 2026-12-13).
+  log(`voice: ${r.made} clip(s) made, ${r.kept} kept, ${r.characters} characters (about $${(r.characters / 10_000).toFixed(2)})  ->  ${out}`);
   return 0;
 }
 
@@ -601,6 +629,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);
     if (cmd === 'render') return await renderCut(rest, flags, log);
+    if (cmd === 'voice') return await voice(rest, flags, log);
     log(USAGE);
     return 1;
   } catch (e) {

@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { parseReplay } from '../replay/reader';
 import { replayDigest } from './digest';
 import { parseNotes } from './notes';
-import { cutMs, shotMs, shotStarts, validateShots, type ShotsFile } from './shots';
+import { muxAudio, soundtrack } from './voice';
+import { cutMs, lineMs, lineStarts, shotMs, shotStarts, spoken, validateShots, type ShotsFile } from './shots';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -36,9 +37,18 @@ function stamp(ms: number): string {
  */
 export function vtt(file: ShotsFile): string {
   const starts = shotStarts(file), cues: string[] = [];
+  const esc = (l: string) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   file.shots.forEach((shot, i) => {
-    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean)
-      .map((l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    if (shot.lines?.length) {
+      // A shot that is spoken: a cue for each line, with its speaker as the cue's voice, for as long as it is said.
+      const at = lineStarts(shot);
+      shot.lines.forEach((line, j) => {
+        const who = file.cast?.[line.speaker]?.name.replace(/[\r\n>&<]/g, ' ').trim(), said = esc(spoken(line.text));
+        cues.push(`${i + 1}.${j + 1}\n${stamp(starts[i] + at[j])} --> ${stamp(starts[i] + at[j] + lineMs(line))}\n${who ? `<v ${who}>` : ''}${said}\n`);
+      });
+      return;
+    }
+    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean).map(esc);
     if (lines.length) cues.push(`${i + 1}\n${stamp(starts[i])} --> ${stamp(starts[i] + shotMs(shot))}\n${lines.join('\n')}\n`);
   });
   return ['WEBVTT\n', ...cues].join('\n');
@@ -117,6 +127,8 @@ export interface RenderOptions {
   /** Record frame by frame at this many frames a second instead of in real time: the cut's clock is moved on by
    *  hand between frames, so no frame is dropped or doubled however slowly the machine draws. Needs ffmpeg. */
   fps?: number;
+  /** The folder of the cut's voiced lines (see voice.ts): their audio becomes the video's sound. Needs ffmpeg. */
+  voice?: string;
   /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
   dist?: string;
   loadMs?: number; marginMs?: number;
@@ -180,6 +192,12 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
   const { file, files } = await checkCut(o, log);
   if (o.dist !== undefined && !existsSync(join(o.dist, 'index.html'))) throw new RenderError(`no viewer build in ${o.dist} (there is no index.html); leave --dist out to have one built`);
   if (o.fps !== undefined && !haveFfmpeg(o.ffmpeg)) throw new RenderError('--fps records frame by frame and needs ffmpeg to make the video, and there is none on the PATH. Leave --fps out to record in real time.');
+  if (o.voice !== undefined) {
+    if (!haveFfmpeg(o.ffmpeg)) throw new RenderError('--voice needs ffmpeg to lay the voices on the video, and there is none on the PATH.');
+    const missing = file.shots.flatMap((s, i) => (s.lines ?? []).flatMap((l, j) => (!l.audio ? [`shot ${i + 1} line ${j + 1} has not been voiced (run arena voice)`] : !existsSync(join(o.voice!, l.audio)) ? [`shot ${i + 1} line ${j + 1}: no ${l.audio} in ${o.voice}`] : [])));
+    if (missing.length) throw faults(`--voice ${o.voice}: the cut's lines are not all there:`, missing);
+    if (!file.shots.some((s) => s.lines?.some((l) => l.audio))) throw new RenderError(`--voice ${o.voice}: the cut has no voiced lines`);
+  }
   if (o.mp4 !== undefined && !haveFfmpeg(o.ffmpeg)) throw new RenderError('--mp4 needs ffmpeg, and there is none on the PATH. Leave --mp4 out for the WebM alone.');
   let pw: Playwright;
   try { pw = await (o.playwright ?? loadPlaywright)(); }
@@ -235,8 +253,23 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
 
     const captions = `${out}.vtt`;
     if (mp4 && frames === undefined) { mkdirSync(dirname(mp4), { recursive: true }); toMp4(video, mp4, o.ffmpeg); }
+    let final = video;
+    if (o.voice !== undefined) {
+      // The voices, each line where the cut says it, as one track as long as the cut, put into each video.
+      const track = join(tmp, 'voices.wav'), ff = o.ffmpeg ?? 'ffmpeg';
+      try {
+        soundtrack(file, o.voice, track, ff);
+        final = join(tmp, 'voiced.webm');
+        muxAudio(video, track, final, ff);
+        if (mp4) { const silent = join(tmp, 'silent.mp4'); copyFileSync(mp4, silent); muxAudio(silent, track, mp4, ff); }
+      } catch (e) {
+        if (mp4) rmSync(mp4, { force: true });
+        throw new RenderError(`the voices could not be put on the video: ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 400) || (e as Error).message}`);
+      }
+      log(`render: voices laid on the video`);
+    }
     mkdirSync(dirname(out), { recursive: true });
-    copyFileSync(video, out);
+    copyFileSync(final, out);
     writeFileSync(captions, vtt(file));
     log(frames === undefined ? `render: recorded ${seconds(recordMs)} of video  ->  ${out}` : `render: ${frames} frames at ${o.fps} a second, in ${seconds(recordMs)}  ->  ${out}`);
     log(`render: narration  ->  ${captions}`);
