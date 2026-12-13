@@ -191,6 +191,10 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .notes .tick { font: 600 14px var(--mono); min-width: 64px; padding: 2px 0; }
 .notes p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 
+.verdicts .vs { color: var(--dim); font-weight: 400; }
+.verdicts .num small { color: var(--dim); font-size: 13px; }
+.verdicts .who a { text-decoration: none; }
+
 /* admin */
 input[type="datetime-local"] { font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--edge-hi); border-radius: 0; min-height: 44px; padding: 8px 12px; width: 100%; }
 .days { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; margin: 0 0 32px; }

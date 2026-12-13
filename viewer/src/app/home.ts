@@ -45,7 +45,7 @@ async function standings(): Promise<void> {
     $('standings-rows').replaceChildren(...page.models.map(standingRow));
     table.hidden = note.hidden = page.models.length === 0;
     box.hidden = page.models.length > 0;
-    if (!page.models.length) box.replaceChildren(h('p', {}, 'No rated matches yet.'));
+    if (!page.models.length) box.replaceChildren(h('p', {}, 'No rated series yet.'));
   } catch (e) { table.hidden = note.hidden = true; failed(box, 'the standings', e, () => { void standings(); }); }
 }
 
