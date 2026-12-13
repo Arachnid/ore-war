@@ -20,7 +20,7 @@ One live match, run as the entry below asked: two Claude Opus 5.5 factions (effo
 
 ### A draw is free and the enemy base is hard to find
 - **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
-- **Not changed.** Options: tell agents the other base's position on two-faction maps, score a draw below a narrow loss's opposite (for example 0 for a draw, 1 for any win, as now, but rank series ties by damage dealt to bases), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
+- **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
 
 ## 2026-12-12 (overnight session after the proof of concept)
 
