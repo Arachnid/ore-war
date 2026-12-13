@@ -1,10 +1,12 @@
 // Voices: MP3 lengths, voicing a cut (with a stand-in for the speech service), stretching shots to their lines,
 // the Cloudflare speech call, and the soundtrack laid by ffmpeg.
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, readdirSync } from 'node:fs';
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { beforeAll, describe, expect, it } from 'vitest';
+import { beforeAll, describe, expect, it, vi } from 'vitest';
+import { main } from '../src/cli';
+import { HARNESS } from '../src/config';
 import { cutMs, talkMs, playMs, type Shot, type ShotsFile } from '../src/commentary/shots';
 import { cloudflareTts, cues, mp3Ms, soundtrack, soundtrackArgs, stretch, voiceCut, type Tts } from '../src/commentary/voice';
 
@@ -120,5 +122,49 @@ describe('Cloudflare speech', () => {
     const lost = (async (url: string) => (url.endsWith('/ai/run') ? new Response(JSON.stringify({ success: true, result: { result: { audio: 'https://o/x' } } })) : new Response('', { status: 403 }))) as typeof fetch;
     await expect(cloudflareTts(g, undefined, lost).speak('Hi', 'x')).rejects.toThrow('the audio could not be fetched (HTTP 403)');
     expect(() => cloudflareTts({ gateway: 'default', url: 'http://x' })).toThrow(/CLOUDFLARE_ACCOUNT_ID/);
+  });
+});
+
+describe.runIf(ffmpeg)('arena voice', () => {
+  const VARS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'AI_GATEWAY_ID', 'AI_GATEWAY_URL'];
+  async function run(env: Record<string, string>, ...argv: string[]): Promise<{ code: number; out: string; asked: string[] }> {
+    const before = VARS.map((n) => process.env[n]), asked: string[] = [], lines: string[] = [];
+    for (const n of VARS) delete process.env[n];
+    Object.assign(process.env, env);
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.endsWith('/ai/run')) { asked.push(JSON.parse(String(init!.body)).input.voice_id); return new Response(JSON.stringify({ success: true, result: { result: { audio: 'https://o/clip' } } })); }
+      return new Response(Buffer.from(tone(1)));
+    });
+    try { const code = await main(argv, (l) => lines.push(l)); return { code, out: lines.join('\n'), asked }; }
+    finally { vi.unstubAllGlobals(); VARS.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; }); }
+  }
+  const ENV = { CLOUDFLARE_ACCOUNT_ID: 'acct', CLOUDFLARE_API_TOKEN: 'token-0123456789' };
+
+  it('voices each line with the default cast, and writes the voiced cut beside the clips', async () => {
+    const d = mkdtempSync(join(dir, 'cli-')), shots = join(d, 'cut.json'), out = join(d, 'voices');
+    const file = cut([[{ speaker: 0, text: 'Off we go.' }, { speaker: 1, text: 'Steady.' }]]);
+    delete file.cast;
+    writeFileSync(shots, JSON.stringify(file));
+    const r = await run(ENV, 'voice', shots, '--out', out);
+    expect(r.code, r.out).toBe(0);
+    expect(r.asked).toEqual(HARNESS.commentary.cast.map((c) => c.voice));
+    expect(r.out).toContain('voice: 2 clip(s) made, 0 kept, 17 characters');
+    const voiced = JSON.parse(readFileSync(join(out, 'shots.json'), 'utf8'));
+    expect(voiced.shots[0].lines.map((l: { audio: string }) => l.audio)).toEqual(['s01-l01.mp3', 's01-l02.mp3']);
+  });
+
+  it('says what is missing', async () => {
+    const d = mkdtempSync(join(dir, 'cli-')), shots = join(d, 'cut.json'), cast = join(d, 'cast.json');
+    expect((await run(ENV, 'voice', shots)).out).toMatch(/^usage: arena voice/);
+    expect((await run(ENV, 'voice', shots, '--out', d)).out).toBe(`no such shots file: ${shots}`);
+    writeFileSync(shots, JSON.stringify(cut([undefined])));
+    expect((await run(ENV, 'voice', shots, '--out', d)).out).toBe(`${shots}: no shot has lines to speak`);
+    writeFileSync(shots, JSON.stringify(cut([[{ speaker: 3, text: 'Hi' }]])));
+    expect((await run(ENV, 'voice', shots, '--out', d)).out).toContain('this shots file cannot be voiced:');
+    writeFileSync(shots, JSON.stringify(cut([[{ speaker: 0, text: 'Hi' }]])));
+    writeFileSync(cast, JSON.stringify([{ name: 'Solo', voice: 'v-solo' }]));
+    expect((await run({}, 'voice', shots, '--out', d, '--cast', cast)).out).toContain('set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN');
+    const r = await run(ENV, 'voice', shots, '--out', d, '--cast', cast);
+    expect(r.asked).toEqual(['v-solo']);
   });
 });
