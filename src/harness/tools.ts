@@ -244,7 +244,7 @@ export class ToolExecutor {
       },
       {
         prepOnly: true,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -285,7 +285,10 @@ export class ToolExecutor {
             const home = map.sites[1 - site] ?? map.sites[0];
             const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
             them = { name: 'examples', designs: ex.designs, base: 'foreman', blueprints: ex.blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
-          } else return err('opponent must be "examples" or "mirror"');
+          } else if (a.opponent === 'rush') {
+            const ex = await (this.examples ??= Library.withExamples());
+            them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
+          } else return err('opponent must be "examples", "rush" or "mirror"');
           const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;

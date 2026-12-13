@@ -2,6 +2,19 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: mirror-rush example
+
+From the critics' review, section 8: a plain script of two miners and a stream of armoured fighters beat the shipped examples 8 to 0, and base hit points and prep practice were tuned against those examples.
+
+### A rush example ships beside the foreman
+- **Chosen:** two more example designs. `fighter` (drive 2, tank 2, armour 3, weapon 2, sensor 2, cpu 1, no antenna; 180 ore) fills its tank, drives to the point opposite its own base and shoots the base there, then any bot in range. It never comes home: on faultline a tank is 54 fuel of travel and 32 shots, against 14 shots for a round trip. `rusher` is a base program on the blueprints miner, fighter: two miners, then fighters while ore and fuel allow.
+- **Miners are replaced:** the first version lost 4 of 12 to the foreman because passing raiders killed both miners and the rush had no income. The rusher now builds a miner when no ore has come in for 240 ticks, and keeps the last 70 ore for one unless ore is still arriving. With that it beats the foreman 15 of 16 on faultline (3,000 ticks, either site; base down at a median tick of 477) and the woken scripted baseline 16 of 16. Rush against rush splits 8 to 7.
+- **No base where the mirror says:** maps will not always be symmetric (the owner's call on fog), so a fighter that finds nothing at the mirror point wanders the map looking for the base rather than stopping.
+- **Practice:** `simulate_match` takes `opponent: "rush"`, and the rulebook says a setup that has not survived it is not ready. `examples` (the foreman) stays the default so old prep sessions read the same.
+- **Measuring:** `scripts/outcomes.ts` takes a seventh argument, the scripted player of each faction (`default`, `foreman`, `rush`, for example `rush:foreman`), and reports wins per faction.
+- **Cost:** the example designs are in every agent's system prompt, which grows by about 70 lines.
+- **Revisit if:** the rush should not be in the starting library at all (agents may simply copy it; then keep it only as a practice opponent), or `rush` should become the default practice opponent.
+
 ## 2026-12-13: model ratings
 
 Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.
