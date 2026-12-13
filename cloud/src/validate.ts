@@ -9,7 +9,8 @@ export class BadRequest extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-const ADAPTERS: readonly Adapter[] = ['gateway', 'scripted', 'devbox'];
+/** What a new match may have. (Past matches may show "gateway": the built-in agent loop, since removed.) */
+const ADAPTERS: readonly Adapter[] = ['scripted', 'devbox'];
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);

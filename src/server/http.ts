@@ -47,7 +47,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     if (claimed || runner.busy) { req.resume(); return refuse(res, 409, 'this runner already has a match; it runs one match in its lifetime'); }
     claimed = true;
     try {
-      const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.adapterFor || !!o.commentatorFor });
+      const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.commentatorFor });
       send(res, 202, { id: runner.start(match) } satisfies MatchAccepted);
     } catch (e) {
       if (!(e instanceof RequestError)) throw e;

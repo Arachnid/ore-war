@@ -141,7 +141,8 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
     if (typeof f.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(f.name)) return bad(`${what}.name: must be 1 to 24 letters, digits, spaces, "_" or "-"`);
     if (names.has(f.name.toLowerCase())) return bad(`${what}.name: two factions are called "${f.name}"`);
     names.add(f.name.toLowerCase());
-    if (f.adapter !== 'scripted' && f.adapter !== 'gateway' && f.adapter !== 'devbox') return bad(`${what}.adapter: must be "scripted", "gateway" or "devbox"`);
+    // "gateway" (the built-in agent loop) is gone: a model plays from its own dev box.
+    if (f.adapter !== 'scripted' && f.adapter !== 'devbox') return bad(`${what}.adapter: must be "scripted" or "devbox" (a model plays from its own dev box)`);
     if ((f.adapter === 'devbox') !== (f.box !== undefined)) return bad(`${what}.box: ${f.adapter === 'devbox' ? 'a dev-box faction needs one' : 'only a dev-box faction has one'}`);
     if (f.adapter === 'scripted') {
       for (const k of FACTION_KEYS.slice(2)) if (f[k] !== undefined) return bad(`${what}.${k}: a scripted faction has no ${k}`);
@@ -149,12 +150,9 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
       continue;
     }
     // A dev box calls its model itself, so it needs no gateway here.
-    checkModel(f, what, 'a model faction', f.adapter === 'devbox' ? { ...o, models: true } : o);
-    if (f.vision !== undefined && typeof f.vision !== 'boolean') return bad(`${what}.vision: must be true or false`);
-    factions.push({
-      name: f.name, adapter: f.adapter, model: f.model as string, ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
-      ...(f.adapter === 'devbox' ? { box: checkBox(f.box, `${what}.box`) } : {}),
-    });
+    checkModel(f, what, 'a model faction', { ...o, models: true });
+    if (f.vision !== undefined || f.effort !== undefined) return bad(`${what}: a dev-box faction takes no vision or effort`);
+    factions.push({ name: f.name, adapter: 'devbox', model: f.model as string, box: checkBox(f.box, `${what}.box`) });
   }
   try { loadMap(map, factions.length); } catch (e) { return bad(`map: ${(e as Error).message}`); }
 

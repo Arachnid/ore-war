@@ -1,4 +1,4 @@
-// One match, from request to replay: prep for the model factions, then the match, then (if asked for) a commentary
+// One match, from request to replay: a setup turn for a new dev-box player, then the match, then (if asked for) a commentary
 // on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
 // wherever they left off.
 import { randomUUID } from 'node:crypto';
@@ -6,10 +6,9 @@ import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
 import type { NotesFile } from '../commentary/notes';
 import type { ShotsFile } from '../commentary/shots';
-import { HARNESS, type Budgets } from '../config';
+import { HARNESS } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
-import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
-import { LlmAgent } from '../harness/agent';
+import type { ModelAdapter } from '../harness/adapters/types';
 import { debriefPrompt, setupPrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
@@ -17,14 +16,13 @@ import { RepoError } from '../harness/repo';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
 import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup } from '../harness/match';
-import { runPrep } from '../harness/prep';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
 import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { ReplayLine, SetupLine } from '../replay/format';
 import { packLines } from '../replay/writer';
-import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
+import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
 
 export interface RunnerOptions {
@@ -36,8 +34,6 @@ export interface RunnerOptions {
   /** List prices by model name, dollars per million tokens. Default: the built-in table. */
   prices?: Record<string, Price>;
   batchTicks?: number; batchBytes?: number;
-  /** Stands in for the model endpoints. For tests. */
-  adapterFor?: (faction: FactionRequest) => ModelAdapter;
   /** Stands in for the commentator's model endpoint. For tests. */
   commentatorFor?: (commentary: CommentaryRequest) => ModelAdapter;
   /** How long a commentary may take before it is ended with what it has. Default: LIMITS.commentary.wallClockMs. */
@@ -50,21 +46,6 @@ export interface RunnerOptions {
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
 class Failure extends Error {}
-
-/** Counts what a faction's model calls cost, and refuses calls the runner no longer wants made. */
-class Metered implements ModelAdapter {
-  readonly usage = noUsage();
-  constructor(private inner: ModelAdapter | null, private refuse: () => string | null) {}
-  /** Let go of the adapter, and the token inside it. */
-  close(): void { this.inner = null; }
-  async complete(req: CompleteRequest): Promise<Completion> {
-    const why = this.inner ? this.refuse() : 'the match is over';
-    if (why) throw new Error(why);
-    const res = await this.inner!.complete(req);
-    addUsage(this.usage, { calls: 1, input: res.usage.input, cacheRead: res.usage.cacheRead ?? 0, cacheWrite: res.usage.cacheWrite ?? 0, output: res.usage.output });
-    return res;
-  }
-}
 
 // A rough size, cheap to work out: only the lines that carry a program or a memory image are big.
 function sizeOf(l: ReplayLine): number {
@@ -100,7 +81,6 @@ export class Runner {
   private setupLines: SetupLine[] = [];
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
-  private meters: (Metered | null)[] = [];
   /** What each dev-box faction's harness has reported spending, turn by turn. */
   private boxUsage: (Usage | null)[] = [];
   /** Where dev-box factions' `orewar` commands come in (GET/POST /door/... on the service). */
@@ -127,12 +107,8 @@ export class Runner {
     const c = match.commentary;
     if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.boxUsage = match.factions.map((f) => (f.adapter === 'devbox' ? noUsage() : null));
-    this.meters = match.factions.map((f) => (f.adapter !== 'gateway' ? null : new Metered(
-      this.o.adapterFor?.(f) ?? makeAdapter({ model: f.model!, effort: f.effort, metadata: { app: 'ore-war', match: this.id!, faction: f.name } }, gateway),
-      // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
-      () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
-    // Dev-box factions have no prep here, their repository is their preparation, except a new player's setup turn.
-    const model = this.meters.some((m) => m) || match.factions.some((f) => f.box?.firstMatch);
+    // Factions have no prep here, a dev box's repository is its preparation, except for a new player's setup turn.
+    const model = match.factions.some((f) => f.box?.firstMatch);
     this.setPhase(model ? 'prep' : 'running');
     this.done = this.run(match, model).catch((e) => this.fail(e));
     return this.id;
@@ -166,7 +142,7 @@ export class Runner {
   spend(): FactionSpend[] {
     const prices = this.o.prices ?? PRICES;
     return (this.match?.factions ?? []).map((f, i) => {
-      const usage: Usage = { ...(this.meters[i]?.usage ?? this.boxUsage[i] ?? noUsage()) };
+      const usage: Usage = { ...(this.boxUsage[i] ?? noUsage()) };
       return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]) };
     });
   }
@@ -206,30 +182,17 @@ export class Runner {
     if (line.k === 'header' || this.pendingBytes >= (this.o.batchBytes ?? LIMITS.batchBytes)) this.flush();
   }
 
-  private async run(match: ValidMatch, model: boolean): Promise<void> {
-    const preps: (PrepFile | null)[] = match.factions.map(() => null);
-    if (model) {
-      // A model will have programs compiled; load the compiler while its first call is out. A scripted match
-      // needs none: its programs are the examples, which the image holds compiled.
+  private async run(match: ValidMatch, setup: boolean): Promise<void> {
+    // A dev box's programs are compiled here from its repository: load the compiler at once. A scripted match needs
+    // none: its programs are the examples, which the image holds compiled.
+    if (match.factions.some((f) => f.adapter === 'devbox')) {
       const began = Date.now();
       void warmCompiler().then((ok) => this.log(ok ? `match ${this.id}: compiler ready after ${Date.now() - began} ms` : `match ${this.id}: the compiler could not be started`));
-      const P = { ...HARNESS.prep, ...this.o.prep };
-      const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: match.budgets.maxTokensPerCall, contextTokens: P.contextTokens };
-      await Promise.all(match.factions.map(async (f, i) => {
-        if (f.box?.firstMatch) { await this.setupTurn(f, i); return; }
-        const meter = this.meters[i];
-        if (!meter) return;
-        const agent = new LlmAgent(meter, { system: systemPrompt({ mode: 'prep', budgets, rules: match.rules }), model: f.model!, vision: !!f.vision, budgets });
-        const { skipped, ...file } = await runPrep(agent, f.model!);
-        preps[i] = file;
-        this.log(`match ${this.id}: ${f.name}: prep made ${meter.usage.calls} model call(s)${skipped ? ', and was cut short' : ''}`);
-        if (!skipped) return;
-        // A model that never answered once will not answer in the match either: better to say so now.
-        if (!meter.usage.calls && !this.stopRequested) throw new Failure(`faction "${f.name}": its model could not be used: ${this.scrub(skipped).slice(0, 300)}`);
-        if (!this.stopRequested && !this.overCap()) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": prep was cut short: ${this.scrub(skipped).slice(0, 300)}` });
-      }));
+    }
+    if (setup) {
+      await Promise.all(match.factions.map(async (f, i) => { if (f.box?.firstMatch) await this.setupTurn(f, i); }));
       if (this.stopRequested) throw new Failure('the match was stopped before it began');
-      if (this.overCap()) throw new Failure('the spend cap was reached during prep, before the match began');
+      if (this.overCap()) throw new Failure('the spend cap was reached during a setup turn, before the match began');
       this.setPhase('running');
     }
 
@@ -237,10 +200,8 @@ export class Runner {
     const batch = this.o.batchTicks ?? LIMITS.batchTicks;
     let why: StopReason | undefined;
     const factions: FactionSetup[] = match.factions.map((f, i) => {
-      const meter = this.meters[i];
       if (f.adapter === 'devbox') return this.boxFaction(f, i, match);
-      if (!meter) return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
-      return { name: f.name, model: f.model!, prep: preps[i], vision: !!f.vision, makeAgent: (system) => new LlmAgent(meter, { system, model: f.model!, vision: !!f.vision, budgets: match.budgets }) };
+      return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     });
     const r = await runMatch({
       map: match.map, seed: match.seed, factions, sites: factions.map((_f, i) => i), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
@@ -394,10 +355,8 @@ export class Runner {
     this.forgetCommentator();
     this.setPhase('failed', { message });
   }
-  /** The factions' adapters are needed no longer. */
-  private forget(): void {
-    for (const m of this.meters) m?.close();
-  }
+  /** Nothing of the factions' is held: a dev box calls its model itself. */
+  private forget(): void {}
   /** Nor the commentator's: the gateway token is held no longer. */
   private forgetCommentator(): void {
     this.commentator = null;

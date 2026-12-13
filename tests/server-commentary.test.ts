@@ -7,7 +7,7 @@ import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as commentator from '../src/commentary/commentator';
 import { validateNotes } from '../src/commentary/notes';
 import { validateShots } from '../src/commentary/shots';
-import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
+import type { CompleteRequest, Completion } from '../src/harness/adapters/types';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import { serve, type ServiceOptions } from '../src/server/http';
@@ -277,15 +277,6 @@ describe('runner service: a match with a commentary', () => {
     expect(model.requests.length).toBe(0);
     expect((s.runner as any).secrets).toEqual([]);
 
-    // A match that fails before it begins: the token is let go of all the same.
-    const f = await service({ commentatorFor: () => model, adapterFor: () => ({ complete: async () => { throw new Error('no'); } }) as ModelAdapter });
-    await call(`${f.url}/match`, 'POST', { ...match(), factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
-    const end = statuses((await stream(f.url)).events).pop()!;
-    expect(end.phase).toBe('failed');
-    expect(end.commentary).toBeUndefined();
-    expect((await call(`${f.url}/notes`)).json).toEqual({ error: 'this match has no notes' });
-    expect((f.runner as any).secrets).toEqual([]);
-    expect(JSON.stringify((f.runner as any).match)).not.toContain(KEY);
   });
 
   it('calls the commentator through the gateway with the server\'s token, and the token is in nothing it lets out', async () => {

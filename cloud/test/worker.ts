@@ -8,7 +8,30 @@ import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 import type { RunnerTarget } from '../src/runner';
 
 export { default, runFixtures } from '../src/worker';
-export { MatchRoom } from '../src/room';
+import { MatchRoom as RealRoom } from '../src/room';
+import { repoFiles, starterSetup } from '../../src/harness/repo';
+import type { ArtifactsNamespace, ArtifactsRepo } from '../src/devbox';
+
+/** The commit every stand-in player repository is at, on main and on any match's branch. */
+export const TEST_COMMIT = 'c0ffee'.padEnd(40, '0');
+const starter = repoFiles(starterSetup());
+const repository: ArtifactsRepo = {
+  info: async () => ({ remote: 'https://acct.artifacts.cloudflare.net/git/players/test.git' }),
+  createToken: async () => ({ plaintext: 'art_v2_test' }),
+  readFile: async ({ path }) => (starter.has(path) ? new Blob([starter.get(path)!]) : null),
+  log: async () => [{ hash: TEST_COMMIT }],
+};
+/** Stand-ins for the player repositories and dev boxes: every model has the starter setup, and its box boots at once. */
+const ARTIFACTS: ArtifactsNamespace = { get: async () => repository, create: async () => ({}) };
+const DEVBOX = {
+  idFromName: (n: string) => n,
+  get: () => ({ boot: async () => ({}), release: async () => {} }),
+} as unknown as DurableObjectNamespace;
+
+/** The real room, with the stand-in repositories and boxes in place of Artifacts and the box Containers. */
+export class MatchRoom extends RealRoom {
+  constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
+}
 
 export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner> };
 

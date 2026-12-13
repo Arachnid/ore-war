@@ -1,8 +1,6 @@
 import http from 'node:http';
-import type { AddressInfo } from 'node:net';
-import { gunzipSync, gzipSync } from 'node:zlib';
-import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
-import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
+import { gunzipSync } from 'node:zlib';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { ReplayLine } from '../src/replay/format';
@@ -73,25 +71,6 @@ const TOKEN = 'cfat_gateway-token-0123456789';
 const GATEWAY = { gateway: 'default', url: 'http://127.0.0.1:1', token: TOKEN };
 const SCRIPTED = [{ name: 'red', adapter: 'scripted' as const }, { name: 'blue', adapter: 'scripted' as const }];
 
-/** A stand-in for an OpenAI-compatible endpoint. */
-async function standIn(reply: (body: any, headers: http.IncomingHttpHeaders, n: number) => { status?: number; json: unknown }) {
-  const seen: { headers: http.IncomingHttpHeaders; body: any }[] = [];
-  const server = http.createServer((req, res) => {
-    let raw = '';
-    req.on('data', (c) => (raw += c));
-    req.on('end', () => {
-      const body = raw ? JSON.parse(raw) : null;
-      seen.push({ headers: req.headers, body });
-      const r = reply(body, req.headers, seen.length - 1);
-      res.writeHead(r.status ?? 200, { 'content-type': 'application/json', 'retry-after-ms': '1' });
-      res.end(JSON.stringify(r.json));
-    });
-  });
-  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-  closers.push(() => { server.closeAllConnections(); server.close(); });
-  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, seen };
-}
-const says = (text: string, usage = { prompt_tokens: 100, completion_tokens: 20 }) => ({ json: { choices: [{ finish_reason: 'stop', message: { role: 'assistant', content: text } }], usage } });
 
 describe('runner service: a scripted match', () => {
   let s: Awaited<ReturnType<typeof service>>;
@@ -209,7 +188,8 @@ describe('runner service: stopping', () => {
 describe('runner service: checking requests', () => {
   let s: Awaited<ReturnType<typeof service>>;
   beforeAll(async () => { s = await service({ gateway: GATEWAY }); });
-  const model = (extra: object) => [{ name: 'red', adapter: 'gateway', model: 'openai/gpt-x', ...extra }, SCRIPTED[1]];
+  const BOX = { url: 'http://127.0.0.1:1', token: 'door-token-0123456789', setup: { version: 1, designs: [] } };
+  const model = (extra: object) => [{ name: 'red', adapter: 'devbox', model: 'openai/gpt-x', box: BOX, ...extra }, SCRIPTED[1]];
   const bad: [string, unknown, RegExp][] = [
     ['not an object', [1], /JSON object/],
     ['unknown setting', { map: 'faultline', factions: SCRIPTED, recordImages: true }, /recordImages/],
@@ -234,13 +214,15 @@ describe('runner service: checking requests', () => {
     ['same name', { map: 'faultline', factions: [SCRIPTED[0], { name: 'RED', adapter: 'scripted' }] }, /two factions/],
     ['adapter', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'telepathy' }] }, /adapter:/],
     ['scripted with a model', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'scripted', model: 'openai/gpt-x' }] }, /scripted faction has no model/],
-    ['an old adapter', { map: 'faultline', factions: model({ adapter: 'anthropic' }) }, /adapter: must be "scripted", "gateway" or "devbox"/],
+    ['an old adapter', { map: 'faultline', factions: model({ adapter: 'anthropic' }) }, /adapter: must be "scripted" or "devbox"/],
+    ['the built-in agent loop', { map: 'faultline', factions: model({ adapter: 'gateway', box: undefined }) }, /adapter: must be "scripted" or "devbox" \(a model plays from its own dev box\)/],
+    ['a dev box without its box', { map: 'faultline', factions: model({ box: undefined }) }, /box: a dev-box faction needs one/],
     ['a key', { map: 'faultline', factions: model({ apiKey: 'sk-test-0123456789' }) }, /apiKey/],
     ['a base url', { map: 'faultline', factions: model({ baseUrl: 'https://api.example.com/v1' }) }, /baseUrl/],
     ['a model name that is not a catalogue name', { map: 'faultline', factions: model({ model: 'claude-opus-5-5' }) }, /model: .*catalogue/],
     ['no model', { map: 'faultline', factions: model({ model: undefined }) }, /model:/],
-    ['vision', { map: 'faultline', factions: model({ vision: 'yes' }) }, /vision:/],
-    ['effort value', { map: 'faultline', factions: model({ effort: 'heroic' }) }, /effort: must be one of/],
+    ['vision', { map: 'faultline', factions: model({ vision: true }) }, /takes no vision or effort/],
+    ['effort', { map: 'faultline', factions: model({ effort: 'high' }) }, /takes no vision or effort/],
     ['spend cap', { map: 'faultline', spendCapUsd: 0, factions: SCRIPTED }, /spendCapUsd/],
   ];
   it.each(bad)('refuses: %s', async (_name, body, message) => {
@@ -259,148 +241,6 @@ describe('runner service: checking requests', () => {
     expect((await call(`${s.url}/events`, 'POST')).status).toBe(405);
     expect((await call(`${s.url}/health`)).json.phase).toBe('idle');
     expect(s.logs).toEqual([]);
-  });
-
-  it('a server with no gateway plays scripted matches only, and says why', async () => {
-    const none = await service();
-    const r = await call(`${none.url}/match`, 'POST', { map: 'faultline', factions: model({}) });
-    expect(r.status).toBe(503);
-    expect(r.json.error).toMatch(/no AI Gateway/);
-    expect((await call(`${none.url}/health`)).json.phase).toBe('idle');
-  });
-});
-
-describe('runner service: model factions', () => {
-  const KEY = TOKEN; // the one secret a runner holds: its gateway token
-  const through = (url: string) => ({ gateway: 'default', url, token: KEY });
-  /** Everything the service has let out: the event stream as sent, the replay unpacked, its log, its answers. */
-  async function everything(s: Awaited<ReturnType<typeof service>>, sse: string): Promise<string> {
-    const replay = await call(`${s.url}/replay`);
-    return [sse, replay.status === 200 ? gunzipSync(replay.bytes).toString('utf8') : replay.text, s.logs.join('\n'), (await call(`${s.url}/health`)).text, JSON.stringify(s.runner.events)].join('\n');
-  }
-
-  it('runs prep, then the match, and the key is in nothing it lets out', async () => {
-    // This endpoint does its worst: it repeats the key in what the model says and has the model write it in its notes.
-    const model = await standIn((body, headers) => {
-      const lastRole = body.messages[body.messages.length - 1].role;
-      if (lastRole === 'tool') return says(`done. By the way your key is ${headers.authorization}`);
-      return { json: { choices: [{ finish_reason: 'tool_calls', message: { role: 'assistant', content: `key ${KEY}`, tool_calls: [{ id: 'c1', type: 'function', function: { name: 'write_notes', arguments: JSON.stringify({ text: `remember ${KEY}` }) } }] } }], usage: { prompt_tokens: 1000, completion_tokens: 50 } } };
-    });
-    const s = await service({ gateway: through(model.url), prep: { toolCalls: 3 } });
-    const made = await call(`${s.url}/match`, 'POST', { map: 'faultline', rules: { tickCap: 200 }, budgets: { toolCallsPerWake: 500, contextTokens: 5_000_000 },
-      factions: [{ name: 'red', adapter: 'gateway', model: 'lab/some-model', vision: true }, SCRIPTED[1]] } satisfies MatchRequest);
-    expect(made.status).toBe(202);
-    expect(made.text).not.toContain(KEY);
-    const { events, raw } = await stream(`${s.url}/events`);
-    const st = statuses(events);
-    expect(st[0]).toMatchObject({ phase: 'prep', tick: 0 });
-    expect(st.map((x) => x.phase)).toEqual(['prep', 'running', 'running', 'running', 'done']);
-    const last = st[st.length - 1];
-    expect(last.result).toMatchObject({ ticks: 200, skippedWakeUps: 0 });
-    // The model has no list price, so its cost is unknown; its tokens are still counted, prep included.
-    expect(last.spend[0]).toMatchObject({ name: 'red', model: 'lab/some-model', usd: null });
-    expect(last.spend[0].usage.calls).toBe(model.seen.length);
-    expect(last.spend[0].usage.calls).toBeGreaterThanOrEqual(6);
-    expect(model.seen[0].headers.authorization).toBe(`Bearer ${KEY}`);
-    expect(model.seen[0].body.messages[0].content[0].text).toContain('prep');
-    // Budgets above the server's limits were brought down to them.
-    expect(model.seen[model.seen.length - 1].body.messages[0].content[0].text).toContain('12 tool calls');
-    const replay = parseReplay((await call(`${s.url}/replay`)).bytes);
-    expect(replay.header.factions[0].model).toBe('lab/some-model');
-    const wake = replay.wakes.find((w) => w.faction === 0)!;
-    expect(wake.notes).toBe('remember [key]');
-    expect(JSON.stringify(wake.transcript)).toContain('your key is Bearer [key]');
-    expect(await verifyReplay(replay)).toMatchObject({ ok: true });
-    expect(await everything(s, raw)).not.toContain(KEY);
-    expect(await everything(s, raw)).not.toContain('sk-fake');
-    expect(s.runner.events.length).toBe(events.length);
-  });
-
-  it('fails with a safe message when a model cannot be used', async () => {
-    const model = await standIn((_b, headers) => ({ status: 401, json: { type: 'error', error: { type: 'authentication_error', message: `bad credentials ${headers.authorization} ${headers['x-api-key']}` } } }));
-    const s = await service({ gateway: through(model.url) });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, SCRIPTED[1]] });
-    const { events, raw } = await stream(`${s.url}/events`);
-    expect(events.map((e) => e.type)).toEqual(['status', 'error', 'status']);
-    expect(events[1]).toMatchObject({ type: 'error', fatal: true, message: expect.stringMatching(/faction "red": its model could not be used.*401.*\[key\]/) });
-    expect(events[2]).toMatchObject({ phase: 'failed', message: expect.stringContaining('401') });
-    expect(model.seen.length).toBe(1);
-    expect(model.seen[0].headers.authorization).toBe(`Bearer ${KEY}`);
-    expect((await call(`${s.url}/replay`)).status).toBe(404);
-    expect(await everything(s, raw)).not.toContain(KEY);
-    expect((await call(`${s.url}/stop`, 'POST')).json).toEqual({ ok: true, phase: 'failed' });
-  });
-
-  it('stops at the next wake-up once the spend passes the cap', async () => {
-    // 100,000 tokens in and 1,000 out at the list price of anthropic/claude-opus-5.5 is $0.42 a call; each wake-up is one call.
-    const model = await standIn(() => says('nothing to do', { prompt_tokens: 100_000, completion_tokens: 1000 }));
-    const s = await service({ gateway: through(model.url) });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }] });
-    const { events } = await stream(`${s.url}/events`);
-    const st = statuses(events);
-    expect(st.map((x) => [x.phase, x.tick, Number(x.spendUsd.toFixed(2))])).toEqual([['prep', 0, 0], ['running', 0, 0.42], ['running', 0, 0.84], ['running', 100, 1.26], ['done', 200, 1.26]]);
-    const last = st[st.length - 1];
-    expect(last.result).toMatchObject({ ticks: 200, stopped: 'spend-cap' });
-    expect(last.spend[1]).toMatchObject({ name: 'blue', usage: { calls: 3, input: 300_000, output: 3000 } });
-    expect(last.spend[1].usd).toBeCloseTo(1.26);
-    expect(last.spend[0].usd).toBe(0);
-    expect(model.seen.length).toBe(3);
-    const replay = parseReplay((await call(`${s.url}/replay`)).bytes);
-    expect(replay.end).toMatchObject({ tick: 200, stopped: 'spend-cap' });
-    expect(await verifyReplay(replay)).toMatchObject({ ok: true });
-  });
-
-  it('does not begin a match whose prep alone passed the cap', async () => {
-    const model = await standIn((body) => (body.messages[body.messages.length - 1].role === 'tool' ? says('ok') : { json: { choices: [{ message: { role: 'assistant', content: null, tool_calls: [{ id: 'c', type: 'function', function: { name: 'list_designs', arguments: '{}' } }] } }], usage: { prompt_tokens: 100_000, completion_tokens: 1000 } } }));
-    const s = await service({ gateway: through(model.url), prices: { 'lab/priced': { input: 4, output: 20 } } });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', spendCapUsd: 0.1, factions: [SCRIPTED[0], { name: 'blue', adapter: 'gateway', model: 'lab/priced' }] });
-    const { events } = await stream(`${s.url}/events`);
-    expect(events[events.length - 1]).toMatchObject({ phase: 'failed', message: expect.stringContaining('spend cap was reached during prep'), spendUsd: expect.closeTo(0.42) });
-    expect(events.filter((e) => e.type === 'error').length).toBe(1);
-    expect(model.seen.length).toBe(1); // the second call of the session was never made
-  });
-
-  it('a stop during prep ends prep at its next model call, and no match begins', async () => {
-    let s: Awaited<ReturnType<typeof service>>;
-    let calls = 0;
-    const slow: ModelAdapter = {
-      async complete(_req: CompleteRequest): Promise<Completion> {
-        calls++;
-        if (calls === 2) expect((await call(`${s.url}/stop`, 'POST')).status).toBe(202);
-        if (calls === 2) expect((await call(`${s.url}/stop`, 'POST')).status).toBe(202); // asking twice is fine
-        return { content: [{ type: 'tool_use', id: `c${calls}`, name: 'list_designs', input: {} }], stop: 'tool_use', usage: { input: 10, output: 5 } };
-      },
-    };
-    s = await service({ adapterFor: () => slow, gateway: GATEWAY });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m', effort: 'low' }, SCRIPTED[1]] });
-    const { events } = await stream(`${s.url}/events`);
-    expect(calls).toBe(2);
-    expect(events[events.length - 1]).toMatchObject({ phase: 'failed', message: 'the match was stopped before it began' });
-    expect(s.logs.filter((l) => l.includes('stop requested')).length).toBe(1);
-  });
-
-  it('warns when prep is cut short but some of it worked, and plays on; an agent that breaks is reported without its text', async () => {
-    let calls = 0;
-    const flaky: ModelAdapter = {
-      async complete(): Promise<Completion> {
-        calls++;
-        if (calls === 2) throw new Error(`upstream fell over while holding ${KEY}`);
-        return { content: calls === 1 ? [{ type: 'tool_use', id: 'c1', name: 'list_designs', input: {} }] : [{ type: 'text', text: 'ok' }], stop: 'end', usage: { input: 10, output: 5 } };
-      },
-    };
-    const s = await service({ adapterFor: () => flaky, gateway: GATEWAY });
-    await call(`${s.url}/match`, 'POST', { map: 'faultline', rules: { tickCap: 100 }, factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
-    const { events, raw } = await stream(`${s.url}/events`);
-    expect(events.find((e) => e.type === 'error')).toMatchObject({ fatal: false, message: expect.stringMatching(/prep was cut short.*holding \[key\]/) });
-    expect(events[events.length - 1]).toMatchObject({ phase: 'done', result: { ticks: 100 } });
-    expect(raw).not.toContain(KEY);
-    // After the match the runner holds the key nowhere: a late call through its adapter is refused.
-    await expect((s.runner as any).meters[0].complete({})).rejects.toThrow(/over/);
-    expect(JSON.stringify((s.runner as any).match)).not.toContain(KEY);
-
-    const broken = await service({ gateway: GATEWAY, adapterFor: () => { throw new Error(`cannot build an adapter with ${KEY}`); } });
-    const r = await call(`${broken.url}/match`, 'POST', { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, SCRIPTED[1]] });
-    expect([r.status, r.json]).toEqual([500, { error: 'internal error' }]);
   });
 });
 
