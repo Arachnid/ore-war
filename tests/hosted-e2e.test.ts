@@ -40,7 +40,7 @@ async function standIn(delayMs: number) {
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-'));
   copyViewerDist(join(work, 'dist'));
-  model = await standIn(400);
+  model = await standIn(1500);
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
   hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
   browser = await chromium.launch();

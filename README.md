@@ -73,6 +73,30 @@ A **shots file** (`<match>.shots.json`) is a directed cut of a match: a title an
 `from` and `to` are ticks (`to` may be before an earlier shot's: a replay of a moment). `speed` is ticks per second, 1 to 400, or 0 for a still on `from`. The camera is a fixed cell and zoom, a unit to keep centred (while it lives; where it was last after that, and where it first appears before it is built), the whole map, or a rectangle of cells fitted to the view. `view` is `"truth"` or a faction's number, `select` a unit whose inspector is open, `notes` the ids of notes to show with the shot. A shot is on screen for its ticks at its speed plus `holdMs`, and never less than it takes to read its narration (50 ms a character, 2 seconds at least); the title card comes first and gets the same reading time; the whole cut may be 15 minutes at most. `validateShots(json, { length, factions }?)` gives a clean copy (unknown fields dropped, with a warning each) or a message for each fault; `shotMs`, `shotStarts` and `cutMs` give the timing; `replayDigest(bytes)` in `src/commentary/digest.ts` gives the replay's name.
 
 The viewer plays a cut with `?shots=<url>` beside the usual replay. It checks the file and that it names this replay, and says why on the page if it does not. Then the **director** shows the title card and waits: a bar over the map has **Play/Pause**, **Restart** and a scrubber that goes to the start of a shot (`&play=1` starts at once). While the cut plays it drives the viewer through the controller (tick, speed, camera, view, selection, inspector) and the narration is a caption under the map; while it is paused the explorer is yours, and Play takes it back. The title and narration were written by a model and go on the page as text. `&record=1` is for a recorder: nothing is shown but the map, the caption and the title card, the cut starts by itself, and `window.__cut` is `{ done, shot, ms, total }` at every frame (`total`: the cut's length in milliseconds; `error` instead, if the file was refused). The clock is the `Director` class in `shots.ts`, which has no page in it (`play`, `pause`, `restart`, `seek(shot)`, `seekMs`, `advance(ms)`, and `state` or `at(ms)` for what should be on screen: phase, shot, tick, camera, view, selection, caption, note ids); `viewer/src/director-view.ts` makes the viewer show it, and a script finds it at `__arena.director.director`.
+### Notes files (M4)
+
+A notes file (`<match>.notes.json`) is commentary on one match: a summary and a list of findings, each tied to a tick or a stretch of ticks and, if it has them, to factions, units and map cells. It is a file of its own beside the replay. The replay is never rewritten, and `arena verify` does not read notes. The format is in [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md), section 3.1, and the types are in `src/commentary/notes.ts`:
+
+```json
+{
+  "version": 1,
+  "replay": "9f2c…64 hex digits",
+  "author": "hand",
+  "summary": "Red starved blue of fuel and won on the tick cap.",
+  "notes": [
+    { "id": 1, "tick": 412, "endTick": 460, "kind": "deception", "title": "A forged recall",
+      "text": "Blue's scout repeats red's recall word and three red miners turn for home.",
+      "factions": [0, 1], "units": [9, 14], "cells": [{ "x": 20, "y": 14 }],
+      "evidence": ["tick 412: unit 9 sent 0x3a1f on channel 2"], "confidence": "seen" }
+  ]
+}
+```
+
+`kind` is one of `tactic`, `protocol`, `deception`, `diplomacy`, `economy`, `combat`, `bug`, `turning-point`, `other`; `confidence` is `seen` (read straight from the record), `inferred` or `guess`. `replay` names the match: the SHA-256, in hex, of the replay's uncompressed bytes, which is what `replayDigest(bytes)` gives for the file gzipped or not (from a shell, `gunzip -c match-1.replay.gz | sha256sum`). `validateNotes(json)` checks a file against the bounds (summary 2000 characters, title 80, text 1200, 16 cells, 300 characters for each piece of evidence, and the further limits in `NOTES_LIMITS`), gives a message for every fault, and hands back a copy with unknown fields dropped and the notes sorted by tick, then id.
+
+The viewer loads notes from `?notes=<url>` or from a file dropped on the page. It refuses a file, saying why over the map, if it fails validation or names another replay; notes already showing stay. Notes need a replay opened from its file, so a match being followed live takes none until it is over. Once loaded, the notes have a row of their own on the timeline under the events (a stretch for a note over a range of ticks, coloured by kind; **Events** has a box to hide the row), and **Notes** (or `n`) opens a panel on the left with the summary and every note: ticks, kind, confidence, title, text, evidence, and the factions, units and cells it names. Notes whose ticks cover the tick shown are marked **now**. Choosing a note, in the panel or on the timeline, pauses at its tick, moves the view to its units and cells, and marks them on the map (a ring round each unit, a box on each cell) until **Clear**; a note about one unit selects it too. Everything in a notes file was written by a model and is put on the page as text, never as HTML.
+
+A script reads `controller.notes` (`{file, chosen, marks, open}`) and calls `controller.chooseNotes(ids)` to mark notes on the map without moving time or the view, `controller.setNoteMarks(on)`, `controller.showNotes(on)` and `controller.useNotes(file | null)`; `__arena.notes` is the view (`viewer/src/notes-view.ts`): `take(text)` checks and loads a file's text, `choose(id)` does what a click does, `current()` lists the notes for the tick shown, `highlighted()` says what the map marks, and `status` and `refusal` say how the last load went.
 
 ### The app pages (M3)
 
@@ -244,6 +268,7 @@ src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/commentary/      commentary on a finished match: the notes file format and its checks
 src/commentary/      the replay analyst: questions about a match answered as text, counterfactual re-runs
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)

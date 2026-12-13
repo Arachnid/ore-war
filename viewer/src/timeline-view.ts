@@ -134,7 +134,7 @@ export class TimelineView {
     const { hideKinds, hideFactions } = this.ctl.state.timeline;
     for (const b of $('tl-menu').querySelectorAll('input')) {
       if (b.dataset.kind) b.checked = !hideKinds.includes(b.dataset.kind as TimelineKind);
-      else b.checked = !hideFactions.includes(Number(b.dataset.faction));
+      else if (b.dataset.faction) b.checked = !hideFactions.includes(Number(b.dataset.faction)); // other boxes (notes-view.ts) keep themselves
     }
     const off = hideKinds.filter((k) => TIMELINE_KINDS.includes(k)).length + hideFactions.length;
     $('tl-filter').textContent = off ? 'Events (filtered)' : 'Events';

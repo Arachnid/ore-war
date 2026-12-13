@@ -4,7 +4,8 @@ export type Block =
   | { type: 'image'; pngBase64: string }
   /** `badJson` is set, and `input` null, when the model's arguments did not parse. */
   | { type: 'tool_use'; id: string; name: string; input: unknown; badJson?: string }
-  | { type: 'tool_result'; id: string; text: string; isError?: boolean }
+  /** `pngBase64`: a picture that came with the result, for models that take images. */
+  | { type: 'tool_result'; id: string; text: string; isError?: boolean; pngBase64?: string }
   /** A provider's own block (for example its reasoning), sent back to that provider exactly as it came. */
   | { type: 'opaque'; provider: string; data: unknown };
 
