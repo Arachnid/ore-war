@@ -108,6 +108,8 @@ export interface TickRecord {
   shots: number[][];   // [fromId, toId, damage]
   /** Forest cells shot this tick, as they are after it: [x, y, hit points left], 0 for a tree felled. Left out when none. */
   trees?: number[][];
+  /** Shots at forest cells this tick, one per shot that landed: [fromId, x, y, damage]. Left out when none. */
+  chops?: number[][];
   ev: SimEvent[];
   logs: [number, string][];
   traps: [number, string][];
