@@ -55,7 +55,7 @@ export function playPair(a: SeriesEntry, b: SeriesEntry, o: SeriesOptions, onGam
   const games: SeriesGame[] = [];
   fixtures.forEach((f, i) => {
     const map = o.maps[f.map];
-    const r = simulateMatch([{ name: a.id, ...a.side(map, f.site) }, { name: b.id, ...b.side(map, 1 - f.site) }], { map, rules: o.rules, seed: f.seed, site: f.site, ticks, maxTicks: ticks });
+    const r = simulateMatch([{ name: a.id, ...a.side(map, f.site) }, { name: b.id, ...b.side(map, 1 - f.site) }], { map, rules: o.rules, seed: f.seed, site: f.site, ticks, maxTicks: ticks, viewer: false });
     if ('error' in r) throw new Error(`${a.id} against ${b.id} on ${map.name}: ${r.error.replace('your setup', a.id).replace('the opponent\'s setup', b.id)}`);
     const [fa, fb] = r.factions;
     const game: SeriesGame = {

@@ -24,6 +24,9 @@ export interface SimOptions {
   map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number;
   /** Starting site of the first side; the other gets the other. */
   site?: number;
+  /** Whose view the turn updates are told from: 0 (default) the first side, 1 the second. False: none are kept,
+   *  which is quicker when only the result is wanted (a series). */
+  viewer?: 0 | 1 | false;
   /** The longest a game may be. Default: what an agent's practice match is held to (HARNESS.simulate.maxTicks). */
   maxTicks?: number;
 }
@@ -100,8 +103,8 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
   }));
   // The first side's view of the match, kept as a woken match keeps it, and its turn updates at each interval.
-  const view = new FactionView(0);
-  const logs = S.updateEvery.map((k) => new UpdateLog(view, k * m.rules.wakeInterval));
+  const view = o.viewer === false ? null : new FactionView(o.viewer ?? 0);
+  const logs = view ? S.updateEvery.map((k) => new UpdateLog(view, k * m.rules.wakeInterval)) : [];
   const nameOf = (id: number): string => { const u = m.unit(id); return u ? (u.kind === 'base' ? 'base' : m.designs[u.programDesign]?.name ?? '?') : '?'; };
   /** The faction a unit belonged to when it was last seen alive, for attributing a tick's records. */
   const owner = new Map<number, number>();
@@ -113,7 +116,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
     for (const u of m.state.units) names.set(u.id, nameOf(u.id));
     const heardBefore = m.state.factions.map((f) => f.logs.length);
     const rec = m.tick();
-    view.track(m);
+    view?.track(m);
     for (const e of rec.ev) {
       const f = e.faction === undefined ? undefined : factions[e.faction];
       if (!f) continue;
