@@ -1,11 +1,11 @@
 import { RULES, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
-import { BotInstance, type HostCalls } from '../bot/runtime';
+import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, KIND, type Seen } from './vision';
 import type {
-  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent,
+  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit,
 } from './types';
 
 const ORE = 4, FUEL = 5, TANK = 6;
@@ -17,6 +17,43 @@ interface Acts {
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
 }
 interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
+
+/** A match's whole state at the start of a tick, from `Match.snapshot`. Opaque: hand it back to `Match.restore`.
+ *  It shares unchanging data (programs, wreck memories) with the match it came from, so it is only good for a
+ *  match with the same designs, in the same process. */
+export interface MatchSnapshot { readonly tick: number; readonly bytes: number; readonly data: unknown }
+interface SnapshotData {
+  designs: number; tick: number; rng: number;
+  units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[];
+  occ: [number, number][];
+  instances: { id: number; wasm: Uint8Array; save: Omit<InstanceSave, 'memory'> & { memory: Packed }; seen: Seen[] }[];
+  radioIn: [number, Rx[]][]; touchIn: [number, TouchPacket[]][]; injected: Tx[]; pendingEv: SimEvent[];
+  maps: [number, Uint8Array][]; fresh: [number, number[]][]; factionMaps: Uint8Array[]; factionMapVersion: number[];
+  taken: [number, number][]; sighted: number[][];
+}
+/** Bytes kept as their non-zero 1 KB chunks: a program's 64 KB memory is mostly zeros. */
+interface Packed { length: number; chunks: [number, Uint8Array][] }
+const CHUNK = 1024;
+function pack(b: Uint8Array): Packed {
+  const chunks: [number, Uint8Array][] = [];
+  for (let at = 0; at < b.length; at += CHUNK) {
+    const c = b.subarray(at, at + CHUNK);
+    if (c.some((x) => x !== 0)) chunks.push([at, c.slice()]);
+  }
+  return { length: b.length, chunks };
+}
+function unpack(p: Packed): Uint8Array {
+  const out = new Uint8Array(p.length);
+  for (const [at, c] of p.chunks) out.set(c, at);
+  return out;
+}
+const cloneUnit = (u: Unit): Unit => ({ ...u, initData: [...u.initData], firmwareData: [...u.firmwareData], lastLinked: u.lastLinked && { ...u.lastLinked } });
+// Memories, captures, heard signals and events are never changed once made, so copies share them.
+const cloneWreck = (w: Wreck): Wreck => ({ ...w, globals: w.globals.map((g) => [g[0], g[1]]), initData: [...w.initData], firmwareData: [...w.firmwareData] });
+const cloneFaction = (f: FactionState): FactionState => ({
+  ...f, queue: f.queue.map((q) => ({ ...q, initData: [...q.initData], firmwareData: q.firmwareData && [...q.firmwareData] })),
+  captures: [...f.captures], heard: [...f.heard], events: [...f.events],
+});
 
 export interface MatchOptions {
   map: GameMap; seed: number;
@@ -53,6 +90,8 @@ export class Match {
   private taken = new Map<number, number>();
   /** Per faction, the ids of other factions' units it has been told it has seen. */
   private sighted: Set<number>[] = [];
+  /** Per running program, what its last scan saw. */
+  private scans = new WeakMap<BotInstance, { seen: Seen[] }>();
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
@@ -528,6 +567,68 @@ export class Match {
     ];
   }
 
+  /** Everything needed to come back to this exact state later with `restore`. Take it between ticks. */
+  snapshot(): MatchSnapshot {
+    const s = this.state;
+    let bytes = 0;
+    const instances = [...this.instances].map(([id, inst]) => {
+      const { memory, ...rest } = inst.save();
+      const packed = pack(memory);
+      bytes += packed.chunks.length * CHUNK;
+      return { id, wasm: inst.wasm, save: { ...rest, memory: packed }, seen: (this.scans.get(inst)?.seen ?? []).map((x) => ({ ...x })) };
+    });
+    const maps = [...this.maps].map(([id, m]) => [id, m.slice()] as [number, Uint8Array]);
+    bytes += (maps.length + this.factionMaps.length) * this.map.width * this.map.height;
+    const data: SnapshotData = {
+      designs: this.designs.length, tick: s.tick, rng: this.rng.state,
+      units: s.units.map(cloneUnit), wrecks: s.wrecks.map(cloneWreck), deposits: s.deposits.map((d) => ({ ...d })), factions: s.factions.map(cloneFaction),
+      occ: [...this.occ], instances,
+      radioIn: [...this.radioIn].map(([id, l]) => [id, l.map((r) => ({ ...r }))]),
+      touchIn: [...this.touchIn].map(([id, l]) => [id, [...l]]),
+      injected: this.injected.map((t) => ({ ...t })), pendingEv: this.pendingEv.map((e) => ({ ...e })),
+      maps, fresh: [...this.fresh].map(([id, l]) => [id, [...l]]),
+      factionMaps: this.factionMaps.map((m) => m.slice()), factionMapVersion: [...this.factionMapVersion],
+      taken: [...this.taken], sighted: this.sighted.map((x) => [...x]),
+    };
+    return { tick: s.tick, bytes, data };
+  }
+
+  /** Go back (or forward) to the state a `snapshot` of this match recorded. Programs are started again from their
+   *  binaries and given back their memory and variables; their start-up code runs again but changes nothing that
+   *  counts. Throws if a program cannot be brought back, which leaves the match unusable. */
+  restore(snap: MatchSnapshot): void {
+    const d = snap.data as SnapshotData, s = this.state;
+    if (d.designs !== this.designs.length) throw new Error(`the snapshot was taken with ${d.designs} designs and this match has ${this.designs.length}`);
+    s.tick = d.tick; this.rng.state = d.rng;
+    s.units = d.units.map(cloneUnit); s.wrecks = d.wrecks.map(cloneWreck); s.deposits = d.deposits.map((x) => ({ ...x })); s.factions = d.factions.map(cloneFaction);
+    this.byId = new Map(s.units.map((u) => [u.id, u]));
+    for (const u of s.units) if (u.kind === 'bot' && !this.stats.has(u.partsDesign)) this.stats.set(u.partsDesign, designStats(this.designs[u.partsDesign].parts!));
+    this.occ = new Map(d.occ);
+    this.radioIn = new Map(d.radioIn.map(([id, l]) => [id, l.map((r) => ({ ...r }))]));
+    this.touchIn = new Map(d.touchIn.map(([id, l]) => [id, [...l]]));
+    this.injected = d.injected.map((t) => ({ ...t })); this.pendingEv = d.pendingEv.map((e) => ({ ...e }));
+    this.maps = new Map(d.maps.map(([id, m]) => [id, m.slice()]));
+    this.fresh = new Map(d.fresh.map(([id, l]) => [id, [...l]]));
+    this.factionMaps = d.factionMaps.map((m) => m.slice()); this.factionMapVersion = [...d.factionMapVersion];
+    this.taken = new Map(d.taken); this.sighted = d.sighted.map((x) => new Set(x));
+    this.instances = new Map();
+    for (const x of d.instances) {
+      const u = this.byId.get(x.id);
+      if (!u) throw new Error(`the snapshot has a program for unit ${x.id}, which it does not have`);
+      // Start-up code may call the host: undo what that can change (the random source, the channel tuned, logs).
+      const rng = this.rng.state, tuned = u.tuned;
+      const inst = new BotInstance(x.wasm, (i) => this.hostFor(u, i), 'tick', { runawaySteps: this.rules.runawaySteps });
+      this.rng.state = rng; u.tuned = tuned; this.logs = [];
+      if (!inst.load({ ...x.save, memory: unpack(x.save.memory) })) throw new Error(`the program of unit ${x.id} could not be brought back`);
+      this.scans.get(inst)!.seen = x.seen.map((v) => ({ ...v }));
+      this.instances.set(x.id, inst);
+    }
+    this.acts.clear();
+  }
+
+  /** Why a unit's program will never run again, or null if it still runs (undefined: it has no program). */
+  programStopped(id: number): string | null | undefined { return this.instances.get(id)?.dead; }
+
   // ---------- internals ----------
 
   private runFactories(rec: TickRecord): void {
@@ -740,7 +841,9 @@ export class Match {
   /** The host functions one unit's program can call. Reads see the live state; actions are queued. */
   private hostFor(u: Unit, inst: BotInstance): HostCalls {
     const R = this.rules, s = this.state;
-    let seen: Seen[] = [];
+    // What the program's last scan saw; it can still read it in later ticks, until it scans again.
+    const box: { seen: Seen[] } = { seen: [] };
+    this.scans.set(inst, box);
     const a = (): Acts => { let x = this.acts.get(u.id); if (!x) this.acts.set(u.id, (x = {})); return x; };
     const once = <K extends keyof Acts>(k: K, v: Acts[K]): number => { const x = a(); if (x[k] !== undefined) return 0; x[k] = v; return 1; };
     const radio = (i: number): Rx | undefined => this.radioIn.get(u.id)?.[i];
@@ -777,9 +880,9 @@ export class Match {
         const round = pathStep((px, py) => open(px, py) && !near.has(this.cell(px, py)), W, H, u.x, u.y, tx, ty);
         return round.dir >= 0 && round.dist <= plain.dist + R.pathDetour ? round.dir : plain.dir;
       },
-      scan: () => { seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return seen.length; },
-      seenKind: (i) => seen[i]?.kind ?? 0, seenId: (i) => seen[i]?.id ?? 0, seenFaction: (i) => seen[i]?.faction ?? -1,
-      seenX: (i) => seen[i]?.x ?? -1, seenY: (i) => seen[i]?.y ?? -1, seenHp: (i) => seen[i]?.hp ?? 0,
+      scan: () => { box.seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return box.seen.length; },
+      seenKind: (i) => box.seen[i]?.kind ?? 0, seenId: (i) => box.seen[i]?.id ?? 0, seenFaction: (i) => box.seen[i]?.faction ?? -1,
+      seenX: (i) => box.seen[i]?.x ?? -1, seenY: (i) => box.seen[i]?.y ?? -1, seenHp: (i) => box.seen[i]?.hp ?? 0,
       listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
       radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
       radioChannel: (i) => radio(i)?.ch ?? -1, radioWord: (i) => radio(i)?.word ?? 0,

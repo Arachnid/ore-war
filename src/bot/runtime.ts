@@ -16,6 +16,14 @@ function why(e: unknown): string {
   return (e as Error)?.message || String(e);
 }
 
+/** Everything about a running program that is not in its code: enough to carry it over to a new instance. */
+export interface InstanceSave {
+  memory: Uint8Array;
+  /** Every exported global's raw value (a bigint for 64-bit integers), by export name. */
+  globals: [string, number | bigint][];
+  dead: string | null; reported: boolean; debt: number;
+}
+
 const moduleCache = new WeakMap<Uint8Array, WebAssembly.Module>();
 export function moduleFor(wasm: Uint8Array): WebAssembly.Module {
   let m = moduleCache.get(wasm);
@@ -44,7 +52,7 @@ export class BotInstance {
   private cap: number;
   private exports: Record<string, any> = {};
 
-  constructor(wasm: Uint8Array, makeHost: (inst: BotInstance) => HostCalls, private entry = 'tick', opts: InstanceOptions = {}) {
+  constructor(readonly wasm: Uint8Array, makeHost: (inst: BotInstance) => HostCalls, private entry = 'tick', opts: InstanceOptions = {}) {
     this.cap = opts.runawaySteps ?? RULES.runawaySteps;
     const host = makeHost(this);
     const count = (n: number): number => {
@@ -133,6 +141,26 @@ export class BotInstance {
     const out: [string, string][] = [];
     for (const [name, g] of Object.entries(this.exports)) if (name.startsWith('g:')) out.push([name.slice(2), String((g as WebAssembly.Global).value)]);
     return out;
+  }
+
+  /** A copy of this program's state, for `load` on another instance of the same program. */
+  save(): InstanceSave {
+    const globals: [string, number | bigint][] = [];
+    for (const [name, g] of Object.entries(this.exports)) if (name.startsWith('g:')) globals.push([name, (g as WebAssembly.Global).value]);
+    return { memory: this.memory().slice(), globals, dead: this.dead, reported: this.reported, debt: this.debt };
+  }
+  /** Take on the state `save` returned from another instance of the same program. False if this instance has no
+   *  exports to write into (its own start-up failed) while the saved one had. */
+  load(s: InstanceSave): boolean {
+    if (this.exports.memory) (this.memory()).set(s.memory);
+    else if (!s.dead) return false;
+    for (const [name, v] of s.globals) {
+      const g = this.exports[name] as WebAssembly.Global | undefined;
+      if (!g) return false;
+      if (g.value !== v) try { g.value = v; } catch { return false; } // an immutable global that differs: not the same program
+    }
+    this.dead = s.dead; this.reported = s.reported; this.debt = s.debt;
+    return true;
   }
 
   memory(): Uint8Array { return this.exports.memory ? new Uint8Array((this.exports.memory as WebAssembly.Memory).buffer) : new Uint8Array(65536); }
