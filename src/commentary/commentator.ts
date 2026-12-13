@@ -27,7 +27,7 @@ import { SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots,
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
 
 /** Why a session ended. `finished` is the only one that leaves finished work. */
-export type StopReason = 'finished' | 'tool-calls' | 'output-tokens' | 'spend' | 'model-failed' | 'idle';
+export type StopReason = 'finished' | 'tool-calls' | 'output-tokens' | 'spend' | 'model-failed' | 'idle' | 'stopped';
 
 export interface CommentaryProgress { round: number; toolCalls: number; outputTokens: number; usd: number | null; notes: number; shots: number }
 export interface CommentaryOptions {
@@ -45,6 +45,8 @@ export interface CommentaryOptions {
   secrets?: string[];
   /** Called after each round. */
   onProgress?: (p: CommentaryProgress) => void;
+  /** Asked after every model call: true ends the session after the tool calls in hand, with what is written kept. */
+  shouldStop?: () => boolean;
 }
 export interface CommentaryResult {
   /** Null when there is nothing to put in one (no note and no summary; no shot). */
@@ -446,7 +448,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
   const tools = new CommentatorTools(new Analyst(replay), draft);
   const price = o.price ?? PRICES[o.model];
   const cost = () => usd(meter.usage, price);
-  const meter = new Meter(o.adapter, () => { if ((cost() ?? 0) >= B.maxUsd) tools.stop = true; });
+  const meter = new Meter(o.adapter, () => { if ((cost() ?? 0) >= B.maxUsd || o.shouldStop?.()) tools.stop = true; });
   const left = () => ({ calls: B.toolCalls - tools.calls, output: B.outputTokens - meter.usage.output });
 
   const system = commentatorPrompt({ replay, budgets: B, priced: !!price, instructions: o.instructions });
@@ -479,6 +481,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
     idle = !rec.skipped && tools.calls === before ? idle + 1 : 0;
     const now = left();
     if (draft.finished) stoppedBecause = 'finished';
+    else if (o.shouldStop?.()) stoppedBecause = 'stopped';
     else if (tools.stop) stoppedBecause = 'spend';
     else if (failed >= C.failedRounds) { stoppedBecause = 'model-failed'; detail = rec.skipped; }
     else if (now.calls <= 0) stoppedBecause = 'tool-calls';
@@ -490,7 +493,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
   const nothing = !files.notes && !files.shots;
   const why: Record<StopReason, string> = {
     finished: 'finished', 'tool-calls': 'the tool-call budget ran out', 'output-tokens': 'the output-token budget ran out', spend: 'the spending limit was reached',
-    'model-failed': `the model could not be called (${detail})`, idle: 'the model stopped calling tools',
+    'model-failed': `the model could not be called (${detail})`, idle: 'the model stopped calling tools', stopped: 'it was stopped',
   };
   const result: CommentaryResult = {
     ...files, finished: draft.finished, stoppedBecause, ...(detail ? { detail } : {}),

@@ -3,12 +3,15 @@ import { HARNESS, RULES } from '../../../src/config';
 import { PRICES } from '../../../src/harness/spend';
 import { SPEND_CAPS } from '../../../src/server/api';
 import { LIMITS as RUNNER } from '../../../src/server/protocol';
-import type { Adapter, FactionRequest, MatchRequest } from './api';
+import type { Adapter, CommentaryRequest, FactionRequest, MatchRequest } from './api';
 
 /** One faction as typed: every field as the text in its input. */
 export interface FactionForm { name: string; adapter: Adapter; model: string; baseUrl: string; apiKey: string; vision: boolean }
-export interface MatchForm { map: string; seed: string; tickCap: string; spendCapUsd: string; factions: FactionForm[] }
-/** `field` names an input: `map`, `seed`, `tickCap`, `spendCapUsd`, `factions`, or `factions.<n>.<name|model|baseUrl|apiKey>`. */
+/** The commentator as typed. `on` false: no commentary is asked for, and the rest is not looked at. */
+export interface CommentaryForm { on: boolean; adapter: Exclude<Adapter, 'scripted'>; model: string; baseUrl: string; apiKey: string; maxUsd: string }
+export interface MatchForm { map: string; seed: string; tickCap: string; spendCapUsd: string; factions: FactionForm[]; commentary?: CommentaryForm }
+/** `field` names an input: `map`, `seed`, `tickCap`, `spendCapUsd`, `factions`, `factions.<n>.<name|model|baseUrl|apiKey>`,
+ *  or `commentary.<model|baseUrl|apiKey|maxUsd>`. */
 export interface FieldError { field: string; message: string }
 
 export const LIMITS = {
@@ -19,6 +22,8 @@ export const LIMITS = {
   maxSpendUsd: SPEND_CAPS.maxUsd,
   defaultSpendUsd: SPEND_CAPS.defaultUsd,
   nameChars: 24, modelChars: 100, minKeyChars: 8, keyChars: 400, urlChars: 300,
+  /** A commentary's own spending limit: what the form starts with, and the most the server allows. */
+  commentaryUsd: RUNNER.commentary.defaults.maxUsd, maxCommentaryUsd: RUNNER.commentary.max.maxUsd, commentaryToolCalls: RUNNER.commentary.max.toolCalls,
   maxSeed: 0xffffffff,
 };
 export const KNOWN_MODELS = Object.keys(PRICES);
@@ -92,6 +97,22 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
     const seed = whole(form.seed);
     if (seed === null || seed > LIMITS.maxSeed) bad('seed', `The seed must be a whole number from 0 to ${LIMITS.maxSeed}, or left empty.`);
   }
+  const c = form.commentary;
+  if (c?.on) {
+    const who = 'Commentary', model = c.model.trim();
+    if (!model) bad('commentary.model', `${who}: say which model writes it, for example ${KNOWN_MODELS[0]}.`);
+    else if (model.length > LIMITS.modelChars || !/^[A-Za-z0-9][A-Za-z0-9._:/@-]*$/.test(model)) bad('commentary.model', `${who}: a model name is at most ${LIMITS.modelChars} letters, digits and . _ : / @ - with no spaces.`);
+    const url = c.adapter === 'openai' ? c.baseUrl.trim() : '';
+    if (url) {
+      const why = url.length > LIMITS.urlChars ? `is longer than ${LIMITS.urlChars} characters` : baseUrlProblem(url);
+      if (why) bad('commentary.baseUrl', `${who}: the base URL ${why}.`);
+    }
+    const key = c.apiKey.trim();
+    if (!key) bad('commentary.apiKey', `${who}: enter the API key for this model.`);
+    else if (!/^[\x21-\x7e]+$/.test(key) || key.length < LIMITS.minKeyChars || key.length > LIMITS.keyChars) bad('commentary.apiKey', `${who}: an API key is ${LIMITS.minKeyChars} to ${LIMITS.keyChars} characters with no spaces.`);
+    const usd = /^\d{1,4}(\.\d{1,2})?$/.test(c.maxUsd.trim()) ? Number(c.maxUsd.trim()) : null;
+    if (usd === null || usd <= 0 || usd > LIMITS.maxCommentaryUsd) bad('commentary.maxUsd', `${who}: the spending limit must be an amount in dollars above 0 and no more than ${LIMITS.maxCommentaryUsd}, for example ${LIMITS.commentaryUsd}.`);
+  }
   return errors;
 }
 
@@ -106,18 +127,28 @@ export function buildRequest(form: MatchForm): MatchRequest {
     out.vision = f.vision;
     return out;
   });
+  const c = form.commentary;
+  const commentary: CommentaryRequest | null = c?.on ? {
+    adapter: c.adapter, model: c.model.trim(),
+    ...(c.adapter === 'openai' && c.baseUrl.trim() ? { baseUrl: c.baseUrl.trim() } : {}),
+    apiKey: c.apiKey.trim(), budgets: { maxUsd: Number(c.maxUsd.trim()) },
+  } : null;
   return {
     map: form.map,
     ...(form.seed.trim() ? { seed: Number(form.seed.trim()) } : {}),
     rules: { tickCap: Number(form.tickCap.trim()) },
     factions,
     ...(form.factions.some(isModel) ? { spendCapUsd: Number(form.spendCapUsd.trim()) } : {}),
+    ...(commentary ? { commentary } : {}),
   };
 }
 
 /** A copy that is safe to print: every key replaced. Nothing on these pages logs a request; this is for anyone who must. */
 export function redacted(request: MatchRequest): MatchRequest {
-  return { ...request, factions: request.factions.map((f) => (f.apiKey === undefined ? { ...f } : { ...f, apiKey: '[key]' })) };
+  return {
+    ...request, factions: request.factions.map((f) => (f.apiKey === undefined ? { ...f } : { ...f, apiKey: '[key]' })),
+    ...(request.commentary ? { commentary: { ...request.commentary, apiKey: '[key]' } } : {}),
+  };
 }
 
 export interface Estimate {

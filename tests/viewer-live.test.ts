@@ -543,6 +543,29 @@ describe('the WebSocket source', () => {
     expect(liveText({ ...base, phase: 'done', spend: [0.1], tickCap: 0 })).toEqual({ head: 'ENDED', detail: 'tick 120 · spent $0.10' });
     expect(liveText({ ...base, phase: 'failed' }).detail).toBe('the match failed');
   });
+
+  it('says how the commentary of a match that is over stands', () => {
+    const base = { tick: 120, tickCap: 120, spend: [0], following: false, error: null, connected: true };
+    const c = { state: 'running' as const, model: 'm', round: 0, toolCalls: 0, outputTokens: 0, notes: 0, shots: 0, usd: 0 };
+    expect(liveText({ ...base, phase: 'commentary', commentary: c })).toEqual({ head: 'COMMENTARY', detail: 'the match is over; the commentator is studying it · 0 notes, 0 shots' });
+    expect(liveText({ ...base, phase: 'commentary', commentary: { ...c, round: 2, notes: 1, shots: 3, usd: 0.5 } }).detail).toBe('the match is over; the commentator is studying it · 1 note, 3 shots · spent $0.50');
+    expect(liveText({ ...base, phase: 'commentary', connected: false, commentary: null }).detail).toBe('reconnecting… · starting');
+    expect(liveText({ ...base, phase: 'done', commentary: { ...c, state: 'done', notes: 2, shots: 1, finished: true } }).detail).toBe('tick 120 / 120 · commentary: 2 notes, 1 shot');
+    expect(liveText({ ...base, phase: 'done', commentary: { ...c, state: 'done', notes: 2, shots: 0, finished: false } }).detail).toBe('tick 120 / 120 · commentary: 2 notes, 0 shots (cut short)');
+    expect(liveText({ ...base, phase: 'done', commentary: { ...c, state: 'failed', message: 'the spending limit was reached, before a note or a shot was written' } }).detail).toBe('tick 120 / 120 · no commentary: the spending limit was reached, before a note or a shot was written');
+    expect(liveText({ ...base, phase: 'done', commentary: { ...c, state: 'failed' } }).detail).toBe('tick 120 / 120 · no commentary: it failed');
+  });
+
+  it('once the commentary has begun no more ticks are waited for, and the source hands its state on', () => {
+    const ctl = new Controller(100, { x: 0, y: 0, zoom: 1 }, 2);
+    ctl.setLive({ phase: 'running', tick: 99, tickCap: 100, connected: true });
+    ctl.follow(true);
+    expect(ctl.live!.following).toBe(true);
+    ctl.setLive({ phase: 'commentary' });
+    ctl.follow(false);
+    ctl.follow(true); // no more than going to the last tick now
+    expect([ctl.live!.following, ctl.state.tick, ctl.state.playing]).toEqual([false, 99, false]);
+  });
 });
 
 describe('following', () => {

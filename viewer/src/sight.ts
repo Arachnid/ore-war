@@ -9,7 +9,8 @@ import type { FactionSight } from './resim-client';
 
 /** A held view this many frames from the one shown is still drawn; further, the map waits under fog. */
 export const HOLD = 20;
-const AHEAD_SECONDS = 0.4, MAX_AHEAD = 64; // MAX_AHEAD: no more than the protocol's MAX_VIEWS
+export const AHEAD_SECONDS = 0.4;
+const MAX_AHEAD = 64; // MAX_AHEAD: no more than the protocol's MAX_VIEWS
 const KEEP = 600; // views remembered, so stepping and scrubbing nearby does not ask again
 
 export interface SightNow {
@@ -27,6 +28,8 @@ export interface SightNow {
 
 export class SightFeed {
   private cache = new Map<string, FactionSight>();
+  /** Views asked for ahead of need (`warm`): kept whatever else comes and goes. */
+  private warmed = new Map<string, FactionSight>();
   private held: FactionSight | null = null;
   private flying = false;
   private failed: string | null = null; // the request that failed, so it is not asked again and again
@@ -40,12 +43,23 @@ export class SightFeed {
   /** Called when a new view is ready to draw. */
   onUpdate(cb: () => void): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
+  private got(key: string): FactionSight | undefined { return this.cache.get(key) ?? this.warmed.get(key); }
+
+  /** Work out a faction's view of `count` frames from `frame` (at most the protocol's MAX_VIEWS) before it is
+   *  wanted, and keep it: a cut that goes there later draws it at once. Rejects if it cannot be had. */
+  async warm(faction: number, frame: number, count = 1): Promise<void> {
+    const source = this.ctl.resimSource;
+    if (!source) throw new Error('re-simulation is not available');
+    for (const s of await source.factionViews(frame, faction, count)) this.warmed.set(`${s.faction}:${s.frame}`, s);
+    this.want(); // it may be the view that is waited for now
+  }
+
   private want(): void {
     const { view: v, tick: frame, playing, speed } = this.ctl.state, source = this.ctl.resimSource;
     if (v === 'truth') { this.held = null; this.error = null; return; }
     if (!source) { this.error = 're-simulation is not available'; return; }
     if (!(this.held?.faction === v && this.held.frame === frame)) {
-      const hit = this.cache.get(`${v}:${frame}`);
+      const hit = this.got(`${v}:${frame}`);
       if (hit) { this.held = hit; this.tell(); }
     }
     if (this.flying) return;
@@ -53,7 +67,7 @@ export class SightFeed {
     // as soon as it is within half the distance asked ahead.
     const ahead = playing ? Math.max(1, Math.min(MAX_AHEAD, Math.ceil(speed * TICKS_PER_SECOND * AHEAD_SECONDS))) : 1;
     let first = frame;
-    while (first < this.ctl.length && first - frame <= ahead / 2 && this.cache.has(`${v}:${first}`)) first++;
+    while (first < this.ctl.length && first - frame <= ahead / 2 && this.got(`${v}:${first}`)) first++;
     if (first >= this.ctl.length || first - frame > ahead / 2) return;
     const key = `${v}:${first}`;
     if (this.failed === key) return;
@@ -70,7 +84,7 @@ export class SightFeed {
       const now = this.ctl.state;
       if (now.view === v && !(this.held?.faction === v && this.held.frame === now.tick)) {
         // The view for the tick shown now, or failing that the nearest of those that came.
-        const best = this.cache.get(`${v}:${now.tick}`) ?? list.reduce<FactionSight | null>((b, s) => (!b || Math.abs(s.frame - now.tick) < Math.abs(b.frame - now.tick) ? s : b), null);
+        const best = this.got(`${v}:${now.tick}`) ?? list.reduce<FactionSight | null>((b, s) => (!b || Math.abs(s.frame - now.tick) < Math.abs(b.frame - now.tick) ? s : b), null);
         if (best && (!this.held || this.held.faction !== v || Math.abs(best.frame - now.tick) <= Math.abs(this.held.frame - now.tick))) { this.held = best; this.tell(); }
       }
       this.want(); // playback has moved on meanwhile

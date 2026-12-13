@@ -1,4 +1,4 @@
-// The room's view of the runner: four calls and a shutdown. The real client speaks the runner's HTTP API to
+// The room's view of the runner: a handful of calls and a shutdown. The real client speaks the runner's HTTP API to
 // the Container's Durable Object; tests bind a fake runner in its place (or hand the room another RunnerClient).
 import type { MatchRequest, RunnerEvent } from '../../src/server/protocol';
 
@@ -9,7 +9,9 @@ export interface RunnerClient {
   events(from: number, signal?: AbortSignal): AsyncIterable<RunnerEvent>;
   /** The gzip replay so far (complete once the match is done). */
   replay(): Promise<Response>;
-  /** Asks the match to end at the next wake-up. */
+  /** The commentary's notes file, or its shots file, as JSON: there once the runner's last status says so; 404 otherwise. */
+  file(what: 'notes' | 'shots'): Promise<Response>;
+  /** Asks the match to end at the next wake-up (or its commentary, after the model call in hand). */
   stop(): Promise<void>;
   /** Shuts the runner down for good. */
   shutdown(): Promise<void>;
@@ -117,6 +119,11 @@ export class HttpRunnerClient implements RunnerClient {
   async replay(): Promise<Response> {
     if (!(await this.target.alive())) throw new RunnerGone('the runner is not running');
     return this.target.fetch(new Request(`${BASE}/replay`));
+  }
+
+  async file(what: 'notes' | 'shots'): Promise<Response> {
+    if (!(await this.target.alive())) throw new RunnerGone('the runner is not running');
+    return this.target.fetch(new Request(`${BASE}/${what}`));
   }
 
   async stop(): Promise<void> {

@@ -8,8 +8,23 @@ export type CreateMatchBody = MatchRequest & { public?: boolean };
 /** `POST /api/matches` answers 201 with this. The stop token is shown this once. */
 export interface CreateMatchResponse { id: string; /** `/m/<id>` */ watchUrl: string; stopToken: string }
 
-/** `starting`: created, the runner not yet begun. Then the runner's phases. */
-export type MatchStatus = 'starting' | 'prep' | 'running' | 'done' | 'failed';
+/** `starting`: created, the runner not yet begun. Then the runner's phases (`commentary`: the match itself is
+ *  over and its replay saved; the commentator is still writing). */
+export type MatchStatus = 'starting' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
+
+/** The commentary of a match that asked for one. */
+export interface MatchCommentary {
+  /** `running` from the match's creation until the commentary is over, the wait for the match included.
+   *  `failed`: it left nothing (see `error`); the match and its replay are unharmed. */
+  state: 'running' | 'done' | 'failed';
+  model: string;
+  /** List-price cost so far; null when not known (yet). */
+  usd: number | null;
+  /** Why it failed, or why it was cut short. Model-free text from the server, safe to show. */
+  error: string | null;
+  /** Set once the file is saved. A match "has a cut" when it has a `shotsUrl`. */
+  notesUrl: string | null; shotsUrl: string | null;
+}
 
 export interface MatchFaction {
   name: string; adapter: AdapterName;
@@ -35,10 +50,14 @@ export interface MatchInfo {
   /** As the runner last reported it, one entry per faction; null before its first report. */
   spend: FactionSpend[] | null;
   public: boolean;
+  /** Counts towards the model ratings (ratings.ts); while the match is live, whether it still can. */
+  rated: boolean;
   /** Set while the match is live (the replay so far) and once a replay is saved. */
   replayUrl: string | null;
   /** Why a failed match failed. */
   error: string | null;
+  /** Null when no commentary was asked for. */
+  commentary: MatchCommentary | null;
 }
 
 /** `GET /api/matches?cursor=`: finished public matches, newest first; `cursor` is null on the last page.
@@ -63,6 +82,12 @@ export type ApiError = ErrorReply;
 export const watchPath = (id: string): string => `/m/${id}`;
 export const matchPath = (id: string): string => `/api/matches/${id}`;
 export const replayPath = (id: string): string => `/api/matches/${id}/replay`;
+/** `GET` answers the notes file (src/commentary/notes.ts) as JSON; 404 when the match has none. */
+export const notesPath = (id: string): string => `/api/matches/${id}/notes`;
+/** `GET` answers the shots file (src/commentary/shots.ts) as JSON; 404 when the match has none. */
+export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
+/** The watch page playing the match's cut, with its notes when it has them. */
+export const cutPath = (id: string, notes: boolean): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}&play=1`;
 
 /** Spend caps for hosted matches, in dollars: what a request without one gets, and the most one may ask for.
  *  (The Worker's vars can change them; these are its defaults and what the setup form assumes.) */
