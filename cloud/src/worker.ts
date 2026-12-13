@@ -1,0 +1,233 @@
+// The Worker: the API under /api, the watch page under /m/:id, and everything else from the static assets.
+import { limitsOf, type Env, type Limits } from './env';
+import type { ApiError, CreateMatchResponse, FactionSpend, GalleryResponse, MatchFaction, MatchInfo } from './protocol';
+import { replayUrlOf } from './room';
+import { BadRequest, readLimitedJson, validateCreate } from './validate';
+
+interface Row {
+  id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
+  map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
+  public: number; replay_key: string | null; stop_token_hash: string; error: string | null;
+}
+
+const ID = /^[a-z0-9]{16}$/;
+const GALLERY_PAGE = 24;
+
+const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
+  Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } });
+const fail = (status: number, error: string, headers: Record<string, string> = {}): Response => json({ error } satisfies ApiError, status, headers);
+
+function hex(bytes: ArrayBuffer | Uint8Array): string {
+  return [...(bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes))].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+export async function sha256(text: string): Promise<string> {
+  return hex(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)));
+}
+/** Compares two strings without the time taken depending on where they differ. */
+export function sameText(a: string, b: string): boolean {
+  const x = new TextEncoder().encode(a), y = new TextEncoder().encode(b);
+  if (x.byteLength !== y.byteLength) return false;
+  return crypto.subtle.timingSafeEqual(x, y);
+}
+function newId(): string {
+  const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789'; // 36 symbols; 252 is the largest multiple of 36 under 256
+  let out = '';
+  while (out.length < 16) for (const b of crypto.getRandomValues(new Uint8Array(24))) if (b < 252 && out.length < 16) out += alphabet[b % 36];
+  return out;
+}
+
+function infoOf(row: Row): MatchInfo {
+  return {
+    id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
+    map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
+    factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
+    public: row.public === 1, replayUrl: row.replay_key ? replayUrlOf(row.id) : null, error: row.error,
+  };
+}
+
+const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
+const rowOf = (env: Env, id: string): Promise<Row | null> => env.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first<Row>();
+
+/** A row is live for as long as its room could still be running it; older "running" rows are leftovers and hold no slot. */
+const liveSince = (limits: Limits, now: number): number => now - limits.wallClockMs - limits.stopGraceMs - 300_000;
+
+async function createMatch(request: Request, env: Env): Promise<Response> {
+  const limits = limitsOf(env);
+  const body = await readLimitedJson(request, limits.maxBodyBytes);
+  const { request: match, isPublic } = validateCreate(body, limits);
+  const now = Date.now();
+
+  // The rate limit: creations from this address in the window, refused ones included.
+  const ipHash = await sha256(`${env.IP_HASH_SALT ?? ''}|${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
+  const recent = await env.DB.batch<{ n: number; oldest: number | null }>([
+    env.DB.prepare('DELETE FROM creations WHERE at <= ?').bind(now - limits.rateWindowMs),
+    env.DB.prepare('SELECT COUNT(*) AS n, MIN(at) AS oldest FROM creations WHERE ip_hash = ?').bind(ipHash),
+  ]);
+  const seen = recent[1].results[0];
+  if (seen.n >= limits.rateMax) {
+    const wait = Math.max(1, Math.ceil(((seen.oldest ?? now) + limits.rateWindowMs - now) / 1000));
+    return fail(429, 'too many matches created from this address; try again later', { 'retry-after': String(wait) });
+  }
+  await env.DB.prepare('INSERT INTO creations (ip_hash, at) VALUES (?, ?)').bind(ipHash, now).run();
+
+  // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
+  const id = newId();
+  const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
+  const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
+  const taken = await env.DB.prepare(
+    `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash)
+     SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8
+     WHERE (SELECT COUNT(*) FROM matches WHERE status = 'running' AND created > ?9) < ?10`,
+  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent).run();
+  if (taken.meta.changes !== 1) return fail(503, 'the server is running as many matches as it allows; try again in a while', { 'retry-after': '60' });
+
+  let started;
+  try {
+    started = await room(env, id).start({ id, created: now, request: match, public: isPublic });
+  } catch {
+    started = { ok: false as const, status: 502, error: 'the match could not be started' };
+    await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ? WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
+  }
+  if (!started.ok) {
+    if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
+    return fail(started.status, started.error);
+  }
+  const response: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
+  return json(response, 201);
+}
+
+async function getMatch(env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  if (row.status === 'running') {
+    const live = await room(env, id).info();
+    if (live) return json(live);
+  }
+  return json(infoOf(row));
+}
+
+async function live(request: Request, env: Env, id: string): Promise<Response> {
+  if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return fail(426, 'expected a WebSocket');
+  if (!(await rowOf(env, id))) return fail(404, 'no such match');
+  const from = new URL(request.url).searchParams.get('from');
+  return room(env, id).fetch(new Request(`http://room/live${from !== null ? `?from=${encodeURIComponent(from)}` : ''}`, { headers: { upgrade: 'websocket' } }));
+}
+
+async function replay(env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  if (row.replay_key) {
+    const object = await env.REPLAYS.get(row.replay_key);
+    if (!object) return fail(404, 'the replay is gone');
+    // The file is a gzip of JSON lines and the viewer unpacks it itself, so it is served as a file, not as an encoding.
+    return new Response(object.body, {
+      headers: {
+        'content-type': 'application/gzip', 'content-length': String(object.size), etag: object.httpEtag,
+        'content-disposition': `attachment; filename="${id}.replay.gz"`,
+        'cache-control': row.status === 'done' ? 'public, max-age=31536000, immutable' : 'no-store',
+      },
+    });
+  }
+  if (row.status !== 'running') return fail(404, 'this match has no replay');
+  return room(env, id).fetch(new Request('http://room/replay'));
+}
+
+async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  let token = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
+  if (!token) {
+    try {
+      const body = (await readLimitedJson(request, 1024)) as { stopToken?: unknown } | null;
+      if (body && typeof body.stopToken === 'string') token = body.stopToken;
+    } catch { /* no usable body: no token */ }
+  }
+  if (!token || token.length > 200 || !sameText(await sha256(token), row.stop_token_hash)) return fail(403, 'the stop token is wrong');
+  if (row.status !== 'running') return fail(409, 'the match is not running');
+  const stopped = await room(env, id).stop();
+  return stopped.ok ? json({ ok: true }, 202) : fail(stopped.status, stopped.error);
+}
+
+async function gallery(request: Request, env: Env): Promise<Response> {
+  const params = new URL(request.url).searchParams;
+  const limit = Math.min(Math.max(Number(params.get('limit')) || GALLERY_PAGE, 1), 100);
+  let before: [number, string] | null = null;
+  const cursor = params.get('cursor');
+  if (cursor) {
+    const match = /^(\d{1,16})-([a-z0-9]{16})$/.exec(cursor);
+    if (!match) return fail(400, 'cursor: not one this server gave out');
+    before = [Number(match[1]), match[2]];
+  }
+  const where = "public = 1 AND status = 'done'";
+  const statement = before
+    ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
+    : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
+  const rows = (await statement.all<Row>()).results;
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  const body: GalleryResponse = { matches: page.map(infoOf), cursor: rows.length > limit && last ? `${last.finished}-${last.id}` : null };
+  if (!before) {
+    // The first page also says what is on now: few rows (the concurrency limit), each asked of its room.
+    const limits = limitsOf(env);
+    const running = (await env.DB.prepare("SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ? ORDER BY created DESC LIMIT 20").bind(liveSince(limits, Date.now())).all<Row>()).results;
+    body.running = (await Promise.all(running.map(async (row) => (await room(env, row.id).info().catch(() => null)) ?? infoOf(row))))
+      .filter((m) => m.status !== 'done' && m.status !== 'failed');
+  }
+  return json(body);
+}
+
+async function api(request: Request, env: Env, path: string): Promise<Response> {
+  const method = request.method;
+  if (path === '/api/matches') {
+    if (method === 'POST') return createMatch(request, env);
+    if (method === 'GET') return gallery(request, env);
+    return fail(405, 'method not allowed', { allow: 'GET, POST' });
+  }
+  const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
+  if (!match) return fail(404, 'not found');
+  const [, id, action] = match;
+  if (!ID.test(id)) return fail(404, 'no such match');
+  if (action === undefined && method === 'GET') return getMatch(env, id);
+  if (action === '/live' && method === 'GET') return live(request, env, id);
+  if (action === '/replay' && method === 'GET') return replay(env, id);
+  if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
+  if (action === undefined || ['/live', '/replay', '/stop'].includes(action)) return fail(405, 'method not allowed');
+  return fail(404, 'not found');
+}
+
+/** The pages. The build has the viewer as index.html and the gallery as gallery.html, so:
+ *   `/m/<id>`      the viewer, following that match; its own files are linked relative to it, so `/m/<file>` is `/<file>`;
+ *   `/`            the gallery, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
+ *   `/index.html`  the viewer, as its links without a match id expect.
+ *  Everything else is the assets' own business. */
+function page(request: Request, env: Env, path: string): Promise<Response> | Response {
+  if (!env.ASSETS) return fail(404, 'not found');
+  if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
+  const url = new URL(request.url);
+  const viewer = env.WATCH_PAGE ?? '/'; // the assets serve index.html at `/` (and redirect `/index.html` there)
+  if (path.startsWith('/m/')) {
+    const rest = path.slice('/m/'.length);
+    url.pathname = ID.test(rest.replace(/\/$/, '')) ? viewer : `/${rest}`;
+  } else if (path === '/index.html') {
+    url.pathname = viewer;
+  } else if (path === '/') {
+    url.pathname = ['match', 'replay', 'live'].some((k) => url.searchParams.has(k)) ? viewer : (env.HOME_PAGE ?? '/gallery');
+  } else {
+    return env.ASSETS.fetch(request);
+  }
+  return env.ASSETS.fetch(new Request(url, request));
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    try {
+      if (path === '/api' || path.startsWith('/api/')) return await api(request, env, path);
+      return await page(request, env, path);
+    } catch (e) {
+      if (e instanceof BadRequest) return fail(e.status, e.message);
+      console.error(`${request.method} ${path}: ${e instanceof Error ? e.message : String(e)}`); // never the request: it may carry keys
+      return fail(500, 'something went wrong');
+    }
+  },
+} satisfies ExportedHandler<Env>;
