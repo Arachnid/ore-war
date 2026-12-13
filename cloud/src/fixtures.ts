@@ -3,7 +3,7 @@
 // started exactly as `POST /api/matches` starts one, without the per-address rate limit.
 import { type ApiError, type Fixture, type FixtureStatus, type FixturesPage } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
-import { adminGate } from './admin';
+import { accessGate } from './admin';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
@@ -78,8 +78,8 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
     const page: FixturesPage = { fixtures: (await upcoming(env)).results.filter((r) => r.public === 1).map(fixtureOf) };
     return json(page);
   }
-  const problem = adminGate(request.headers.get('authorization'), env.ADMIN_TOKEN);
-  if (problem) return fail(problem.status, problem.error, problem.status === 401 ? { 'www-authenticate': 'Bearer' } : {});
+  const admin = await accessGate(request, env);
+  if ('status' in admin) return fail(admin.status, admin.error);
   if (path === '/api/admin/fixtures') {
     if (method === 'POST') return schedule(request, env);
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });

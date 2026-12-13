@@ -1,17 +1,16 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Fixture, FixturesPage, MatchInfo } from '../../src/server/api';
 import type { Env } from '../src/env';
-import { adminGate } from '../src/admin';
+import { accessGate } from '../src/admin';
 import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
-import { ACCESS, BASE, E, app, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
+import { ACCESS, BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
 
 afterEach(cleanUp);
 
 const ENV = E as unknown as Env;
-const ADMIN = { authorization: `Bearer ${ACCESS}` };
-const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = ADMIN): Promise<Response> =>
-  app.fetch(new Request(`${BASE}${path}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...headers } }));
+const call = async (method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> =>
+  app.fetch(new Request(`${BASE}${path}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...(headers ?? await asAdmin()) } }));
 const scripted = (over: Record<string, unknown> = {}) => matchBody({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }], ...over });
 async function schedule(runAt: number, match: Record<string, unknown> = scripted()): Promise<Fixture> {
   const response = await call('POST', '/api/admin/fixtures', { runAt, match });
@@ -26,26 +25,53 @@ async function cron(now = Date.now()): ReturnType<typeof runFixtures> {
   return ran;
 }
 
-describe('the admin token', () => {
-  it('is needed for every admin call, and refuses a wrong one', async () => {
-    for (const [method, path] of [['GET', '/api/admin/fixtures'], ['POST', '/api/admin/fixtures'], ['DELETE', '/api/admin/fixtures/aaaaaaaaaaaaaaaa']] as const) {
+describe('the admin gate (Cloudflare Access)', () => {
+  const paths = [['GET', '/api/admin/fixtures'], ['POST', '/api/admin/fixtures'], ['DELETE', '/api/admin/fixtures/aaaaaaaaaaaaaaaa']] as const;
+  const with_ = (token: string) => ({ 'cf-access-jwt-assertion': token });
+
+  it('refuses every admin call that Access did not sign in', async () => {
+    for (const [method, path] of paths) {
       const none = await call(method, path, undefined, {});
       expect(none.status).toBe(401);
-      expect(none.headers.get('www-authenticate')).toBe('Bearer');
-      expect(await none.json()).toEqual({ error: 'the access code is needed' });
-      const wrong = await call(method, path, undefined, { authorization: `Bearer ${ACCESS.slice(0, -1)}x` });
-      expect(wrong.status).toBe(401);
-      expect(await wrong.json()).toEqual({ error: 'the access code is wrong' });
+      expect(await none.json()).toEqual({ error: 'sign in through Cloudflare Access to use the admin interface' });
     }
-    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: `Basic ${ACCESS}` })).status).toBe(401);
+    // The old access code opens nothing here, and neither does a token in the cookie alone.
+    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: `Bearer ${ACCESS}` })).status).toBe(401);
+    expect((await call('GET', '/api/admin/fixtures', undefined, { cookie: `CF_Authorization=${await accessToken()}` })).status).toBe(401);
     expect((await call('GET', '/api/admin/fixtures')).status).toBe(200);
   });
 
-  it('refuses everyone on a server with no token set', async () => {
-    expect(adminGate(ADMIN.authorization, undefined)).toEqual({ status: 403, error: 'this server has no access code set' });
-    expect(adminGate(ADMIN.authorization, '')).toMatchObject({ status: 403 });
-    expect(adminGate(ADMIN.authorization, ACCESS)).toBeNull();
-    expect(adminGate(null, ACCESS)).toMatchObject({ status: 401 });
+  it('refuses a token that is forged, for another application, from another team, expired or not a token', async () => {
+    const other = (await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair;
+    const good = await accessToken();
+    const [head, body, signature] = good.split('.');
+    const swapped = `${head}.${btoa(JSON.stringify({ ...JSON.parse(atob(body.replace(/-/g, '+').replace(/_/g, '/'))), email: 'someone@else.example' })).replace(/=+$/, '').replace(/\+/g, '-').replace(/\//g, '_')}.${signature}`;
+    const unsigned = `${btoa(JSON.stringify({ alg: 'none' })).replace(/=+$/, '')}.${body}.`;
+    const bad = [
+      await accessToken({}, other.privateKey), await accessToken({ aud: ['another-application'] }), await accessToken({ iss: 'https://evil-team.cloudflareaccess.com' }),
+      await accessToken({ exp: Math.floor(Date.now() / 1000) - 3600 }), swapped, unsigned, 'not.a.token', 'x',
+    ];
+    for (const token of bad) {
+      const response = await call('GET', '/api/admin/fixtures', undefined, with_(token));
+      expect(response.status, token.slice(0, 40)).toBe(401);
+      expect(await response.json()).toEqual({ error: 'the Cloudflare Access sign-in is not valid for the admin interface; sign in again' });
+    }
+    expect((await call('GET', '/api/admin/fixtures', undefined, with_(good))).status).toBe(200);
+  });
+
+  it('names the admin by email, or a service token by its client id', async () => {
+    const request = async (claims?: Record<string, unknown>) => new Request(`${BASE}/api/admin/fixtures`, { headers: with_(await accessToken(claims)) });
+    expect(await accessGate(await request(), ENV)).toEqual({ email: 'admin@example.com' });
+    expect(await accessGate(await request({ email: undefined, common_name: 'abc123.access', sub: '' }), ENV)).toEqual({ email: 'abc123.access' });
+  });
+
+  it('refuses everyone on a server where Access is not set up', async () => {
+    const request = new Request(`${BASE}/api/admin/fixtures`, { headers: await asAdmin() });
+    const off = { status: 403, error: 'the admin interface is switched off on this server (Cloudflare Access is not set up)' };
+    expect(await accessGate(request, { ACCESS_TEAM_DOMAIN: undefined, ACCESS_AUD: 'test-audience-tag' })).toEqual(off);
+    expect(await accessGate(request, { ACCESS_TEAM_DOMAIN: 'https://test-team.cloudflareaccess.com', ACCESS_AUD: '' })).toEqual(off);
+    expect(await accessGate(request, { ACCESS_TEAM_DOMAIN: 'http://test-team.cloudflareaccess.com', ACCESS_AUD: 'test-audience-tag' })).toEqual(off);
+    expect(await accessGate(request, { ACCESS_TEAM_DOMAIN: 'https://test-team.cloudflareaccess.com/', ACCESS_AUD: 'test-audience-tag' })).toEqual({ email: 'admin@example.com' });
   });
 });
 

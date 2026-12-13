@@ -97,7 +97,7 @@ export interface Fixture {
  *  `GET /api/admin/fixtures`: those, then the latest that started, failed or were cancelled. */
 export interface FixturesPage { fixtures: Fixture[] }
 /** `POST /api/admin/fixtures` body: when to start, and the match as `POST /api/matches` takes it. Answers 201 with the Fixture.
- *  Every /api/admin call needs `Authorization: Bearer <the server's admin token>`. */
+ *  Every /api/admin call must come through the server's Cloudflare Access application, which signs the admin in. */
 export interface CreateFixtureBody { runAt: number; match: CreateMatchBody }
 export const FIXTURES_PATH = '/api/fixtures';
 export const ADMIN_FIXTURES_PATH = '/api/admin/fixtures';

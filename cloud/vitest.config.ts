@@ -1,5 +1,6 @@
 // The Worker's tests run inside the Workers runtime (workerd), with local D1, R2 and Durable Objects.
 // The Container binding is replaced by a fake runner (test/worker.ts); no Docker and no Cloudflare account are needed.
+import { generateKeyPairSync } from 'node:crypto';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
@@ -9,6 +10,10 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig(async () => {
   const migrations = await readD1Migrations(path.join(here, 'migrations'));
+  // Stands in for Cloudflare Access: a key made for this run. Its public half is served where the Worker looks for
+  // the team's keys; the private half is bound so the tests can sign the tokens Access would.
+  const access = generateKeyPairSync('rsa', { modulusLength: 2048 });
+  const accessCerts = JSON.stringify({ keys: [{ ...access.publicKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' }] });
   return {
     plugins: [
       cloudflareTest({
@@ -21,6 +26,10 @@ export default defineConfig(async () => {
             ROOM: { className: 'MatchRoom', useSQLite: true },
             RUNNER: { className: 'FakeRunner', useSQLite: true },
           },
+          // The Worker's only outbound call is for the Access keys.
+          outboundService: (request: { url: string }) => (request.url === 'https://test-team.cloudflareaccess.com/cdn-cgi/access/certs'
+            ? new Response(accessCerts, { headers: { 'content-type': 'application/json' } })
+            : new Response('no such host in tests', { status: 502 })),
           serviceBindings: {
             // Stands in for the static assets: answers with the path it was asked for.
             ASSETS: (request: { url: string }) => new Response(`asset ${new URL(request.url).pathname}`),
@@ -36,6 +45,9 @@ export default defineConfig(async () => {
             RUNNER_RETRY_MS: '10',
             IP_HASH_SALT: 'test-salt',
             ADMIN_TOKEN: 'test-access-code-0123456789',
+            ACCESS_TEAM_DOMAIN: 'https://test-team.cloudflareaccess.com',
+            ACCESS_AUD: 'test-audience-tag',
+            TEST_ACCESS_KEY: JSON.stringify(access.privateKey.export({ format: 'jwk' })),
           },
         },
       }),

@@ -36,7 +36,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 5. **Tables.** `npx wrangler d1 migrations apply ore-war --remote`.
 6. **R2.** `npx wrangler r2 bucket create ore-war-replays`.
 7. **The salt for address hashes.** `npx wrangler secret put IP_HASH_SALT` and type any long random text. (The rate limit stores a salted hash of the creator's address, never the address. The first time, Wrangler may ask to create the Worker so it can hold the secret; say yes, or do this step after step 9.)
-8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). `npx wrangler secret put ADMIN_TOKEN` and type a long random text: it is the access code a match with a model or a commentary must come with, and the one every `/api/admin` call (scheduled matches) asks for as `Authorization: Bearer …`, and without it such matches are refused. Skip both for a deployment that only plays scripted factions.
+8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). `npx wrangler secret put ADMIN_TOKEN` and type a long random text: it is the access code a match with a model or a commentary must come with, and without it such matches are refused. Skip both for a deployment that only plays scripted factions.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
 11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0004_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
@@ -113,7 +113,12 @@ A fixture is a match request and a time. The Worker's cron (every minute, `trigg
 
 **`DELETE /api/admin/fixtures/:id`**: cancels one that has not started: `204`; `409` if it is no longer `scheduled`.
 
-Every `/api/admin` call needs `Authorization: Bearer <ADMIN_TOKEN>`: `401` without it or with a wrong one, `403` on a server with no token set.
+Every `/api/admin` call must come through Cloudflare Access (Zero Trust): `401` without a valid Access token for this application, `403` on a server where Access is not set up. To set it up:
+
+1. In the dashboard, **Zero Trust**, **Access**, **Applications**: create a **self-hosted** application on the Worker's hostname with two paths, `admin*` and `api/admin/*` (path-based, so the public pages and the live WebSocket stay open), and a policy that allows the admins' emails. A script can be let in with an Access service token.
+2. Put the team's address and the application's audience tag (the application's **Additional settings**) in `wrangler.jsonc` as the vars `ACCESS_TEAM_DOMAIN` (`https://<team>.cloudflareaccess.com`) and `ACCESS_AUD`, and deploy.
+
+Access signs the admin in and adds a signed token to each request (`Cf-Access-Jwt-Assertion`); the Worker checks its signature against the team's keys, its issuer, its audience and its expiry (`accessGate` in `src/admin.ts`), so a request that reaches the Worker any other way is refused.
 
 When a fixture is due: with a free slot it becomes a match (`status: started`, `matchId`); with every slot taken it waits, in order, for the next run; if the request is refused or the runner does not start it is `failed` with the reason in `error`. A run starts at most 4. A fixture taken by a run that died before finishing is marked `failed` ("the start was interrupted") after ten minutes, not started late.
 
