@@ -155,6 +155,8 @@ export const HARNESS = {
     // What the prompt asks of the cut. Advice, not a rule: a short match may need less.
     cut: { shotsMin: 6, shotsMax: 20, minutesMin: 2, minutesMax: 6 },
   },
+  // looks: whether saving one returns a picture (to models that take images). Off to measure a model's first attempt.
+  look: { preview: true },
 };
 export type Budgets = Pick<typeof HARNESS, 'toolCallsPerWake' | 'outputTokensPerWake' | 'maxTokensPerCall' | 'contextTokens'>;
 /** What one commentary may use. */

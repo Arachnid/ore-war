@@ -30,7 +30,7 @@ export interface LlmAgentOptions {
   wording?: Partial<typeof WORDING>;
 }
 /** The tools of a turn: all the loop needs of a ToolExecutor. `ended`: stop the turn after the calls just made. */
-export interface Toolbox { defs(): ToolDef[]; call(name: string, input: unknown): Promise<{ text: string; isError?: boolean }>; readonly ended: boolean }
+export interface Toolbox { defs(): ToolDef[]; call(name: string, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }>; readonly ended: boolean }
 
 interface Turn { messages: Msg[]; tokens: number }
 
@@ -83,7 +83,11 @@ export class LlmAgent implements Agent {
         if (calls >= B.toolCallsPerWake) results.push({ type: 'tool_result', id: u.id, isError: true, text: `not run: the tool-call budget for ${words.turn} is spent` });
         else if (res.stop === 'max_tokens' && u === uses[uses.length - 1]) results.push({ type: 'tool_result', id: u.id, isError: true, text: 'not run: your reply hit the output limit, so this call may be cut short. Send it again, shorter.' });
         else if (u.badJson !== undefined) { calls++; results.push({ type: 'tool_result', id: u.id, isError: true, text: 'the arguments were not valid JSON' }); }
-        else { calls++; const r = await tools.call(u.name, u.input); results.push({ type: 'tool_result', id: u.id, text: r.text, ...(r.isError ? { isError: true } : {}) }); }
+        else {
+          calls++;
+          const r = await tools.call(u.name, u.input);
+          results.push({ type: 'tool_result', id: u.id, text: r.text, ...(r.isError ? { isError: true } : {}), ...(this.o.vision && r.png ? { pngBase64: Buffer.from(r.png).toString('base64') } : {}) });
+        }
       }
       const over = calls >= B.toolCallsPerWake ? `The tool-call budget for ${words.turn} is spent. The turn is over.`
         : out >= B.outputTokensPerWake ? `The output budget for ${words.turn} is spent. The turn is over.` : '';
@@ -128,6 +132,7 @@ function forReplay(m: Msg): { role: Msg['role']; content: unknown[] } {
   const content: unknown[] = [];
   for (const b of m.content) {
     if (b.type === 'image') continue;
+    if (b.type === 'tool_result' && b.pngBase64) { const { pngBase64: _picture, ...rest } = b; content.push(rest); continue; }
     if (b.type !== 'opaque') { content.push(b); continue; }
     const d = b.data as { type?: string; thinking?: unknown } | null;
     if (d?.type === 'thinking' && typeof d.thinking === 'string' && d.thinking) content.push({ type: 'reasoning', text: d.thinking });

@@ -55,7 +55,7 @@ describe('library', () => {
 
   it('a base design needs no parts and costs nothing', async () => {
     const lib = new Library();
-    expect(await lib.save('home', 'base', undefined, IDLE)).toEqual({ ok: true, cost: 0 });
+    expect(await lib.save('home', 'base', undefined, IDLE)).toEqual({ ok: true, cost: 0, warnings: [] });
     expect(lib.designs.get('home')!.parts).toBeNull();
   });
 

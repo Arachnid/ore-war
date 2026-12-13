@@ -1,5 +1,6 @@
 // The system prompt: the rules as the simulator implements them, with every number read from config.
 import { HARNESS, PARTS, PART_NAMES, RULES, peakWatts, txFuelCost, type Budgets, type Rules } from '../config';
+import { LOOK } from '../look/types';
 import { apiReference } from '../bot/prelude';
 import { START_BUDGET } from '../bot/runtime';
 import { TEST_API } from '../bench/testbench';
@@ -52,6 +53,35 @@ export function tick(): void {
   }
   logi(1, word as i32);
 }`;
+
+/** How an agent gives its units and base a look. Kept close to the brief of the model trial (docs/graphics-trial), which models followed at the first attempt. */
+export const LOOKS = `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
+
+A look is a small block model seen from above, written as two grids of the LEFT half only (the game mirrors it):
+- colour: ${LOOK.hull.rows} strings of exactly ${LOOK.hull.half} characters. Row 0 is the front (the way the bot faces), the last row the rear. Character 0 is the far left edge; the last character is the column next to the centre line.
+- height: ${LOOK.hull.rows} strings of exactly ${LOOK.hull.half} digits, the same layout: how many blocks tall that cell is, 0 to ${LOOK.hull.maxH}. 0 exactly where colour is "."; 1 or more everywhere else.
+Each cell is a solid column from the ground up: no overhangs. The game lights the model, shows it from a tilted camera, and turns it as the bot drives. Small bots should use fewer cells and lower heights than big ones.
+
+Colour letters are roles; the game supplies the colours:
+  .  empty
+  P  your primary colour          S  a darker shade of it
+  A  your accent colour           T  your team colour, which the game assigns for each match
+  D  near-black: tracks, wheels, vents, the inside of a cargo bin
+  L  light steel: barrels, masts, dishes, hooks
+  W  glass                        G  glow: engines, lamps (sparingly)
+  O  ore (in a cargo bin)         B  solar panel blue
+Two factions may pick the same colours, so every look must carry at least ${LOOK.teamCells} cells of T (counted after mirroring): a stripe, a flag, a roof light. The game also draws a ring of your team colour under each unit.
+
+You model everything yourself (a cargo bin is a lowered area of D and O inside higher walls; a dish, panels, a hook), except the gun. A design with a weapon gets a separate turret that the game sets on the hull and turns to aim, so do not draw the gun in the hull grids:
+  turret: { colour: [...], height: [...], pivot_row: n, mount_row: m }
+Its rows are exactly ${LOOK.turret.half} characters (${LOOK.turret.half * 2} cells wide after mirroring), ${LOOK.turret.minRows} to ${LOOK.turret.maxRows} of them, heights 0 to ${LOOK.turret.maxH}. Row 0 is the muzzle; the barrel points to the front. pivot_row is the turret row it turns about; mount_row is the hull row (0..${LOOK.hull.rows - 1}) it sits above. A barrel away from the centre line becomes two barrels.
+
+Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
+
+Syntax only (a deliberately dull crate; do not imitate it):
+  colour: ["........","........","........","........","....DPPP","....DPPP","....DPTT","....DPTT","....DPPP","....DPPP","....DPGG","........","........","........","........","........"]
+  height: ["00000000","00000000","00000000","00000000","00001222","00001222","00001233","00001233","00001222","00001222","00001211","00000000","00000000","00000000","00000000","00000000"]
+Count each row before you write it: ${LOOK.hull.half} characters in a hull, ${LOOK.turret.half} in a turret, ${LOOK.base.half} in a base.`;
 
 const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. Have your bots report what the base needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint and a long step(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
@@ -182,9 +212,13 @@ ${o.examples === false
   ? `# Starting point\n\nYour library is empty. No bot, no base program and no radio scheme is supplied: your faction has exactly the designs you write. A base with no program still builds what you queue.\n\nThese fragments show shapes the compiler accepts. They are notes on the language, not a bot:\n\`\`\`ts\n${LANGUAGE_NOTES}\n\`\`\``
   : `# Example designs\n\nThese are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
 
+# Looks
+
+${LOOKS}
+
 # Your turn
 
-- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : ''}.
+- Tools: save_design, set_look, set_livery, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : ''}.
 ${match1
   ? `- In your one wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends, and with it your part in the match. Call end_turn when you are done.`
   : `- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.\n- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.`}

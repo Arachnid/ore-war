@@ -18,6 +18,8 @@ import { copyViewerDist } from './viewer-build';
 const root = join(__dirname, '..');
 let server: http.Server, browser: Browser, page: Page, url: string, model: ReplayModel;
 const errors: string[] = [];
+/** What the browser logs for a file that is not there: the recording is asked for a notes file the server has not got. */
+const MISSING = /Failed to load resource/;
 const cuts = new Map<string, string>(); // what the server gives at /cuts/<name>
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
 /** Text that would do harm if the page took it as HTML. */
@@ -83,7 +85,7 @@ beforeAll(async () => {
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('console', (m) => { if (m.type() === 'error' && !MISSING.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
 }, 120_000);
 
@@ -128,7 +130,7 @@ describe('viewer, director', () => {
     expect(lead).toBe(TITLE.length * 50);
     expect(total).toBe(lead + 2000 + HOSTILE.length * 50 + 2000);
     const sampled = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    sampled.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+    sampled.on('console', (m) => { if (m.type() === 'error' && !MISSING.test(m.text())) errors.push(m.text()); });
     sampled.on('pageerror', (e) => errors.push(String(e)));
     await sampled.addInitScript(SAMPLER);
     const mine = page;
