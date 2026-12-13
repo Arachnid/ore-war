@@ -3,7 +3,8 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, listRatings, type MatchInfo, type ModelRating } from './api';
 import { $, h } from './dom';
-import { matchDate, resultDetail, resultWords } from './format';
+import { matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
+import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
@@ -58,17 +59,40 @@ function onAir(m: MatchInfo | undefined): void {
   $('onair-where').textContent = `${ticks}${String(m.map)}`;
 }
 
+/** The match of the day: its result as the headline, a picture of its map when the maps can be had. */
+function feature(m: MatchInfo | null): void {
+  const box = $('motd');
+  box.hidden = !m;
+  if (!m) return;
+  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl) : null;
+  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
+  link.href = pic.href = $<HTMLAnchorElement>('motd-watch').href = href;
+  link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
+  $('motd-detail').textContent = resultDetail(m);
+  cutLink.hidden = !cut;
+  if (cut) cutLink.href = cut;
+  void fetch(new URL('maps/index.json', document.baseURI)).then((res) => (res.ok ? res.json() as Promise<MapIndex> : null)).then((index) => {
+    const map = index?.maps.find((x) => x.name === m.map);
+    if (!map) return;
+    const canvas = $<HTMLCanvasElement>('motd-map');
+    canvas.setAttribute('aria-label', describeMap(map));
+    drawPreview(canvas, mapPreview(map), 420);
+    pic.hidden = false;
+  }).catch(() => { /* no picture: the words stand alone */ });
+}
+
 async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
     const page = await listMatches();
     onAir((page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting'));
+    feature(matchOfTheDay(page.matches));
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);
     list.replaceChildren(...done.map(resultRow));
     box.hidden = done.length > 0;
     if (!done.length) box.replaceChildren(h('p', {}, 'No matches have finished yet.'));
-  } catch (e) { list.replaceChildren(); failed(box, 'matches', e, () => { void results(); }); }
+  } catch (e) { list.replaceChildren(); feature(null); failed(box, 'matches', e, () => { void results(); }); }
 }
 
 void standings();

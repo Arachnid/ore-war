@@ -55,6 +55,12 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
   return { text: `${and(won)} beat ${and(rest)}`, winners: won };
 }
 
+/** The match to lead the front page with: the newest finished one whose commentary left a cut, or else the newest finished one. */
+export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
+  const done = matches.filter((m) => m.status === 'done');
+  return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
+}
+
 /** Under a result: the map, the length, and the model when every faction ran the same one. */
 export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
   const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted'));

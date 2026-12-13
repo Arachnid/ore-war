@@ -54,6 +54,14 @@ describe('home', () => {
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
     expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR claude-opus-5-5 v claude-opus-5-5 tick 1,200 / 6,000 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    // The match of the day leads the page, above the standings: the newest finished match, its map drawn.
+    expect(await page.locator('#motd-link').innerText()).toBe('claude-opus-5-5 beat claude-sonnet-5-5');
+    expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#motd-cut').isHidden()).toBe(true);
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#brand svg').count()).toBe(1);
+    expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/favicon\.svg$/);
     expect(await page.locator('#results a').count()).toBeGreaterThan(0);
     expect(await page.locator('#results a').count()).toBeLessThanOrEqual(5);
     expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('Standings');
@@ -79,6 +87,7 @@ describe('home', () => {
     await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
+    expect(await page.locator('#motd').isHidden()).toBe(true);
   });
 
   it('reports a failed load and loads again on request', async () => {

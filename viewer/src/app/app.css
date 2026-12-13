@@ -20,7 +20,8 @@ a:hover { color: var(--dim); }
 
 #top { max-width: 1216px; margin: 0 auto; padding: 22px 32px 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 40px; }
 #top::after { content: ""; flex: 0 0 100%; border-bottom: 4px solid var(--text); margin-top: 2px; }
-#brand { text-decoration: none; font: 800 44px/0.9 var(--display); letter-spacing: -0.03em; color: var(--text); }
+#brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 800 44px/0.9 var(--display); letter-spacing: -0.03em; color: var(--text); }
+#brand svg { width: 0.86em; height: 0.86em; flex: none; }
 #top nav { display: flex; flex-wrap: wrap; gap: 4px 28px; flex: 1 1 320px; align-items: center; font-weight: 500; }
 #top nav a { color: var(--text); text-decoration: none; padding: 10px 0; border-bottom: 3px solid transparent; }
 #top nav a:hover { color: var(--dim); }
@@ -116,7 +117,17 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--ba
 #done code { background: var(--well); border: 1px solid var(--edge); border-radius: 0; padding: 3px 6px; }
 
 /* home */
-.hero { font-size: 56px; max-width: 720px; margin-bottom: 20px; }
+.hero { font-size: 48px; margin-bottom: 20px; }
+.motd { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; margin-bottom: 40px; }
+.motd > * { flex: 1 1 420px; min-width: 0; }
+.motd .pic { display: grid; place-items: center; background: #1b1f24; aspect-ratio: 16 / 9; }
+.motd canvas { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
+.motd h2 { font-size: 44px; line-height: 1.02; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.motd h2 a { text-decoration: none; }
+.motd .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
+.kicker { font: 14px var(--mono); color: var(--dim); text-transform: uppercase; margin: 0 0 12px; }
+.kicker mark { background: var(--accent); color: var(--text); font-weight: 600; padding: 2px 8px; }
+h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .hero mark { background: var(--accent); color: inherit; padding: 0 6px; }
 .standings { width: 100%; border-collapse: separate; border-spacing: 0; }
 .standings th, .standings td { padding: 14px 12px; border-bottom: 1px solid var(--edge); text-align: left; }
@@ -144,7 +155,8 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--ba
   main { padding: 20px 20px 48px; }
   h1 { font-size: 36px; }
   .hm { display: none; }
-  .hero { font-size: 40px; }
+  .hero { font-size: 36px; }
+  .motd h2 { font-size: 32px; }
   .standings th, .standings td { padding: 12px 6px; }
   .standings .who { font-size: 18px; }
   .standings .rating { font-size: 18px; }

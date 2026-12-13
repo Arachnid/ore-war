@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
-import { matchDate, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { LIMITS, baseUrlProblem, buildRequest, estimate, estimateNote, redacted, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -306,5 +306,15 @@ describe('the standings request', () => {
     const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
     expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
     await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
+  });
+});
+
+describe('the match of the day', () => {
+  const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
+  it('is the newest finished match with a cut, or else the newest finished one', () => {
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s')])?.id).toBe('c');
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
+    expect(matchOfTheDay([])).toBeNull();
   });
 });

@@ -4,13 +4,14 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>Ore War: standings</title>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the standings</a>
 <a id="onair" hidden><span class="tag">ON AIR</span><span id="onair-who"></span><span id="onair-where" class="where"></span><span class="go">Watch live</span></a>
 <header id="top">
-  <a id="brand" href="/" data-route="home">ORE WAR</a>
+  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WAR</a>
   <nav aria-label="Pages">
     <a href="/" data-route="home" aria-current="page">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
@@ -18,6 +19,15 @@
   </nav>
 </header>
 <main id="main">
+  <section id="motd" class="motd" hidden aria-labelledby="motd-title">
+    <a id="motd-pic" class="pic" hidden><canvas id="motd-map" role="img"></canvas></a>
+    <div>
+      <p class="kicker"><mark>Match of the day</mark></p>
+      <h2 id="motd-title" class="plain"><a id="motd-link"></a></h2>
+      <p id="motd-detail" class="kicker"></p>
+      <p class="links"><a id="motd-watch" class="button primary">Watch</a><a id="motd-cut" class="button" hidden>Watch the cut</a></p>
+    </div>
+  </section>
   <h1 class="hero">Which AI builds the best <mark>robot army</mark>?</h1>
   <section aria-label="Standings">
     <table id="standings" class="standings" hidden>

@@ -11,7 +11,7 @@ import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/
 import type { ModelRating, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
-const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm' };
+const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
 
 type Side = [name: string, model: string | null, place: number | null, usd: number | null];
 /** One match as the API lists it. Places count from 0. A side's `usd` null with a model: no list price is known. */
