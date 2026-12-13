@@ -325,6 +325,17 @@ export class Scene {
     };
   }
 
+  /** Put a layer over everything else on the map, for another part of the viewer to draw on (notes-view.ts).
+   *  It moves and zooms with the map; positions on it are in map pixels, CELL to a cell. */
+  addOverlay(layer: Container): void { this.world.addChild(layer); }
+  /** Where a unit or wreck is drawn now, in map pixels, and how big; null when it is not on the map as shown. */
+  drawnAt(id: number): { x: number; y: number; r: number } | null {
+    const u = this.units.get(id);
+    if (u?.box.visible) return { x: u.box.x, y: u.box.y, r: (u.view.kind === 'base' ? 27 : 17) * u.box.scale.x };
+    const w = this.wrecks.get(id);
+    return w?.visible ? { x: w.x, y: w.y, r: 15 } : null;
+  }
+
   /** Where a unit was at a frame, in map pixels; looks one frame back for a unit that has just died. */
   private where(id: number, frame: number): { x: number; y: number } | null {
     for (const f of [frame, frame - 1]) {
