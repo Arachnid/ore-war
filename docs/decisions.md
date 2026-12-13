@@ -17,6 +17,15 @@ The owner asked: "In one shot mode, the agent should get a summary that's equiva
 - **[call]** A wake-up report, and so an update, now says when a bot was scrapped at the base ("unit 12 scrapped at your base for 40 ore"). A base program can scrap by itself since one-shot play, and the agent was not told.
 - **Open pull request 3** (live-match findings) adds more summaries to the old report: the factory standing idle, the fuel store running low, designs standing still or dry, deposits running out. Each can be read off the updates, so by the owner's rule they are obsolete too; they are not on master and are left to that pull request.
 
+## 2026-12-13: design-editing tools
+
+From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
+
+### `edit_design`: change part of a saved source
+- **Chosen:** `edit_design` takes a design name and a list of edits, each `{ old_string, new_string, replace_all? }`. They are made in order, the result is compiled once and saved under the same name with its parts and look. All or nothing: if an edit does not apply or the result does not compile, the design is unchanged. `old_string` must be found exactly once unless `replace_all` is set; when it is found more often the answer gives the line numbers. At most 20 edits a call. Offered in prep and in matches.
+- **Why a list:** a rename and the like only compile together, and each compile is a tool call out of the agent's budget.
+- **Revisit:** it edits designs only, not saved tests (a test is run by sending it, so there is nothing to save a resend of).
+
 ## 2026-12-13: model ratings
 
 Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.

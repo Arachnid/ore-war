@@ -387,8 +387,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The pages ----
 
   function page(res: http.ServerResponse, url: URL): void {
-    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/gallery.html');
-    // As the Worker's assets do: `/new` is new.html.
+    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/home.html');
+    // As the Worker's assets do: `/new` is new.html, `/matches` is matches.html.
     const file = [resolve(dist, `.${to}`), resolve(dist, `.${to}.html`)].find((f) => f.startsWith(dist + sep) && existsSync(f) && statSync(f).isFile());
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
@@ -417,7 +417,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (!existsSync(join(ROOT, 'viewer', 'dist', 'gallery.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
+  if (!existsSync(join(ROOT, 'viewer', 'dist', 'home.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
   const allowPrivate = process.env.RUNNER_ALLOW_PRIVATE === '1';
   void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, allowPrivate, log: console.log }).then((h) => {
     console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);

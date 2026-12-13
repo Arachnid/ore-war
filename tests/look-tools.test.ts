@@ -179,7 +179,7 @@ describe('looks in the rulebook and the conversation', () => {
     expect(text).toContain('T  your team colour, which the game assigns for each match');
     expect(text).toContain('16 strings of exactly 8 characters');
     expect(text).toContain('at least 4 cells of T');
-    expect(text).toMatch(/Tools: save_design, set_look, set_livery, /);
+    expect(text).toMatch(/Tools: save_design, edit_design, set_look, set_livery, /);
   });
   it('the syntax example in the rules is itself a valid look', () => {
     const text = systemPrompt({ mode: 'prep', budgets: HARNESS });

@@ -37,7 +37,10 @@ let jobs = 0;
 let busy = 0; // compiles in hand: the worker keeps the process alive while there is one
 
 function startCompiler(): Compiler {
-  const w = new Worker(new URL('./asc-worker.mjs', import.meta.url), { stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } });
+  // `execArgv: []`: the worker is plain JavaScript and must not inherit this process's loaders. Under tsx (how the
+  // runner is started) the inherited loader put the whole compiler through a transform on every start: 30 s on half
+  // a vCPU, against 3 s without it.
+  const w = new Worker(new URL('./asc-worker.mjs', import.meta.url), { execArgv: [], stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } });
   w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
   const ready = new Promise<boolean>((done) => {
     const settle = (ok: boolean) => { clearTimeout(timer); w.off('message', onMessage); w.off('exit', onGone); w.off('error', onGone); done(ok); };

@@ -1,5 +1,6 @@
 // The setup form: map, factions, limits; sends one MatchRequest and shows where to watch.
 // An API key typed here lives only in its input and in the body of the one request: never in the address, storage or the console.
+import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
 import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';

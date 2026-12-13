@@ -124,7 +124,8 @@ A dropped file that is plainly a shots file (JSON with `shots` and no `notes`) i
 
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
 
-- `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
+- `viewer/home.html`, served at `/`: the standings from `GET /api/ratings` (rating with its uncertainty, won-drawn-lost, matches), a bar for the match on air, the five latest results and the rules in four lines.
+- `viewer/matches.html`, served at `/matches`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
 - `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, keys, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
 
 The form's **Commentary** section is off by default. Switched on, it asks for the commentator's model (Anthropic or OpenAI-compatible, model name, base URL, API key) and a spending limit of its own (5 dollars unless changed, at most 15), and the request carries them as `commentary`. The gallery marks a finished match that has a cut and links straight to it.
@@ -362,7 +363,7 @@ npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (
 npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`, then the two `cloud` commands.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the same suite split over four machines (`npm run coverage:shard -- --shard=1/4` and so on), then merges their results and holds the thresholds over the whole (`npm run coverage:merge`); the type check and the two `cloud` commands run alongside.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 
