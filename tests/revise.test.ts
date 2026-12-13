@@ -20,7 +20,7 @@ import { open } from './helpers';
 const root = join(__dirname, '..');
 const small = (name: string): MapFile => ({
   name, width: 32, height: 14, rows: open(32, 14),
-  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'fuel', amount: 400 }, { x: 26, y: 5, kind: 'fuel', amount: 400 }],
+  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
 });
 const game = (result: 1 | 0 | -1, hp: [number, number], o: Partial<SeriesGame> = {}): SeriesGame => ({ map: 'm', seed: 1, site: 0, ticks: 100, result, hp, killedAt: -1, ...o });

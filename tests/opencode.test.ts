@@ -1,0 +1,99 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from 'vitest';
+import { OpenCodeHarness } from '../src/devbox/opencode';
+
+/** Just enough of `opencode serve` (its v1 session API) to drive: `reply` answers each prompt. */
+function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object } | 'fail'>) {
+  const messages: { info: { id: string; role: string; error?: object }; parts: unknown[] }[] = [];
+  const seen: { method: string; url: string; auth?: string; body?: any }[] = [];
+  let n = 0, aborted: () => void = () => {};
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', async () => {
+      const body = raw ? JSON.parse(raw) : undefined;
+      seen.push({ method: req.method!, url: req.url!, auth: req.headers.authorization, body });
+      const send = (status: number, v: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+      const path = req.url!.split('?')[0];
+      if (req.method === 'POST' && path === '/session') return send(200, { id: 'ses_1' });
+      if (req.method === 'GET' && path === '/session/ses_1/message') return send(200, messages);
+      if (req.method === 'POST' && path === '/session/ses_1/abort') { aborted(); return send(200, true); }
+      if (req.method === 'POST' && path === '/session/ses_1/message') {
+        messages.push({ info: { id: `u${++n}`, role: 'user' }, parts: [{ type: 'text', text: body.parts[0].text }] });
+        const r = await reply(body.parts[0].text, new Promise((ok) => (aborted = ok)));
+        if (r === 'fail') return send(500, { message: 'boom' });
+        const m = { info: { id: `a${n}`, role: 'assistant', ...(r.error ? { error: r.error } : {}) }, parts: r.parts };
+        messages.push(m);
+        return send(200, m);
+      }
+      send(404, {});
+    });
+  });
+  return { server, seen, listen: () => new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))) };
+}
+
+let open: http.Server | undefined;
+afterEach(() => { open?.close(); open = undefined; });
+const step = (input: number, output: number) => ({ type: 'step-finish', tokens: { input, output, reasoning: 1, cache: { read: 10, write: 2 } } });
+
+describe('OpenCode as the harness', () => {
+  it('keeps one session for every turn, and reports what each turn said, did and spent', async () => {
+    const fake = fakeOpenCode(async (text) => ({ parts: [
+      { type: 'step-start' }, { type: 'reasoning', text: 'think' },
+      { type: 'tool', callID: 'c1', tool: 'bash', state: { status: 'completed', input: { command: 'orewar help' }, output: 'x'.repeat(5000) } },
+      { type: 'tool', callID: 'c2', tool: 'edit', state: { status: 'error', input: {}, error: 'no such file' } },
+      { type: 'tool', callID: 'c3', tool: 'read', state: { status: 'running', input: {} } },
+      step(3, 4), { type: 'text', text: `did ${text}` }, step(5, 6),
+    ] }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen() + '/', directory: '/work', model: 'anthropic/claude-haiku-5.5', password: 'pw' });
+    const r1 = await h.turn('first', new AbortController().signal);
+    const r2 = await h.turn('second', new AbortController().signal);
+    expect(fake.seen.filter((s) => s.url.startsWith('/session?'))).toHaveLength(1);
+    const prompt = fake.seen.find((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message'))!;
+    expect(prompt.url).toContain('directory=%2Fwork');
+    expect(prompt.auth).toBe(`Basic ${Buffer.from('opencode:pw').toString('base64')}`);
+    expect(prompt.body.model).toEqual({ providerID: 'cloudflare-ai-gateway', modelID: 'anthropic/claude-haiku-5.5' });
+    // Every prompt token counts as input, cached or not (OpenCode counts the cached ones apart), so the price is right.
+    expect(r1.usage).toEqual({ calls: 2, input: 32, output: 12, cacheRead: 20, cacheWrite: 4 });
+    expect(r1.error).toBeUndefined();
+    const [said, results, ...rest] = r1.transcript as any[];
+    expect(said.content.map((b: any) => b.type)).toEqual(['reasoning', 'tool_use', 'tool_use', 'tool_use', 'text']);
+    expect(results.content[0].text).toMatch(/\(cut off\)$/);
+    expect(results.content[0].text.length).toBeLessThan(4100);
+    expect(results.content[1]).toEqual({ type: 'tool_result', id: 'c2', text: 'no such file', isError: true });
+    expect(results.content[2].text).toBe('(running)');
+    expect(rest).toEqual([]);
+    expect(JSON.stringify(r2.transcript)).toContain('did second');
+    expect(JSON.stringify(r2.transcript)).not.toContain('did first');
+  });
+
+  it('aborts the session when the game ends the turn, and does not call that a failure', async () => {
+    const fake = fakeOpenCode(async (_t, abort) => { await abort; return { parts: [], error: { message: 'aborted' } }; });
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm', provider: 'p' });
+    const stop = new AbortController();
+    setTimeout(() => stop.abort(), 50);
+    const r = await h.turn('go', stop.signal);
+    expect(r.error).toBeUndefined();
+    expect(fake.seen.some((s) => s.url.startsWith('/session/ses_1/abort'))).toBe(true);
+    expect(await h.turn('again', stop.signal)).toEqual({});
+  });
+
+  it('reports a model error or a server failure as the turn\'s error', async () => {
+    let fail = false, shape = 0;
+    const errors = [{ message: 'Provider request failed with HTTP 401' }, { name: 'APIError', data: { message: 'Forbidden', statusCode: 403 } }, { name: 'UnknownError' }];
+    const fake = fakeOpenCode(async () => (fail ? 'fail' : { parts: [], error: errors[shape++] }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm' });
+    const r = await h.turn('go', new AbortController().signal);
+    expect(r.error).toMatch(/401/);
+    expect(JSON.stringify(r.transcript)).toContain('[error: Provider request failed');
+    // OpenCode's own shape: a name, and the message and status under data.
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('Forbidden (HTTP 403)');
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('UnknownError');
+    fail = true;
+    expect((await h.turn('go', new AbortController().signal)).error).toMatch(/answered 500/);
+  });
+});

@@ -4,8 +4,13 @@ import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
 import type { Livery, Look } from '../look/types';
 
-/** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command). */
-export const REPLAY_VERSION = 4;
+/** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command).
+ *  7: forests ('^' in the map, `trees` in tick records; `chops`, who shot which tree, from soon after: a replay
+ *  without them only lacks the shots at trees, and plays and re-runs the same). */
+export const REPLAY_VERSION = 7;
+/** The oldest version this program can read and re-run. A version 6 replay has no forest, and a match without forest
+ *  plays and hashes exactly as it did then. Before 6 the rules were different (the siege). */
+export const OLDEST_READABLE_VERSION = 6;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;

@@ -19,9 +19,9 @@ WALLS = [
 # Deposits, as (x, y, kind, amount), each repeated at every quarter turn.
 DEPOSITS = [
     (9, 8, 'ore', 1200),     # home ore
-    (12, 5, 'fuel', 5000),   # home fuel
+    (12, 5, 'crystal', 500),   # home crystal
     (15, 16, 'ore', 1000),   # second ore, a walk away
-    (23, 7, 'fuel', 4000),   # shared with the next site round
+    (23, 7, 'crystal', 400),   # shared with the next site round
     (23, 23, 'ore', 750),    # the middle: four cells, 3000 in all
 ]
 SITE = (5, 5)
@@ -41,8 +41,11 @@ sites = [{'x': x, 'y': y} for x, y in four(*SITE)]
 for s in sites:
     assert grid[s['y']][s['x']] == '.'
 
+from forests import add_forests
+print(f'forest cells: {add_forests(grid, four, sites, deposits, seed=13)}')
+
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "ridge-four",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
+body = ['{', '  "name": "ridge-four",', '  "biome": "mesa",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(d) + (',' if i < len(deposits) - 1 else '') for i, d in enumerate(deposits)]

@@ -18,24 +18,27 @@ export const TEST_API: ApiFn[] = [
   f('world(w: i32, h: i32): void', 'Start an empty w×h world (8..64). Call first. Factions 0..3 exist, with no bases.'),
   f('wall(x: i32, y: i32): void', 'Put a mountain in a cell: it stops movement and sight.'),
   f('water(x: i32, y: i32): void', 'Put water in a cell: it stops movement only.'),
-  f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or FUEL deposit in a cell.'),
+  f('forest(x: i32, y: i32): void', `Put a tree in a cell: it stops movement, sight and shots, like a mountain, until bots shoot its ${RULES.forestHp} hit points away with fireAt.`),
+  f('forestHp(x: i32, y: i32): i32', 'Hit points of the tree in a cell, or 0 if there is none (never was, or felled).'),
+  f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or CRYSTAL deposit in a cell.'),
   f('base(faction: i32, x: i32, y: i32): i32', 'Give a faction a base. Returns its unit id.'),
   f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
   f('setBlueprint(faction: i32, slot: i32, design: string): void', `Give that faction's base one of your saved bot designs as the blueprint in a slot (0..${RULES.blueprintMax - 1}), for its program to build() and reflash() from. Fill slots in order from 0.`),
   f('queueLength(faction: i32): i32', 'Builds in that faction\'s factory queue.'),
-  f('setStore(base: i32, ore: i32, fuel: i32): void', 'Set the ore and fuel stores of a base (by its unit id): a rich base to test what a base program builds, or a poor one to test what it does when it cannot.'),
+  f('setStore(base: i32, ore: i32, crystal: i32): void', 'Set the ore and crystal stores of a base (by its unit id): a rich base to test what a base program builds, or a poor one to test what it does when it cannot.'),
   f('builtCount(faction: i32): i32', 'How many bots that faction\'s factory has finished in this test.'),
   f('builtBot(faction: i32, i: i32): i32', 'The unit id of the i-th bot that faction\'s factory finished (0 is the first), or 0. It stays in the list if the bot dies: ask alive().'),
   f('botCount(faction: i32): i32', 'How many living bots that faction has now: placed by spawn, built by its base, or taken over.'),
   f('botAt(faction: i32, i: i32): i32', 'The unit id of the i-th of them, oldest first, or 0.'),
   f('unitRuns(unit: i32, design: string): i32', '1 if the unit (a bot or a base) runs the program of your saved design of that name.'),
-  f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, tank full. Returns its unit id, or 0.'),
+  f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, battery full. Returns its unit id, or 0.'),
   f('touchPacket(from: i32, to: i32, ptr: i32, len: i32): void', `Hand unit "to" a touch packet (at most ${RULES.touchBytes} bytes) as if unit "from" had sent it, with from's true id and faction: a base giving a bot its orders, or an enemy trying to. They need not be side by side. Read on the next step. Use sendTouch().`),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
   f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another A bot placed by spawn carries its own program.'),
-  f('setFuel(unit: i32, amount: i32): void', 'Set a unit\'s fuel.'),
+  f('setCharge(unit: i32, wattTicks: i32): void', 'Set the charge in a bot\'s battery, in watt-ticks (at most what it holds).'),
+  f('setCrystal(unit: i32, amount: i32): void', 'Set the crystal in a base\'s store.'),
   f('setHp(unit: i32, amount: i32): void', 'Set a unit\'s hit points. 0 kills it on the next tick.'),
-  f('setCargo(unit: i32, ore: i32, fuel: i32): void', 'Set a bot\'s cargo.'),
+  f('setCargo(unit: i32, ore: i32, crystal: i32): void', 'Set a bot\'s cargo.'),
   f('inject(channel: i32, word: i32, x: i32, y: i32, power: i32): void', 'Transmit one word from a position, as if an unseen unit sent it. Heard on the next step.'),
   f('step(n: i32): void', 'Advance n ticks.'),
   f('tickNow(): i32', 'Current tick.'),
@@ -43,9 +46,10 @@ export const TEST_API: ApiFn[] = [
   f('unitX(unit: i32): i32', 'x, or -1.'),
   f('unitY(unit: i32): i32', 'y, or -1.'),
   f('unitHp(unit: i32): i32', 'Hit points.'),
-  f('unitFuel(unit: i32): i32', 'Fuel.'),
+  f('unitCharge(unit: i32): i32', 'Watt-ticks in a bot\'s battery.'),
+  f('unitCrystal(unit: i32): i32', 'Crystal in a base\'s store.'),
   f('unitCargoOre(unit: i32): i32', 'Cargo ore (a base: ore store).'),
-  f('unitCargoFuel(unit: i32): i32', 'Cargo fuel.'),
+  f('unitCargoCrystal(unit: i32): i32', 'Cargo crystal.'),
   f('unitFaction(unit: i32): i32', 'The faction it belongs to now, or -1. A bot flashed by another faction changes sides.'),
   f('unitLinked(unit: i32): i32', '1 if the unit has a relay chain to its base.'),
   f('sentCount(unit: i32): i32', 'How many words the unit has transmitted so far.'),
@@ -59,7 +63,7 @@ export const TEST_API: ApiFn[] = [
 
 const TEST_PRELUDE =
   declarations(TEST_API) +
-  ' const ORE: i32 = 4; const FUEL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
+  ' const ORE: i32 = 4; const CRYSTAL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
   ' function sendTouch(from: i32, to: i32, data: StaticArray<u8>): void { touchPacket(from, to, changetype<i32>(data), data.length); }';
 
 export const TEST_TARGET: CompileTarget = {
@@ -125,16 +129,18 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         if (match) { fail('world() may only be called once'); return; }
         if (!(w >= 8 && w <= 64 && h >= 8 && h <= 64)) { fail('world size must be 8..64'); return; }
         match = new Match({
-          map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), deposits: [], sites: [] },
+          map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), forest: new Uint8Array(w * h), deposits: [], sites: [] },
           seed: 1, factions: [0, 1, 2, 3].map((i) => ({ name: 'f' + i, site: null })),
         });
       },
       wall: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.walls[y * m.map.width + x] = 1; },
       water: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.water[y * m.map.width + x] = 1; },
+      forest: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.forest[y * m.map.width + x] = m.rules.forestHp; },
+      forestHp: (x, y) => { const m = need(); return m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height ? m.map.forest[y * m.map.width + x] : 0; },
       deposit: (x, y, kind, amount) => {
         const m = need(); if (!m) return;
         if (x < 0 || y < 0 || x >= m.map.width || y >= m.map.height || amount <= 0) { fail('deposit must be inside the world with a positive amount'); return; }
-        m.state.deposits.push({ x, y, kind: kind === 5 ? 'fuel' : 'ore', amount });
+        m.state.deposits.push({ x, y, kind: kind === 5 ? 'crystal' : 'ore', amount });
       },
       base: (faction, x, y) => { const m = need(); if (!m) return 0; try { return m.addBase(faction, x, y).id; } catch (e) { fail((e as Error).message); return 0; } },
       setBaseProgram: (faction, namePtr) => {
@@ -154,10 +160,10 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         prints[slot] = id;
       },
       queueLength: (faction) => need()?.state.factions[faction]?.queue.length ?? 0,
-      setStore: (id, ore, fuel) => {
+      setStore: (id, ore, crystal) => {
         const u = unit(id);
-        if (!u || u.kind !== 'base') { fail(`setStore: unit ${id} is not a base (setCargo and setFuel are for bots)`); return; }
-        u.ore = Math.max(0, ore); u.fuel = Math.max(0, fuel);
+        if (!u || u.kind !== 'base') { fail(`setStore: unit ${id} is not a base (setCargo and setCharge are for bots)`); return; }
+        u.ore = Math.max(0, ore); u.crystal = Math.max(0, crystal);
       },
       builtCount: (faction) => built.get(faction)?.length ?? 0,
       builtBot: (faction, i) => built.get(faction)?.[i] ?? 0,
@@ -177,9 +183,10 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         const d = designId(m, str(namePtr), u.faction, 'bot');
         if (d >= 0) u.firmware = d;
       },
-      setFuel: (id, n) => { const u = unit(id); if (u) u.fuel = Math.max(0, n); },
+      setCharge: (id, n) => { const u = unit(id); if (u && u.kind === 'bot') match!.setCharge(u, n); },
+      setCrystal: (id, n) => { const u = unit(id); if (u && u.kind === 'base') u.crystal = Math.max(0, n); },
       setHp: (id, n) => { const u = unit(id); if (u) u.hp = n; },
-      setCargo: (id, ore, fuel) => { const u = unit(id); if (u && u.kind === 'bot') { u.ore = Math.max(0, ore); u.cargoFuel = Math.max(0, fuel); } },
+      setCargo: (id, ore, crystal) => { const u = unit(id); if (u && u.kind === 'bot') { u.ore = Math.max(0, ore); u.cargoCrystal = Math.max(0, crystal); } },
       inject: (ch, word, x, y, power) => { const m = need(); if (m && ch >= 0 && ch < m.rules.channels && power > 0) m.injectTx({ from: 0, x, y, ch, word: word | 0, power }); },
       step: (n) => {
         const m = need(); if (!m) return;
@@ -194,8 +201,8 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
       tickNow: () => match?.state.tick ?? 0,
       alive: (id) => (unit(id) ? 1 : 0),
       unitX: (id) => unit(id)?.x ?? -1, unitY: (id) => unit(id)?.y ?? -1,
-      unitHp: (id) => unit(id)?.hp ?? 0, unitFuel: (id) => unit(id)?.fuel ?? 0,
-      unitCargoOre: (id) => unit(id)?.ore ?? 0, unitCargoFuel: (id) => unit(id)?.cargoFuel ?? 0,
+      unitHp: (id) => unit(id)?.hp ?? 0, unitCharge: (id) => { const u = unit(id); return u && u.kind === 'bot' ? match!.chargeOf(u) : 0; }, unitCrystal: (id) => unit(id)?.crystal ?? 0,
+      unitCargoOre: (id) => unit(id)?.ore ?? 0, unitCargoCrystal: (id) => unit(id)?.cargoCrystal ?? 0,
       unitFaction: (id) => unit(id)?.faction ?? -1,
       unitLinked: (id) => (unit(id)?.linked ? 1 : 0),
       sentCount: (id) => sent.get(id)?.length ?? 0,

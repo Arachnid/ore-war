@@ -9,11 +9,11 @@ export interface MapFile {
 }
 export interface MapIndex { maps: MapFile[] }
 
-export const GROUND = 0, ROCK = 1, WATER = 2;
+export const GROUND = 0, ROCK = 1, WATER = 2, FOREST = 3;
 
 export interface MapPreview {
   width: number; height: number;
-  /** One of GROUND, ROCK, WATER per cell, row by row. */
+  /** One of GROUND, ROCK, WATER, FOREST per cell, row by row. */
   cells: Uint8Array;
   deposits: { x: number; y: number; kind: string }[];
   sites: { x: number; y: number }[];
@@ -23,7 +23,7 @@ export function mapPreview(map: MapFile): MapPreview {
   const cells = new Uint8Array(map.width * map.height);
   for (let y = 0; y < map.height; y++) {
     const row = map.rows[y] ?? '';
-    for (let x = 0; x < map.width; x++) cells[y * map.width + x] = row[x] === '#' ? ROCK : row[x] === '~' ? WATER : GROUND;
+    for (let x = 0; x < map.width; x++) cells[y * map.width + x] = row[x] === '#' ? ROCK : row[x] === '~' ? WATER : row[x] === '^' ? FOREST : GROUND;
   }
   return { width: map.width, height: map.height, cells, deposits: map.deposits.map(({ x, y, kind }) => ({ x, y, kind })), sites: map.sites.map(({ x, y }) => ({ x, y })) };
 }
@@ -33,8 +33,8 @@ export interface MapFacts {
   players: number;
   /** Straight-line distance in cells between the two nearest bases, rounded; null with fewer than two sites. */
   baseDistance: number | null;
-  ore: number; fuel: number;
-  oreDeposits: number; fuelWells: number;
+  ore: number; crystal: number;
+  oreDeposits: number; crystalDeposits: number;
 }
 
 export function mapFacts(map: MapFile): MapFacts {
@@ -46,7 +46,7 @@ export function mapFacts(map: MapFile): MapFacts {
   const sum = (kind: string) => of(kind).reduce((a, d) => a + d.amount, 0);
   return {
     size: `${map.width} × ${map.height}`, players: map.sites.length, baseDistance: Number.isFinite(nearest) ? Math.round(nearest) : null,
-    ore: sum('ore'), fuel: sum('fuel'), oreDeposits: of('ore').length, fuelWells: of('fuel').length,
+    ore: sum('ore'), crystal: sum('crystal'), oreDeposits: of('ore').length, crystalDeposits: of('crystal').length,
   };
 }
 
@@ -54,11 +54,11 @@ export function mapFacts(map: MapFile): MapFacts {
 export function describeMap(map: MapFile): string {
   const f = mapFacts(map);
   return `${map.name}: ${f.size} cells, up to ${f.players} factions` + (f.baseDistance === null ? '' : `, nearest bases ${f.baseDistance} cells apart`)
-    + `, ${f.oreDeposits} ore deposits, ${f.fuelWells} fuel wells.`;
+    + `, ${f.oreDeposits} ore deposits, ${f.crystalDeposits} crystal deposits.`;
 }
 
 const css = (c: number) => '#' + c.toString(16).padStart(6, '0');
-const TERRAIN = [css(0x2b3038), css(COLOURS.wall), css(COLOURS.water)];
+const TERRAIN = [css(0x2b3038), css(COLOURS.wall), css(COLOURS.water), css(COLOURS.forest)];
 
 /** Draws the preview at a whole number of pixels per cell, no wider or taller than `max`. */
 export function drawPreview(canvas: HTMLCanvasElement, p: MapPreview, max = 192): void {
@@ -73,7 +73,7 @@ export function drawPreview(canvas: HTMLCanvasElement, p: MapPreview, max = 192)
   }
   const dot = Math.max(3, cell + 1);
   for (const d of p.deposits) {
-    g.fillStyle = css(d.kind === 'fuel' ? COLOURS.fuel : COLOURS.ore);
+    g.fillStyle = css(d.kind === 'crystal' ? COLOURS.crystal : COLOURS.ore);
     g.fillRect(Math.round((d.x + 0.5) * cell - dot / 2), Math.round((d.y + 0.5) * cell - dot / 2), dot, dot);
   }
   const base = Math.max(7, cell * 3);

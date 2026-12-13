@@ -1,6 +1,6 @@
 // The game prefers no direction. A full match of the scripted baseline, with the real harness and the example
 // designs, played on a map turned about its centre is the same match turned: every unit at the turned place with the
-// same hit points, fuel and cargo, tick by tick, and the same result. A difference here means something in the
+// same hit points, charge and cargo, tick by tick, and the same result. A difference here means something in the
 // simulator, the harness or the example programs favours a compass direction, and so a starting site.
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
@@ -40,10 +40,10 @@ async function play(map: MapFile, seed: number, ticks: number) {
 async function expectTurnedTwin(file: string, k: number, seed: number, ticks: number) {
   const m = load(file), { map, at } = turner(m, k);
   const a = await play(m, seed, ticks), b = await play(map, seed, ticks);
-  // id, faction, place, hit points, fuel, ore, carried fuel, towing. Facing is left out: a bot that has never moved faces north.
+  // id, faction, place, hit points, charge (a base: crystal), ore, carried crystal, towing. Facing is left out: a bot that has never moved faces north.
   const units = (us: number[][], turn: boolean) => us.map((u) => {
     const [x, y] = turn ? at(u[3], u[4]) : [u[3], u[4]];
-    return `${u[0]} f${u[2]} ${x},${y} hp${u[5]} fuel${u[6]} ore${u[7]} cargo${u[8]} tow${u[10]}`;
+    return `${u[0]} f${u[2]} ${x},${y} hp${u[5]} charge${u[6]} ore${u[7]} cargo${u[8]} tow${u[10]}`;
   }).sort();
   expect(b.ticks.length).toBe(a.ticks.length);
   let shots = 0, built = 0;
@@ -65,5 +65,19 @@ describe('a match on a turned map is the same match turned', () => {
   it('ridge-four, a quarter turn: four factions, each one site further round', async () => {
     const { built } = await expectTurnedTwin('ridge-four.json', 1, 2, 1000);
     expect(built).toBeGreaterThan(16);
+  });
+});
+
+describe('the example relay heads for the middle the same way from every site', () => {
+  it('a base beside the middle line of an even map steps away from it, as its twin does', async () => {
+    const { relayPost } = await import('../src/harness/simulate');
+    const map = { width: 66, height: 40 };
+    // (10,19) and (55,20) are a half turn apart; the middle line runs between rows 19 and 20.
+    expect(relayPost({ x: 10, y: 19 }, map)).toEqual([14, 23]);
+    expect(relayPost({ x: 55, y: 20 }, map)).toEqual([51, 16]);
+    for (let x = 0; x < 66; x++) for (let y = 0; y < 40; y++) {
+      const [px, py] = relayPost({ x, y }, map), [qx, qy] = relayPost({ x: 65 - x, y: 39 - y }, map);
+      expect([qx, qy]).toEqual([65 - px, 39 - py]);
+    }
   });
 });

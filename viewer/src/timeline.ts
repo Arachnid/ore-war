@@ -5,18 +5,18 @@
 import { dist2, lineOfSight } from '../../src/sim/geometry';
 import type { ReplayModel, UnitView } from './model';
 
-export const TIMELINE_KINDS = ['wake', 'contact', 'reflashed', 'seized', 'delivered', 'consumed', 'baseHit', 'destroyed', 'eliminated'] as const;
+export const TIMELINE_KINDS = ['wake', 'contact', 'reflashed', 'seized', 'delivered', 'baseHit', 'destroyed', 'eliminated'] as const;
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export const KIND_LABELS: Record<TimelineKind, string> = {
   wake: 'agent wake-ups', contact: 'first contact', reflashed: 'reflashed by own side', seized: 'seized (changed side)',
-  delivered: 'wrecks hauled in', consumed: 'dry bots hauled in', baseHit: 'base hit', destroyed: 'bot destroyed', eliminated: 'base destroyed',
+  delivered: 'wrecks hauled in', baseHit: 'base hit', destroyed: 'bot destroyed', eliminated: 'base destroyed',
 };
 /** Rows of the strip, top to bottom, and the kinds drawn in each. A base destroyed is drawn across every row. */
 export const LANES: readonly { name: string; kinds: readonly TimelineKind[] }[] = [
   { name: 'agents', kinds: ['wake'] },
   { name: 'contact', kinds: ['contact'] },
   { name: 'flashing', kinds: ['reflashed', 'seized'] },
-  { name: 'hauling', kinds: ['delivered', 'consumed'] },
+  { name: 'hauling', kinds: ['delivered'] },
   { name: 'bases hit', kinds: ['baseHit'] },
   { name: 'bots destroyed', kinds: ['destroyed'] },
 ];
@@ -198,9 +198,6 @@ export class TimelineBuilder {
           push({ kind: 'delivered', ...at, other: from === undefined ? [] : [from], text: `${this.name(e.faction)} hauled in the wreck of ${from === undefined ? '' : this.name(from) + "'s "}${this.unitName(e.id!)}` });
           break;
         }
-        case 'consumed':
-          push({ kind: 'consumed', ...at, other: e.from === undefined ? [] : [e.from], text: `${this.name(e.faction)} hauled in ${this.name(e.from)}'s dry ${this.unitName(e.id!)}` });
-          break;
       }
     }
     const n = this.model.factions.length;
@@ -260,7 +257,8 @@ export function firstContacts(model: ReplayModel): Omit<TimelineEvent, 'index'>[
 /** The first contacts made at one frame between factions not yet in `found`, which they are added to. */
 function contactsAt(model: ReplayModel, frame: number, found: Set<string>, sightOf: Map<string, number>): Omit<TimelineEvent, 'index'>[] {
   const map = model.map;
-  const clear = (x: number, y: number) => x >= 0 && y >= 0 && x < map.width && y < map.height && map.rows[y][x] !== '#';
+  const clear = (x: number, y: number) => x >= 0 && y >= 0 && x < map.width && y < map.height && map.rows[y][x] !== '#'
+    && (map.rows[y][x] !== '^' || model.tree(y * map.width + x, frame).hp <= 0); // a standing tree blocks sight as rock does
   const sight = (kind: number, partsDesign: number) => {
     const key = `${kind}:${partsDesign}`;
     let r = sightOf.get(key);

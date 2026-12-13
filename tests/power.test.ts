@@ -1,188 +1,137 @@
-// The power budget: energy in watts, solar as a fixed supply to its own bot, fuel for the shortfall.
+// Power: every bot has a plant (watts) and a battery (watt-ticks). There is no fuel, and a bot with nothing in its
+// battery does not think.
 import { describe, it, expect } from 'vitest';
-import { world, open, addDesign, run, logsOf, IDLE } from './helpers';
-import { PARTS, RULES, designStats, peakWatts, txFuelCost } from '../src/config';
+import { world, open, addDesign, run, IDLE } from './helpers';
+import { HARNESS, PARTS, RULES, designStats, peakWatts, txCost } from '../src/config';
 import { systemPrompt } from '../src/harness/prompt';
-import { HARNESS } from '../src/config';
 import { BOT_API } from '../src/bot/prelude';
 
 const EAST = `export function tick(): void { move(E); }`;
-const WATTS = PARTS.solar.watts[1];
 // Spins for about `n` steps a tick, then walks east.
 const THINK = (n: number) => `export function tick(): void { let s = 0; for (let i = 0; i < ${Math.floor(n / 9)}; i++) s += i; listen(s & 7); move(E); }`;
-const stepsOf = (recs: ReturnType<typeof run>, id: number) => recs.reduce((a, r) => a + (r.steps.find((s) => s[0] === id)?.[1] ?? 0), 0);
+const SHOOT = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { fire(seenId(i)); return; } }`;
+const stepsOf = (recs: ReturnType<typeof run>, id: number) => recs.map((r) => r.steps.find((s) => s[0] === id)?.[1] ?? 0);
+const PLANT = PARTS.plant.watts, BATTERY = PARTS.battery.capacity;
 
 describe('the numbers', () => {
-  it('a panel gives less than any one part can draw flat out', () => {
+  it('the smallest plant makes less than the slowest drive draws flat out, and the largest more than the fastest', () => {
     const w = peakWatts();
     expect(w.drive.slice(1)).toEqual([33.3, 50, 100]);
     expect(w.cpu.slice(1)).toEqual([12.5, 37.5]);
-    expect(w.weapon.slice(1)).toEqual([200, 300]);
-    expect(WATTS).toBeLessThan(w.drive[1]);                 // not even the slowest drive at full speed
-    expect(WATTS).toBeLessThan(w.cpu[2]);
-    expect(WATTS).toBeGreaterThan(w.cpu[1]);                // but the smallest cpu alone, yes
-    expect(w.drive[1] + w.cpu[1]).toBeGreaterThan(WATTS);
-    expect(designStats({ drive: 1, tank: 1, solar: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 }).solar).toBe(WATTS);
-    expect(designStats({ drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 }).solar).toBe(0);
+    expect(w.weapon.slice(1)).toEqual([450, 300]);   // a level 1 shot takes half as much power again: level 2 fires faster on the same plant
+    expect(PLANT[1]).toBeLessThan(w.drive[1]);
+    expect(PLANT[3]).toBeGreaterThan(w.drive[3]);
+    expect(PLANT[3]).toBeLessThan(w.drive[3] + w.cpu[2]); // but not a fast drive and a big cpu together
+    const st = designStats({ drive: 1, plant: 2, battery: 3, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1 });
+    expect([st.plant, st.battery]).toEqual([PLANT[2], BATTERY[3]]);
+    expect(txCost(5)).toBe(25);
+    expect(txCost(24)).toBe(300);
+    expect(txCost(40)).toBeLessThan(BATTERY[2]);          // the longest call fits a middling battery
   });
-  it('the prompt states the rule in watts and offers charge()', () => {
+  it('the rulebook states it in watts and watt-ticks, and nothing in it or the API speaks of fuel', () => {
     const p = systemPrompt({ mode: 'prep', budgets: HARNESS });
-    expect(p).toContain(`A solar panel supplies a steady ${WATTS} W to the bot it is on, and to nothing else`);
-    expect(p).toContain(`one unit of fuel holds ${RULES.fuelEnergy} watt-ticks`);
-    expect(p).toContain('It never becomes fuel');
-    expect(p).toContain('watts 0/20');
-    expect(p).not.toMatch(/Solar gives \d+ fuel/);
-    expect(BOT_API.some((f) => f.name === 'charge')).toBe(true);
+    expect(p).toContain('Every bot has a power plant and a battery, and nothing else powers it: there is no fuel');
+    expect(p).toContain(`watts ${PLANT.join('/')}`);
+    expect(p).toContain(`capacity ${BATTERY.join('/')}`);
+    expect(p).toContain('With nothing in the battery a bot does not think at all');
+    expect(p.replace('there is no fuel', '')).not.toMatch(/fuel|refuel|solar|\btank\b|dry bot/i);
+    const names = BOT_API.map((f) => f.name);
+    expect(names).toContain('charge');
+    expect(names).not.toContain('fuel');
+    expect(names).not.toContain('refuel');
+    expect(BOT_API.map((f) => f.doc).join(' ')).not.toMatch(/fuel|tank/i);
   });
 });
 
-describe('solar charges a capacitor, not a tank', () => {
-  it('fills to the cap and stops; the tank never gains', async () => {
+describe('plant and battery', () => {
+  it('a bot starts with a full battery, and the plant never fills it past what it holds', async () => {
     const m = world(open(20, 12));
-    const sun = m.spawn(0, await addDesign(m, 0, IDLE, { solar: 1 }), 3, 6);
-    const none = m.spawn(0, await addDesign(m, 0, IDLE), 3, 8);
-    sun.fuel = 10; none.fuel = 10;
-    run(m, 5);
-    expect(m.chargeOf(sun)).toBeGreaterThan(5 * WATTS - 5);
-    expect(m.chargeOf(sun)).toBeLessThanOrEqual(5 * WATTS);
+    const u = m.spawn(0, await addDesign(m, 0, IDLE, { battery: 2 }), 3, 6);
+    expect(m.chargeOf(u)).toBe(BATTERY[2]);
+    run(m, 50);
+    expect(m.chargeOf(u)).toBeLessThanOrEqual(BATTERY[2]);
+    expect(m.chargeOf(u)).toBeGreaterThan(BATTERY[2] - 2);
+  });
+  it('a drained bot left alone recharges at its plant\'s watts', async () => {
+    const m = world(open(20, 12));
+    const small = m.spawn(0, await addDesign(m, 0, IDLE), 3, 6);
+    const big = m.spawn(0, await addDesign(m, 0, IDLE, { plant: 3 }), 3, 8);
+    m.setCharge(small, 0); m.setCharge(big, 0);
+    run(m, 4);
+    expect(m.chargeOf(big)).toBeGreaterThan(m.chargeOf(small) * 3);
+    run(m, 6);
+    expect(m.chargeOf(small)).toBeGreaterThan(10 * PLANT[1] - 5);
+    expect(m.chargeOf(small)).toBeLessThanOrEqual(10 * PLANT[1]);
     run(m, 200);
-    expect(m.chargeOf(sun)).toBeGreaterThan(RULES.capacitor - 5);
-    expect(m.chargeOf(sun)).toBeLessThanOrEqual(RULES.capacitor);
-    expect(sun.fuel).toBe(10);
-    expect(m.chargeOf(none)).toBe(0);
-    expect(none.fuel).toBe(10);
+    expect(m.chargeOf(small)).toBeLessThanOrEqual(BATTERY[1]);
+    expect(m.chargeOf(small)).toBeGreaterThan(BATTERY[1] - 2);
   });
-  it('gives nothing to a base or another bot: a parked solar bot has only its tank to hand over', async () => {
+  it('setCharge cannot put in more than the battery holds', async () => {
     const m = world(open(20, 12));
-    const base = m.unit(m.state.factions[0].baseId)!;
-    const give = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == BASE || seenKind(i) == BOT) { transfer(seenId(i), TANK, 1000); transfer(seenId(i), FUEL, 1000); return; } } }`;
-    const gen = m.spawn(0, await addDesign(m, 0, give, { solar: 1, tank: 3 }), base.x + 1, base.y);
-    gen.fuel = 7;
-    const f0 = base.fuel;
-    run(m, 600);
-    expect(gen.fuel).toBe(0);
-    expect(base.fuel - f0).toBe(7);          // what was in the tank at the start, and not one unit more
-    expect(m.chargeOf(gen)).toBeGreaterThan(0);
-  });
-  it('a program can read its charge', async () => {
-    const m = world(open(20, 12));
-    const src = `export function tick(): void { logi(1, charge()); }`;
-    const sun = m.spawn(0, await addDesign(m, 0, src, { solar: 1 }), 3, 6);
-    const none = m.spawn(0, await addDesign(m, 0, src), 3, 8);
-    const recs = run(m, 4);
-    const seen = logsOf(recs, sun.id).map((l) => Number(l.split(': ')[1]));
-    expect(seen[0]).toBe(WATTS);            // this tick's sunlight is in before the program runs
-    expect(seen[3]).toBeGreaterThan(seen[0]);
-    expect(logsOf(recs, none.id)).toEqual(['1: 0', '1: 0', '1: 0', '1: 0']);
+    const u = m.spawn(0, await addDesign(m, 0, IDLE), 3, 6);
+    m.setCharge(u, 1_000_000);
+    expect(m.chargeOf(u)).toBe(BATTERY[1]);
   });
 });
 
-describe('fuel makes up the difference', () => {
-  it('a fuelled solar bot moves at its drive\'s full speed and burns less fuel than one without a panel', async () => {
-    const m = world(open(120, 12));
-    const sun = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1, drive: 3, tank: 3 }), 2, 4);
-    const plain = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3, tank: 3 }), 2, 8);
-    const f0 = plain.fuel;
-    run(m, 100);
-    expect(sun.x).toBe(plain.x);
-    expect(plain.x - 2).toBe(100);
-    expect(f0 - plain.fuel).toBe(100);
-    // 100 W of drive, 20 W of it from the panel.
-    expect(f0 - sun.fuel).toBeGreaterThanOrEqual(78);
-    expect(f0 - sun.fuel).toBeLessThanOrEqual(81);
-  });
-  it('when the tank runs out the bot drops to what the panel can carry', async () => {
-    const m = world(open(120, 8));
-    const b = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1, drive: 3 }), 2, 4);
-    b.fuel = 20;
-    run(m, 25);
-    expect(b.fuel).toBe(0);
-    expect(b.x - 2).toBe(25);               // full speed while fuel lasted
-    const x = b.x;
-    run(m, 80);
-    expect(b.x - x).toBeGreaterThanOrEqual(15);
-    expect(b.x - x).toBeLessThanOrEqual(17); // 20 W: a step every 5 ticks, whatever the drive
-  });
-});
-
-describe('a bot on solar alone has to choose', () => {
-  it('thinking hard leaves nothing for the drive', async () => {
-    const m = world(open(120, 12));
-    const light = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1, cpu: 2 }), 2, 4);
-    const heavy = m.spawn(0, await addDesign(m, 0, THINK(5000), { solar: 1, cpu: 2 }), 2, 8);
-    light.fuel = 0; heavy.fuel = 0;
-    const recs = run(m, 300);
-    expect(light.x - 2).toBeGreaterThanOrEqual(55);
-    expect(heavy.x - 2).toBeLessThanOrEqual(2);
-    // And the thinking itself is held to what 20 W pays for: 3,200 steps a tick, not the cpu's 6,000.
-    expect(stepsOf(recs, heavy.id)).toBeLessThanOrEqual(300 * (WATTS * (RULES.stepsPerFuel / RULES.fuelEnergy) + 20)); // a tick may overrun by an instruction or two
-    expect(stepsOf(recs, heavy.id)).toBeGreaterThan(300 * 3000);
-  });
-  it('some thinking and some moving share the 20 W between them', async () => {
-    const m = world(open(120, 12));
-    const b = m.spawn(0, await addDesign(m, 0, THINK(700), { solar: 1, cpu: 1 }), 2, 4);
-    b.fuel = 0;
-    const recs = run(m, 300);
-    const thinkWatts = stepsOf(recs, b.id) / 300 / (RULES.stepsPerFuel / RULES.fuelEnergy);
-    expect(thinkWatts).toBeGreaterThan(5);
-    const expected = (300 * (WATTS - thinkWatts)) / RULES.fuelEnergy;
-    expect(b.x - 2).toBeGreaterThanOrEqual(Math.floor(expected) - 2);
-    expect(b.x - 2).toBeLessThanOrEqual(Math.ceil(expected) + 1);
-    expect(b.x - 2).toBeLessThan(46);       // well short of the 60 a solar bot that barely thinks manages
-  });
-  it('with an empty capacitor it still thinks at the dry rate', async () => {
-    const m = world(open(20, 12));
-    const b = m.spawn(0, await addDesign(m, 0, THINK(100000), { solar: 1, cpu: 1 }), 3, 6);
-    b.fuel = 0;
-    const recs = run(m, 50).slice(10);
-    const dry = Math.floor((PARTS.cpu.steps[1] * RULES.dryStepsPct) / 100);
-    for (const r of recs) expect(r.steps.find((s) => s[0] === b.id)![1]).toBeGreaterThanOrEqual(dry);
-    for (const r of recs) expect(r.steps.find((s) => s[0] === b.id)![1]).toBeLessThanOrEqual(PARTS.cpu.steps[1] + 20);
-  });
-  it('it saves up for each shot', async () => {
-    const m = world(open(20, 12));
-    const shoot = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == BOT && seenFaction(i) != faction()) { fire(seenId(i)); return; } } }`;
-    const gun = m.spawn(0, await addDesign(m, 0, shoot, { solar: 1, weapon: 1, sensor: 2 }), 3, 6);
-    const fed = m.spawn(0, await addDesign(m, 0, shoot, { weapon: 1, sensor: 2, tank: 3 }), 3, 2);
-    m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 5, 6);
-    m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 5, 2);
-    gun.fuel = 0;
-    const recs = run(m, 60);
-    const shots = (id: number) => recs.reduce((a, r) => a + r.shots.filter((s) => s[0] === id).length, 0);
-    // 200 Wt a shot at 20 W, less a little for thinking: about one every 10 to 11 ticks. With fuel, one a tick.
-    expect(shots(gun.id)).toBeGreaterThanOrEqual(4);
-    expect(shots(gun.id)).toBeLessThanOrEqual(6);
-    expect(shots(fed.id)).toBe(12);                      // one a tick until its target (60 hit points, 5 a shot) is gone
-  });
-  it('it can whisper on the radio but cannot shout: a transmission dearer than the capacitor never goes out', async () => {
+describe('what the battery pays for', () => {
+  it('a step costs moveEnergy: a fast drive on a small plant sprints on its battery, then goes at the plant\'s pace', async () => {
     const m = world(open(60, 12));
-    const say = (p: number) => `export function tick(): void { transmit(1, 7, ${p}); }`;
-    const quiet = m.spawn(0, await addDesign(m, 0, say(5), { solar: 1, antenna: 3 }), 3, 6);
-    const loud = m.spawn(0, await addDesign(m, 0, say(30), { solar: 1, antenna: 3 }), 3, 8);
-    const fed = m.spawn(0, await addDesign(m, 0, say(30), { solar: 1, antenna: 3, tank: 3 }), 3, 10);
-    quiet.fuel = 0; loud.fuel = 0;
-    expect(txFuelCost(30) * RULES.fuelEnergy).toBeGreaterThan(RULES.capacitor);
-    const recs = run(m, 100);
-    const sent = (id: number) => recs.reduce((a, r) => a + r.tx.filter((t) => t[0] === id).length, 0);
-    expect(sent(quiet.id)).toBeGreaterThanOrEqual(17);   // 100 Wt each at 20 W
-    expect(sent(quiet.id)).toBeLessThanOrEqual(20);
-    expect(sent(loud.id)).toBe(0);
-    expect(sent(fed.id)).toBeGreaterThan(5);             // the same shout with fuel behind it
-    expect(m.chargeOf(loud)).toBeGreaterThan(RULES.capacitor - 20);
+    const u = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3 }), 3, 6);
+    run(m, 6);
+    expect(u.x).toBe(3 + 6);                               // the battery covers the first steps at full speed
+    run(m, 34);
+    const most = Math.floor((BATTERY[1] + 40 * PLANT[1]) / RULES.moveEnergy);
+    expect(u.x - 3).toBeLessThanOrEqual(most);
+    expect(u.x - 3).toBeGreaterThan(most - 4);
+    const before = u.x;
+    run(m, 40);                                            // battery gone: about 30 W of a 100 W drive
+    expect(u.x - before).toBeLessThanOrEqual(Math.ceil((40 * PLANT[1]) / RULES.moveEnergy) + 1);
+    expect(u.x - before).toBeGreaterThan(8);
   });
-});
-
-describe('towing', () => {
-  it('a bot with a panel cannot be hitched even with an empty tank; one without can', async () => {
+  it('a bot that cannot pay for a step stays put and pays nothing for it', async () => {
     const m = world(open(20, 12));
-    const TOW = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == BOT && seenFaction(i) != faction()) { tow(seenId(i)); return; } } }`;
-    const tugA = m.spawn(0, await addDesign(m, 0, TOW, { hitch: 1 }), 3, 3);
-    const tugB = m.spawn(0, await addDesign(m, 0, TOW, { hitch: 1 }), 3, 8);
-    const sun = m.spawn(1, await addDesign(m, 1, IDLE, { solar: 1 }), 4, 3);
-    const dry = m.spawn(1, await addDesign(m, 1, IDLE), 4, 8);
-    sun.fuel = 0; dry.fuel = 0;
-    run(m, 5);
-    expect(tugA.towing).toBe(0);
-    expect(tugB.towing).toBe(dry.id);
+    const u = m.spawn(0, await addDesign(m, 0, EAST), 3, 6);
+    m.setCharge(u, 0);
+    const recs = run(m, 2);                                // 60 Wt in: not yet a step
+    expect(u.x).toBe(3);
+    expect(m.chargeOf(u)).toBeGreaterThan(2 * PLANT[1] - 3);
+    expect(stepsOf(recs, u.id).every((s) => s > 0)).toBe(true);
+  });
+  it('the program is paid first: a big cpu on a small plant thinks its charge away and never moves', async () => {
+    const m = world(open(40, 12));
+    const u = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 6);
+    m.setCharge(u, 0);
+    const steps = stepsOf(run(m, 60), u.id);
+    expect(u.x).toBe(3);
+    expect(Math.max(...steps)).toBeLessThanOrEqual(PLANT[1] * RULES.stepsPerWt + 50); // stopped at the first check past its budget
+    expect(m.chargeOf(u)).toBe(0);
+  });
+  it('with nothing in the battery a program gets only the steps the tick\'s charge pays for', async () => {
+    const m = world(open(40, 12));
+    const full = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 4);
+    const dry = m.spawn(0, await addDesign(m, 0, THINK(5800), { cpu: 2 }), 3, 8);
+    m.setCharge(dry, 0);
+    const recs = run(m, 1);
+    expect(stepsOf(recs, full.id)[0]).toBeGreaterThan(5000);
+    expect(stepsOf(recs, dry.id)[0]).toBeLessThanOrEqual(PLANT[1] * RULES.stepsPerWt + 50);
+  });
+  it('a shot costs the weapon\'s energy: from empty, a gun fires as often as the plant can pay for', async () => {
+    const m = world(open(20, 12));
+    const gun = m.spawn(0, await addDesign(m, 0, SHOOT, { weapon: 1 }), 5, 6);
+    m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 6, 6);
+    m.setCharge(gun, 0);
+    const shots = run(m, 70).reduce((a, r) => a + r.shots.length, 0);
+    const most = Math.floor((70 * PLANT[1]) / PARTS.weapon.energy[1]);
+    expect(shots).toBeLessThanOrEqual(most);
+    expect(shots).toBeGreaterThanOrEqual(most - 2);
+  });
+  it('a full battery fires every tick until it is spent', async () => {
+    const m = world(open(20, 12));
+    const gun = m.spawn(0, await addDesign(m, 0, SHOOT, { weapon: 1, battery: 2 }), 5, 6);
+    m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 6, 6);
+    const recs = run(m, 3);
+    expect(recs.map((r) => r.shots.length)).toEqual([1, 1, 1]);
+    expect(m.chargeOf(gun)).toBeLessThan(BATTERY[2] - 3 * PARTS.weapon.energy[1] + 3 * PLANT[1] + 1);
   });
 });

@@ -19,7 +19,7 @@ import { BASIC, IDLE, open, world } from './helpers';
 
 const SMALL: MapFile = {
   name: 'small', width: 32, height: 14, rows: open(32, 14),
-  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'fuel', amount: 400 }, { x: 26, y: 5, kind: 'fuel', amount: 400 }],
+  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
 };
 const side = (lib: Library, o: Partial<SimSide> = {}): SimSide => ({ name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'], ...o });
@@ -35,7 +35,7 @@ describe('the practice map', () => {
     const all = new Set(m.deposits.map(key));
     for (const d of m.deposits) expect(all.has(key({ ...d, x: m.width - 1 - d.x, y: m.height - 1 - d.y }))).toBe(true);
     expect(m.sites[1]).toEqual({ x: m.width - 1 - m.sites[0].x, y: m.height - 1 - m.sites[0].y });
-    expect(m.deposits.some((d) => d.kind === 'fuel')).toBe(true);
+    expect(m.deposits.some((d) => d.kind === 'crystal')).toBe(true);
     expect(m.rows.join('')).toMatch(/#/);
     expect(m.rows.join('')).toMatch(/~/);
   });
@@ -44,8 +44,8 @@ describe('the practice map', () => {
 describe('simulateMatch', () => {
   it('plays two setups to the tick cap and reports what each built, lost and held', async () => {
     const lib = await Library.withExamples();
-    const r = report(simulateMatch([side(lib, { name: 'a' }), side(lib, { name: 'b' })], { map: SMALL, ticks: 900, seed: 3 }));
-    expect(r.ticks).toBe(900);
+    const r = report(simulateMatch([side(lib, { name: 'a' }), side(lib, { name: 'b' })], { map: SMALL, ticks: 600, seed: 3 }));
+    expect(r.ticks).toBe(600);
     expect(r.factions.map((f) => f.name)).toEqual(['a', 'b']);
     for (const f of r.factions) {
       expect(f.built.miner).toBeGreaterThanOrEqual(4);
@@ -56,9 +56,9 @@ describe('simulateMatch', () => {
     // The first side's turn updates: one for every wake-up report it would have had, and one at the end.
     expect(r.wakeInterval).toBe(RULES.wakeInterval);
     expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
-    expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 9 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 900, the end of the match ===']);
-    expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600 ===', '=== Tick 800 ===', '=== Tick 900, the end of the match ===']);
-    expect(r.updates[0].text[0]).toContain(', 600 hp, 400 ore, 1200 fuel, program: foreman');
+    expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 6 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 600, the end of the match ===']);
+    expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600, the end of the match ===']);
+    expect(r.updates[0].text[0]).toContain(', 1000 hp, 400 ore, 150 crystal, program: foreman');
     expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });
 

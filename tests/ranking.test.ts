@@ -16,7 +16,7 @@ describe('placings at the tick cap', () => {
   it('survivors with equal base hit points draw, whatever they have stockpiled', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: THREE });
     m.unit(m.state.factions[2].baseId)!.ore += 5000;
-    m.unit(m.state.factions[2].baseId)!.fuel += 5000;
+    m.unit(m.state.factions[2].baseId)!.crystal += 5000;
     m.spawn(1, await addDesign(m, 1, IDLE), 10, 5);   // a bot counts for nothing either
     run(m, 3);
     expect(m.finished()).toBe(true);
@@ -138,7 +138,7 @@ describe('the prompt explains the tick cap', () => {
     const p = systemPrompt({ mode: 'match', budgets: { toolCallsPerWake: 1, outputTokensPerWake: 1, maxTokensPerCall: 1, contextTokens: 1 }, rules: { tickCap: 4000 }, map: { name: 'm', width: 10, height: 10, rows: open(10, 10), deposits: [], sites: [{ x: 1, y: 1 }, { x: 8, y: 8 }] }, faction: 0, names: ['a', 'b'], site: 0, vision: false, examples: false });
     expect(p).toMatch(/at tick 4000/);
     expect(p).toMatch(/base hit points/);
-    expect(p).toMatch(/ore and fuel[^.]*do not count/i);
+    expect(p).toMatch(/ore and crystal[^.]*do not count/i);
     expect(p).toMatch(/draw/i);
     expect(p).not.toMatch(/value of what they own/);
     expect(RULES.tickCap).toBeGreaterThan(0);

@@ -6,6 +6,7 @@
   "scripts": {
     "test": "vitest run",
     "arena": "tsx src/cli.ts",
+    "orewar": "tsx src/devbox/orewar.ts",
     "serve": "tsx src/server/main.ts",
     "dev:hosted": "npm run build:viewer && tsx scripts/dev-hosted.ts",
     "build:viewer": "vite build viewer",
@@ -32,6 +33,7 @@
     "@types/pngjs": "^6.0.5",
     "@types/three": "^0.187.0",
     "@vitest/coverage-v8": "^5.1.2",
+    "jose": "^6.3.1",
     "openskill": "^5.0.1",
     "playwright": "^1.63.0",
     "three": "^0.187.0",

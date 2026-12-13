@@ -34,7 +34,7 @@ describe('replay model', () => {
     expect(base.program).toBe('base');
     const miner = units.find((u) => u.kind === 'bot' && u.design === 'miner')!;
     expect(miner.maxHp).toBe(20);
-    expect(miner.tank).toBe(60);
+    expect(miner.battery).toBe(600);
     expect(miner.parts!.cargo).toBe(2);
     expect(m.unit(399, miner.id)).toEqual(miner);
     expect(m.unit(0, 99999)).toBeUndefined();
@@ -49,7 +49,6 @@ describe('replay model', () => {
     expect(last[mined].initial).toBe(replay.header.map.deposits[mined].amount);
     // going back in time gives the earlier amount again
     expect(m.deposits(0)[mined].amount).toBe(first[mined].amount);
-    // Ore only: fuel wells refill, so their total can rise between frames.
     const total = (i: number) => m.deposits(i).filter((d) => d.kind === 'ore').reduce((a, d) => a + d.amount, 0);
     for (let i = 1; i < 400; i += 37) expect(total(i)).toBeLessThanOrEqual(total(i - 1));
   });
@@ -100,12 +99,6 @@ describe('replay model', () => {
     expect(m.eventText(patched)).toBe(`blue reflashed its ${blue.design} #${blue.id} in the field`);
   });
 
-  it('says in words when a dry bot is hauled in by another faction\'s base', () => {
-    const blue = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 1)!;
-    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [{ type: 'consumed', id: blue.id, faction: 0, from: 1, x: blue.x, y: blue.y }] }) };
-    const m = new ReplayModel(edited);
-    expect(m.eventText(m.events.find((e) => e.type === 'consumed')!)).toBe(`red hauled in blue's dry ${blue.design} #${blue.id}`);
-  });
 
   it('collects the most recent log and trap lines of a unit', () => {
     const m = new ReplayModel(replay);

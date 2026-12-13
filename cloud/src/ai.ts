@@ -11,6 +11,31 @@ export interface AiEnv {
   AI?: { run(model: string, input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> };
   /** The gateway the calls are logged and billed under. Left out: `default`. */
   AI_GATEWAY_ID?: string;
+  /** For custom endpoints ("custom-{slug}/{model}"), which the binding cannot reach: a token that may run the gateway,
+   *  and the account. Without them such a model is refused. See endpoints.ts. */
+  GATEWAY_ADMIN_TOKEN?: string;
+  CLOUDFLARE_ACCOUNT_ID?: string;
+}
+
+/** The gateway's own chat-completions address, the one route that reaches a custom provider. */
+export const compatUrl = (account: string, gateway: string): string => `https://gateway.ai.cloudflare.com/v1/${account}/${gateway}/compat/chat/completions`;
+
+/** A custom endpoint's call: to the gateway's own address with the Worker's token, which the gateway takes in its own
+ *  header (`authorization` would be read as the provider's key; the provider's key is stored in the gateway). */
+async function customFetch(body: Record<string, unknown>, metadata: Record<string, string | number> | null, env: AiEnv, fetcher: typeof fetch): Promise<Response> {
+  if (!env.GATEWAY_ADMIN_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) return answer(503, 'custom endpoints are not set up on this server');
+  let res: Response;
+  try {
+    res = await fetcher(compatUrl(env.CLOUDFLARE_ACCOUNT_ID, env.AI_GATEWAY_ID || 'default'), {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'cf-aig-authorization': `Bearer ${env.GATEWAY_ADMIN_TOKEN}`, ...(metadata ? { 'cf-aig-metadata': JSON.stringify(metadata) } : {}) },
+      body: JSON.stringify(body),
+    });
+  } catch (e) {
+    return answer(502, `the gateway could not be reached: ${String((e as Error)?.message ?? e).slice(0, 300)}`);
+  }
+  // Passed on as it came, status and all: the runner reads the gateway's errors as it would from the REST API.
+  return new Response(res.body, { status: res.status, headers: { 'content-type': res.headers.get('content-type') ?? 'application/json' } });
 }
 
 const answer = (status: number, message: string): Response => Response.json({ error: { message } }, { status });
@@ -28,17 +53,18 @@ function metadataOf(header: string | null): Record<string, string | number> | nu
   } catch { return null; }
 }
 
-export async function aiFetch(request: Request, env: AiEnv): Promise<Response> {
+export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/v1/chat/completions') return answer(404, 'only /v1/chat/completions is served here');
   if (request.method !== 'POST') return answer(405, 'use POST');
-  if (!env.AI) return answer(503, 'this Worker has no AI binding');
   let body: unknown;
   try { body = await request.json(); } catch { return answer(400, 'the body must be JSON'); }
   if (!isObject(body) || typeof body.model !== 'string' || !body.model) return answer(400, 'the body must name a model');
   if (body.stream) return answer(400, 'streaming is not served here');
-  const { model, ...input } = body;
   const metadata = metadataOf(request.headers.get('cf-aig-metadata'));
+  if (body.model.startsWith('custom-')) return customFetch(body, metadata, env, fetcher);
+  if (!env.AI) return answer(503, 'this Worker has no AI binding');
+  const { model, ...input } = body;
   try {
     const out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
     return out instanceof Response ? out : Response.json(out);

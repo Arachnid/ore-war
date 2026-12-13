@@ -8,29 +8,37 @@
 // a 2D canvas over it, where each unit is on the screen. One map cell is one unit of the world, x across and z
 // down the map, y up.
 import {
-  AmbientLight, BufferAttribute, BufferGeometry, DirectionalLight, Group, HemisphereLight, Mesh, MeshLambertMaterial,
+  AlwaysStencilFunc, AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, DataTexture, DirectionalLight, GreaterDepth, Group, HemisphereLight, InstancedMesh,
+  KeepStencilOp, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, NearestFilter, NotEqualStencilFunc, PlaneGeometry, Quaternion, RGBAFormat, ReplaceStencilOp, SRGBColorSpace,
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
+import { AIM_HOLD, AIM_RETURN, BUILD_TICKS, DEBRIS_PIECES, DEBRIS_TICKS, bearing, buildIn, debris, glow, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
-import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
+import type { Grid } from '../../src/look/types';
+import { columns, gridMesh, turretSeat, voxelMesh, type MeshData } from './voxels';
+import { biomeOf, type BiomePalette } from './biomes';
+import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
+import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
 /** How wide the camera sees, in degrees: narrow, so that the far side of the map is not much smaller than the near. */
 const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
-const SUB = 2; // terrain blocks to a cell, each way
-const GROUND = 0x2b3038, ROCK = 0x78828e, ROCK_SIDE = 0x59616b, WATER = 0x1f4f7a, EARTH = 0x1c1f24;
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
+/** Units mark the stencil where they are seen; see-through shapes (xray) are drawn only where no unit is seen. */
+const SEEN = { stencilWrite: true, stencilRef: 1, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp } as const;
 const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
 
 /** What the map is drawing, as data: for tests and scripts. */
 export interface Drawn {
+  /** The tick the map last drew. */
+  tick: number;
   view: 'truth' | number; fog: boolean; waiting: boolean; lag: number;
   units: number[]; hiddenUnits: number[]; wrecks: number[];
   ghosts: { id: number; x: number; y: number }[];
@@ -38,7 +46,8 @@ export interface Drawn {
   /** Radio rings drawn at the last frame drawn, by sender; and bearings heard by the viewing faction's base. */
   pulses: number[]; heard: number;
 }
-interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string }
+/** `turret`: the part that turns to aim, where it sits when it is still, and the bearing it points on now (radians). */
+interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string; turret: { mesh: Mesh; home: Vector3; bearing: number } | null }
 interface GhostModel { box: Group; x: number; y: number }
 
 function hash(x: number, y: number): number {
@@ -69,12 +78,27 @@ export class Scene {
   private world = new World();
   private eye = new PerspectiveCamera(FOV, 1, 0.1, 1000);
   private lit = new MeshLambertMaterial({ vertexColors: true });
-  private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f });
+  private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f, ...SEEN });
+  /** Live units: as `lit`, and marking where they are seen, so that their see-through shapes are not drawn over them. */
+  private unitLit = new MeshLambertMaterial({ vertexColors: true, ...SEEN });
   private faint = new MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 });
   private ghostly = new MeshLambertMaterial({ color: GHOST, transparent: true, opacity: 0.45 });
+  /** The glowing blocks of a look (lamps, engines): drawn again over the model, unlit, so that they shine in shadow too. */
+  private glowing = new MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  /** The pieces of what has just been destroyed. */
+  private pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), 512);
+  private shown3d = { building: [] as number[], pieces: 0 };
   private land!: Mesh;
-  private landColour!: Float32Array; // the terrain's colours with no fog on them
-  private landCell!: Uint32Array;    // the map cell each corner of the terrain belongs to
+  /** The ground and the scenery on it: each mesh with its colours with no fog on them and the map cell of each corner. */
+  private lands: { mesh: Mesh; colour: Float32Array; cellOf: Uint32Array }[] = [];
+  private biome!: BiomePalette;
+  /** The picture of open ground, and its colours with no fog on them. */
+  private flat!: { texture: DataTexture; base: Uint8Array; width: number };
+  /** A tree in each forest cell, leaning from a pivot at its foot, and the stump it leaves when felled. */
+  private trees: { cell: number; x: number; y: number; tree: Mesh; stump: Mesh }[] = [];
+  /** Trees and stumps a faction remembers but cannot see now: dimmed as the ground is. */
+  private xrays = new Map<number, Material>();
+  private treeDim = new MeshLambertMaterial({ vertexColors: true, color: new Color(FOG_UNSEEN, FOG_UNSEEN, FOG_UNSEEN) });
   private fogOn = false;
   /** Marks on the ground, under the units; marks in the air among them; marks drawn over everything. */
   private under = new Ink(0.03, false, 1);
@@ -99,6 +123,16 @@ export class Scene {
   private befores: (() => void)[] = [];
   /** How long the frame being drawn follows the one before it, in milliseconds. */
   deltaMS = 0;
+  /** What the last frame drawn showed (see init's frame loop), and a number for each sight it has shown. */
+  private lastKey = '';
+  private sightIds = new WeakMap<object, number>();
+  private sightCount = 0;
+  private sightId(sight: object | null): number {
+    if (!sight) return 0;
+    let id = this.sightIds.get(sight);
+    if (id === undefined) this.sightIds.set(sight, id = ++this.sightCount);
+    return id;
+  }
   private sized = '';
 
   constructor(private model: ReplayModel, private ctl: Controller, readonly sight: SightFeed = new SightFeed(ctl)) {}
@@ -106,8 +140,9 @@ export class Scene {
   async init(canvas: HTMLCanvasElement, host: HTMLElement): Promise<void> {
     this.canvas = canvas;
     this.host = host;
-    this.renderer = new WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setClearColor(0x0e1013);
+    this.renderer = new WebGLRenderer({ canvas, antialias: true, stencil: true });
+    this.biome = biomeOf(this.model.map);
+    this.renderer.setClearColor(this.biome.clear);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again only when something has moved (see draw)
     const over = document.createElement('canvas');
@@ -117,8 +152,8 @@ export class Scene {
     this.hud = over.getContext('2d')!;
 
     const m = this.model.map, span = Math.hypot(m.width, m.height);
-    this.world.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(0xdfe9ff, 0x30343c, 0.75));
-    const sun = new DirectionalLight(0xfff2dc, 2.6);
+    this.world.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(this.biome.sky, this.biome.bounce, 0.75));
+    const sun = new DirectionalLight(this.biome.sun, 2.4);
     sun.position.set(m.width / 2 - span * 0.6, span * 0.55, m.height / 2 + span * 0.12); // low in the west: shadows fall to the east, where the camera can see them
     sun.target.position.set(m.width / 2, 0, m.height / 2);
     sun.castShadow = true;
@@ -129,9 +164,15 @@ export class Scene {
     sun.shadow.normalBias = 0.03;
     this.world.add(sun, sun.target);
 
-    this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh);
+    this.pieces.count = 0;
+    this.pieces.frustumCulled = false;
+    this.pieces.castShadow = true;
+    this.pieces.setColorAt(0, new Color(0xffffff)); // makes the colours it will be given
+    this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
+    this.plant();
     for (const d of this.model.map.deposits) {
-      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
+      const tint = d.kind === 'ore' ? this.biome.ore : this.biome.crystal;
+      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(tint, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
       s.rotation.y = hash(d.x, d.y) * Math.PI * 2;
       s.castShadow = true;
@@ -149,8 +190,12 @@ export class Scene {
       this.resize();
       this.draw();
       for (const f of this.frames) f();
-      this.under.flush(); this.air.flush(); this.over.flush();
-      this.renderer.render(this.world, this.eye);
+      const inked = [this.under.flush(), this.air.flush(), this.over.flush()].some(Boolean);
+      // A frame that would look the same as the last is not drawn again: a paused map costs next to nothing, which
+      // matters on machines that draw in software. Everything the 3D picture shows follows from these.
+      const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
+      if (inked || key !== this.lastKey || s.playing || this.renderer.shadowMap.needsUpdate) this.renderer.render(this.world, this.eye);
+      this.lastKey = key;
       requestAnimationFrame(frame);
     };
     requestAnimationFrame(frame);
@@ -249,24 +294,67 @@ export class Scene {
     return g.translate(-n / 2, 0, -n / 2).scale(0.62 / n, 0.62 / n, 0.62 / n);
   }
 
+  /** The ground (rock, water, open ground) and the scenery on it, in the map's biome. */
   private terrain(): Mesh {
-    const m = this.model.map, kind = (x: number, y: number) => m.rows[y][x];
-    const data = columns(m.width * SUB, m.height * SUB, (sx, sz) => {
-      const x = Math.floor(sx / SUB), y = Math.floor(sz / SUB), k = kind(x, y);
-      if (k === '#') {
-        const top = 0.5 + Math.round(hash(sx + 99, sz) * 3) * 0.14 + (hash(x, y + 41) > 0.6 ? 0.14 : 0);
-        return { h: (top + 0.3) * SUB, colour: shade(ROCK, Math.round((hash(sx + 5, sz + 9) - 0.5) * 22)), side: ROCK_SIDE };
-      }
-      if (k === '~') return { h: (0.3 - 0.14) * SUB, colour: shade(WATER, Math.round((hash(x + 7, y + 3) - 0.5) * 10) + (hash(sx + 31, sz + 17) > 0.8 ? 14 : 0)), side: EARTH };
-      // Open ground: a faint check by cell, so that distances can be read, and a little noise by block.
-      return { h: 0.3 * SUB, colour: shade(GROUND, ((x + y) & 1 ? -3 : 2) + Math.round((hash(sx, sz) - 0.5) * 7)), side: EARTH };
-    });
-    this.landColour = data.colour.slice();
-    this.landCell = data.column.map((c) => Math.floor(Math.floor(c / (m.width * SUB)) / SUB) * m.width + Math.floor((c % (m.width * SUB)) / SUB));
-    this.land = new Mesh(geometry(data).scale(1 / SUB, 1 / SUB, 1 / SUB).translate(0, -0.3, 0), this.lit);
-    this.land.receiveShadow = true;
-    this.land.castShadow = true;
+    const m = this.model.map;
+    const add = (data: CellMesh, scale: number, lift: number, shadows: boolean) => {
+      const mesh = new Mesh(geometry(data).scale(scale, scale, scale).translate(0, lift, 0), this.lit);
+      mesh.receiveShadow = true;
+      mesh.castShadow = shadows; // scenery is too small for its shadow to be seen, and would only slow the shadow pass
+      this.lands.push({ mesh, colour: data.colour.slice(), cellOf: data.cellOf });
+      return mesh;
+    };
+    const ground = groundMesh(m, this.biome);
+    this.land = add(ground, 1 / TSUB, -GROUND_TOP / TSUB, true);
+    this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0, false)); // the land is not moved as a whole, so its children are placed in the map's own units
+    // Open ground: one flat square with a picture of its blocks' tops on it. It takes shadows but casts none.
+    const [tw, th] = ground.textureSize, texture = new DataTexture(ground.texture.slice(), tw, th, RGBAFormat);
+    texture.magFilter = NearestFilter; texture.minFilter = NearestFilter; texture.colorSpace = SRGBColorSpace; texture.needsUpdate = true;
+    const plane = new PlaneGeometry(m.width, m.height).rotateX(-Math.PI / 2).translate(m.width / 2, 0, m.height / 2);
+    const uv = plane.attributes.uv as BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); // the picture's first row is the north edge
+    const flat = new Mesh(plane, new MeshLambertMaterial({ map: texture, alphaTest: 0.5 }));
+    flat.receiveShadow = true;
+    this.flat = { texture, base: ground.texture, width: tw };
+    this.land.add(flat);
     return this.land;
+  }
+
+  /** A tree, and its stump (hidden until it falls), in every forest cell of the map. */
+  private plant(): void {
+    const m = this.model.map, biome = this.biome.name;
+    for (const cell of this.model.treeCells) {
+      const x = cell % m.width, y = Math.floor(cell / m.width);
+      const mesh = (blocks: Map<string, number>) => {
+        const g = new Mesh(geometry(voxelMesh(blocks)).scale(1 / FINE, 1 / FINE, 1 / FINE), this.lit);
+        g.castShadow = true; g.receiveShadow = true;
+        g.position.set(x + 0.5, 0, y + 0.5);
+        g.rotation.order = 'YXZ'; // turned to the way it falls, then leaning over that way
+        g.rotation.y = fallBearing(x, y);
+        this.world.add(g);
+        return g;
+      };
+      const stump = mesh(stumpBlocks(biome, x, y));
+      stump.visible = false;
+      this.trees.push({ cell, x, y, tree: mesh(treeBlocks(biome, x, y)), stump });
+    }
+  }
+
+  /** Each tree as the view shows it at `time`: standing, shaking from a hit, falling, or gone to a stump; in a faction's view, as it was last seen. */
+  private growTrees(tick: number, time: number, sight: SightNow['sight'], truth: boolean): void {
+    for (const t of this.trees) {
+      const now = this.model.tree(t.cell, tick);
+      const seen = truth || !!sight?.visible[t.cell], known = truth ? 1 : sight?.known[t.cell] ?? 0;
+      // In a faction's view a tree it last saw standing still stands; one it has seen gone is a stump; one it never saw is not drawn.
+      const standing = truth || seen ? now.felled === null : known === 2;
+      const falling = seen && now.felled !== null ? fall(time - now.felled) : null;
+      t.tree.visible = (truth || known > 0) && (standing || (!!falling && !falling.gone));
+      t.stump.visible = (truth || known > 0) && !standing && (!falling || falling.gone);
+      t.tree.material = t.stump.material = seen ? this.lit : this.treeDim;
+      t.tree.rotation.x = falling ? falling.tilt : 0;
+      t.tree.position.y = falling ? -falling.sink : 0;
+      t.tree.rotation.z = seen && standing && now.hit !== null ? shake(time - now.hit) : 0;
+    }
   }
 
   private pointer(): void {
@@ -332,7 +420,20 @@ export class Scene {
   }
 
   /** The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north. */
-  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string } {
+  /** The see-through material for a faction's units behind something: drawn only where something nearer hides them. */
+  private xray(faction: number): Material {
+    let m = this.xrays.get(faction);
+    if (!m) {
+      m = new MeshBasicMaterial({
+        color: this.model.factions[faction]?.colour ?? GHOST, transparent: true, opacity: 0.45, depthFunc: GreaterDepth, depthWrite: false,
+        stencilWrite: true, stencilRef: 1, stencilFunc: NotEqualStencilFunc, stencilZPass: KeepStencilOp,
+      });
+      this.xrays.set(faction, m);
+    }
+    return m;
+  }
+
+  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null } {
     const style = this.model.factionStyle(u.faction, tick), isBase = u.kind === 'base', key = this.keyOf(u, tick);
     const look = isBase ? style.baseLook : this.model.lookOf(u.partsDesign);
     const hull = gridMesh(look, style.livery, style.team), k = (isBase ? BASE_SIZE : BOT_SIZE) / hull.w;
@@ -341,27 +442,40 @@ export class Scene {
       const mesh = new Mesh(this.shape(`${name}:${key}`, make), material);
       mesh.position.set(x, y, z);
       mesh.castShadow = true; mesh.receiveShadow = true;
+      // Where rock or a tree hides it, a live unit shows through as a shape in its team's colour.
+      if (material === this.unitLit) {
+        const through = new Mesh(mesh.geometry, this.xray(u.faction));
+        through.renderOrder = 10;
+        mesh.add(through);
+      }
       group.add(mesh);
       meshes.push(mesh);
+      return mesh;
     };
-    add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2));
-    let height = hull.h;
+    /** The glowing blocks of a part, over the part itself and moving with it. Not for a ghost. */
+    const lamps = (on: Mesh, name: string, grid: Grid, dx: number, dz: number) => {
+      if (material !== this.unitLit || !grid.colour.some((row) => row.includes('G'))) return;
+      on.add(new Mesh(this.shape(`${name}:glow:${key}`, () => geometry(gridMesh(grid, style.livery, style.team, 'G')).translate(dx, 0, dz)), this.glowing));
+    };
+    lamps(add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2)), 'hull', look, -hull.w / 2, -hull.d / 2);
+    let height = hull.h, turret: Mesh | null = null;
     const seat = turretSeat(look);
     if (seat && look.turret) {
       const t = gridMesh(look.turret, style.livery, style.team);
-      add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
+      turret = add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
+      lamps(turret, 'turret', look.turret, -seat.pivotX, -seat.pivotZ);
       height = Math.max(height, seat.y + t.h);
     }
     group.scale.setScalar(k);
-    return { group, meshes, height: height * k, key };
+    return { group, meshes, height: height * k, key, turret };
   }
 
   private make(u: UnitView, tick: number): UnitModel {
-    const box = new Group(), turn = new Group(), b = this.body(u, tick, this.lit);
+    const box = new Group(), turn = new Group(), b = this.body(u, tick, this.unitLit);
     turn.add(b.group);
     box.add(turn);
     this.world.add(box);
-    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key };
+    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key, turret: b.turret && { mesh: b.turret, home: b.turret.position.clone(), bearing: 0 } };
   }
 
   private sync(tick: number): void {
@@ -373,7 +487,7 @@ export class Scene {
       if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
-      const material = u.kind === 'bot' && u.fuel === 0 ? this.dim : this.lit; // out of fuel: dulled
+      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.unitLit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
@@ -438,19 +552,29 @@ export class Scene {
 
     // Fog is in the ground's own colours: nearly black where the faction has no map, dimmed where it cannot see now.
     this.fogOn = !truth;
-    const colour = this.land.geometry.attributes.color as BufferAttribute, out = colour.array as Float32Array;
-    for (let i = 0; i < this.landCell.length; i++) {
-      const c = this.landCell[i], k = truth ? 1 : !v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN;
-      out[i * 3] = this.landColour[i * 3] * k; out[i * 3 + 1] = this.landColour[i * 3 + 1] * k; out[i * 3 + 2] = this.landColour[i * 3 + 2] * k;
+    for (const land of this.lands) {
+      const colour = land.mesh.geometry.attributes.color as BufferAttribute, out = colour.array as Float32Array;
+      for (let i = 0; i < land.cellOf.length; i++) {
+        const c = land.cellOf[i], k = truth ? 1 : !v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN;
+        out[i * 3] = land.colour[i * 3] * k; out[i * 3 + 1] = land.colour[i * 3 + 1] * k; out[i * 3 + 2] = land.colour[i * 3 + 2] * k;
+      }
+      colour.needsUpdate = true;
     }
-    colour.needsUpdate = true;
+    const pixels = this.flat.texture.image.data as Uint8Array, base = this.flat.base, mw = this.model.map.width;
+    for (let i = 0; i < pixels.length / 4; i++) {
+      const px = i % this.flat.width, c = Math.floor(Math.floor(i / this.flat.width) / TSUB) * mw + Math.floor(px / TSUB);
+      // the picture's colours are sRGB, where the mesh's are linear: the same dimming is a different factor
+      const k = truth ? 1 : (!v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN) ** (1 / 2.2);
+      pixels[i * 4] = base[i * 4] * k; pixels[i * 4 + 1] = base[i * 4 + 1] * k; pixels[i * 4 + 2] = base[i * 4 + 2] * k;
+    }
+    this.flat.texture.needsUpdate = true;
   }
 
   /** What is on the map now, as data. */
   drawn(): Drawn {
     const ids = (visible: boolean) => [...this.units].filter(([, s]) => s.box.visible === visible).map(([id]) => id).sort((a, b) => a - b);
     return {
-      view: this.ctl.state.view, fog: this.fogOn, waiting: this.seen.waiting, lag: this.seen.lag,
+      tick: this.shown, view: this.ctl.state.view, fog: this.fogOn, waiting: this.seen.waiting, lag: this.seen.lag,
       units: ids(true), hiddenUnits: ids(false),
       wrecks: [...this.wrecks].filter(([, s]) => s.visible).map(([id]) => id).sort((a, b) => a - b),
       ghosts: [...this.ghosts].map(([id, s]) => ({ id, x: s.x, y: s.y })).sort((a, b) => a.id - b.id),
@@ -465,6 +589,17 @@ export class Scene {
     if (u?.box.visible) return { x: u.box.position.x, y: u.box.position.z, r: (u.view.kind === 'base' ? BASE_SIZE : BOT_SIZE) * 0.6 * u.box.scale.x };
     const w = this.wrecks.get(id);
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
+  }
+
+  /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
+  effects(): { building: number[]; pieces: number; glow: number } {
+    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowing.color.r };
+  }
+
+  /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
+  aimOf(id: number): number | null {
+    const t = this.units.get(id)?.turret;
+    return t ? ((((t.bearing * 180) / Math.PI) % 360) + 360) % 360 : null;
   }
 
   /** Where the centre of a unit's cell was at a frame, in map cells; looks one frame back for a unit that has just died. */
@@ -508,7 +643,53 @@ export class Scene {
         s.turn.rotation.y = -(u.facing + (turn === -2 ? 2 : turn) * frac) * quarter;
       }
     }
+    // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
+    const fired = new Map<number, { frame: number; at: { x: number; y: number } }>();
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, to] of this.model.frame(f).shots) {
+      // It follows its target while the target lives, and stays on where it was once it is gone.
+      const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
+      if (at) fired.set(from, { frame: f, at });
+    } // and on the tree it shot (one shot a tick, so a bot is in shots or in chops, never both)
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, x, y] of this.model.frame(f).chops ?? []) fired.set(from, { frame: f, at: { x: x + 0.5, y: y + 0.5 } });
+    for (const [id, s] of this.units) {
+      if (!s.turret) continue;
+      const front = -s.turn.rotation.y, shot = fired.get(id), age = shot ? time - shot.frame : 0;
+      const to = turretBearing(front, shot ? bearing({ x: s.box.position.x, y: s.box.position.z }, shot.at) : null, age), local = -(to - front);
+      const back = shot ? recoil(age) : 0;
+      s.turret.bearing = to;
+      s.turret.mesh.rotation.y = local;
+      s.turret.mesh.position.set(s.turret.home.x + Math.sin(local) * back, s.turret.home.y, s.turret.home.z + Math.cos(local) * back);
+    }
     for (const g of this.ghosts.values()) g.box.scale.setScalar(big);
+    this.glowing.color.setScalar(glow(time));
+    // A bot just built rises out of the ground.
+    const built = new Map<number, number>();
+    for (let f = Math.max(0, tick - BUILD_TICKS); f <= tick; f++) for (const e of this.model.eventsAt(f)) if (e.type === 'built' && e.id !== undefined) built.set(e.id, f);
+    this.shown3d.building = [];
+    for (const [id, s] of this.units) {
+      const f = built.get(id);
+      s.turn.scale.y = f === undefined ? 1 : buildIn(time - f);
+      if (f !== undefined && time - f < BUILD_TICKS && s.box.visible) this.shown3d.building.push(id);
+    }
+    // What was just destroyed flies apart, in its faction's colour and in dark steel.
+    let n = 0;
+    const m4 = new Matrix4(), q = new Quaternion(), axis = new Vector3(0.6, 0.3, 0.74).normalize(), tint = new Color();
+    for (let f = Math.max(0, tick - DEBRIS_TICKS + 1); f <= tick; f++) for (const e of this.model.eventsAt(f)) {
+      if (e.type !== 'died' || e.id === undefined || e.x === undefined || e.y === undefined) continue;
+      if (mine !== null && !now.sight?.visible[e.y * this.model.map.width + e.x]) continue; // out of its sight
+      for (let k = 0; k < DEBRIS_PIECES && n < this.pieces.instanceMatrix.count; k++) {
+        const p = debris(e.id, k, time - f);
+        if (!p) continue;
+        m4.compose(new Vector3(e.x + 0.5 + p.x, p.up + p.size / 2, e.y + 0.5 + p.y), q.setFromAxisAngle(axis, p.spin), new Vector3(p.size, p.size, p.size));
+        this.pieces.setMatrixAt(n, m4);
+        this.pieces.setColorAt(n, tint.setHex(k % 3 === 0 ? this.model.factions[e.faction ?? -1]?.colour ?? 0x8a929c : k % 3 === 1 ? 0x3a3f46 : 0x8a929c));
+        n++;
+      }
+    }
+    this.pieces.count = this.shown3d.pieces = n;
+    this.pieces.instanceMatrix.needsUpdate = true;
+    if (this.pieces.instanceColor) this.pieces.instanceColor.needsUpdate = true;
+    this.growTrees(tick, time, now.sight, mine === null);
     // a towed wreck trails behind the bot that tows it
     for (const w of this.model.wrecks(tick)) {
       const tow = w.carriedBy ? this.units.get(w.carriedBy) : undefined, s = this.wrecks.get(w.id);
@@ -568,11 +749,18 @@ export class Scene {
       const age = time - f;
       if (age > SHOT_TICKS) continue;
       const fade = 1 - age / SHOT_TICKS;
-      for (const [from, to] of this.model.frame(f).shots) {
-        const a = this.where(from, f), b = this.where(to, f);
-        if (!a || !b || !shows(to)) continue;
+      // Shots at units, then shots at trees: a tree's cell shows when the faction sees it.
+      const lines: { from: number; b: { x: number; y: number } | null; seen: boolean }[] = [];
+      for (const [from, to] of this.model.frame(f).shots) lines.push({ from, b: this.where(to, f), seen: shows(to) });
+      for (const [from, x, y] of this.model.frame(f).chops ?? [])
+        lines.push({ from, b: { x: x + 0.5, y: y + 0.5 }, seen: mine === null || !!now.sight?.visible[y * this.model.map.width + x] });
+      for (const { from, b, seen } of lines) {
+        const a = this.where(from, f);
+        if (!a || !b || !seen) continue;
         // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
         if (!shows(from)) { air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade); continue; }
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1; // a flash at the muzzle, half a cell out towards the target
+        if (age < 1) air.disc(a.x + ((b.x - a.x) / len) * 0.5, a.y + ((b.y - a.y) / len) * 0.5, (5 + 4 * age) * mp, 0xfff1a8, 0.9 * (1 - age));
         air.line(a.x, a.y, b.x, b.y, 3.5 * mp, colourOf(this.model.unit(f, from)?.faction ?? -1), 0.55 * fade);
         air.line(a.x, a.y, b.x, b.y, 1.2 * mp, 0xfff7d6, fade);
         air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade);
@@ -587,7 +775,9 @@ export class Scene {
     for (const s of this.units.values()) {
       if (!s.box.visible) continue;
       const r = (s.view.kind === 'base' ? BASE_SIZE : BOT_SIZE) * 0.56 * s.box.scale.x;
-      under.ring(s.box.position.x, s.box.position.z, r, Math.max(0.07 * s.box.scale.x, 1.5 * px), colourOf(s.view.faction), 0.9);
+      const w = Math.max(0.07 * s.box.scale.x, 1.5 * px);
+      under.ring(s.box.position.x, s.box.position.z, r, w + 2.5 * px, 0x101214, 0.55); // a dark edge, so the ring reads on ground of any colour
+      under.ring(s.box.position.x, s.box.position.z, r, w, colourOf(s.view.faction), 0.9);
     }
 
     for (const g of this.ghosts.values()) // a dashed-looking ring: its owner does not know it is still there
@@ -637,9 +827,9 @@ export class Scene {
         g.fill(); g.stroke();
       };
       if (u.ore > 0) badge(-11, -5, css(COLOURS.ore), false);
-      if (u.cargoFuel > 0) badge(11, -5, css(COLOURS.fuel), false);
+      if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
-      if (u.fuel === 0) badge(-4, -5, '#ef4444', true);
+      if (u.charge === 0) badge(-4, -5, '#ef4444', true);
       if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {

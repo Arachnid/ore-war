@@ -1,6 +1,7 @@
 // What a program can learn of its own requests a tick later (moved, fired), and a path that does not exist.
 import { describe, expect, it } from 'vitest';
 import type { Match } from '../src/sim/sim';
+import { PARTS } from '../src/config';
 import { IDLE, addDesign, logsOf, open, run, world } from './helpers';
 
 const lines = (m: Match, id: number, n: number) => logsOf(run(m, n), id);
@@ -11,18 +12,20 @@ describe('moved()', () => {
   it('is 1 the tick after a step and 0 after a request that could not be carried out', async () => {
     const rows = open(12, 8); rows[2] = '.....#......';
     const m = world(rows, { sites: [{ x: 0, y: 0 }, { x: 11, y: 7 }] });
-    const u = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3 }), 2, 2, 50);
+    const u = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3 }), 2, 2);
     const out = lines(m, u.id, 8);
     expect(out[0]).toBe('0: 0');           // nothing asked yet
     expect(u.x).toBe(4);                    // stopped by the mountain at x = 5
     expect(out.filter((l) => l.endsWith(': 1'))).toHaveLength(2);
     expect(out[out.length - 1]).toMatch(/: 0$/);
   });
-  it('is 0 for a bot with no fuel to move on', async () => {
+  it('is 0 for a bot with too little in its battery, until its plant has made a step\'s worth', async () => {
     const m = world(open(12, 8));
     const u = m.spawn(0, await addDesign(m, 0, EAST), 5, 2, 0);
-    expect(lines(m, u.id, 4).every((l) => l.endsWith(': 0'))).toBe(true);
+    expect(lines(m, u.id, 3).every((l) => l.endsWith(': 0'))).toBe(true);
     expect(u.x).toBe(5);
+    expect(lines(m, u.id, 3).some((l) => l.endsWith(': 1'))).toBe(true);   // 30 W against 100 Wt a step
+    expect(u.x).toBe(6);
   });
 });
 
@@ -37,11 +40,11 @@ export function tick(): void {
   it('is 1 after a shot that landed and 0 after one at a target out of range', async () => {
     const m = world(open(20, 8));
     const gun = await addDesign(m, 0, SHOOT, { weapon: 2, sensor: 2 });
-    const near = m.spawn(0, gun, 5, 3, 50), far = m.spawn(0, gun, 12, 1, 50);
-    const victim = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 7, 3, 50);
+    const near = m.spawn(0, gun, 5, 3), far = m.spawn(0, gun, 12, 1);
+    const victim = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 7, 3);
     const recs = run(m, 3);
     expect(logsOf(recs, near.id)).toEqual(['0: 0', '1: 1', '2: 1']);
-    expect(victim.hp).toBeLessThan(55);
+    expect(victim.hp).toBeLessThan(PARTS.armour.hp[3]);
     far.x = 12; // it never sees the target, so it never asks
     expect(logsOf(recs, far.id).every((l) => l.endsWith(': 0'))).toBe(true);
     // a target it knows of but cannot reach: asked for, not carried out
@@ -58,8 +61,8 @@ describe('pathDir', () => {
     rows[3] = rows[3].slice(0, 6) + '.' + rows[3].slice(7);   // (6,3) is walled in on every side
     const SRC = `export function tick(): void { if (now() == 1) { logi(1, pathDir(posX(), posY())); logi(2, pathDir(1, 5)); } }`;
     const m = world(rows, { sites: [{ x: 0, y: 0 }, { x: 8, y: 7 }] });
-    const shut = m.spawn(0, await addDesign(m, 0, SRC), 6, 3, 50);
-    const free = m.spawn(0, await addDesign(m, 0, SRC), 3, 3, 50);
+    const shut = m.spawn(0, await addDesign(m, 0, SRC), 6, 3);
+    const free = m.spawn(0, await addDesign(m, 0, SRC), 3, 3);
     const recs = run(m, 2);
     expect(logsOf(recs, shut.id)).toEqual(['1: -1', '2: -2']);
     expect(logsOf(recs, free.id)[0]).toBe('1: -1');

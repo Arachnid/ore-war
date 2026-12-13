@@ -8,7 +8,7 @@ import { addLine } from '../../src/replay/reader';
 
 export interface UnitView {
   id: number; kind: 'bot' | 'base'; faction: number; x: number; y: number;
-  hp: number; maxHp: number; fuel: number; tank: number; ore: number; cargoFuel: number;
+  hp: number; maxHp: number; /** a bot: watt-ticks in its battery; a base: crystal in store */ charge: number; battery: number; ore: number; cargoCrystal: number;
   facing: number; towing: number; linked: boolean;
   /** Name of the program it runs, and of the design it was built as (they differ after a reflash). */
   program: string; design: string; programDesign: number; partsDesign: number; parts: Parts | null;
@@ -16,14 +16,14 @@ export interface UnitView {
   firmware: string;
 }
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
-export interface DepositView { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; initial: number }
-export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; fuel: number }
-export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed' and 'consumed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
+export interface DepositView { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; initial: number }
+export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; crystal: number }
+export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
 export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null; partsDesign: number }
 
-interface PartTable { armour: { hp: number[] }; tank: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
+interface PartTable { armour: { hp: number[] }; battery: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
 const LOOK_BACK = 600; // frames searched for a unit's recent lines
 
 const NONE: readonly ReplayEvent[] = [];
@@ -41,6 +41,9 @@ export class ReplayModel {
   private depositSteps: { frame: number; amount: number }[][];
   private depositIndex: Map<string, number>;
   private byFrame = new Map<number, ReplayEvent[]>();
+  /** The map's forest cells (y * width + x), and per cell the frames at which its tree was hit and its hit points after. */
+  readonly treeCells: number[] = [];
+  private treeSteps = new Map<number, { frame: number; hp: number }[]>();
   private lastRow = new Map<number, { row: number[]; frame: number }>();
   /** How many of the replay's designs and ticks are indexed. */
   private designsDone = 0;
@@ -52,6 +55,7 @@ export class ReplayModel {
     this.factions = replay.header.factions.map((f, i) => ({ name: f.name, model: f.model, colour: FACTION_COLOURS[i % FACTION_COLOURS.length] }));
     this.depositIndex = new Map(this.map.deposits.map((d, i) => [`${d.x},${d.y}`, i]));
     this.depositSteps = this.map.deposits.map(() => []);
+    this.map.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '^') { this.treeCells.push(y * this.map.width + x); this.treeSteps.set(y * this.map.width + x, []); } });
     this.index();
   }
 
@@ -82,7 +86,17 @@ export class ReplayModel {
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
+      for (const [x, y, hp] of t.trees ?? []) this.treeSteps.get(y * this.map.width + x)?.push({ frame, hp });
     }
+  }
+
+  /** A forest cell's tree at a frame: its hit points (0 once felled), the frame it was last hit (null if never), and the frame it fell (null if standing). */
+  tree(cell: number, frame: number): { hp: number; hit: number | null; felled: number | null } {
+    const steps = this.treeSteps.get(cell);
+    if (!steps) return { hp: 0, hit: null, felled: null };
+    let hp = (this.replay.header.rules as { forestHp?: number }).forestHp ?? 30, hit: number | null = null;
+    for (const s of steps) { if (s.frame > frame) break; hp = s.hp; hit = s.frame; }
+    return { hp, hit, felled: hp <= 0 ? hit : null };
   }
 
   private clamp(i: number): number { return Math.max(0, Math.min(this.length - 1, Math.floor(i))); }
@@ -90,13 +104,13 @@ export class ReplayModel {
   tickOf(i: number): number { return this.frame(i).t; }
 
   private view(row: number[]): UnitView {
-    const [id, kind, faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign, firmware = programDesign] = row;
+    const [id, kind, faction, x, y, hp, charge, ore, cargoCrystal, facing, towing, linked, programDesign, partsDesign, firmware = programDesign] = row;
     const built = this.designs.get(partsDesign), parts = built?.parts ?? null;
     const table = this.replay.header.parts as PartTable, base = this.replay.header.rules.base;
     return {
-      id, kind: kind ? 'base' : 'bot', faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked: !!linked,
+      id, kind: kind ? 'base' : 'bot', faction, x, y, hp, charge, ore, cargoCrystal, facing, towing, linked: !!linked,
       maxHp: parts ? table.armour.hp[parts.armour] : base.hp,
-      tank: parts ? table.tank.capacity[parts.tank] : 0,
+      battery: parts ? table.battery.capacity[parts.battery] : 0,
       program: this.designs.get(programDesign)?.name ?? (kind ? 'none' : '?'),
       design: kind ? 'base' : built?.name ?? '?', programDesign, partsDesign, parts,
       firmware: this.designs.get(firmware)?.name ?? (kind ? 'none' : '?'),
@@ -120,11 +134,11 @@ export class ReplayModel {
   }
 
   standing(i: number): Standing[] {
-    const out: Standing[] = this.factions.map((f) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, fuel: 0 }));
+    const out: Standing[] = this.factions.map((f) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0 }));
     for (const r of this.frame(i).units) {
       const s = out[r[2]];
       if (!s) continue;
-      if (r[1]) { s.alive = true; s.baseHp = r[5]; s.fuel = r[6]; s.ore = r[7]; } else s.bots++;
+      if (r[1]) { s.alive = true; s.baseHp = r[5]; s.crystal = r[6]; s.ore = r[7]; } else s.bots++;
     }
     return out;
   }
@@ -147,7 +161,6 @@ export class ReplayModel {
       case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;
       case 'eliminated': return `${name(e.faction)} is eliminated`;
       case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
-      case 'consumed': return `${name(e.faction)} hauled in ${name(e.from)}'s dry ${what}`;
       case 'scrapped': return `${name(e.faction)} scrapped its ${what}`;
       case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
       default: return null;

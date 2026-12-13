@@ -7,16 +7,21 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
-import { HARNESS, type Budgets, type CommentaryBudgets, type Rules } from './config';
+import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
+import { RepoError, prepFromRepo } from './harness/repo';
+import { gitSnapshot, writeRepo } from './harness/repo-git';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep, runRevision } from './harness/prep';
 import { revisionBrief } from './harness/revise';
 import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
-import { SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
+import { ADMIN_SERIES_PATH, SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
+
+/** Where `arena publish` finds the Cloudflare Access service token it signs in to a site with. */
+export const ACCESS_ID_ENV = 'ORE_WAR_ACCESS_CLIENT_ID', ACCESS_SECRET_ENV = 'ORE_WAR_ACCESS_CLIENT_SECRET';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
@@ -33,6 +38,10 @@ export interface FactionConfig extends EndpointConfig {
   name: string;
   /** Prep file path, relative to the config. Default: <out>/prep-<name>.json */
   prep?: string;
+  /** A git repository holding the faction's setup (orewar.json), relative to the config. Used instead of a prep file. */
+  repo?: string;
+  /** The commit of `repo` to play: a branch, tag or commit id. Default HEAD. */
+  ref?: string;
   /** Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants. */
   instructions?: string;
   /** US dollars per million tokens, for the spend report. Known models have a built-in price. */
@@ -89,10 +98,13 @@ const USAGE = `Usage:
                                                                      the revision round: the faction's model reads how
                                                                      that setup did in the played series, practises
                                                                      against the setups it met, and saves a new prep file
-  arena publish <out/series.json> --to <https://site> [--token-env <NAME>]
-                                                                     add a played series to a hosted site, where its
-                                                                     pairs count towards the model ratings; the owner's
-                                                                     token is read from ADMIN_TOKEN (or the variable named)
+  arena publish <out/series.json> --to <https://site>               add a played series to a hosted site, where its
+                                                                     pairs count towards the model ratings; signs in to
+                                                                     the site's Cloudflare Access with the service token
+                                                                     in ORE_WAR_ACCESS_CLIENT_ID and _SECRET
+  arena repo-init <dir> [--from <prep.json>]                          write a setup (the examples, or a prep file's) into a
+                                                                     git repository a faction can play with "repo" in
+                                                                     its config, and commit it
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -171,6 +183,24 @@ const MAX_PREPS = 9;
 const numbered = (path: string, k: number): string => { const ext = extname(path); return `${path.slice(0, path.length - ext.length)}-${k}${ext}`; };
 const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resolve(dir, f.prep) : join(out, `prep-${f.name}.json`));
 
+/** A faction's setup read from a git repository; a repository the game cannot read is the user's error to fix. */
+async function repoPrep(dir: string, ref: string | undefined, model: string): Promise<PrepFile> {
+  try { return await prepFromRepo(gitSnapshot(dir, ref), model); } catch (e) {
+    if (e instanceof RepoError) throw new UserError(e.message);
+    throw e;
+  }
+}
+
+/** `arena repo-init <dir> [--from prep.json]`: a git repository holding the example setup, or a prep file's. */
+async function repoInit(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  if (!args[0]) throw new UserError('usage: arena repo-init <dir> [--from prep.json]');
+  const file = flags.from ? readPrep(resolve(flags.from)) : (await Library.withExamples()).toFile('examples');
+  mkdirSync(args[0], { recursive: true });
+  const commit = writeRepo(args[0], file, flags.from ? `Setup from ${basename(flags.from)}` : 'Example setup');
+  log(`wrote ${args[0]} at commit ${commit}`);
+  return 0;
+}
+
 async function run(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, dir, map, rules, out, seed } = loaded(args[0], flags);
   const oneShot = flags['one-shot'] !== undefined ? flags['one-shot'] !== 'false' : !!cfg.oneShot;
@@ -182,13 +212,19 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     const adapter = adapterFor(f, `faction "${f.name}"`, gateway, secrets);
     const p = prepPath(f, dir, out);
     let prep: PrepFile | null = null;
-    if (existsSync(p)) prep = readPrep(p);
+    if (f.repo) { /* read below, once every faction is set up */ }
+    else if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
       name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
       makeAgent: (system) => new LlmAgent(adapter, { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });
+  for (const [i, f] of cfg.factions.entries()) {
+    if (!f.repo || f.adapter === 'scripted') continue;
+    factions[i].prep = await repoPrep(resolve(dir, f.repo), f.ref, f.model!);
+    log(`${f.name}: playing commit ${factions[i].prep!.commit} of ${f.repo}`);
+  }
   mkdirSync(out, { recursive: true });
   const names = factions.map((f) => f.name);
   const save = (k: number, r: MatchResult, sites: number[]) => {
@@ -264,7 +300,7 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
       // A fresh agent every time: sessions share nothing.
       const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
       log(`${who}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-      let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+      let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.oneShot ? oneShotRules(cfg.rules) : cfg.rules } });
       // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
       if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
       const path = count > 1 ? numbered(prepPath(f, dir, out), k) : prepPath(f, dir, out);
@@ -333,7 +369,7 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
 async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, maps, entries, seeds, ticks, firstSeed, sameModel, out } = await loadedSeries(args[0], flags, log);
   if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
-  const options = { maps, seeds, firstSeed, rules: cfg.rules, ...(ticks === undefined ? {} : { ticks }), sameModel };
+  const options = { maps, seeds, firstSeed, rules: oneShotRules(cfg.rules), ...(ticks === undefined ? {} : { ticks }), sameModel };
   const pct = (x: number) => `${Math.round(x * 100)}%`;
   let series;
   try {
@@ -393,7 +429,7 @@ async function revise(args: string[], flags: Record<string, string>, log: Log): 
   const secrets: string[] = [];
   const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" revision`, gatewayOf(), secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: true }), model: f.model!, vision: !!f.vision, budgets });
   log(`${flags.entry}: revision with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens), against ${brief.rivals.length} setup(s) it met…`);
-  let file = await runRevision(agent, f.model!, mine.lib.toFile(entry.model), brief.text, { map: practice, rules: cfg.rules, rivals: brief.rivals });
+  let file = await runRevision(agent, f.model!, mine.lib.toFile(entry.model), brief.text, { map: practice, rules: oneShotRules(cfg.rules), rivals: brief.rivals });
   // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
   if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
   const path = resolve(flags.out ?? revisedPath(mine.file));
@@ -420,14 +456,20 @@ async function publish(args: string[], flags: Record<string, string>, log: Log):
   try { series = parseSeries(JSON.parse(text)); } catch (e) { throw new UserError(`${path} is not a series file: ${(e as Error).message}`); }
   const rated = summaryOf(series).pairs.filter((p) => p.rated).length;
   if (!rated) log(`note: no pair of this series counts towards the ratings (a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites, between setups of different models)`);
-  const env = flags['token-env'] || 'ADMIN_TOKEN';
-  const token = process.env[env];
-  if (!token) throw new UserError(`environment variable ${env} is not set. It should hold the site owner's token.`);
+  // The admin addresses are behind Cloudflare Access; a script signs in with a service token. A server on this
+  // machine (npm run dev:hosted) has no Access in front of it and needs none.
+  const local = ['localhost', '127.0.0.1'].includes(site.hostname);
+  const id = process.env[ACCESS_ID_ENV], secret = process.env[ACCESS_SECRET_ENV];
+  if (!local && (!id || !secret)) throw new UserError(`${ACCESS_ID_ENV} and ${ACCESS_SECRET_ENV} must hold a Cloudflare Access service token that the site's admin application allows (Zero Trust, Access, Service credentials)`);
+  const access: Record<string, string> = id && secret ? { 'cf-access-client-id': id, 'cf-access-client-secret': secret } : {};
   let response: Response;
-  try { response = await fetch(new URL(seriesListPath, site), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(series) }); }
+  try { response = await fetch(new URL(ADMIN_SERIES_PATH, site), { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...access }, body: JSON.stringify(series) }); }
   catch (e) { throw new UserError(`could not reach ${site.origin}: ${(e as Error).message}`); }
+  // Access answers a request it does not let through with a redirect to its sign-in page.
+  if (response.status >= 300 && response.status < 400) throw new UserError(`${site.origin}'s Cloudflare Access did not accept the service token in ${ACCESS_ID_ENV} and ${ACCESS_SECRET_ENV} (it sent the request to its sign-in page)`);
   const body = (await response.json().catch(() => ({}))) as Partial<CreateSeriesResponse> & { error?: string };
-  if (response.status !== 201 || !body.id) throw new UserError(`${site.origin} refused the series (${response.status}): ${String(body.error ?? 'no reason given').split(token).join('[token]')}`);
+  const hide = (text: string) => (secret ? text.split(secret).join('[secret]') : text);
+  if (response.status !== 201 || !body.id) throw new UserError(`${site.origin} refused the series (${response.status}): ${hide(String(body.error ?? 'no reason given'))}`);
   log(`published: ${series.pairs.length} pair(s), ${body.rated} counting towards the ratings  ->  ${new URL(body.url ?? seriesListPath, site).href}`);
   return 0;
 }
@@ -540,6 +582,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
   try {
     if (cmd === 'run') return await run(rest, flags, log);
     if (cmd === 'prep') return await prep(rest, flags, log);
+    if (cmd === 'repo-init') return await repoInit(rest, flags, log);
     if (cmd === 'rate') return await rate(rest, flags, log);
     if (cmd === 'publish') return await publish(rest, flags, log);
     if (cmd === 'revise') return await revise(rest, flags, log);

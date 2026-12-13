@@ -11,7 +11,6 @@ import { saveStopToken } from './stop-token';
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
-const accessCode = $<HTMLInputElement>('access-code');
 const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
@@ -36,7 +35,7 @@ function mapCard(map: MapFile, checked: boolean): HTMLElement {
       h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
       f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
       h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
-      h('dt', {}, 'Fuel'), h('dd', {}, `${n(f.fuel)} in ${f.fuelWells} wells`),
+      h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
     ),
   );
 }
@@ -227,7 +226,7 @@ form.addEventListener('submit', (ev) => {
   showErrors(errors);
   if (errors.length) return;
   sending = true; start.disabled = true; progress.textContent = 'Starting the match…';
-  createMatch(buildRequest(values), undefined, spends(values) ? accessCode.value.trim() : '').then(showStarted, (e: unknown) => {
+  createMatch(buildRequest(values), undefined, spends(values)).then(showStarted, (e: unknown) => {
     showErrors([{ field: '', message: `The match was not started. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
 });

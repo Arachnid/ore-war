@@ -66,7 +66,7 @@ describe('what a faction sees from its base', () => {
     const obs = observe(m, view, lib, { image: false });
     expect(obs.data.enemies.map((e) => e.id)).toEqual([inOpen.id]);
     expect(sight.units.filter((id) => m.unit(id)!.faction !== 0)).toEqual(obs.data.enemies.map((e) => e.id));
-    expect(obs.text).toContain(`${sight.known.reduce((a, b) => a + b, 0)} of 440 cells known`);
+    expect(obs.text).toContain(`${sight.known.filter((k) => k > 0).length} of 440 cells known`);
   });
 
   it('shows nothing live for a faction whose base has fallen, but keeps its map', async () => {
@@ -183,7 +183,7 @@ describe('faction views of a recorded match', () => {
       const frame = w.tick - 1, sight = r.factionView(frame, w.faction), t = tables(w.observation.text);
       const units = new Map(replay.ticks[frame].units.map((u) => [u[0], u]));
       expect(sight).toMatchObject({ faction: w.faction, frame, tick: w.tick });
-      expect(w.observation.text).toContain(`Map: ${sight.known.reduce((a, b) => a + b, 0)} of `);
+      expect(w.observation.text).toContain(`Map: ${sight.known.filter((k) => k > 0).length} of `);
 
       const mine = [...units.values()].filter((u) => u[2] === w.faction && u[1] === 0);
       expect((t.get('Your linked units') ?? []).map((l) => Number(l[0]))).toEqual(mine.filter((u) => u[11]).map((u) => u[0]).sort((a, b) => a - b));

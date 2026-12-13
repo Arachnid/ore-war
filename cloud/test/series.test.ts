@@ -2,10 +2,8 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MatchRatingsPage, ModelRatingPage, RatingsPage } from '../../src/server/ratings';
 import { SERIES, schedule, summarise, type CreateSeriesResponse, type SeriesFile, type SeriesGame, type SeriesInfo, type SeriesListPage } from '../../src/server/series';
-import { ACCESS, BASE, E, app, cleanUp, get, post } from './helpers';
+import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, get, post } from './helpers';
 
-const TOKEN = ACCESS;
-const OWNER = { authorization: `Bearer ${TOKEN}` };
 const made: string[] = [];
 afterEach(async () => {
   await cleanUp();
@@ -32,8 +30,9 @@ const file = (): SeriesFile => summarise(ENTRIES, [
   { a: 'sonnet#1', b: 'examples#1', games: games(32, true) },
   { a: 'opus#1', b: 'opus#2', games: games(32) },
 ], HEAD);
-async function upload(body: unknown = file(), headers: Record<string, string> = OWNER): Promise<Response> {
-  const response = await post('/api/series', body, headers);
+/** As the admin, signed in through Access, unless `headers` say otherwise. */
+async function upload(body: unknown = file(), headers: Record<string, string> = {}): Promise<Response> {
+  const response = await post('/api/admin/series', body, headers);
   if (response.status === 201) made.push(((await response.clone().json()) as CreateSeriesResponse).id);
   return response;
 }
@@ -41,11 +40,14 @@ const page = async <T>(path: string): Promise<T> => (await (await get(path)).jso
 const send = (method: string, path: string, headers: Record<string, string> = {}) => app.fetch(new Request(`${BASE}${path}`, { method, headers }));
 
 describe('rated series', () => {
-  it('only the owner can add one', async () => {
-    for (const headers of [{}, { authorization: 'Bearer wrong-token-000000000000000' }, { authorization: TOKEN }, { authorization: `Bearer ${TOKEN}x` }] as Record<string, string>[]) {
-      const refused = await upload(file(), headers);
-      expect(refused.status).toBe(403);
+  it('only the admin can add one, and not at the public address', async () => {
+    const other = await forgersKey();
+    for (const token of ['', 'not-a-token', await accessToken({}, other), await accessToken({ aud: 'another-app' }), await accessToken({ exp: Math.floor(Date.now() / 1000) - 60 })]) {
+      const refused = await upload(file(), { 'cf-access-jwt-assertion': token });
+      expect(refused.status, token).toBe(401);
     }
+    const old = await post('/api/series', file(), await asAdmin());
+    expect([old.status, ((await old.json()) as { error: string }).error]).toEqual([405, 'a series is added by the admin, at /api/admin/series']);
     expect(await page<SeriesListPage>('/api/series')).toEqual({ series: [] });
   });
 
@@ -91,10 +93,11 @@ describe('rated series', () => {
     expect(opus.history.map((c) => c.series)).toEqual([id, id]);
     expect(opus.model.rating).toBeGreaterThan(1000);
 
-    // Removing the series takes its results out again; only the owner can.
-    expect((await send('DELETE', `/api/series/${id}`)).status).toBe(403);
+    // Removing the series takes its results out again; only the admin can.
+    expect((await send('DELETE', `/api/admin/series/${id}`)).status).toBe(401);
+    expect((await send('DELETE', `/api/series/${id}`, await asAdmin())).status).toBe(405);
     expect((await page<RatingsPage>('/api/ratings')).matches).toBe(3);
-    const gone = await send('DELETE', `/api/series/${id}`, OWNER);
+    const gone = await send('DELETE', `/api/admin/series/${id}`, await asAdmin());
     expect(gone.status).toBe(200);
     expect(await page<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
     expect((await get(`/api/series/${id}`)).status).toBe(404);
@@ -135,7 +138,10 @@ describe('rated series', () => {
     expect((await get('/api/series/abcdefgh12345678')).status).toBe(404);
     const { id } = (await (await upload()).json()) as CreateSeriesResponse;
     expect((await send('POST', `/api/series/${id}`)).status).toBe(405);
-    expect((await send('DELETE', `/api/series/${id}/file`, OWNER)).status).toBe(405);
+    expect((await send('DELETE', `/api/series/${id}/file`, await asAdmin())).status).toBe(405);
+    expect((await send('GET', `/api/admin/series/${id}`, await asAdmin())).status).toBe(405);
+    expect((await send('GET', '/api/admin/series', await asAdmin())).status).toBe(405);
+    expect((await send('DELETE', '/api/admin/series/abcdefgh12345678', await asAdmin())).status).toBe(404);
     expect((await get(`/api/series/${id}/games`)).status).toBe(404);
     expect((await get(`/api/series/${id}/a/b`)).status).toBe(404);
     await E.REPLAYS.delete(`series/${id}.json`);

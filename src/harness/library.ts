@@ -11,22 +11,8 @@ import { DEFAULT_LIVERY, type Livery, type Look } from '../look/types';
 /** `look`: how a bot design is drawn, null for the default look for its parts. A base program has none: the base's look belongs to the faction. */
 export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number; look: Look | null }
 
-/** What a model carries from prep into every match: sources and notes, nothing compiled. */
-export interface PrepFile {
-  version: 1; model: string; notes: string; baseProgram: string | null;
-  designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; look?: Look }[];
-  /** The faction's colours and the look of its base; left out while they are the defaults. */
-  livery?: Livery;
-  baseLook?: Look;
-  /** Bot designs the base starts each match holding, for its own program to build from, by slot. */
-  blueprints?: string[];
-  tests: { name: string; source: string }[];
-  /** Tokens the prep session used. */
-  usage?: Usage;
-  /** What the model said and did in prep, in order: its words, its reasoning summaries, each tool call and what came
-   *  back. For people working out why a setup is as it is. A match never reads it and the model is never shown it. */
-  transcript?: unknown[];
-}
+export type { PrepFile } from './prep-file';
+import type { PrepFile } from './prep-file';
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,23}$/;
 

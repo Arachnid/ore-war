@@ -9,7 +9,7 @@ import type { MapFile } from '../../src/sim/types';
 
 export const AGENT_MAP: MapFile = {
   name: 'feed-sample', width: 32, height: 14, rows: Array.from({ length: 14 }, () => '.'.repeat(32)),
-  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 400 }, { x: 25, y: 9, kind: 'ore', amount: 400 }, { x: 16, y: 3, kind: 'fuel', amount: 300 }],
+  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 400 }, { x: 25, y: 9, kind: 'ore', amount: 400 }, { x: 16, y: 3, kind: 'crystal', amount: 300 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }, { x: 16, y: 11 }],
 };
 /** Text a model wrote that would do harm if it were put on the page as HTML. */

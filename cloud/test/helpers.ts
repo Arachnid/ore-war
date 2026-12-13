@@ -1,12 +1,26 @@
 import { env, exports } from 'cloudflare:workers';
+import { SignJWT, importJWK, type JWK } from 'jose';
 import type { CreateMatchResponse, MatchInfo } from '../../src/server/api';
 import type { TestEnv } from './worker';
 
 export const E = env as unknown as TestEnv;
 export const app = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default;
 export const BASE = 'https://ore.example';
-/** The server's access code (vitest.config.ts). `post` sends it when a match is created, unless told otherwise. */
-export const ACCESS = 'test-access-code-0123456789';
+
+/** A token as Cloudflare Access would add it to a request it let through, signed with this run's stand-in key.
+ *  `claims` replaces or adds claims; `key` signs with another key, as a forger would. */
+export async function accessToken(claims: Record<string, unknown> = {}, key?: CryptoKey): Promise<string> {
+  const signer = key ?? await importJWK(JSON.parse(E.TEST_ACCESS_KEY) as JWK, 'RS256');
+  return new SignJWT({ email: 'admin@example.com', type: 'app', ...claims })
+    .setProtectedHeader({ alg: 'RS256', kid: 'test-key' })
+    .setIssuer(typeof claims.iss === 'string' ? claims.iss : 'https://test-team.cloudflareaccess.com')
+    .setAudience(Array.isArray(claims.aud) || typeof claims.aud === 'string' ? claims.aud as string | string[] : ['test-audience-tag'])
+    .setIssuedAt().setExpirationTime(typeof claims.exp === 'number' ? claims.exp : '1h').sign(signer);
+}
+/** A key that is not Access's, as a forger would sign with. */
+export const forgersKey = async (): Promise<CryptoKey> => ((await crypto.subtle.generateKey({ name: 'RSASSA-PKCS1-v1_5', modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: 'SHA-256' }, true, ['sign', 'verify'])) as CryptoKeyPair).privateKey;
+/** The header an admin request carries once Access has signed the admin in. */
+export const asAdmin = async (): Promise<Record<string, string>> => ({ 'cf-access-jwt-assertion': await accessToken() });
 
 let address = 0;
 export const created: string[] = [];
@@ -23,16 +37,20 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
   };
 }
 
-export function post(path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+/** A POST; to an /api/admin address it goes as the admin, signed in through Access, unless `headers` say otherwise. */
+export async function post(path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return app.fetch(new Request(`${BASE}${path}`, {
     method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
-    headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${++address % 250}`, ...(path === '/api/matches' ? { authorization: `Bearer ${ACCESS}` } : {}), ...headers },
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${++address % 250}`, ...(path.startsWith('/api/admin/') ? await asAdmin() : {}), ...headers },
   }));
 }
 export const get = (path: string): Promise<Response> => app.fetch(new Request(`${BASE}${path}`));
 
+/** Starts a match: one that spends AI credits (a model faction, a commentary) as the admin, any other as anyone. */
 export async function create(over: Record<string, unknown> = {}, headers: Record<string, string> = {}): Promise<CreateMatchResponse> {
-  const response = await post('/api/matches', matchBody(over), headers);
+  const body = matchBody(over) as { factions: { adapter: string }[]; commentary?: unknown };
+  const spends = body.factions.some((f) => f.adapter !== 'scripted') || !!body.commentary;
+  const response = await post(spends ? '/api/admin/matches' : '/api/matches', body, headers);
   if (response.status !== 201) throw new Error(`create: ${response.status} ${await response.text()}`);
   const made = (await response.json()) as CreateMatchResponse;
   created.push(made.id);
@@ -106,4 +124,5 @@ export async function cleanUp(): Promise<void> {
   }
   await E.DB.exec('DELETE FROM matches');
   await E.DB.exec('DELETE FROM creations');
+  await E.DB.exec('DELETE FROM fixtures');
 }

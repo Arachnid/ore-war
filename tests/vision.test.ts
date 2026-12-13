@@ -10,7 +10,7 @@ const WHERE = `export function tick(): void { const n = scan(); for (let i = 0; 
 
 describe('sight', () => {
   it('sees units within the sensor radius, with faction and id, nearest first', async () => {
-    const m = world(open(30, 12), { deposits: [{ x: 11, y: 6, kind: 'fuel', amount: 40 }] });
+    const m = world(open(30, 12), { deposits: [{ x: 11, y: 6, kind: 'crystal', amount: 40 }] });
     const eye = m.spawn(0, await addDesign(m, 0, LOOK), 10, 5); // sensor level 1: radius 3
     const idle = await addDesign(m, 1, IDLE);
     const near = m.spawn(1, idle, 13, 5), far = m.spawn(1, idle, 14, 5);

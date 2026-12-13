@@ -1,0 +1,94 @@
+// OpenCode (https://opencode.ai), the standard harness agents run in their dev boxes, driven through its HTTP server
+// (`opencode serve`). One OpenCode session lasts the whole match: each wake-up is one message in it, so the harness
+// keeps its own context and compacts it as it sees fit. Model calls go wherever OpenCode's provider sends them; in a
+// dev box that is our AI Gateway, through the box's outbound handler.
+import type { HarnessTurn, OutsideHarness } from '../harness/outside';
+import { noUsage, type Usage } from '../harness/spend';
+
+export interface OpenCodeOptions {
+  /** Where `opencode serve` listens. */
+  url: string;
+  /** The working copy the agent works in. */
+  directory: string;
+  /** The model, as OpenCode's provider names it: for the gateway, `anthropic/claude-opus-5.5` and the like. */
+  model: string;
+  /** Default `cloudflare-ai-gateway`. */
+  provider?: string;
+  /** OPENCODE_SERVER_PASSWORD, when the server has one. */
+  password?: string;
+  /** For tests. */
+  fetch?: typeof fetch;
+}
+
+/** The parts of OpenCode's message format this reads. */
+interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
+/** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
+interface MessageError { name?: string; message?: string; type?: string; data?: { message?: string; statusCode?: number } }
+interface Message { info: { id: string; role: string; error?: MessageError }; parts: Part[] }
+const errorText = (e: MessageError): string => {
+  const what = e.data?.message ?? e.message ?? e.type ?? e.name ?? 'error';
+  return e.data?.statusCode ? `${what} (HTTP ${e.data.statusCode})` : what;
+};
+
+/** How much of one tool's output is kept for the replay. */
+const KEEP = 4000;
+
+export class OpenCodeHarness implements OutsideHarness {
+  private session: string | null = null;
+  private readonly http: typeof fetch;
+  constructor(private o: OpenCodeOptions) { this.http = o.fetch ?? fetch; }
+
+  private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+    const url = `${this.o.url.replace(/\/$/, '')}${path}${path.includes('?') ? '&' : '?'}directory=${encodeURIComponent(this.o.directory)}`;
+    const headers: Record<string, string> = { 'content-type': 'application/json' };
+    if (this.o.password) headers.authorization = `Basic ${Buffer.from(`opencode:${this.o.password}`).toString('base64')}`;
+    const res = await this.http(url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}) });
+    if (!res.ok) throw new Error(`OpenCode ${method} ${path.split('?')[0]} answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    return (await res.json()) as T;
+  }
+
+  async turn(prompt: string, signal: AbortSignal): Promise<HarnessTurn> {
+    this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
+    const id = this.session;
+    const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
+    const [providerID, modelID] = [this.o.provider ?? 'cloudflare-ai-gateway', this.o.model];
+    const stop = () => { void this.call('POST', `/session/${id}/abort`).catch(() => undefined); };
+    if (signal.aborted) return {};
+    signal.addEventListener('abort', stop, { once: true });
+    let failed: string | undefined;
+    try { await this.call('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text: prompt }] }); }
+    catch (e) { if (!signal.aborted) failed = (e as Error).message; }
+    finally { signal.removeEventListener('abort', stop); }
+
+    const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
+    const usage = noUsage();
+    const transcript = fresh.flatMap((m) => forReplay(m, usage));
+    const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
+    const error = failed ?? (last?.info.error && !signal.aborted ? errorText(last.info.error) : undefined);
+    return { transcript, usage, ...(error ? { error } : {}) };
+  }
+}
+
+/** One OpenCode message in the replay's transcript shape (as the built-in loop writes it), counting its tokens. */
+function forReplay(m: Message, usage: Usage): { role: string; content: unknown[] }[] {
+  // The prompts are the wake-up reports, which the replay keeps already.
+  if (m.info.role === 'user') return [];
+  const said: unknown[] = [], results: unknown[] = [];
+  for (const p of m.parts) {
+    if (p.type === 'text' && p.text) said.push({ type: 'text', text: p.text });
+    else if (p.type === 'reasoning' && p.text) said.push({ type: 'reasoning', text: p.text });
+    else if (p.type === 'tool') {
+      said.push({ type: 'tool_use', id: p.callID, name: p.tool, input: p.state?.input ?? {} });
+      const text = String(p.state?.output ?? p.state?.error ?? `(${p.state?.status ?? 'no result'})`);
+      results.push({ type: 'tool_result', id: p.callID, text: text.length > KEEP ? text.slice(0, KEEP) + '\n… (cut off)' : text, ...(p.state?.status === 'error' ? { isError: true } : {}) });
+    } else if (p.type === 'step-finish' && p.tokens) {
+      const t = p.tokens;
+      usage.calls++;
+      // OpenCode counts cached tokens apart from `input`; our Usage counts every prompt token in `input`.
+      usage.input += (t.input ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0); usage.output += (t.output ?? 0) + (t.reasoning ?? 0);
+      usage.cacheRead += t.cache?.read ?? 0; usage.cacheWrite += t.cache?.write ?? 0;
+    }
+  }
+  if (m.info.error) said.push({ type: 'text', text: `[error: ${errorText(m.info.error).slice(0, 300)}]` });
+  return [{ role: 'assistant', content: said }, ...(results.length ? [{ role: 'user', content: results }] : [])];
+}

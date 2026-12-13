@@ -238,10 +238,12 @@ export interface SeriesInfo {
 }
 /** `GET /api/series`: newest first. */
 export interface SeriesListPage { series: SeriesInfo[] }
-/** `POST /api/series` (the owner only: `Authorization: Bearer <ADMIN_TOKEN>`), body: a series file as `arena rate` writes it. */
+/** `POST /api/admin/series` (the admin only, behind Cloudflare Access), body: a series file as `arena rate` writes it. */
 export interface CreateSeriesResponse { id: string; url: string; /** How many of its pairs count towards the ratings. */ rated: number }
 
 export const SERIES_ID = /^[a-z0-9]{16}$/;
 export const seriesListPath = '/api/series';
+/** `POST` adds a series, `DELETE …/:id` removes one: the admin only, behind Cloudflare Access. */
+export const ADMIN_SERIES_PATH = '/api/admin/series';
 export const seriesPath = (id: string): string => `/api/series/${id}`;
 export const seriesFilePath = (id: string): string => `/api/series/${id}/file`;

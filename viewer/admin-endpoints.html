@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>Ore War: endpoints</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the endpoints</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WAR</a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+    <a class="button primary" href="/new" data-route="new">New match</a>
+  </nav>
+</header>
+<main id="main">
+  <p class="kicker">Admin</p>
+  <h1>Endpoints</h1>
+  <nav class="tabs" aria-label="Admin"><a href="/admin">Fixtures</a><a href="/admin-endpoints" aria-current="page">Endpoints</a></nav>
+  <div id="gate" class="state bad" hidden><p id="gate-text" role="alert"></p><button type="button" id="gate-retry">Sign in again</button></div>
+
+  <div id="desk" hidden>
+    <div id="state" class="state" aria-live="polite"></div>
+    <div class="scroll"><table class="standings endpoints" id="table" hidden>
+      <thead><tr><th scope="col">Endpoint</th><th scope="col" class="hm">Address</th><th scope="col">Key</th><th scope="col">On</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+      <tbody id="rows"></tbody>
+    </table></div>
+    <p class="note">Matches use a model on an endpoint as <code>custom-&lt;slug&gt;/&lt;model&gt;</code>. Changes reach matches in a few seconds.</p>
+
+    <form id="edit" novalidate>
+      <fieldset>
+        <legend id="form-title">Add an endpoint</legend>
+        <div class="grid">
+          <div class="field">
+            <label for="e-name">Name</label>
+            <input type="text" id="e-name" maxlength="60" autocomplete="off" aria-describedby="e-name-error">
+            <p class="error" id="e-name-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="e-slug">Slug</label>
+            <input type="text" id="e-slug" maxlength="40" autocomplete="off" spellcheck="false" autocapitalize="off" aria-describedby="e-slug-hint e-slug-error">
+            <p class="hint" id="e-slug-hint">Fixed once made.</p>
+            <p class="error" id="e-slug-error" hidden></p>
+          </div>
+          <div class="field wide">
+            <label for="e-base">Base address</label>
+            <input type="url" id="e-base" maxlength="300" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="https://api.example.com/v1" aria-describedby="e-base-hint e-base-error">
+            <p class="hint" id="e-base-hint">Up to the path before /chat/completions.</p>
+            <p class="error" id="e-base-error" hidden></p>
+          </div>
+          <div class="field wide">
+            <label for="e-key">Key</label>
+            <input type="password" id="e-key" maxlength="2000" autocomplete="new-password" spellcheck="false" aria-describedby="e-key-hint e-key-error">
+            <p class="hint" id="e-key-hint">Blank if it needs none. Never shown again.</p>
+            <p class="error" id="e-key-error" hidden></p>
+          </div>
+        </div>
+        <label class="check" for="e-remove-key" id="remove-key-row" hidden><input type="checkbox" id="e-remove-key">Remove the key</label>
+        <label class="check" for="e-enabled"><input type="checkbox" id="e-enabled" checked>On</label>
+        <div class="row">
+          <button type="submit" id="save" class="primary">Add</button>
+          <button type="button" id="cancel" hidden>Cancel</button>
+          <span id="save-state" class="note" role="status"></span>
+        </div>
+      </fieldset>
+    </form>
+  </div>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript.</p></noscript>
+<script type="module" src="/src/app/admin-endpoints.ts"></script>
+</body>
+</html>

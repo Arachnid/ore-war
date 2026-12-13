@@ -5,7 +5,7 @@ import { DEFAULT_LIVERY } from '../src/look/types';
 import { Ink } from '../viewer/src/ink';
 import { columns, gridMesh, linear, turretSeat } from '../viewer/src/voxels';
 
-const GUN = { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
+const GUN = { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
 const quads = (m: { index: Uint32Array }) => m.index.length / 6;
 /** The faces of a mesh by the way they look: 'up', 'north', 'south', 'west', 'east'. */
 function faces(m: { normal: Float32Array }): Record<string, number> {
@@ -80,6 +80,21 @@ describe('a look as blocks', () => {
     expect(found).toBeGreaterThanOrEqual(4 * 4);
   });
 
+  it('can draw just one role, with the faces the other blocks hide still left out', () => {
+    const look = { colour: ['.GPP'], height: ['0322'] } as never;
+    const all = gridMesh(look, DEFAULT_LIVERY, 0), glow = gridMesh(look, DEFAULT_LIVERY, 0);
+    const only = gridMesh(look, DEFAULT_LIVERY, 0, 'G');
+    expect(faces(all).up).toBe(6);
+    expect(faces(only).up).toBe(2); // the two glowing cells, mirrored
+    // their outer sides go to the ground; their inner sides only down to the top of the hull beside them
+    expect(faces(only).east + faces(only).west).toBe(4);
+    const lows = [...only.position].filter((_v, i) => i % 3 === 1 && only.normal[Math.floor(i / 3) * 3] !== 0);
+    expect(lows.filter((y) => y === 0)).toHaveLength(4);
+    expect(lows.filter((y) => y === 2)).toHaveLength(4);
+    expect(glow.w).toBe(only.w);
+    expect(faces(gridMesh(look, DEFAULT_LIVERY, 0, 'W')).up).toBe(0);
+  });
+
   it('seats a turret on the hull at its mount row, turning about its pivot', () => {
     const seat = turretSeat(look)!, hull = buildModel(look);
     expect(seat.x).toBe(hull.w / 2);
@@ -107,6 +122,16 @@ describe('ink', () => {
     const arc = ink.triangles;
     expect(ink.clear().ring(0, 0, 2, 0.5, 0).triangles).toBeGreaterThan(arc * 3);
     expect(ink.clear().disc(0, 0, 1, 0).triangles).toBeGreaterThan(5);
+  });
+
+  it('says whether what it hands over differs from last time, so that a frame that looks the same need not be drawn', () => {
+    const ink = new Ink(0, false, 1);
+    expect(ink.flush()).toBe(false); // nothing, as before
+    expect(ink.rect(0, 0, 1, 1, 0xff0000).flush()).toBe(true);
+    expect(ink.clear().rect(0, 0, 1, 1, 0xff0000).flush()).toBe(false);
+    expect(ink.clear().rect(0, 0, 1, 1, 0x00ff00).flush()).toBe(true); // another colour
+    expect(ink.clear().rect(0, 0.5, 1, 1, 0x00ff00).flush()).toBe(true); // moved
+    expect(ink.clear().flush()).toBe(true); // gone
   });
 
   it('makes room for as much as is drawn', () => {

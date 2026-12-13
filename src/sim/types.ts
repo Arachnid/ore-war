@@ -1,11 +1,16 @@
 import type { Parts } from '../config';
 
+/** How a map looks: its ground, rock, water and scenery. Looks only; no rule depends on it. */
+export const BIOMES = ['meadow', 'mesa', 'frost'] as const;
+export type Biome = typeof BIOMES[number];
+
 export interface MapFile {
   name: string; width: number; height: number;
-  rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only)
-  /** A fuel deposit is a well: it refills by `regen` per 100 ticks up to `cap` and is never used up.
-   *  Left out, `regen` is the rules' `fuelRegen` and `cap` the starting amount. `regen: 0` makes a well that runs dry. Ore never refills. */
-  deposits: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }[];
+  /** How the map is drawn; drawn as meadow when left out. */
+  biome?: Biome;
+  rows: string[]; // '.' open, '#' mountain (stops movement and sight), '~' water (stops movement only), '^' forest (a mountain that can be shot down)
+  /** Ore and crystal deposits: both are finite and are gone when mined out. */
+  deposits: { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }[];
   sites: { x: number; y: number }[];
 }
 export interface GameMap {
@@ -14,6 +19,9 @@ export interface GameMap {
   walls: Uint8Array;
   /** Water: nothing passes, but sight and shots cross it. */
   water: Uint8Array;
+  /** Forest: a tree's hit points, 0 where there is none. While standing it stops movement, sight and shots like a
+   *  mountain; at 0 the cell is open ground. A match keeps its own copy, which changes as trees are shot. */
+  forest: Uint8Array;
   deposits: Deposit[];
   sites: { x: number; y: number }[];
 }
@@ -26,12 +34,11 @@ export interface Design {
 export interface Unit {
   id: number; faction: number; kind: 'bot' | 'base';
   x: number; y: number; hp: number;
-  fuel: number;       // tank for a bot, fuel store for a base
+  crystal: number;    // a base's crystal store; 0 for a bot
   ore: number;        // cargo ore for a bot, ore store for a base
-  cargoFuel: number;  // bots only
+  cargoCrystal: number;  // bots only
   facing: number; cooldown: number; tuned: number; towing: number;
-  /** Energy in hand, counted in program steps' worth (one fuel is `stepsPerFuel` of them). Above zero it is charge in a
-   *  solar bot's capacitor; below zero it is use not yet paid for, settled in whole units of fuel. */
+  /** A bot's battery charge, counted in program steps' worth (one watt-tick is `stepsPerWt` of them). Unused by a base. */
   energy: number;
   /** The design whose program this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
   firmware: number;
@@ -48,16 +55,15 @@ export interface Unit {
 }
 export interface Wreck {
   id: number; faction: number; designId: number; x: number; y: number;
-  ore: number; cargoFuel: number; cost: number; memory: Uint8Array; carriedBy: number;
+  ore: number; cargoCrystal: number; cost: number; memory: Uint8Array; carriedBy: number;
   /** The design it was built as, and its program's module-level variables when it died. */
   partsDesign: number; globals: [string, string][];
   /** The firmware it carried to write to others. */
   firmware: number;
 }
-/** `regen` and `cap` are set on fuel wells only. */
-export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }
+export interface Deposit { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }
 /** `message`: bytes the base touch-sends the new bot, there on the first tick its program runs. */
-export interface QueueItem { designId: number; message?: number[]; progress: number; cost: number; started: boolean; firmware?: number }
+export interface QueueItem { designId: number; message?: number[]; progress: number; cost: number; /** crystal taken with the ore when the build starts */ crystal: number; started: boolean; firmware?: number }
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; memory: Uint8Array; globals: [string, string][]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
@@ -74,7 +80,7 @@ export interface FactionLog { tick: number; id: number; text: string }
  *  the name its agent reads; `believed` the program its base last gave it. */
 export interface OwnRow { id: number; design: string; linked: boolean; x: number; y: number; tick: number; believed?: number }
 /** A deposit as a faction last saw it. */
-export interface Remembered { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; tick: number }
+export interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }
 /** What a faction's side remembers of the match: what its agent's report is drawn from, and what its base's program can ask. */
 export interface FactionMemory { own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number }
 export interface FactionState {
@@ -93,13 +99,17 @@ export interface State { tick: number; units: Unit[]; wrecks: Wreck[]; deposits:
 
 export interface TickRecord {
   t: number;
-  units: number[][];   // [id, kind(0 bot,1 base), faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign, firmware]
+  units: number[][];   // [id, kind(0 bot,1 base), faction, x, y, hp, charge in watt-ticks (a base: crystal in store), ore, cargoCrystal, facing, towing, linked, programDesign, partsDesign, firmware]
   wrecks: number[][];  // [id, x, y, faction, carriedBy]
   deposits: number[][]; // [x, y, amount] for deposits that changed this tick
   tx: number[][];      // [fromId, channel, word, power]
   rx: number[][];      // [toId, channel, wordReceived, bearing, strength] (arrives next tick)
   touch: number[][];   // [fromId, toId, length]: sent by a program this tick (it arrives next tick), or by a base on its agent's order (read this tick)
   shots: number[][];   // [fromId, toId, damage]
+  /** Forest cells shot this tick, as they are after it: [x, y, hit points left], 0 for a tree felled. Left out when none. */
+  trees?: number[][];
+  /** Shots at forest cells this tick, one per shot that landed: [fromId, x, y, damage]. Left out when none. */
+  chops?: number[][];
   ev: SimEvent[];
   logs: [number, string][];
   traps: [number, string][];

@@ -35,13 +35,20 @@ export interface SimOptions {
  *  relay sent out a few steps towards the middle of the map, as the example base expects. */
 export function exampleSide(designs: ReadonlyMap<string, SavedDesign>, blueprints: string[], map: MapFile, site: number): Omit<SimSide, 'name'> {
   const home = map.sites[site] ?? map.sites[0];
-  const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: relayPost(home, map) }] };
+}
+
+/** Where the example relay goes: four steps from home towards the middle of the map on each axis. The middle of a
+ *  map with an even side lies between two cells, so a base on either of them steps away from its own one: comparing
+ *  with `width >> 1` instead sent a base one cell above the middle line down and its half-turn twin nowhere. */
+export function relayPost(home: { x: number; y: number }, map: { width: number; height: number }): [number, number] {
+  const step = (from: number, size: number) => from + Math.sign(size - 1 - 2 * from) * 4;
+  return [step(home.x, map.width), step(home.y, map.height)];
 }
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
-  ore: number; fuel: number;
+  ore: number; crystal: number;
   built: Record<string, number>; alive: Record<string, number>;
   lost: number; scrapped: number; taken: number; captured: number;
   /** Damage its base took, and the first tick it did. */
@@ -99,7 +106,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
 
   const baseIds = m.state.factions.map((f) => f.baseId);
   const factions: SimFaction[] = sides.map((s) => ({
-    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, fuel: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
+    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
   }));
   // The first side's view of the match, kept as a woken match keeps it, and its turn updates at each interval.
@@ -124,7 +131,6 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       else if (e.type === 'died') f.lost++;
       else if (e.type === 'scrapped') f.scrapped++;
       else if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) { f.taken++; factions[e.from].lost++; }
-      else if (e.type === 'consumed' && e.from !== undefined) { f.captured++; factions[e.from].lost++; }
       else if (e.type === 'delivered') f.captured++;
     }
     for (const [, to, dmg] of rec.shots) {
@@ -156,7 +162,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const places = m.placings();
   m.state.factions.forEach((fs, i) => {
     const f = factions[i], b = m.unit(fs.baseId);
-    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.fuel = b?.fuel ?? 0;
+    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.crystal = b?.crystal ?? 0;
     for (const u of m.state.units) {
       if (u.kind !== 'bot' || u.faction !== i) continue;
       bump(f.alive, m.designs[u.programDesign]?.name ?? '?');
@@ -192,9 +198,9 @@ export function describeSimulation(r: SimReport, o: { every?: number; chars?: nu
       : me.eliminatedAt >= 0 ? `YOU LOST: your base fell at tick ${me.eliminatedAt}` : 'YOU LOST on base hit points at the tick cap';
   out.push(`${result}. The match ran ${r.ticks} ticks.`);
   out.push(`--- opponent (${them.name}), the truth at the end ---`);
-  out.push(`base ${them.baseHp} hp${them.baseDamage ? `, took ${them.baseDamage} damage, first hit at tick ${them.firstHit}` : ', never hit'}; stores at the end: ${them.ore} ore, ${them.fuel} fuel`);
+  out.push(`base ${them.baseHp} hp${them.baseDamage ? `, took ${them.baseDamage} damage, first hit at tick ${them.firstHit}` : ', never hit'}; stores at the end: ${them.ore} ore, ${them.crystal} crystal`);
   out.push(`built: ${counts(them.built)}`);
-  out.push(`alive at the end: ${counts(them.alive)}; destroyed or taken: ${them.lost}; scrapped: ${them.scrapped}; enemy bots flashed: ${them.taken}; wrecks and dry bots hauled in: ${them.captured}`);
+  out.push(`alive at the end: ${counts(them.alive)}; destroyed or taken: ${them.lost}; scrapped: ${them.scrapped}; enemy bots flashed: ${them.taken}; wrecks hauled in: ${them.captured}`);
   out.push('--- your programs ---');
   out.push(`program trouble (ticks): ${counts(me.traps)}`);
   for (const t of me.trapSamples) out.push(`  ${t}`);

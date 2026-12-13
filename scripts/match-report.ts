@@ -32,7 +32,7 @@ for (let f = 0; f < n; f++) {
   for (const w of wakes) for (const m of w.transcript as { content?: { type: string; name?: string }[] }[]) for (const c of m.content ?? []) if (c.type === 'tool_use') tools[c.name!] = (tools[c.name!] ?? 0) + 1;
   console.log(`\n== ${F[f].name} (${F[f].model}) site ${F[f].site}`);
   console.log(`   instructions: ${(F[f].instructions ?? '').slice(0, 60)}…`);
-  console.log(`   base hp ${base ? base[5] : 'DESTROYED'}  ore ${base?.[7]}  fuel ${base?.[6]}  bots alive ${bots.length}`);
+  console.log(`   base hp ${base ? base[5] : 'DESTROYED'}  ore ${base?.[7]}  crystal ${base?.[6]}  bots alive ${bots.length}`);
   console.log(`   built: ${Object.entries(built[f]).map(([k, v]) => `${k}×${v}`).join(', ')}`);
   console.log(`   damage dealt to: ${dealt[f].map((d, g) => `${F[g].name} ${d}`).join(', ')};  radio words sent ${tx[f]}`);
   console.log(`   wake-ups ${wakes.length}, skipped ${wakes.filter((w) => w.skipped).length}, tool calls ${calls}: ${Object.entries(tools).map(([k, v]) => `${k} ${v}`).join(', ')}`);

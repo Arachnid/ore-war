@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { RULES, designCost } from '../src/config';
+import { RULES, designCost, designCrystal } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
@@ -36,16 +36,22 @@ describe('the mirror-rush example', () => {
     expect(recs.flatMap((r) => r.shots).some((s) => s[0] === f.id && s[1] === m.state.factions[1].baseId)).toBe(true);
   });
 
-  it('a fighter that comes out of the factory short of fuel waits at home for a full tank', async () => {
+  it('a fighter sets out at once, and a rusher short of crystal calls for it and builds no fighter', async () => {
     const m = world(open(24, 14), { sites: [{ x: 2, y: 3 }, { x: 21, y: 10 }] });
-    const base = m.unit(m.state.factions[0].baseId)!;
-    const f = m.spawn(0, await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!), 3, 3, 10);
-    base.fuel = 0;
+    const f = m.spawn(0, await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!), 3, 3);
     run(m, 20);
-    expect([f.x, f.y]).toEqual([3, 3]);
-    base.fuel = 500;
-    run(m, 3);
-    expect(f.fuel).toBeGreaterThan(100);
+    expect([f.x, f.y]).not.toEqual([3, 3]);
+    const m2 = world(open(32, 14), { sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }] });
+    const ids = [await addDesign(m2, 0, ex('miner').source, ex('miner').parts!), await addDesign(m2, 0, ex('fighter').source, ex('fighter').parts!)];
+    m2.apply([{ t: 'baseProgram', faction: 0, designId: await addDesign(m2, 0, ex('rusher').source, {}, 'base'), blueprints: ids }]);
+    const base = m2.unit(m2.state.factions[0].baseId)!;
+    base.ore = 5000; base.crystal = designCrystal(ex('fighter').parts!) - 1;
+    const recs = run(m2, 400);
+    expect(m2.state.units.filter((u) => u.kind === 'bot' && u.faction === 0 && u.programDesign === ids[1])).toHaveLength(0);
+    expect(recs.flatMap((r) => r.tx).length).toBeGreaterThan(0);
+    base.crystal = 500;
+    run(m2, 300);
+    expect(m2.state.units.some((u) => u.kind === 'bot' && u.faction === 0 && u.programDesign === ids[1])).toBe(true);
   });
 
   it('the rusher builds two miners, then nothing but fighters', async () => {
@@ -53,6 +59,7 @@ describe('the mirror-rush example', () => {
     const ids = [await addDesign(m, 0, ex('miner').source, ex('miner').parts!), await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!)];
     m.apply([{ t: 'baseProgram', faction: 0, designId: await addDesign(m, 0, ex('rusher').source, {}, 'base'), blueprints: ids }]);
     m.unit(m.state.factions[0].baseId)!.ore = 2 * designCost(ex('miner').parts!) + 3 * designCost(ex('fighter').parts!);
+    m.unit(m.state.factions[0].baseId)!.crystal = 3 * designCrystal(ex('fighter').parts!);
     const built = run(m, 400).flatMap((r) => r.ev.filter((e) => e.type === 'built').map((e) => ids.indexOf(e.designId!)));
     expect(built.slice(0, 5)).toEqual([0, 0, 1, 1, 1]);
     expect(built.slice(5).every((b) => b === 1)).toBe(true);
@@ -64,21 +71,25 @@ describe('the mirror-rush example', () => {
     expect(run(m, 60).flatMap((r) => r.ev).filter((e) => e.type === 'built')).toEqual([]);
   });
 
-  it('beats the foreman on faultline in most games, from either site, by bringing its base down', async () => {
+  // With fuel the rush beat the foreman in most games. With power the foreman's raiders are never short and never go
+  // home, and the two are level (rush 7, foreman 9 over 16 games): what holds in every game is that a base comes down,
+  // and soon, and that the rush can still win from either site.
+  it('against the foreman on faultline a base comes down well before the cap, and the rush wins its share', async () => {
     let wins = 0;
     for (const seed of [1, 2, 3, 4]) {                   // odd seeds start from one site, even from the other
       const o = await playGame(faultline(), seed, 3000, {}, ['rush', 'foreman']);
       expect(o.end, `seed ${seed}`).toBe('elimination');
+      expect(o.ticks, `seed ${seed}`).toBeLessThan(2000);
       if (o.baseHp[1] === 0 && o.baseHp[0] > 0) wins++;
     }
-    expect(wins).toBeGreaterThanOrEqual(3);
+    expect(wins).toBeGreaterThanOrEqual(1);
   }, 240_000);
 
-  it('a base has the hit points tuned against this rush: 600, more than three unopposed fighters can take off', () => {
-    // At 400, three fighters ended the game by about tick 400. Each has fuel for 32 shots of 5 after the drive across faultline.
-    expect(RULES.base.hp).toBe(600);
-    expect(RULES.base.hp).toBeGreaterThan(3 * 32 * 5);
+  it('a base has 1,000 hit points: with power and crystal attackers never run dry, so only hit points slow a rush', () => {
+    // At 600 an unanswered rush ended games at a median of tick 751 (earliest 596); at 1,000, 915 (earliest 689).
+    expect(RULES.base.hp).toBe(1000);
   });
+
 
   it('outcomes knows the three scripted policies by name and refuses another', async () => {
     expect(Object.keys(POLICIES).sort()).toEqual(['default', 'foreman', 'rush']);

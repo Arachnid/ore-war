@@ -6,8 +6,11 @@ import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/ser
 import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
+import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
+import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
-import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
+import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex } from '../viewer/vite.config';
@@ -62,9 +65,9 @@ describe('map picker data', () => {
     expect(maps.map((m) => m.name)).toEqual(readdirSync(join(root, 'maps')).map((f) => f.replace('.json', '')).sort());
   });
   it('turns rows into terrain cells', () => {
-    const m: MapFile = { name: 't', width: 3, height: 2, rows: ['.#~', '~..'], deposits: [{ x: 0, y: 0, kind: 'ore', amount: 5 }], sites: [{ x: 0, y: 0 }, { x: 2, y: 1 }] };
+    const m: MapFile = { name: 't', width: 3, height: 2, rows: ['.#~', '~.^'], deposits: [{ x: 0, y: 0, kind: 'ore', amount: 5 }], sites: [{ x: 0, y: 0 }, { x: 2, y: 1 }] };
     const p = mapPreview(m);
-    expect([...p.cells]).toEqual([GROUND, ROCK, WATER, WATER, GROUND, GROUND]);
+    expect([...p.cells]).toEqual([GROUND, ROCK, WATER, WATER, GROUND, FOREST]);
     expect(p.deposits).toEqual([{ x: 0, y: 0, kind: 'ore' }]);
     expect(p.sites).toEqual(m.sites);
   });
@@ -82,10 +85,10 @@ describe('map picker data', () => {
     expect(f).toMatchObject({ size: '64 × 44', players: 2, baseDistance: Math.round(Math.hypot(51 - 12, 28 - 15)) });
     const raw = JSON.parse(readFileSync(join(root, 'maps/faultline.json'), 'utf8'));
     expect(f.ore).toBe(raw.deposits.filter((d: any) => d.kind === 'ore').reduce((a: number, d: any) => a + d.amount, 0));
-    expect(f.oreDeposits + f.fuelWells).toBe(raw.deposits.length);
+    expect(f.oreDeposits + f.crystalDeposits).toBe(raw.deposits.length);
     expect(mapFacts(maps.find((m) => m.name === 'ridge-four')!)).toMatchObject({ players: 4, baseDistance: 37 });
     expect(mapFacts({ name: 'solo', width: 1, height: 1, rows: ['.'], deposits: [], sites: [{ x: 0, y: 0 }] }).baseDistance).toBeNull();
-    expect(describeMap(maps.find((m) => m.name === 'faultline')!)).toMatch(/^faultline: 64 × 44 cells, up to 2 factions, nearest bases 41 cells apart, \d+ ore deposits, \d+ fuel wells\.$/);
+    expect(describeMap(maps.find((m) => m.name === 'faultline')!)).toMatch(/^faultline: 64 × 44 cells, up to 2 factions, nearest bases 41 cells apart, \d+ ore deposits, \d+ crystal deposits\.$/);
   });
 });
 
@@ -226,11 +229,10 @@ describe('the API client', () => {
     expect(JSON.parse(init.body as string)).toEqual(req);
     expect(new Headers(init.headers).get('authorization')).toBeNull();
     await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
-    // The server's access code goes in the header, and nowhere else.
-    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, 'the-code');
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer the-code');
-    expect(url + String(init.body)).not.toContain('the-code');
-    await expect(createMatch(req, answer(401, { error: 'the access code is wrong' }))).rejects.toThrow('the access code is wrong');
+    // A match that spends goes to the admin address, which Access guards; a redirect means the admin is not signed in.
+    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, true);
+    expect([url, init.redirect, init.credentials]).toEqual(['/api/admin/matches', 'manual', 'same-origin']);
+    await expect(createMatch(req, async () => Response.redirect('https://team.cloudflareaccess.com/login', 302), true)).rejects.toThrow('Only the admin can do this. Sign in at /admin first, then try again.');
   });
   it('turns failures into messages that can be shown', async () => {
     const req: MatchRequest = { map: 'x', factions: [] };
@@ -373,5 +375,83 @@ describe('the box score', () => {
     expect(chart.ends).toEqual([{ x: 748, y: 12 }, { x: 748, y: 184 }]);
     expect(hpChart({ rows: [], baseMax: 400, ticks: [], hp: [] })).toMatchObject({ lines: [], marks: [], ends: [] });
     expect(hpChart({ ...box, ticks: [5], hp: [[400], [300]] }).marks).toEqual([{ x: 60, tick: 5 }]);
+  });
+});
+
+describe('admin fixtures', () => {
+  const fx = (id: string, runAt: number, status: Fixture['status'] = 'scheduled', models: (string | null)[] = ['anthropic/claude-opus-5.5', null]): Fixture => ({
+    id, created: 0, runAt, status, map: 'faultline', tickCap: null, commentary: null, public: true, matchId: null, error: null,
+    factions: models.map((model, i) => ({ name: `f${i}`, adapter: model ? 'gateway' : 'scripted', model })),
+  });
+  const local = (d: number, h: number): number => new Date(2026, 11, d, h).getTime();
+  it('names a fixture by who plays', () => {
+    expect(fixtureTitle(fx('a', 0))).toBe('claude-opus-5.5 v scripted');
+    expect(fixtureTitle(fx('a', 0, 'scheduled', [null, 'openai/gpt-5.5', 'custom-lab/x']))).toBe('3-way: scripted, gpt-5.5, x');
+  });
+  it('groups what is to come by local day, soonest first, and lists the rest latest first', () => {
+    const all = [fx('c', local(15, 9)), fx('a', local(14, 20)), fx('b', local(14, 8), 'starting'), fx('z', local(14, 8)), fx('d', local(13, 9), 'started'), fx('e', local(13, 12), 'failed'), fx('f', local(16, 1), 'cancelled')];
+    expect(byDay(all).map((d) => [d.key, d.fixtures.map((f) => f.id)])).toEqual([['2026-12-14', ['b', 'z', 'a']], ['2026-12-15', ['c']]]);
+    expect(past(all).map((f) => f.id)).toEqual(['f', 'e', 'd']);
+    expect(byDay([])).toEqual([]);
+  });
+  it('builds the request from the form', () => {
+    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ' anthropic/claude-opus-5.5 '] };
+    expect(buildFixture(form, now, 2)).toEqual({ body: { runAt: local(14, 18) + 1_800_000, match: { map: 'faultline', factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }] } } });
+    expect(buildFixture({ ...form, ticks: ' 3000 ', commentary: 'anthropic/claude-sonnet-5.5' }, now)).toMatchObject({ body: { match: { rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } } } });
+    const eight = buildFixture({ ...form, sides: Array<string>(8).fill('') }, now, 8);
+    expect('body' in eight && eight.body.match.factions.map((f) => f.name)).toEqual(['red', 'blue', 'amber', 'green', 'purple', 'teal', 'faction-7', 'faction-8']);
+  });
+  it('says what is wrong with each field', () => {
+    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ''] };
+    const errors = (over: Partial<typeof form>, sites?: number) => { const r = buildFixture({ ...form, ...over }, now, sites); return 'errors' in r ? r.errors : {}; };
+    expect(errors({})).toEqual({});
+    expect(errors({ when: '' })).toEqual({ when: 'Say when it starts.' });
+    expect(errors({ when: 'tomorrow' })).toEqual({ when: 'Say when it starts.' });
+    expect(errors({ when: '2026-12-13T11:00' })).toEqual({ when: 'That time has passed.' });
+    expect(errors({ when: '2027-06-01T11:00' })).toEqual({ when: 'At most 90 days ahead.' });
+    expect(errors({ map: '' })).toEqual({ map: 'Choose a map.' });
+    expect(Object.keys(errors({ ticks: '1.5' }))).toEqual(['ticks']);
+    expect(Object.keys(errors({ ticks: '1' }))).toEqual(['ticks']);
+    expect(Object.keys(errors({ ticks: '999999' }))).toEqual(['ticks']);
+    expect(errors({ sides: [''] }).sides).toBe('A match needs at least 2 sides.');
+    expect(errors({ sides: ['', '', ''] }, 2).sides).toBe('This map has room for 2 sides.');
+    expect(errors({ sides: ['opus', ''] }).sides).toContain('the provider first');
+    expect(errors({ commentary: 'not a model' }).commentary).toContain("Cloudflare's catalogue");
+    expect(Object.keys(errors({ when: '', map: '', ticks: 'x', sides: [], commentary: '!' })).sort()).toEqual(['commentary', 'map', 'sides', 'ticks', 'when']);
+  });
+});
+
+describe('the endpoint editor', () => {
+  const form = (over: Partial<import('../viewer/src/app/endpoints').EndpointForm> = {}) => ({ name: 'Local Llama', slug: 'local-llama', baseUrl: 'https://llm.example.com/v1/', key: '', enabled: true, removeKey: false, ...over });
+  const made = { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1 };
+
+  it('makes a slug from a name', () => {
+    expect(slugFrom('Local Llama 3!')).toBe('local-llama-3');
+    expect(slugFrom('  --Ünïcode  ')).toBe('unicode');
+    expect(slugFrom('x'.repeat(50))).toHaveLength(40);
+    expect(customModel('local-llama', 'llama-4')).toBe('custom-local-llama/llama-4');
+  });
+
+  it('cleans a base address and refuses what the server would', () => {
+    expect(baseUrlOf('https://api.example.com/v1/chat/completions')).toEqual({ url: 'https://api.example.com/v1' });
+    expect(baseUrlOf('http://api.example.com')).toMatch(/https/);
+    expect(baseUrlOf('https://me:pw@api.example.com')).toMatch(/password/);
+    expect(baseUrlOf('https://api.example.com/v1?x=1')).toMatch(/\?/);
+    expect(baseUrlOf('nope')).toMatch(/web address/);
+  });
+
+  it('builds a new endpoint whole, the key only when given', () => {
+    expect(buildEndpoint(form(), null)).toEqual({ create: { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true } });
+    expect(buildEndpoint(form({ key: ' sk-1 ' }), null)).toMatchObject({ create: { key: 'sk-1' } });
+    expect(buildEndpoint(form({ name: ' ', slug: '-bad', baseUrl: '', key: 'has space' }), null)).toEqual({ errors: { name: expect.any(String), slug: expect.any(String), baseUrl: expect.any(String), key: expect.any(String) } });
+  });
+
+  it('sends only what changed, keeping or removing the key', () => {
+    expect(buildEndpoint(form(), made)).toEqual({ update: {} });
+    expect(buildEndpoint(form({ name: 'Llama', enabled: false }), made)).toEqual({ update: { name: 'Llama', enabled: false } });
+    expect(buildEndpoint(form({ key: 'sk-2' }), made)).toEqual({ update: { key: 'sk-2' } });
+    expect(buildEndpoint(form({ removeKey: true }), made)).toEqual({ update: { key: null } });
+    expect(buildEndpoint(form({ removeKey: true }), { ...made, hasKey: false })).toEqual({ update: {} });
+    expect(buildEndpoint(form({ slug: '' }), made)).toEqual({ update: {} });
   });
 });

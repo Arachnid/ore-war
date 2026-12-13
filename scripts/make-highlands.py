@@ -91,13 +91,13 @@ paint(disc(7, 6, 1.3), MOUNTAIN)
 
 DEPOSITS = [
     (16, 14, 'ore', 1500),    # home ore
-    (9, 17, 'fuel', 5000),    # home fuel
+    (9, 17, 'crystal', 500),    # home crystal
     (22, 7, 'ore', 800),      # second ore, inside the plateau by the north gate
     (10, 40, 'ore', 2000),    # the pocket by the west river
     (33, 20, 'ore', 1000),    # open ground outside the main gate
-    (42, 23, 'fuel', 4000),   # by the inner ford of the north river
-    (30, 30, 'fuel', 3000),   # on the lake shore, on the road to the crater
-    (34, 44, 'fuel', 2500),   # outside the crater wall
+    (42, 23, 'crystal', 400),   # by the inner ford of the north river
+    (30, 30, 'crystal', 300),   # on the lake shore, on the road to the crater
+    (34, 44, 'crystal', 250),   # outside the crater wall
     (47, 47, 'ore', 1500),    # the crater floor: four cells, 6000 in all
 ]
 protect(disc(SITE[0], SITE[1], 4))
@@ -149,8 +149,11 @@ land = sum(r.count(LAND) for r in grid)
 print(f'{land} open cells, {len(seen)} reachable, {sum(r.count(MOUNTAIN) for r in grid)} mountain, {sum(r.count(WATER) for r in grid)} water')
 assert land - len(seen) - len(blocked) <= 40, 'too much open ground is cut off'
 
+from forests import add_forests
+print(f'forest cells: {add_forests(grid, lambda x, y: [(x, y), turn(x, y), turn(*turn(x, y)), turn(*turn(*turn(x, y)))], sites, deposits, seed=12)}')
+
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "highlands",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
+body = ['{', '  "name": "highlands",', '  "biome": "frost",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(dep) + (',' if i < len(deposits) - 1 else '') for i, dep in enumerate(deposits)]
@@ -162,7 +165,7 @@ if len(sys.argv) > 2:
     S = 8
     img = Image.new('RGB', (N * S, N * S), (43, 48, 56))
     px = img.load()
-    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143)}
+    colour = {MOUNTAIN: (120, 130, 142), WATER: (40, 96, 143), '^': (46, 107, 58)}
     def fill(x, y, c, inset=0):
         for j in range(inset, S - inset):
             for i in range(inset, S - inset): px[x * S + i, y * S + j] = c

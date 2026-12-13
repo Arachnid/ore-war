@@ -17,7 +17,7 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 | `src/runner.ts` | `RunnerClient` (start, events, replay, the commentary's files, stop, shutdown), the HTTP client for it, the event-stream parser |
 | `src/container.ts` | `RunnerContainer`: the runner image as a Durable Object |
 | `src/ai.ts` | The model endpoint the Container calls, answered with the Worker's AI binding |
-| `src/admin.ts` | The access code for matches that spend AI credits |
+| `src/admin.ts` | The Cloudflare Access check for the admin interface (`/admin`, `/api/admin/*`) |
 | `src/validate.ts`, `src/limits.ts`, `src/routes.ts` | Request checks, limits, page routes: nothing from Workers in them, so `scripts/dev-hosted.ts` uses the same |
 | `src/env.ts` | Bindings |
 | `../src/server/api.ts`, `protocol.ts` | The wire types: the API's and the runner's. The Worker, the pages and the viewer all import these |
@@ -36,10 +36,11 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 5. **Tables.** `npx wrangler d1 migrations apply ore-war --remote`.
 6. **R2.** `npx wrangler r2 bucket create ore-war-replays`.
 7. **The salt for address hashes.** `npx wrangler secret put IP_HASH_SALT` and type any long random text. (The rate limit stores a salted hash of the creator's address, never the address. The first time, Wrangler may ask to create the Worker so it can hold the secret; say yes, or do this step after step 9.)
-8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). `npx wrangler secret put ADMIN_TOKEN` and type a long random text: it is the access code a match with a model or a commentary must come with, and without it such matches are refused. Skip both for a deployment that only plays scripted factions.
+8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). Matches that spend them are started by the admin only (next step). Skip this for a deployment that only plays scripted factions.
+8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`; apply it before deploying the Worker that reads them). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 
@@ -64,7 +65,9 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
-| `ADMIN_TOKEN` | (secret) | The access code: for matches that spend AI credits (step 8), and for adding or removing a rated series. |
+| `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | (in `wrangler.jsonc`) | The Zero Trust team's address and the Access application's audience tag (step 8a). Either missing: every admin call is refused. |
+| `CLOUDFLARE_ACCOUNT_ID`, `SECRETS_STORE_ID` | (in `wrangler.jsonc`) | The account, and the Secrets Store the gateway keeps custom endpoints' keys in (the gateway's own store). |
+| `GATEWAY_ADMIN_TOKEN` | (secret) | A Cloudflare API token with AI Gateway Edit and Run and Secrets Store Edit, for custom endpoints. Unset: the endpoints API answers `503` and `custom-…` models are refused. |
 
 The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
@@ -101,6 +104,27 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 **Pages.** `/` is the standings (`home.html`), `/matches` the gallery (`matches.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
 
+### Fixtures (scheduled matches)
+
+A fixture is a match request and a time. The Worker's cron (every minute, `triggers.crons` in `wrangler.jsonc`) starts each one when it is due, exactly as `POST /api/matches` would, without the per-address rate limit. The code is `src/fixtures.ts`; the table is `fixtures` (`0005_fixtures.sql`; apply it before deploying the Worker that reads it).
+
+**`GET /api/fixtures`**: `{ fixtures: Fixture[] }`, the public scheduled matches still to come, soonest first. Anyone may read it.
+
+**`GET /api/admin/fixtures`**: the same shape: every fixture still to come, then the latest 30 that started, failed or were cancelled.
+
+**`POST /api/admin/fixtures`** with `{ runAt /* ms since 1970, at most 90 days ahead */, match /* as POST /api/matches takes it */ }`: `201` with the `Fixture` (`{ id, created, runAt, status, map, tickCap, factions: [{name, adapter, model}], commentary, public, matchId, error }`). The match is checked as `POST /api/matches` checks it, and again when it starts. `409` when 200 are already waiting.
+
+**`DELETE /api/admin/fixtures/:id`**: cancels one that has not started: `204`; `409` if it is no longer `scheduled`.
+
+Every `/api/admin` call must come through Cloudflare Access (Zero Trust): `401` without a valid Access token for this application, `403` on a server where Access is not set up. To set it up:
+
+1. In the dashboard, **Zero Trust**, **Access**, **Applications**: create a **self-hosted** application on the Worker's hostname with two paths, `admin*` and `api/admin/*` (path-based, so the public pages and the live WebSocket stay open), and a policy that allows the admins' emails. A script can be let in with an Access service token.
+2. Put the team's address and the application's audience tag (the application's **Additional settings**) in `wrangler.jsonc` as the vars `ACCESS_TEAM_DOMAIN` (`https://<team>.cloudflareaccess.com`) and `ACCESS_AUD`, and deploy.
+
+Access signs the admin in and adds a signed token to each request (`Cf-Access-Jwt-Assertion`); the Worker checks its signature against the team's keys, its issuer, its audience and its expiry (`accessGate` in `src/admin.ts`), so a request that reaches the Worker any other way is refused.
+
+When a fixture is due: with a free slot it becomes a match (`status: started`, `matchId`); with every slot taken it waits, in order, for the next run; if the request is refused or the runner does not start it is `failed` with the reason in `error`. A run starts at most 4. A fixture taken by a run that died before finishing is marked `failed` ("the start was interrupted") after ten minutes, not started late.
+
 ### Ratings
 
 The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). **Only rated series count** (below): a single match is never rated, so `rated` is false on every match and `GET /api/matches/:id/ratings` is empty (`RATE_SINGLE_MATCHES` in `ratings.ts`; the owner's decision, since one match is close to noise). Nothing is stored but the series: the answers are worked out from their rated pairs each time, and may be cached for a minute. In the shapes below, `matches` counts rated series pairs.
@@ -123,7 +147,7 @@ The types and the arithmetic are in `src/server/ratings.ts`; why this system is 
 
 A rated series is a set of prepared setups played against each other over many free games (`arena rate`, the main README's "Rated series"). The owner uploads one; it is kept, listed, and each of its rated pairs counts once towards the ratings above. Types and checks are in `src/server/series.ts`. The series table is `migrations/0004_series.sql`; the whole file goes to R2 under `series/<id>.json`.
 
-**`POST /api/series`** (the owner only: `Authorization: Bearer <ADMIN_TOKEN>`; `403` otherwise, and always while the `ADMIN_TOKEN` secret is unset): the body is a `series.json` as `arena rate` writes it, at most 2 MB. Every figure is worked out again from the games; only the games are taken as given. Answers `201 { id, url, rated }`, `rated` being how many pairs count. `arena publish out/series.json --to https://<site>` sends one, with the token from the environment's `ADMIN_TOKEN`.
+**`POST /api/admin/series`** (the admin only, behind Cloudflare Access; `401` without a valid Access token, `403` while Access is not set up): the body is a `series.json` as `arena rate` writes it, at most 2 MB. Every figure is worked out again from the games; only the games are taken as given. Answers `201 { id, url, rated }`, `rated` being how many pairs count. `arena publish out/series.json --to https://<site>` sends one, signed in with the Access service token in `ORE_WAR_ACCESS_CLIENT_ID` and `ORE_WAR_ACCESS_CLIENT_SECRET`. `POST /api/series` answers `405`.
 
 **`GET /api/series`**: `{ series: SeriesInfo[] }`, the newest 50. **`GET /api/series/:id`**: one `SeriesInfo`:
 
@@ -134,9 +158,19 @@ A rated series is a set of prepared setups played against each other over many f
     models:  [{ a, b, n, wins, draws, losses, score, interval, margin, verdict, series }] } }
 ```
 
-**`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/series/:id`** (the owner only) removes it, and its results leave the ratings.
+**`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/admin/series/:id`** (the admin only) removes it, and its results leave the ratings.
 
 **In the ratings.** A pair is rated when it has at least 20 games over at least two maps, each from both sites, and its setups are from different models. It counts as one result however many games it has: the setup that is ahead (its whole 95% interval above 50%) wins, and a pair the games do not separate is a draw. It takes its place among the matches by the time the series was added. A `RatingChange` from a series has `series` set to the series id, and its `match` is `<series id>.<pair number>`, which is not a match to link to.
+
+### Custom endpoints
+
+A custom endpoint is a model server of the owner's own that speaks chat completions (another provider, a fine-tune, a machine at home). Matches use it as the model `custom-<slug>/<its model name>`. Nothing about it is kept here: it is an AI Gateway custom provider, and its key a Secrets Store secret (`<gateway>_<slug>_default`, scope `ai_gateway`) that the gateway attaches to every call, so a key is written once and never read back. The Worker manages them with its `GATEWAY_ADMIN_TOKEN` (`src/endpoints.ts`) and calls them through the gateway's own address, `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions` with the token in `cf-aig-authorization` (`src/ai.ts`): the `AI` binding cannot reach custom providers. Matches with one are never rated (`rateable` in `src/server/ratings.ts`), and have no list price. All of these are the admin's only, behind Cloudflare Access (`accessGate`: `401` without a valid Access token, `403` while Access is not set up):
+
+- **`GET /api/admin/endpoints`**: `{ endpoints: Endpoint[] }`, by slug, where `Endpoint` is `{ slug, name, baseUrl, enabled, hasKey, created }`.
+- **`POST /api/admin/endpoints`** `{ slug, name, baseUrl, key?, enabled? }`: `201` with the `Endpoint`. `slug` is 1 to 40 of `a-z`, `0-9` and `-`; `baseUrl` is an https address with no user, query or fragment, up to the path before `/chat/completions`; `key`, if given, is sent upstream as `Authorization: Bearer <key>`. `409` if the slug is taken.
+- **`GET /api/admin/endpoints/:slug`**, **`PATCH /api/admin/endpoints/:slug`** `{ name?, baseUrl?, enabled?, key? }` (`key: null` removes it; a slug cannot change), **`DELETE /api/admin/endpoints/:slug`**.
+
+Changes take a few seconds to reach calls (seen live: up to about half a minute), so a match started straight after a change may still see the old setting. Cloudflare's refusals come back as `502` with its message, never with the request.
 
 ## How a match runs
 
@@ -149,7 +183,7 @@ A rated series is a set of prepared setups played against each other over many f
 
 **Alarms.** While a match is live the room's alarm fires every `WATCHDOG_S`. If the room was evicted and nothing is reading the stream, it reconnects with `?from=` the sequence number after the last one stored, so nothing is lost or repeated. The same alarm enforces the wall clock, retries a finish that failed half-way, and deletes the buffered events `LIVE_TAIL_S` after the end. Watchers' sockets use the WebSocket hibernation API, so they survive an eviction too.
 
-**Models, and who pays.** A request carries no key and no endpoint (both are refused as unknown fields). The runner in the Container is told its gateway is `http://ai.internal/v1` (`AI_GATEWAY_URL`). That name exists nowhere: the Container's outbound requests to it are handed to the Worker (`outboundByHost` in `src/container.ts`), which makes the call with its `AI` binding through the gateway `AI_GATEWAY_ID`, tagged with the match and the faction for the gateway's log (`src/ai.ts`). So the Container holds no token at all, and it has no other way out: its Internet access is off. Because every model call spends the account's credits, `POST /api/matches` with a model faction or a commentary must carry `Authorization: Bearer <ADMIN_TOKEN>` (`401` without it or with a wrong one; `403` when the secret is not set); a match of scripted factions needs nothing. The check comes after the rate limit, so guesses are counted. What the room stores is built field by field from the request: map, seed, tick cap, each faction's name, adapter and model, and the commentator's model. Errors are logged without the request.
+**Models, and who pays.** A request carries no key and no endpoint (both are refused as unknown fields). The runner in the Container is told its gateway is `http://ai.internal/v1` (`AI_GATEWAY_URL`). That name exists nowhere: the Container's outbound requests to it are handed to the Worker (`outboundByHost` in `src/container.ts`), which makes the call with its `AI` binding through the gateway `AI_GATEWAY_ID`, tagged with the match and the faction for the gateway's log (`src/ai.ts`). So the Container holds no token at all, and it has no other way out: its Internet access is off. Because every model call spends the account's credits, only the admin starts a match with a model faction or a commentary, at **`POST /api/admin/matches`** (same body and answer as `POST /api/matches`; behind Cloudflare Access, `401`/`403` as above; not rate-limited). `POST /api/matches` answers such a request `403` after counting it against the rate limit; a match of scripted factions needs nothing. What the room stores is built field by field from the request: map, seed, tick cap, each faction's name, adapter and model, and the commentator's model. Errors are logged without the request.
 
 ### Late joiners, and how much the room keeps
 
@@ -164,6 +198,16 @@ When the buffer passes its bound the oldest `lines` events are deleted. A watche
 meaning: the next `lines` event you get is number `from`, and its first line is line `line` of the replay file, counting from 0. The watcher fetches the replay so far from `replayUrl` (the runner's copy while the match is live), takes its first `line` lines, and continues from the stream. The message has no `seq` so it does not disturb a client's sequence bookkeeping. The viewer does exactly that (`SocketSource` in `viewer/src/live.ts`), holding back what arrives meanwhile. The default bound (256 MB of event JSON) is meant to be more than a full match produces, so a gap should be rare; that has not been measured against a 9000-tick match with model factions.
 
 Why not the alternatives: chunks in R2 would need the room to rebuild history from many objects for each joiner and cost a write per batch; keeping history only in memory loses it on eviction and is capped by the 128 MB isolate.
+
+## Dev boxes
+
+A faction with `"adapter": "devbox"` is played by an agent in its own Container (`DevBox`, image `cloud/devbox/`): OpenCode, git and the `orewar` command line, working in the player's repository. One repository and one box per model, kept for good: the repository in the Artifacts namespace `players` (binding `ARTIFACTS`), made on first use (the box writes the starter setup into an empty one and pushes it to `main`); the box's disk (`/home/node` and `/work`) saved to R2 (`devbox/<player>/home.tgz`) whenever it stops and put back when it next starts. Each match starts from what is on `main`, and the box works on a branch of its own, `match/<id>`. When the match is over the runner gives each dev-box agent a debrief turn (5 minutes) to merge what it keeps into `main` and update its `NOTES.md`. A player plays one match at a time, and never on both sides.
+
+The box has no internet. The Worker answers four hosts for it (`src/devbox.ts`): `gateway.ai.cloudflare.com` (HTTPS, intercepted: model calls go to this account's gateway with the `GATEWAY_ADMIN_TOKEN` secret put in), `game.internal` (its `orewar` commands, to the runner's `/door`), `git.internal` (its repository, with a short-lived Artifacts token) and `store.internal` (its saved disk). The runner reaches the box's OpenCode at `http://box.internal/<player>/<match>/`. A dev-box match spends AI credits, so only the admin starts one, as with any model match.
+
+Nothing is left running and billing: the room stops a match's boxes when it ends (or fails to start); each box also stops itself at a deadline set before it starts (the match's hard stop plus 10 minutes), which a hung request cannot hold off (unlike `sleepAfter`, 30 minutes idle); and a box still up 5 minutes after it was told to stop is killed. The runner's Container has the same deadline.
+
+Deploying it needs nothing beyond the usual steps: the `DevBox` container and migration `v2` are in `wrangler.jsonc`, and `GATEWAY_ADMIN_TOKEN` must be set (it already is where custom endpoints work).
 
 ## Local development
 

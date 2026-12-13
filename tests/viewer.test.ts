@@ -43,7 +43,7 @@ describe('viewer', () => {
   it('scrubbing moves to that tick', async () => {
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(await tick()).toBe(300);
-    expect(await page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/);
+    await expect.poll(() => page.locator('#tick').innerText(), { timeout: 30_000 }).toMatch(/^300\s*\/\s*599$/); // the page follows on the map's next frame
   });
 
   it('clicking a unit shows its design in the panel', async () => {
@@ -54,9 +54,8 @@ describe('viewer', () => {
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    const panel = await page.locator('#panel').innerText();
-    expect(panel).toContain(target.design);
-    expect(panel).toContain(`#${target.id}`);
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
+    expect(await page.locator('#panel').innerText()).toContain(target.design);
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
   });
@@ -74,7 +73,7 @@ describe('viewer', () => {
     });
     await page.mouse.click(empty.x, empty.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBeNull();
-    expect(await page.locator('#panel').innerText()).toMatch(/click a unit/i);
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toMatch(/click a unit/i);
   });
 
   it('play advances the match and pause holds it', async () => {
@@ -152,7 +151,7 @@ describe('viewer', () => {
     await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
     await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
     await page.keyboard.press('i');
-    expect(await page.locator('#inspector').isHidden()).toBe(true);
+    await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
   });
 
   it('a link can open at a tick with a unit selected', async () => {
@@ -172,17 +171,17 @@ describe('viewer', () => {
     // Filtering through the menu hides marks, and the controller reports the same filter.
     await page.locator('#tl-filter').click();
     await page.locator('#tl-menu input[data-kind=wake]').uncheck();
-    expect(await marks()).toBeLessThan(all);
+    await expect.poll(marks, { timeout: 30_000 }).toBeLessThan(all); // the strip is drawn again on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.timeline.hideKinds)).toEqual(['wake']);
     await page.locator('#tl-menu input[data-faction="0"]').uncheck();
     expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
     for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
-    expect(await marks()).toBe(0);
-    expect(await page.locator('#tl-filter').innerText()).toMatch(/filtered/);
+    await expect.poll(marks, { timeout: 30_000 }).toBe(0);
+    await expect.poll(() => page.locator('#tl-filter').innerText(), { timeout: 30_000 }).toMatch(/filtered/);
     // A script can set the filter too, and the menu follows.
     await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
-    expect(await marks()).toBe(all);
-    expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
+    await expect.poll(marks, { timeout: 30_000 }).toBe(all);
+    await expect.poll(() => page.locator('#tl-menu input:not(:checked)').count(), { timeout: 30_000 }).toBe(0);
     await page.locator('#tl-filter').click();
     // Hover a bot-destroyed mark for its text, then click it.
     // Marks a pixel or two apart count as under the pointer together, and how wide the strip is depends on the
@@ -195,8 +194,7 @@ describe('viewer', () => {
     });
     const box = (await page.locator('#marks').boundingBox())!;
     await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
-    const tip = await page.locator('#tl-tip').innerText();
-    expect(target.near.some((e: { text: string }) => tip.includes(e.text))).toBe(true);
+    await expect.poll(async () => { const tip = await page.locator('#tl-tip').innerText(); return target.near.some((e: { text: string }) => tip.includes(e.text)); }, { timeout: 30_000 }).toBe(true);
     await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
     const at = await tick(), sel = await page.evaluate(() => (window as any).__arena.controller.state.selected);
     expect(target.near.some((e: { frame: number; id: number }) => e.frame === at && e.id === sel)).toBe(true);
@@ -208,7 +206,7 @@ describe('viewer', () => {
   it('switches between the truth and a faction\'s view: fog, and nothing drawn that the faction could not see', async () => {
     const settled = () => page.waitForFunction(() => {
       const a = (window as any).__arena, now = a.sight.now(), d = a.scene.drawn();
-      return !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
+      return d.tick === a.controller.state.tick && !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
     });
     await arena(`a.controller.pause(); a.controller.goTo(550); a.controller.select(null); a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
     await settled();
@@ -375,6 +373,56 @@ describe('viewer', () => {
     await p.waitForFunction(() => (window as any).__arena?.ready === true);
     expect(await p.evaluate(() => (window as any).__arena.controller.state.camera)).toEqual({ x: 10, y: 12, zoom: 2, yaw: -30, tilt: 35 });
     await p.close();
+  });
+
+  it('a turret turns to what it fires at, holds there, and comes back to the front', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    // the first shot of the match from a unit that then holds its fire long enough to be seen coming back
+    const shot = await arena<{ frame: number; from: number; to: number; bearing: number; front: number } | null>(`
+      const m = a.model;
+      for (let f = 0; f < m.length - 20; f++) for (const [from, to] of m.frame(f).shots) {
+        let again = false;
+        for (let g = f + 1; g <= f + 12; g++) if (m.frame(g).shots.some((s) => s[0] === from)) again = true;
+        const u = m.unit(f, from), t = m.unit(f, to) || m.unit(f - 1, to), later = m.unit(f + 12, from);
+        if (again || !u || !t || !later) continue;
+        return { frame: f, from, to, bearing: ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360, front: later.facing * 90 };
+      }
+      return null;`);
+    expect(shot).not.toBeNull();
+    const aim = async (frame: number) => { await arena(`a.controller.goTo(${frame});`); await page.waitForTimeout(250); return arena<number | null>(`return a.scene.aimOf(${shot!.from});`); };
+    const apart = (x: number, y: number) => Math.abs(((x - y + 540) % 360) - 180);
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // three ticks on it is still on its target, wherever the two of them have got to (or on where the target fell)
+    const held = (await aim(shot!.frame + 3))!;
+    const now = await arena<number>(`const m = a.model, f = ${shot!.frame + 3}, u = m.unit(f, ${shot!.from}); let t = m.unit(f, ${shot!.to}); for (let g = ${shot!.frame}; !t; g--) t = m.unit(g, ${shot!.to});
+      return ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360;`);
+    expect(apart(held, now)).toBeLessThan(0.01);
+    expect(apart((await aim(shot!.frame + 12))!, shot!.front)).toBeLessThan(0.01);
+    // stepping back shows the same thing again: it is worked out from the tick, not from what was drawn before
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // a unit with no gun has no turret to point
+    const unarmed = await arena<number>(`return a.model.units(${shot!.frame}).find((u) => u.kind === 'bot' && u.parts.weapon === 0).id;`);
+    expect(await arena(`return a.scene.aimOf(${unarmed});`)).toBeNull();
+    expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
+  });
+
+  it('a new bot rises out of the ground, a destroyed one flies apart, and lamps pulse', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    const at = (frame: number) => arena<{ building: number[]; pieces: number; glow: number }>(`a.controller.goTo(${frame}); return null;`)
+      .then(() => page.waitForTimeout(200)).then(() => arena<{ building: number[]; pieces: number; glow: number }>(`return a.scene.effects();`));
+    const built = await arena<{ frame: number; id: number }>(`for (let f = 0; f < a.model.length; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'built'); if (e) return { frame: f, id: e.id }; }`);
+    expect((await at(built.frame)).building).toContain(built.id);
+    expect((await at(built.frame + 10)).building).not.toContain(built.id);
+    const died = await arena<{ frame: number } | null>(`for (let f = 0; f < a.model.length - 10; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'died' && e.x !== undefined); if (e) return { frame: f }; } return null;`);
+    expect(died).not.toBeNull();
+    expect((await at(died!.frame)).pieces).toBeGreaterThan(0);
+    expect((await at(died!.frame + 2)).pieces).toBeGreaterThan(0);
+    // nothing flies in a frame long after every death
+    const quiet = await arena<number | null>(`for (let f = 20; f < a.model.length; f++) { let near = false; for (let g = f - 9; g <= f; g++) if (a.model.eventsAt(g).some((e) => e.type === 'died')) near = true; if (!near) return f; } return null;`);
+    if (quiet !== null) expect((await at(quiet)).pieces).toBe(0);
+    const g = (await at(built.frame)).glow;
+    expect(g).toBeGreaterThanOrEqual(0.75);
+    expect(g).toBeLessThanOrEqual(1);
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });

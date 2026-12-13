@@ -10,6 +10,7 @@ export class Ink {
   private pos = new Float32Array(START * 3);
   private rgba = new Float32Array(START * 4);
   private n = 0;
+  private last = { pos: new Float32Array(0), rgba: new Float32Array(0) };
   private geometry = new BufferGeometry();
 
   /** `height`: how far above the ground it lies. `through`: drawn over whatever stands in front of it. */
@@ -31,11 +32,16 @@ export class Ink {
   get triangles(): number { return this.n / 3; }
 
   clear(): this { this.n = 0; return this; }
-  /** Hand what has been drawn since `clear` to the renderer. */
-  flush(): void {
+  /** Hand what has been drawn since `clear` to the renderer. True if it differs from what was handed over last time. */
+  flush(): boolean {
+    const pos = this.pos.subarray(0, this.n * 3), rgba = this.rgba.subarray(0, this.n * 4), last = this.last;
+    const same = last.pos.length === pos.length && last.rgba.length === rgba.length && pos.every((v, i) => v === last.pos[i]) && rgba.every((v, i) => v === last.rgba[i]);
+    if (same) return false;
+    this.last = { pos: pos.slice(), rgba: rgba.slice() };
     this.geometry.setDrawRange(0, this.n);
     this.geometry.attributes.position.needsUpdate = true;
     this.geometry.attributes.color.needsUpdate = true;
+    return true;
   }
 
   private corner(x: number, y: number, c: [number, number, number], alpha: number): void {

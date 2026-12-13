@@ -7,8 +7,10 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pagePath } from '../cloud/src/routes';
-import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
+import type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
+import type { SeriesInfo } from '../src/server/series';
+import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
@@ -52,10 +54,37 @@ export function cannedHistory(m: ModelRating): RatingChange[] {
   return Array.from({ length: m.matches }, (_, i): RatingChange => {
     const left = m.matches - 1 - i; // matches still to come after this one
     return {
-      match: fakeId(100 + left), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
+      ...(i % 2 ? { match: fakeId(100 + left) } : { match: `${fakeId(700)}.${i}`, series: fakeId(700) }), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
       before: m.rating - 30 * (i + 1) + (i % 2 ? 50 : 0), after: m.rating - 30 * i, mu: 25, sigma: m.sigma * (1 + 0.15 * i),
     };
   });
+}
+/** A rated series of three setups from two models and one from a third. */
+export function cannedSeries(): SeriesInfo {
+  const t = (wins: number, draws: number, losses: number, lo: number, hi: number, verdict: 'ahead' | 'behind' | 'even') => {
+    const n = wins + draws + losses;
+    return { n, wins, draws, losses, score: (wins + draws / 2) / n, interval: { lo, hi }, margin: { mean: 0, lo: -10, hi: 10 }, verdict };
+  };
+  return {
+    id: fakeId(700), created: Date.UTC(2026, 11, 13, 10), fileUrl: `/api/series/${fakeId(700)}/file`,
+    summary: {
+      version: 1, maps: ['faultline', 'ridge'], seeds: 8, firstSeed: 1, ticks: 4000, rules: {}, games: 32,
+      entries: [
+        { id: 'claude-opus-5-5#1', model: 'claude-opus-5-5', prep: 'p1', ...t(40, 8, 16, 0.5, 0.74, 'ahead'), series: { ahead: 2, even: 0, behind: 0 } },
+        { id: 'claude-sonnet-5-5#1', model: 'claude-sonnet-5-5', prep: 'p2', ...t(20, 10, 34, 0.25, 0.5, 'even'), series: { ahead: 0, even: 1, behind: 1 } },
+        { id: 'gpt-x#1', model: 'gpt-x', prep: 'p3', ...t(10, 6, 16, 0.24, 0.58, 'even'), series: { ahead: 0, even: 1, behind: 0 } },
+      ],
+      pairs: [
+        { a: 'claude-opus-5-5#1', b: 'claude-sonnet-5-5#1', ...t(22, 4, 6, 0.58, 0.86, 'ahead'), rated: true },
+        { a: 'claude-sonnet-5-5#1', b: 'gpt-x#1', ...t(14, 6, 12, 0.36, 0.68, 'even'), rated: true },
+        { a: 'claude-opus-5-5#1', b: 'gpt-x#1', ...t(4, 2, 4, 0.24, 0.76, 'even'), rated: false },
+      ],
+      models: [
+        { a: 'claude-opus-5-5', b: 'claude-sonnet-5-5', ...t(22, 4, 6, 0.58, 0.86, 'ahead'), series: { ahead: 1, even: 0, behind: 0 } },
+        { a: 'claude-sonnet-5-5', b: 'gpt-x', ...t(14, 6, 12, 0.36, 0.68, 'even'), series: { ahead: 0, even: 1, behind: 0 } },
+      ],
+    },
+  };
 }
 /** A commentary's notes: a summary and three notes in tick order, one with markup in it to show it stays text. */
 export function cannedNotes(): NotesFile {
@@ -78,16 +107,21 @@ export interface FakeApi {
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
+  /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
+   *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
+  fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
-  /** When set, POST /api/matches answers 400 with this message. */
+  /** When set, POST /api/matches (and /api/admin/matches) answers 400 with this message. */
   createError: string | null;
   /** Every match request received, parsed, in order. */
-  posts: MatchRequest[];
-  /** The access code each created match came with ('' for none), in step with `posts`. */
-  codes: string[];
+  posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
+  /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
+  paths: string[];
+  /** When true, /api/admin/matches answers as Cloudflare Access does to someone it has not signed in: a redirect to its sign-in page. */
+  signedOut: boolean;
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
   /** Stop tokens handed out, by match id; a stopped match is removed. */
@@ -100,7 +134,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], codes: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, fixtures: [], endpoints: [], adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -132,11 +166,15 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const page: ModelRatingPage = { model: api.ratings[at], position: at + 1, history: cannedHistory(api.ratings[at]) };
       return send(res, 200, page);
     }
-    if (path === '/api/matches' && method === 'POST') {
+    if (path === '/api/series' && method === 'GET') return send(res, 200, { series: [cannedSeries()] });
+    const oneSeries = /^\/api\/series\/([^/]+)$/.exec(path);
+    if (oneSeries && method === 'GET') return oneSeries[1] === fakeId(700) ? send(res, 200, cannedSeries()) : send(res, 404, { error: 'no such series' });
+    if ((path === '/api/matches' || path === '/api/admin/matches') && method === 'POST') {
+      if (path === '/api/admin/matches' && api.signedOut) { await read(req); res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return void res.end(); }
       let body: MatchRequest;
       try { body = JSON.parse(await read(req)); } catch { return send(res, 400, { error: 'the request is not JSON' }); }
       api.posts.push(body);
-      api.codes.push((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+      api.paths.push(path);
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
       const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
@@ -170,10 +208,55 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
+    if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) {
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      const view = ({ key, ...e }: Endpoint & { key?: string }): Endpoint => ({ ...e, hasKey: !!key });
+      const slug = decodeURIComponent(path.slice('/api/admin/endpoints/'.length));
+      if (path === '/api/admin/endpoints') {
+        if (method === 'GET') return send(res, 200, { endpoints: [...api.endpoints].sort((a, b) => a.slug.localeCompare(b.slug)).map(view) });
+        const body = JSON.parse(await read(req)) as CreateEndpointBody;
+        if (api.endpoints.some((e) => e.slug === body.slug)) return send(res, 409, { error: 'an endpoint with that slug exists' });
+        const made = { slug: body.slug, name: body.name, baseUrl: body.baseUrl, enabled: body.enabled, hasKey: false, created: Date.now(), key: body.key };
+        api.endpoints.push(made);
+        return send(res, 201, view(made));
+      }
+      const found = api.endpoints.find((e) => e.slug === slug);
+      if (!found) return send(res, 404, { error: 'no such endpoint' });
+      if (method === 'DELETE') { api.endpoints = api.endpoints.filter((e) => e !== found); return send(res, 200, { ok: true }); }
+      if (method === 'PATCH') {
+        const body = JSON.parse(await read(req)) as UpdateEndpointBody;
+        api.endpointPatches.push(body);
+        Object.assign(found, { ...body, key: body.key === null ? undefined : body.key ?? found.key });
+        return send(res, 200, view(found));
+      }
+      return send(res, 200, view(found));
+    }
+    if (path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) {
+      const body = method === 'POST' ? await read(req) : '';
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      const id = path.split('/')[4];
+      if (!id && method === 'GET') return send(res, 200, { fixtures: api.fixtures } satisfies FixturesPage);
+      if (!id && method === 'POST') {
+        const asked = JSON.parse(body) as CreateFixtureBody;
+        api.fixturePosts.push(asked);
+        if (api.createError) return send(res, 400, { error: api.createError });
+        const made: Fixture = {
+          id: fakeId(800 + api.fixtures.length), created: Date.now(), runAt: asked.runAt, status: 'scheduled', map: asked.match.map, tickCap: asked.match.rules?.tickCap ?? null,
+          factions: asked.match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })), commentary: asked.match.commentary?.model ?? null, public: true, matchId: null, error: null,
+        };
+        api.fixtures.push(made);
+        return send(res, 201, made);
+      }
+      const found = api.fixtures.find((f) => f.id === id);
+      if (method !== 'DELETE' || !found) return send(res, 404, { error: 'no such fixture' });
+      if (found.status !== 'scheduled') return send(res, 409, { error: `this fixture is ${found.status}, not scheduled` });
+      found.status = 'cancelled';
+      res.writeHead(204); res.end(); return;
+    }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' ? `${to}.html` : to));
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' || to === '/admin-endpoints' || to === '/series' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));
