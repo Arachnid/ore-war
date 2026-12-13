@@ -39,7 +39,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). `npx wrangler secret put ADMIN_TOKEN` and type a long random text: it is the access code a match with a model or a commentary must come with, and without it such matches are refused. Skip both for a deployment that only plays scripted factions.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0004_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 
@@ -64,7 +64,7 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
-| `ADMIN_TOKEN` | (secret) | The access code for matches that spend AI credits. See step 8. |
+| `ADMIN_TOKEN` | (secret) | The access code: for matches that spend AI credits (step 8), and for adding or removing a rated series. |
 
 The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
@@ -103,7 +103,7 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 ### Fixtures (scheduled matches)
 
-A fixture is a match request and a time. The Worker's cron (every minute, `triggers.crons` in `wrangler.jsonc`) starts each one when it is due, exactly as `POST /api/matches` would, without the per-address rate limit. The code is `src/fixtures.ts`; the table is `fixtures` (`0004_fixtures.sql`; apply it before deploying the Worker that reads it).
+A fixture is a match request and a time. The Worker's cron (every minute, `triggers.crons` in `wrangler.jsonc`) starts each one when it is due, exactly as `POST /api/matches` would, without the per-address rate limit. The code is `src/fixtures.ts`; the table is `fixtures` (`0005_fixtures.sql`; apply it before deploying the Worker that reads it).
 
 **`GET /api/fixtures`**: `{ fixtures: Fixture[] }`, the public scheduled matches still to come, soonest first. Anyone may read it.
 
@@ -124,7 +124,7 @@ When a fixture is due: with a free slot it becomes a match (`status: started`, `
 
 ### Ratings
 
-The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). Nothing but the `rated` flag of each match is stored: the answers are worked out from the rated matches each time, and may be cached for a minute. A match is rated when it is public, no faction has its own `baseUrl`, it finished with a result, and it was not stopped by hand or by the wall clock.
+The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). **Only rated series count** (below): a single match is never rated, so `rated` is false on every match and `GET /api/matches/:id/ratings` is empty (`RATE_SINGLE_MATCHES` in `ratings.ts`; the owner's decision, since one match is close to noise). Nothing is stored but the series: the answers are worked out from their rated pairs each time, and may be cached for a minute. In the shapes below, `matches` counts rated series pairs.
 
 **`GET /api/ratings`**: `{ models: ModelRating[], matches }`, best first:
 
@@ -135,10 +135,29 @@ The types and the arithmetic are in `src/server/ratings.ts`; why this system is 
 **`GET /api/ratings/model?name=<model>`**: `{ model: ModelRating, position /* 1 best */, history: RatingChange[] }`, the history newest first; `404` for a model with no rated match. The name is the one the table gives (in the query because model names can contain `/`).
 
 ```ts
-{ match, finished, model, factions: string[], place /* 0 best, shared in a draw */, opponents: string[], before, after, mu, sigma }
+{ match, series? /* set when a pair of a rated series, not a match */, finished, model, factions: string[], place /* 0 best, shared in a draw */, opponents: string[], before, after, mu, sigma }
 ```
 
 **`GET /api/matches/:id/ratings`**: `{ changes: RatingChange[] }`, what the match did to each of its models; empty if it is not rated or was one model against itself.
+
+### Rated series
+
+A rated series is a set of prepared setups played against each other over many free games (`arena rate`, the main README's "Rated series"). The owner uploads one; it is kept, listed, and each of its rated pairs counts once towards the ratings above. Types and checks are in `src/server/series.ts`. The series table is `migrations/0004_series.sql`; the whole file goes to R2 under `series/<id>.json`.
+
+**`POST /api/series`** (the owner only: `Authorization: Bearer <ADMIN_TOKEN>`; `403` otherwise, and always while the `ADMIN_TOKEN` secret is unset): the body is a `series.json` as `arena rate` writes it, at most 2 MB. Every figure is worked out again from the games; only the games are taken as given. Answers `201 { id, url, rated }`, `rated` being how many pairs count. `arena publish out/series.json --to https://<site>` sends one, with the token from the environment's `ADMIN_TOKEN`.
+
+**`GET /api/series`**: `{ series: SeriesInfo[] }`, the newest 50. **`GET /api/series/:id`**: one `SeriesInfo`:
+
+```ts
+{ id, created, fileUrl, summary: { maps, seeds, firstSeed, ticks, rules, games /* per pair */,
+    entries: [{ id /* "model#n" */, model, prep, hash?, n, wins, draws, losses, score, interval: { lo, hi }, margin: { mean, lo, hi }, verdict, series: { ahead, even, behind } }],
+    pairs:   [{ a, b, n, wins, draws, losses, score, interval, margin, verdict /* 'ahead' | 'even' | 'behind', for a */, rated }],
+    models:  [{ a, b, n, wins, draws, losses, score, interval, margin, verdict, series }] } }
+```
+
+**`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/series/:id`** (the owner only) removes it, and its results leave the ratings.
+
+**In the ratings.** A pair is rated when it has at least 20 games over at least two maps, each from both sites, and its setups are from different models. It counts as one result however many games it has: the setup that is ahead (its whole 95% interval above 50%) wins, and a pair the games do not separate is a draw. It takes its place among the matches by the time the series was added. A `RatingChange` from a series has `series` set to the series id, and its `match` is `<series id>.<pair number>`, which is not a match to link to.
 
 ## How a match runs
 

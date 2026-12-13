@@ -7,8 +7,12 @@ import type { FactionSight, Inspection, ResimSource } from './resim-client';
 import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
+/** The camera's height above the ground, in degrees: from skimming it to straight down; and where it starts. */
+export const TILT_MIN = 20, TILT_MAX = 89, TILT_DEFAULT = 58;
 
-export interface Camera { x: number; y: number; zoom: number } // x, y: the map cell at the centre of the view
+/** `x`, `y`: the point of the map at the centre of the view, in cells. `yaw`: how far the camera has gone round that
+ *  point, in degrees, 0 looking north from the south, 90 looking east from the west. `tilt`: its height above the ground. */
+export interface Camera { x: number; y: number; zoom: number; yaw: number; tilt: number }
 /** Whose eyes the map is drawn through: the truth, or one faction (by number) with fog over what it did not know. */
 export type MapView = 'truth' | number;
 export interface ViewState {
@@ -70,9 +74,9 @@ export class Controller {
   length: number;
 
   /** `factions`: how many the replay has, so that setView can refuse one that is not there. */
-  constructor(length: number, camera: Camera, readonly factions = Infinity) {
+  constructor(length: number, camera: Pick<Camera, 'x' | 'y' | 'zoom'> & Partial<Camera>, readonly factions = Infinity) {
     this.length = length;
-    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
+    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { yaw: 0, tilt: TILT_DEFAULT, ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
@@ -102,7 +106,12 @@ export class Controller {
   toggle(): void { if (this.state.playing) this.pause(); else this.play(); }
   setSpeed(x: number): void { this.state.speed = x; this.changed(); }
   setCamera(x: number, y: number, zoom: number): void {
-    this.state.camera = { x, y, zoom: Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom)) };
+    this.state.camera = { ...this.state.camera, x, y, zoom: Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom)) };
+    this.changed();
+  }
+  /** Turn the camera round the point it looks at, and raise or lower it. The point and the zoom stay. */
+  setAngle(yaw: number, tilt: number = this.state.camera.tilt): void {
+    this.state.camera = { ...this.state.camera, yaw: ((yaw % 360) + 540) % 360 - 180, tilt: Math.max(TILT_MIN, Math.min(TILT_MAX, tilt)) };
     this.changed();
   }
   select(unitId: number | null): void { this.state.selected = unitId; this.changed(); }

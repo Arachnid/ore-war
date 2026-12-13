@@ -21,7 +21,12 @@ export interface MatchLink {
   oneShot?: boolean;
 }
 /** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
-export interface Practice { map?: MapFile; rules?: Partial<Rules> }
+export interface Practice {
+  map?: MapFile; rules?: Partial<Rules>;
+  /** Other agents' setups that simulate_match can play against by name (a revision session: src/harness/revise.ts).
+   *  The agent never sees what is in them, only how a game against them went. */
+  rivals?: { name: string; side: (map: MapFile, site: number) => Omit<SimSide, 'name'> }[];
+}
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
@@ -313,11 +318,11 @@ export class ToolExecutor {
         prepOnly: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
-            opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            opponent: { type: 'string', enum: ['examples', 'rush', 'mirror', ...(this.practice.rivals ?? []).map((r) => r.name)] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
         run: async (a) => {
@@ -355,7 +360,12 @@ export class ToolExecutor {
           } else if (a.opponent === 'rush') {
             const ex = await (this.examples ??= Library.withExamples());
             them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
-          } else return err('opponent must be "examples", "rush" or "mirror"');
+          } else {
+            const rival = this.practice.rivals?.find((r) => r.name === a.opponent);
+            // The fixed opponents are named in the order the tool lists them, "mirror" last.
+            if (!rival) return err(`opponent must be ${['examples', 'rush', ...(this.practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
+            them = { name: rival.name, ...rival.side(map, 1 - site) };
+          }
           const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;

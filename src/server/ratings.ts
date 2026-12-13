@@ -6,7 +6,8 @@
 // it at once. Why this and not Elo is in docs/decisions.md ("Model ratings"). tests/ratings.test.ts holds this file
 // to the `openskill` package's numbers.
 //
-// Ratings are never stored: they are a fold over the rated matches, oldest first, so they cannot drift from the
+// What is rated is a pair of a rated series (see `seriesMatches`), not a single match (see RATE_SINGLE_MATCHES).
+// Ratings are never stored: they are a fold over those results, oldest first, so they cannot drift from the
 // match list, two matches ending together cannot race, and a change to the numbers below re-rates everything.
 
 /** The numbers of the system. `mu0`, `sigma0`: a model nobody has seen. `beta`: how much one match's result varies
@@ -60,23 +61,48 @@ export function rate(skills: Skill[], ranks: number[]): Skill[] {
 /** What a rating needs to know of a finished match. */
 export interface RatedMatch {
   id: string;
+  /** Set when this is not a match but one pair of a rated series (series.ts): the series' id. */
+  series?: string;
   /** Milliseconds since 1970. */
   finished: number;
   /** In faction order. `model`: the name the runner reported (`scripted` for a scripted faction). */
   factions: { name: string; model: string | null; place: number | null }[];
 }
 
-/** Whether a new match can count, from its request. Models are called through the gateway by their catalogue
- *  names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which answers as
- *  whatever its owner points it at, so a match with one is never rated. Nor is a match kept out of the gallery, so
+/** Whether a single match can count towards the ratings at all. It cannot (the owner's decision, 2026-12-13): one
+ *  match between two models is close to noise, so only the pairs of a rated series (series.ts) move a rating, and
+ *  matches are for watching. With this off no match is marked rated and none is folded in, whatever its row says.
+ *  The rules below are what would apply to matches again if it were turned on. */
+export const RATE_SINGLE_MATCHES: boolean = false;
+
+/** Whether a new match would be fit to count, from its request. Models are called through the gateway by their
+ *  catalogue names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which
+ *  answers as whatever its owner points it at, so such a match never is. Nor is one kept out of the gallery, so
  *  every rating can be checked against matches anyone can watch. */
-export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
+export function eligible(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return isPublic && factions.every((f) => !f.model?.startsWith('custom-'));
+}
+/** Whether a new match can count: never while single matches are not rated. */
+export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
+  return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
 }
 /** Whether a match that could count does, now that it is over: it finished with a result, and nobody stopped it
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine). */
 export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; places: (number | null)[] | null }): boolean {
   return m.rateable && m.done && m.stopped !== 'stop-requested' && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+}
+
+/** A series as things to rate: one result for each pair whose verdict counts (`rated`: enough games on enough maps,
+ *  setups of different models). The pair's verdict is the whole result: the setup that is ahead wins, and a pair the
+ *  games do not separate is a draw. However many games a pair played it moves the ratings once, because the games
+ *  are not independent samples of two models: they are one prep of each, measured well.
+ *  `finished`: when the series was added, which is its place in the order of the fold. */
+export function seriesMatches(id: string, finished: number, s: { entries: { id: string; model: string }[]; pairs: { a: string; b: string; verdict: 'ahead' | 'behind' | 'even'; rated: boolean }[] }): RatedMatch[] {
+  const modelOf = new Map(s.entries.map((e) => [e.id, e.model]));
+  return s.pairs.flatMap((p, k): RatedMatch[] => (!p.rated ? [] : [{
+    id: `${id}.${k + 1}`, series: id, finished,
+    factions: [{ name: p.a, model: modelOf.get(p.a) ?? null, place: p.verdict === 'behind' ? 1 : 0 }, { name: p.b, model: modelOf.get(p.b) ?? null, place: p.verdict === 'ahead' ? 1 : 0 }],
+  }]));
 }
 
 /** The competitors of a match: its models, each once. A model playing several factions is one competitor placed at
@@ -113,7 +139,10 @@ export interface ModelRating extends Skill {
 
 /** What one match did to one model. */
 export interface RatingChange {
+  /** The match's id; for a pair of a rated series, the series' id, a dot and the pair's number. */
   match: string;
+  /** Set when the change came from a pair of a rated series, not a match: the series' id (`GET /api/series/:id`). */
+  series?: string;
   finished: number;
   model: string;
   /** The factions it played in this match. */
@@ -160,7 +189,7 @@ export function rateAll(matches: RatedMatch[]): Ratings {
       else if (atBest > 1) row.draws++;
       else row.wins++;
       changes.push({
-        match: m.id, finished: m.finished, model: c.model, factions: c.factions,
+        match: m.id, ...(m.series ? { series: m.series } : {}), finished: m.finished, model: c.model, factions: c.factions,
         place: field.filter((o) => o.rank < c.rank).length,
         opponents: field.filter((o) => o !== c).map((o) => o.model),
         before, after: row.rating, mu: row.mu, sigma: row.sigma,
@@ -184,6 +213,10 @@ export interface MatchRatingsPage { changes: RatingChange[] }
 
 export const ratingsPath = '/api/ratings';
 export const modelRatingPath = (model: string): string => `/api/ratings/model?name=${encodeURIComponent(model)}`;
+/** What a series did to each model, pair by pair in the order of its pairs. */
+export function seriesRatingsPage(r: Ratings, id: string): MatchRatingsPage {
+  return { changes: r.changes.filter((c) => c.series === id) };
+}
 export const matchRatingsPath = (id: string): string => `/api/matches/${id}/ratings`;
 
 export function ratingsPage(r: Ratings): RatingsPage {
