@@ -30,7 +30,9 @@ export interface Unit {
   ore: number;        // cargo ore for a bot, ore store for a base
   cargoFuel: number;  // bots only
   facing: number; cooldown: number; tuned: number; towing: number;
-  stepAcc: number;    // steps not yet paid for in fuel
+  /** Energy in hand, counted in program steps' worth (one fuel is `stepsPerFuel` of them). Above zero it is charge in a
+   *  solar bot's capacitor; below zero it is use not yet paid for, settled in whole units of fuel. */
+  energy: number;
   /** The design whose program this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
   firmware: number;
   partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
