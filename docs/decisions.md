@@ -2,6 +2,18 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: voxel graphics, units designed by the agents
+
+Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/2026-12-13-voxel-graphics-design.md`](superpowers/specs/2026-12-13-voxel-graphics-design.md).
+
+- **Chosen by the owner:** a voxel look for the whole map, and each agent designs its own units and base as a voxel height map: a 16 by 16 colour grid of role letters plus a grid of heights, left half only, with the gun as a separate turret part. Preferred over a parts kit (too little freedom), a flat pixel grid, and a vector "blueprint" format (crisper, but fleets converged).
+- **Why it is safe to ask of an agent:** in a blind one-attempt trial, Sonnet 5.5, Opus 5.5 and Fable 5.2 each produced a usable six-unit fleet. The reader repairs sloppy input and never rejects it.
+- **Team colour (owner agreed):** agents choose primary and accent freely; the game assigns a team colour that must appear on a few blocks of every unit and is drawn as a ring beneath it.
+- **Also agreed:** agents design their base too; models stay 16 cells wide with a closer default zoom; the game does all motion; the agent gets a picture back from `save_design`.
+- **Deferred by the owner:** whether to render by stacking layers in the current PixiJS viewer or move the map view to a 3D engine. Work is ordered so the format, harness and replay changes do not depend on it.
+- **My calls, to revise:** when a unit has too few team-colour blocks, its accent blocks become team colour; looks are not shown to other agents; no camera rotation.
+- **Revisit if:** agent designs read as noise at map size, or designing looks visibly eats prep attention.
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
