@@ -62,7 +62,7 @@
     "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
-    "HOME_PAGE": "/gallery"               // the asset served for /: the gallery (gallery.html)
+    "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
 
   "observability": { "enabled": true }

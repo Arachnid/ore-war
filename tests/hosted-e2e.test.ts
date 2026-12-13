@@ -115,7 +115,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0 }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
     expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
-    await page.goto(`${hosted.url}/`);
+    await page.goto(`${hosted.url}/matches`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
     expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(/faultline .*red scripted \d\w\w=? blue scripted \d\w\w=? .*1,500 \/ 1,500 .*\$0\.00/);

@@ -156,7 +156,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     expect(await arena(page, '[a.live, a.director]')).toEqual([null, null]);
 
     // The gallery marks it, with a link that plays the cut.
-    await page.goto(`${hosted.url}/`);
+    await page.goto(`${hosted.url}/matches`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
     expect(await card.getAttribute('data-cut')).toBe('yes');
