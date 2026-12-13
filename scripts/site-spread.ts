@@ -2,8 +2,8 @@
 // (every faction at every site, over several seeds) and reports each site's win rate and the standard deviation of
 // those rates across the sites, beside the generator's own balance score for the map.
 // The example raiders head for the point opposite their base, which on an asymmetric map lands nearer the enemy from
-// some sites than others. With INFORMED=1 (the default) each faction's raiders are aimed at the nearest enemy site
-// instead, so the games measure the ground rather than that guess; INFORMED=0 plays the examples unchanged.
+// some sites than others. With INFORMED=1 (the default) each faction's raiders are aimed at a real enemy site (a random
+// one per game; TARGET=nearest for the nearest), so the games measure the ground; INFORMED=0 plays the examples unchanged.
 // usage: npx tsx scripts/site-spread.ts <factions> <firstMap> <maps> [games=3] [ticks=4000] [style] [jobs=1] [out.jsonl]
 //   A win counts 1, a first place shared by k factions 1/k each. With jobs > 1 the maps are split over child processes.
 import { appendFileSync } from 'node:fs';
