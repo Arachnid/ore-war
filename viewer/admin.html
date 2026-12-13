@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<title>Ore War: admin</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the fixtures</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WAR</a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+    <a class="button primary" href="/new" data-route="new">New match</a>
+  </nav>
+</header>
+<main id="main">
+  <p class="kicker">Admin</p>
+  <h1>Fixtures</h1>
+
+  <div id="gate" class="state bad" hidden><p id="gate-text" role="alert"></p><button type="button" id="gate-retry">Sign in again</button></div>
+
+  <div id="desk" hidden>
+    <div id="state" class="state" aria-live="polite"></div>
+    <div id="days" class="days"></div>
+
+    <form id="add" novalidate>
+      <fieldset>
+        <legend>Add a match</legend>
+        <div class="grid">
+          <div class="field">
+            <label for="f-when">Starts</label>
+            <input type="datetime-local" id="f-when" aria-describedby="f-when-hint f-when-error">
+            <p class="hint" id="f-when-hint">Your local time.</p>
+            <p class="error" id="f-when-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="f-map">Map</label>
+            <select id="f-map" aria-describedby="f-map-error"></select>
+            <p class="error" id="f-map-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="f-ticks">Tick cap</label>
+            <input type="text" inputmode="numeric" id="f-ticks" aria-describedby="f-ticks-hint f-ticks-error">
+            <p class="hint" id="f-ticks-hint">Blank for the server's default.</p>
+            <p class="error" id="f-ticks-error" hidden></p>
+          </div>
+          <div class="field">
+            <label for="f-commentary">Commentator model</label>
+            <input type="text" id="f-commentary" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="f-commentary-hint f-commentary-error">
+            <p class="hint" id="f-commentary-hint">Blank for no commentary.</p>
+            <p class="error" id="f-commentary-error" hidden></p>
+          </div>
+        </div>
+        <p class="label" id="sides-label">Sides</p>
+        <div id="sides" role="group" aria-labelledby="sides-label" aria-describedby="sides-hint"></div>
+        <p class="hint" id="sides-hint">A model's name in Cloudflare's catalogue, such as anthropic/claude-opus-5.5. Blank plays the scripted baseline.</p>
+        <p class="error" id="sides-error" hidden></p>
+        <div class="row">
+          <button type="button" id="add-side">Add a side</button>
+          <button type="submit" id="schedule" class="primary">Schedule</button>
+          <span id="add-state" class="note" role="status"></span>
+        </div>
+      </fieldset>
+    </form>
+
+    <section aria-labelledby="past-title">
+      <h2 id="past-title">Started, failed and cancelled</h2>
+      <ul id="past" class="results"></ul>
+      <p id="past-none" class="note" hidden>None yet.</p>
+    </section>
+  </div>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript.</p></noscript>
+<script type="module" src="/src/app/admin.ts"></script>
+</body>
+</html>
