@@ -26,7 +26,7 @@ function resultRow(m: MatchInfo): HTMLElement {
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
   line.append(h('span', { class: 'sub' }, resultDetail(m)));
-  return h('li', {}, h('a', { href: ROUTES.watch(String(m.id)), 'data-id': String(m.id) },
+  return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
     h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line));
 }
 
@@ -66,7 +66,8 @@ function feature(m: MatchInfo | null): void {
   if (!m) return;
   const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl) : null;
   const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
-  link.href = pic.href = $<HTMLAnchorElement>('motd-watch').href = href;
+  $<HTMLAnchorElement>('motd-watch').href = href;
+  link.href = pic.href = ROUTES.report(String(m.id));
   link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
   $('motd-detail').textContent = resultDetail(m);
   cutLink.hidden = !cut;

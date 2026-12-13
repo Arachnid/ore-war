@@ -285,7 +285,7 @@ describe('set_base_program with blueprints', () => {
     expect((await tools.call('set_base_program', { design: 'base', blueprints: Array(17).fill('miner') })).text).toMatch(/must be a list of at most 16/);
     expect(tools.commands).toEqual([]);
     expect(m.state.factions[0].blueprints).toEqual([]);
-    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider']);
+    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
   });
 
   it('holds a design as saved when given: a new version reaches the base only when set_base_program is called again', async () => {
@@ -306,7 +306,7 @@ describe('set_base_program with blueprints', () => {
     const lib = await Library.withExamples();
     const tools = new ToolExecutor(lib);
     expect((await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'raider'] })).isError).toBeUndefined();
-    expect((await tools.call('save_design', { name: 'miner', kind: 'bot', parts: BASIC, source: IDLE })).text).not.toMatch(/blueprint/);
+    expect((await tools.call('save_design', { name: 'miner', kind: 'bot', parts: BASIC, source: IDLE })).text).toMatch(/one of your starting blueprints, which are held by name: no need to call set_base_program again/);
     const file = lib.toFile('m');
     expect(file.blueprints).toEqual(['miner', 'raider']);
     expect((await Library.fromFile(file)).blueprints).toEqual(['miner', 'raider']);
