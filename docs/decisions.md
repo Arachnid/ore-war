@@ -31,6 +31,14 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Spend is OpenCode's count** of finished model steps. A step cut off by an abort is not counted; the gateway's logs are the true total, and the dev box's outbound handler will count from those in step 3b.
 - **Transcripts** keep text, reasoning and each tool call with its result (cut at 4,000 characters); the prompts are left out, as the replay already holds each wake-up's report.
 
+## 2026-12-13: dev-box factions in the runner service (dev box step 3b, runner side)
+
+- **`adapter: "devbox"`** with a `box` (OpenCode's address, the faction's door token, and its setup read from its repository). The hosted app fills `box` in; the runner checks it anyway. A dev box needs no gateway on the runner: it calls its model itself.
+- **No prep in the runner for dev-box factions**: their repository is their preparation.
+- **The rules go first in the conversation** (a harness has no system prompt of ours) and stay at `orewar rules`. OpenCode may compact them away in a long match; the command is the fallback.
+- **Spend** is what OpenCode reports per turn, added as each turn ends, so the spend cap acts at the next wake-up as for any faction.
+- **The door** is `/door/*` on the runner service.
+
 ## 2026-12-13: game commands from outside the process (dev box step 2)
 
 - **`orewar <command>` runs the same tools as the built-in loop**, listed by the game (`GET /tools`), so the command line never drifts from `src/harness/tools.ts`. Values after `--arg` are read as JSON unless the argument is text; one JSON object also works.

@@ -6,7 +6,8 @@ import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
-import { LIMITS, type CommentaryCaps, type CommentaryRequest, type FactionRequest } from './protocol';
+import type { PrepFile } from '../harness/library';
+import { LIMITS, type CommentaryCaps, type CommentaryRequest, type DevBoxRef, type FactionRequest } from './protocol';
 
 /** A request the runner will not serve. The message goes to the caller. */
 export class RequestError extends Error {
@@ -34,7 +35,7 @@ function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): 
   for (const k of Object.keys(v)) if (!allowed.includes(k)) bad(`${what}: "${k.slice(0, 40)}" is not a setting this server accepts (it takes ${allowed.join(', ')})`);
 }
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'none'];
-const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort'];
+const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort', 'box'];
 const BUDGET_KEYS = Object.keys(DEFAULT_BUDGETS) as (keyof Budgets)[];
 const COMMENTARY_KEYS = ['model', 'effort', 'budgets'];
 const CAP_KEYS = Object.keys(LIMITS.commentary.max) as (keyof CommentaryCaps)[];
@@ -45,6 +46,17 @@ function checkModel(f: Record<string, unknown>, what: string, who: string, o: Va
   if (typeof f.model !== 'string' || !MODEL_ID.test(f.model)) return bad(`${what}.model: ${who} needs the model's name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5"`);
   if (!o.models) throw new RequestError(503, NO_GATEWAY);
   if (f.effort !== undefined && (typeof f.effort !== 'string' || !EFFORTS.includes(f.effort))) return bad(`${what}.effort: must be one of ${EFFORTS.join(', ')}`);
+}
+
+/** Where a dev-box faction's harness is. Sent by the hosted app, which made the box; checked all the same. */
+function checkBox(b: unknown, what: string): DevBoxRef {
+  if (!isObject(b)) return bad(`${what}: must be an object`);
+  onlyKeys(b, ['url', 'token', 'setup', 'directory'], what);
+  if (typeof b.url !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.url)) return bad(`${what}.url: must be an http(s) address`);
+  if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(b.token)) return bad(`${what}.token: must be 16 to 200 letters, digits, "_" or "-"`);
+  if (!isObject(b.setup) || b.setup.version !== 1 || !Array.isArray(b.setup.designs)) return bad(`${what}.setup: must be a setup (a prep file)`);
+  if (b.directory !== undefined && (typeof b.directory !== 'string' || !b.directory.startsWith('/'))) return bad(`${what}.directory: must be an absolute path`);
+  return { url: b.url, token: b.token, setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}) };
 }
 
 /** The commentator a request asks for, with every budget filled in and none above the server's. */
@@ -120,16 +132,19 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
     if (typeof f.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(f.name)) return bad(`${what}.name: must be 1 to 24 letters, digits, spaces, "_" or "-"`);
     if (names.has(f.name.toLowerCase())) return bad(`${what}.name: two factions are called "${f.name}"`);
     names.add(f.name.toLowerCase());
-    if (f.adapter !== 'scripted' && f.adapter !== 'gateway') return bad(`${what}.adapter: must be "scripted" or "gateway"`);
+    if (f.adapter !== 'scripted' && f.adapter !== 'gateway' && f.adapter !== 'devbox') return bad(`${what}.adapter: must be "scripted", "gateway" or "devbox"`);
+    if ((f.adapter === 'devbox') !== (f.box !== undefined)) return bad(`${what}.box: ${f.adapter === 'devbox' ? 'a dev-box faction needs one' : 'only a dev-box faction has one'}`);
     if (f.adapter === 'scripted') {
       for (const k of FACTION_KEYS.slice(2)) if (f[k] !== undefined) return bad(`${what}.${k}: a scripted faction has no ${k}`);
       factions.push({ name: f.name, adapter: 'scripted' });
       continue;
     }
-    checkModel(f, what, 'a model faction', o);
+    // A dev box calls its model itself, so it needs no gateway here.
+    checkModel(f, what, 'a model faction', f.adapter === 'devbox' ? { ...o, models: true } : o);
     if (f.vision !== undefined && typeof f.vision !== 'boolean') return bad(`${what}.vision: must be true or false`);
     factions.push({
       name: f.name, adapter: f.adapter, model: f.model as string, ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
+      ...(f.adapter === 'devbox' ? { box: checkBox(f.box, `${what}.box`) } : {}),
     });
   }
   try { loadMap(map, factions.length); } catch (e) { return bad(`map: ${(e as Error).message}`); }

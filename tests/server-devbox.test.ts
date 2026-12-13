@@ -1,0 +1,81 @@
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, describe, expect, it } from 'vitest';
+import { orewar } from '../src/devbox/orewar';
+import { Library } from '../src/harness/library';
+import { parseReplay } from '../src/replay/reader';
+import { serve } from '../src/server/http';
+import type { StatusEvent } from '../src/server/protocol';
+import { validateMatchRequest } from '../src/server/validate';
+
+const closers: (() => void)[] = [];
+afterAll(() => { for (const c of closers.splice(0)) c(); });
+const TOKEN = 'box-token-0123456789abcdef';
+
+/** OpenCode's session API, answering each prompt by running `orewar` against the runner, as an agent in a box would. */
+async function fakeBox(door: string) {
+  const prompts: string[] = [], said: string[] = [];
+  let n = 0;
+  const messages: unknown[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', async () => {
+      const send = (v: unknown) => { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+      const path = req.url!.split('?')[0];
+      if (path === '/session') return send({ id: 'ses_1' });
+      if (req.method === 'GET') return send(messages);
+      if (path.endsWith('/abort')) return send(true);
+      const text = JSON.parse(raw).parts[0].text as string;
+      prompts.push(text);
+      const sh = async (...argv: string[]) => { const lines: string[] = []; await orewar(argv, { OREWAR_GAME_URL: door, OREWAR_TOKEN: TOKEN }, (t) => lines.push(t)); return lines.join('\n'); };
+      if (n === 0) { said.push(await sh('rules')); said.push(await sh('queue_build', '--design', 'miner')); }
+      const m = { info: { id: `a${n++}`, role: 'assistant' }, parts: [{ type: 'text', text: `turn ${n}` }, { type: 'step-finish', tokens: { input: 1000, output: 100, reasoning: 0, cache: { read: 0, write: 0 } } }] };
+      messages.push(m);
+      send(m);
+    });
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  closers.push(() => server.close());
+  return { url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, prompts, said };
+}
+
+describe('dev-box factions', () => {
+  it('play through orewar commands at the runner\'s door, from the setup they were sent, and their spend counts', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const box = await fakeBox(`${runner}/door`);
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 300 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    expect(box.prompts[0]).toMatch(/also at `orewar rules`/);
+    expect(box.prompts[1]).not.toMatch(/orewar rules/);
+    expect(box.said[0].length).toBeGreaterThan(1000);
+    expect(box.said[1]).toMatch(/queued 1 × "miner"/);
+    const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
+    expect(spend.usage.calls).toBe(box.prompts.length);
+    expect(spend.usage.input).toBe(1000 * box.prompts.length);
+    const replay = parseReplay(s.runner.replay()!);
+    const red = replay.wakes.filter((w) => w.faction === 0);
+    expect(red[0].commands.some((c) => c.t === 'build')).toBe(true);
+    expect(JSON.stringify(red[0].transcript)).toContain('turn 1');
+    expect(JSON.stringify(replay)).not.toContain(TOKEN);
+  });
+
+  it('are checked: a box only for a dev-box faction, with an address, a token and a setup', () => {
+    const o = { mapsDir: `${__dirname}/../maps`, models: false };
+    const req = (f: object) => ({ map: 'faultline', factions: [{ name: 'a', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', ...f }, { name: 'b', adapter: 'scripted' }] });
+    const setup = { version: 1, designs: [] };
+    expect(validateMatchRequest(req({ box: { url: 'http://box.internal/1/0', token: TOKEN, setup } }), o).factions[0].box?.url).toBe('http://box.internal/1/0');
+    for (const [box, msg] of [[undefined, /needs one/], [7, /must be an object/], [{ url: 'ftp://x', token: TOKEN, setup }, /url/], [{ url: 'http://x', token: 'short', setup }, /token/],
+      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/]] as const)
+      expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
+    expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
+  });
+});
