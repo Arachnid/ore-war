@@ -1,6 +1,7 @@
 // The runner image as a Container-backed Durable Object: one instance per match, named by the match id.
 // Kept apart from the room so the room has its own alarms and can be tested without a Container.
 import { Container } from '@cloudflare/containers';
+import { AI_HOST, AI_URL, aiFetch } from './ai';
 import { limitsOf, type Env } from './env';
 import type { RunnerTarget } from './runner';
 
@@ -8,9 +9,9 @@ export const RUNNER_PORT = 8080;
 
 export class RunnerContainer extends Container<Env> implements RunnerTarget {
   defaultPort = RUNNER_PORT;
-  enableInternet = true; // the runner calls the model endpoints
+  enableInternet = false; // the runner calls nothing but its models, and those through the Worker (below)
   pingEndpoint = 'runner/health';
-  envVars = { PORT: String(RUNNER_PORT), HOST: '0.0.0.0' }; // RUNNER_ALLOW_PRIVATE stays unset: public https endpoints only
+  envVars = { PORT: String(RUNNER_PORT), HOST: '0.0.0.0', AI_GATEWAY_URL: AI_URL };
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     // The room destroys the Container when the match is over. `sleepAfter` is only the backstop if the room never
@@ -32,3 +33,7 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
     await this.destroy();
   }
 }
+
+// The runner's model calls: plain HTTP to a name that exists only here, answered by the Worker with its AI binding.
+// (`ContainerProxy`, exported from index.ts, is what carries the request out of the Container to this handler.)
+RunnerContainer.outboundByHost = { [AI_HOST]: (request, env) => aiFetch(request, env as Env) };

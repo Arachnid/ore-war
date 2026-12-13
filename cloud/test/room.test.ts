@@ -2,7 +2,7 @@ import { evictDurableObject, runDurableObjectAlarm, runInDurableObject } from 'c
 import { afterEach, describe, expect, it } from 'vitest';
 import { parseSse } from '../src/runner';
 import { sameText } from '../src/worker';
-import { CLOSING, E, KEY, MIDDLE, OPENING, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, until, watch } from './helpers';
+import { CLOSING, E, MIDDLE, OPENING, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, until, watch } from './helpers';
 
 afterEach(cleanUp);
 
@@ -27,51 +27,6 @@ async function bucket(): Promise<string> {
 const setMeta = (id: string, change: Record<string, unknown>): Promise<void> => runInDurableObject(roomOf(id), (room) => {
   Object.assign((room as any).meta, change);
   (room as any).save();
-});
-
-describe('API keys', () => {
-  it('are in no storage at any point of a match: the room, D1 or R2', async () => {
-    const made = await create();
-    const check = async (when: string) => {
-      const room = await roomStorage(made.id);
-      expect(room, when).toContain(made.id); // the scan does read the room's rows
-      for (const [where, text] of [['room', room], ['D1', await database()], ['R2', await bucket()]]) {
-        expect(text.includes(KEY), `${where}, ${when}`).toBe(false);
-        expect(text.includes('api.example.com'), `base URL in ${where}, ${when}`).toBe(false);
-      }
-    };
-    expect((await fake(made.id).look()).request!.factions[0].apiKey).toBe(KEY); // it did reach the runner
-    await check('after creation');
-    await push(made.id, [...OPENING, ...MIDDLE]);
-    await until(() => info(made.id), (m) => m.ticks === 3, 'the middle');
-    await check('while live');
-    expect(JSON.stringify(await info(made.id))).not.toContain(KEY);
-    await push(made.id, CLOSING);
-    await until(() => info(made.id), (m) => m.status === 'done', 'done');
-    await check('when done');
-    expect(await database()).toContain('claude-test-20261201');
-    expect(await bucket()).toContain(`replays/${made.id}.replay.gz`);
-  });
-
-  it('are scrubbed from events even if the runner were to leak one', async () => {
-    const made = await create();
-    const watcher = await watch(made.id);
-    await push(made.id, [
-      { type: 'lines', lines: [{ k: 'wake', tick: 1, transcript: [`Authorization: Bearer ${KEY}`] }] },
-      { type: 'error', message: `401 from the endpoint with key ${KEY}` },
-      { type: 'status', phase: 'running', tick: 1, spend: [{ name: 'Red', model: KEY, usd: 1 }] },
-    ]);
-    await until(() => watcher.messages.length, (n) => n === 3, 'the events');
-    const relayed = JSON.stringify(watcher.messages);
-    expect(relayed).not.toContain(KEY);
-    expect(relayed).toContain('Bearer [redacted]');
-    expect(await roomStorage(made.id)).not.toContain(KEY);
-    expect(JSON.stringify(await info(made.id))).not.toContain(KEY);
-    await push(made.id, [{ type: 'status', phase: 'failed', tick: 1, message: `bad key ${KEY}` }]);
-    await until(() => info(made.id), (m) => m.status === 'failed', 'failed');
-    expect(await database()).not.toContain(KEY);
-    expect(await roomStorage(made.id)).not.toContain(KEY);
-  });
 });
 
 describe('when the runner fails', () => {
@@ -136,7 +91,6 @@ describe('when the runner fails', () => {
     expect(row).toMatchObject({ status: 'failed', replay_key: null });
     expect(String(row!.error)).toMatch(/the runner did not start/);
     expect((await fake(String(row!.id)).look()).halted).toBe(true);
-    expect(await database()).not.toContain(KEY);
   });
 
   it('tries again for the replay of a finished match, then gives up and says so', async () => {

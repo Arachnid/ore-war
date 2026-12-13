@@ -1,7 +1,7 @@
 import { rate as openskill, rating } from 'openskill';
 import { describe, expect, it } from 'vitest';
 import {
-  RATING, competitors, counts, matchRatingsPage, matchRatingsPath, modelRatingPage, modelRatingPath, rate, rateAll, rateable, ratingsPage,
+  RATE_SINGLE_MATCHES, RATING, competitors, counts, matchRatingsPage, matchRatingsPath, modelRatingPage, modelRatingPath, rate, rateAll, rateable, eligible, ratingsPage,
   ratingsPath, shown, spread, type RatedMatch, type Skill,
 } from '../src/server/ratings';
 
@@ -96,10 +96,17 @@ describe('the number shown', () => {
 });
 
 describe('which matches count', () => {
-  it('a match can count unless it is private or a faction brings its own base URL', () => {
-    expect(rateable([{}, {}], true)).toBe(true);
+  it('no single match counts: only series do', () => {
+    expect(RATE_SINGLE_MATCHES).toBe(false);
+    expect(rateable([{}, {}], true)).toBe(false);
     expect(rateable([{}, {}], false)).toBe(false);
-    expect(rateable([{}, { baseUrl: 'https://models.example/v1' }], true)).toBe(false);
+  });
+
+  it('a match would be fit to count unless it is private or a faction uses a custom endpoint', () => {
+    expect(eligible([{}, {}], true)).toBe(true);
+    expect(eligible([{}, {}], false)).toBe(false);
+    expect(eligible([{ model: 'anthropic/claude-opus-5.5' }, {}], true)).toBe(true);
+    expect(eligible([{}, { model: 'custom-lab/some-model' }], true)).toBe(false);
   });
 
   it('it does count once it has finished with a place for everyone and nobody stopped it', () => {

@@ -1,7 +1,9 @@
 // A hosted match with a commentary, end to end on the local stand-in for the Worker (scripts/dev-hosted.ts): the
 // real pages in a real browser, real runner processes, and a stand-in model endpoint playing a scripted
 // commentator. The setup form asks for it, the watch page shows the commentary phase, then the notes, then plays
-// the cut; the gallery marks the match; and the commentator's key reaches nothing but its model endpoint.
+// the cut; the gallery marks the match; and the gateway token reaches nothing but the gateway. The request carries no key.
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -19,17 +21,28 @@ import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-fake-COMMENTATOR-9876543210-must-not-leak', MARKER = 'COMMENTATOR-9876543210';
-let hosted: Hosted, browser: Browser;
+let hosted: Hosted, browser: Browser, gateway: http.Server, current: FakeModel | null = null;
 const logs: string[] = [], models: FakeModel[] = [];
 
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-commentary-'));
   copyViewerDist(join(work, 'dist'));
-  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, log: (l) => logs.push(l) });
+  // The runners' gateway: one address for the whole run, passing each call on to the stand-in model of the test in hand.
+  gateway = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      void fetch(`${current!.url}/chat/completions`, { method: 'POST', headers: { 'content-type': 'application/json', authorization: String(req.headers.authorization) }, body: Buffer.concat(chunks) })
+        .then(async (r) => { res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(await r.text()); }, () => { res.writeHead(502); res.end('{}'); });
+    });
+  });
+  await new Promise<void>((ok) => gateway.listen(0, '127.0.0.1', ok));
+  const runnerEnv = { AI_GATEWAY_URL: `http://127.0.0.1:${(gateway.address() as AddressInfo).port}/v1`, CLOUDFLARE_API_TOKEN: KEY };
+  hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), runnerEnv, log: (l) => logs.push(l) });
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
 }, 120_000);
-afterAll(async () => { await browser?.close(); await hosted?.close(); for (const m of models) m.close(); });
+afterAll(async () => { await browser?.close(); await hosted?.close(); for (const m of models) m.close(); gateway?.closeAllConnections(); gateway?.close(); });
 
 /** A tab whose every response body, socket frame and console line is kept, and whose failed loads are counted. */
 async function watchedPage(context: BrowserContext) {
@@ -50,10 +63,10 @@ const info = async (id: string): Promise<MatchInfo> => (await fetch(`${hosted.ur
 const api = (path: string, init?: RequestInit) => fetch(`${hosted.url}${path}`, init);
 const settled = (id: string) => expect.poll(async () => (await info(id)).status, { timeout: 90_000, interval: 250 }).toBe('done');
 /** Start a match of two scripted factions with a commentary, through the API. */
-async function create(model: FakeModel, tickCap = 300): Promise<CreateMatchResponse> {
+async function create(_model: FakeModel, tickCap = 300): Promise<CreateMatchResponse> {
   const res = await api('/api/matches', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
     map: 'faultline', rules: { tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
-    commentary: { adapter: 'openai', model: 'stand-in-commentator', baseUrl: model.url, apiKey: KEY },
+    commentary: { model: 'lab/stand-in-commentator' },
   }) });
   expect(res.status).toBe(201);
   return res.json() as Promise<CreateMatchResponse>;
@@ -61,6 +74,7 @@ async function create(model: FakeModel, tickCap = 300): Promise<CreateMatchRespo
 async function standIn(script: Parameters<typeof fakeOpenAi>[0], gate?: Promise<void>): Promise<FakeModel> {
   const m = await fakeOpenAi(script, gate);
   models.push(m);
+  current = m;
   return m;
 }
 
@@ -71,29 +85,20 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     const model = await standIn(shortCommentary(`The key is ${KEY}.`), new Promise<void>((ok) => { release = ok; }));
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const w = await watchedPage(context), page = w.page;
-    // The form only takes public https endpoints; the test's model server is on this machine, so the address is
-    // swapped on the way out. Everything else, the key included, goes as the form sent it.
     let posted = '';
-    await page.route('**/api/matches', async (route) => {
-      if (route.request().method() !== 'POST') return route.continue();
-      posted = route.request().postData()!;
-      await route.continue({ postData: posted.replace('https://models.example.com/v1', model.url) });
-    });
+    page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/matches')) posted = r.postData()!; });
     await page.goto(`${hosted.url}/new`);
     await page.waitForSelector('#maps input[name="map"]');
     await page.locator('fieldset.faction').first().locator('[data-f="adapter"]').selectOption('scripted');
     await page.locator('#maps input[value="faultline"]').check();
     await page.locator('#tick-cap').fill('300');
     await page.locator('#commentary-on').check();
-    await page.locator('#c-adapter').selectOption('openai');
-    await page.locator('#c-model').fill('stand-in-commentator');
-    await page.locator('#c-base-url').fill('https://models.example.com/v1');
-    await page.locator('#c-key').fill(KEY);
+    await page.locator('#c-model').fill('lab/stand-in-commentator');
     await page.locator('#c-max-usd').fill('3');
     await page.screenshot({ path: join(root, 'out/hosted-commentary-form.png'), fullPage: true });
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])', { timeout: 60_000 });
-    expect(JSON.parse(posted).commentary).toEqual({ adapter: 'openai', model: 'stand-in-commentator', baseUrl: 'https://models.example.com/v1', apiKey: KEY, budgets: { maxUsd: 3 } });
+    expect(JSON.parse(posted).commentary).toEqual({ model: 'lab/stand-in-commentator', budgets: { maxUsd: 3 } });
     await page.locator('#watch-go').click();
     await page.waitForURL(/\/m\/[a-z0-9]{16}$/);
     const id = /\/m\/([a-z0-9]{16})$/.exec(page.url())![1];
@@ -109,7 +114,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     await page.screenshot({ path: join(root, 'out/hosted-commentary-phase.png') });
     // The server has the replay already, lists the match as going on, and has no notes yet.
     const during = await info(id);
-    expect(during).toMatchObject({ status: 'commentary', ticks: 300, commentary: { state: 'running', model: 'stand-in-commentator', notesUrl: null, shotsUrl: null } });
+    expect(during).toMatchObject({ status: 'commentary', ticks: 300, commentary: { state: 'running', model: 'lab/stand-in-commentator', notesUrl: null, shotsUrl: null } });
     expect(during.factions.every((f) => f.place !== null)).toBe(true);
     expect(((await (await api('/api/matches')).json()) as GalleryPage).running!.map((m) => [m.id, m.status])).toEqual([[id, 'commentary']]);
     expect((await api(`/api/matches/${id}/replay`)).status).toBe(200);
@@ -166,7 +171,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
 
     // What the API hands out is what is kept on disk beside the replay; the files are sound and belong to the replay.
     const done = await info(id);
-    expect(done).toMatchObject({ status: 'done', error: null, commentary: { state: 'done', model: 'stand-in-commentator', usd: null, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` } });
+    expect(done).toMatchObject({ status: 'done', error: null, commentary: { state: 'done', model: 'lab/stand-in-commentator', usd: null, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` } });
     const bytes = new Uint8Array(await (await api(`/api/matches/${id}/replay`)).arrayBuffer());
     const replay = parseReplay(bytes);
     expect(await verifyReplay(replay)).toMatchObject({ ok: true });
@@ -179,9 +184,9 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     expect(vn.ok && vs.ok).toBe(true);
     expect(JSON.parse(notesText).replay).toBe(JSON.parse(shotsText).replay);
 
-    // The key: in the one request that carried it and at the model's endpoint, and in nothing that came back, was
-    // stored, or was logged. (The endpoint repeats it in every reply, and "the model" wrote it into a note.)
-    expect(posted).toContain(KEY);
+    // The token: at the gateway, and in nothing the browser sent or got back, nothing stored and nothing logged.
+    // (The gateway's stand-in repeats it in every reply, and "the model" wrote it into a note.)
+    expect(posted).not.toContain(MARKER);
     expect(model.calls.length).toBe(4);
     expect(model.calls.every((c) => c.key === KEY)).toBe(true);
     const seen = await w.everything();

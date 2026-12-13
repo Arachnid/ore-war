@@ -10,12 +10,19 @@ export type ShotCamera =
   | { follow: number; zoom: number }         // keep a unit centred while it lives; where it was last, after
   | { fit: 'map' }                           // the whole map
   | { fit: { x: number; y: number; width: number; height: number } }; // these cells, as large as they fit
+/** Where the camera stands round the point it looks at, in degrees. `yaw`: 0 looks north from the south, 90 looks
+ *  east from the west (-180 to 180; default 0). `tilt`: how high above the ground (20 to 89; default 58). `turn`:
+ *  how far it goes round over the length of the shot, from `yaw` (-360 to 360; default 0: it stays). */
+export interface ShotAngle { yaw?: number; tilt?: number; turn?: number }
+/** The angle of a shot that gives none: the viewer's own to start with (viewer/src/controller.ts). */
+export const SHOT_ANGLE = { yaw: 0, tilt: 58 } as const;
 export interface Shot {
   from: number;                // first tick shown
   to: number;                  // last tick shown, >= from
   speed: number;               // ticks per second, 1..400; 0 holds on `from` (a still)
   holdMs?: number;             // extra time on the last frame (or the still), at most 20000
   camera: ShotCamera;
+  angle?: ShotAngle;           // where the camera stands; default from the south, 58 degrees up, still
   view?: 'truth' | number;     // whose sight the map is drawn in; default the truth
   select?: number;             // unit whose inspector is open
   narration: string;           // at most 400 characters; the caption for the length of the shot
@@ -30,7 +37,7 @@ export interface ShotsFile {
 }
 
 export const SHOT_LIMITS = {
-  title: 100, author: 100, narration: 400, holdMs: 20_000, speedMin: 1, speedMax: 400, zoomMin: 0.1, zoomMax: 8,
+  title: 100, author: 100, narration: 400, holdMs: 20_000, speedMin: 1, speedMax: 400, zoomMin: 0.1, zoomMax: 8, yawMax: 180, tiltMin: 20, tiltMax: 89, turnMax: 360,
   /** Note ids on one shot. */
   notes: 32,
   /** The whole cut, title card included. */
@@ -98,7 +105,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
   else input.shots.forEach((raw: unknown, i: number) => {
     const where = `shots[${i}]`, before = errors.length;
     if (!isObject(raw)) { errors.push(`${where}: must be an object`); return; }
-    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'view', 'select', 'narration', 'notes'], where);
+    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes'], where);
     const { from, to, speed, holdMs, view, select, notes } = raw;
     const last = replay ? replay.length - 1 : Infinity;
     if (!isIndex(from)) errors.push(`${where}.from: must be a tick (a whole number, 0 or more)`);
@@ -110,6 +117,18 @@ export function validateShots(input: unknown, replay?: { length: number; faction
     else if (speed === 0 && to !== from && isIndex(from) && isIndex(to)) warnings.push(`${where}: speed 0 is a still on from (${from}); to (${to}) is not shown`);
     if (holdMs !== undefined && (!isNumber(holdMs) || holdMs < 0 || holdMs > SHOT_LIMITS.holdMs)) errors.push(`${where}.holdMs: must be from 0 to ${SHOT_LIMITS.holdMs}`);
     const camera = cameraOf(raw.camera, `${where}.camera`, errors, extras);
+    let angle: ShotAngle | undefined;
+    if (raw.angle !== undefined) {
+      const a = raw.angle, L = SHOT_LIMITS;
+      if (!isObject(a)) errors.push(`${where}.angle: must be {yaw, tilt, turn}, each optional, in degrees`);
+      else {
+        extras(a, ['yaw', 'tilt', 'turn'], `${where}.angle`);
+        if (a.yaw !== undefined && (!isNumber(a.yaw) || Math.abs(a.yaw) > L.yawMax)) errors.push(`${where}.angle.yaw: must be from -${L.yawMax} to ${L.yawMax} degrees (0 looks north, 90 looks east)`);
+        if (a.tilt !== undefined && (!isNumber(a.tilt) || a.tilt < L.tiltMin || a.tilt > L.tiltMax)) errors.push(`${where}.angle.tilt: must be from ${L.tiltMin} (low over the ground) to ${L.tiltMax} (straight down) degrees`);
+        if (a.turn !== undefined && (!isNumber(a.turn) || Math.abs(a.turn) > L.turnMax)) errors.push(`${where}.angle.turn: must be from -${L.turnMax} to ${L.turnMax} degrees over the shot`);
+        angle = { ...(a.yaw !== undefined ? { yaw: a.yaw as number } : {}), ...(a.tilt !== undefined ? { tilt: a.tilt as number } : {}), ...(a.turn !== undefined ? { turn: a.turn as number } : {}) };
+      }
+    }
     if (view !== undefined && view !== 'truth' && !isIndex(view)) errors.push(`${where}.view: must be "truth" or a faction's number`);
     else if (replay && typeof view === 'number' && view >= replay.factions) errors.push(`${where}.view: there is no faction ${view} (the replay has ${replay.factions})`);
     if (select !== undefined && !isIndex(select)) errors.push(`${where}.select: must be a unit's id`);
@@ -120,7 +139,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
     }
     if (errors.length > before || !camera) return;
     shots.push({
-      from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera,
+      from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera, ...(angle ? { angle } : {}),
       ...(view !== undefined ? { view: view as 'truth' | number } : {}), ...(select !== undefined ? { select: select as number } : {}),
       narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}),
     });
@@ -172,14 +191,15 @@ const FIT_MARGIN = 0.96;
 
 /**
  * Turn a shot's camera into the viewer's. `viewport`: the size of the map's part of the page in pixels, and how
- * many pixels a cell is at zoom 1. `unit`: where the followed unit is (its cell, with fraction while it moves),
+ * many pixels a cell is at zoom 1, and optionally its own rule for the zoom that fits so many cells. `unit`: where the followed unit is (its cell, with fraction while it moves),
  * or null if it is nowhere to be found, in which case the view is centred on the map.
  */
-export function resolveCamera(camera: ShotCamera, viewport: { width: number; height: number; cell: number }, map: { width: number; height: number }, unit: { x: number; y: number } | null = null): CameraAt {
+export function resolveCamera(camera: ShotCamera, viewport: { width: number; height: number; cell: number; fit?: (cols: number, rows: number) => number }, map: { width: number; height: number }, unit: { x: number; y: number } | null = null): CameraAt {
   const clamp = (zoom: number) => Math.max(SHOT_LIMITS.zoomMin, Math.min(SHOT_LIMITS.zoomMax, zoom));
-  /** The zoom at which so many cells fit the view. */
-  const fit = (cols: number, rows: number) => (viewport.width > 0 && viewport.height > 0
-    ? clamp(Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN) : 1);
+  /** The zoom at which so many cells fit the view: the viewport's own answer if it has one (the viewer's map is seen
+   *  at a tilt, so it knows better), or else as for a map seen flat from above. */
+  const fit = (cols: number, rows: number) => (viewport.width <= 0 || viewport.height <= 0 ? 1
+    : clamp(viewport.fit ? viewport.fit(cols, rows) : Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN));
   if ('fit' in camera) {
     if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
     const r = camera.fit;
@@ -208,6 +228,8 @@ export interface DirectorState {
   /** The shot's ticks per second (0: a still). */
   speed: number;
   camera: ShotCamera;
+  /** Where the camera stands now, in degrees: a shot that turns is part of the way round. Yaw is kept to -180..180. */
+  yaw: number; tilt: number;
   view: 'truth' | number;
   /** The unit whose inspector is open, or null. */
   select: number | null;
@@ -267,7 +289,10 @@ export class Director {
     const shot = shots[i], length = shotMs(shot), into = onTitle ? 0 : Math.min(length, now - this.starts[i]);
     // Each tick is on for 1/speed seconds; the last one stays until the shot is over.
     const time = shot.speed > 0 ? Math.min(shot.to, shot.from + (into * shot.speed) / 1000) : shot.from;
+    // A shot that turns goes round evenly over its whole length, hold and reading time included.
+    const a = shot.angle ?? {}, yaw = (a.yaw ?? SHOT_ANGLE.yaw) + (a.turn ?? 0) * (length > 0 ? into / length : 0);
     return {
+      yaw: ((yaw % 360) + 540) % 360 - 180, tilt: a.tilt ?? SHOT_ANGLE.tilt,
       phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
       tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed: shot.speed,
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,

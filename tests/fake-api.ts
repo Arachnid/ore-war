@@ -21,7 +21,7 @@ function info(n: number, daysAgo: number, status: MatchInfo['status'], map: stri
   const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   return {
     id: fakeId(n), status, created: at, finished: over ? at : null, map, seed, ticks, tickCap, public: true, rated: false,
-    factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'anthropic' : 'scripted', model, place })),
+    factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'gateway' : 'scripted', model, place })),
     spend: spent ? sides.map(([name, model, , usd]) => ({ name, model: model ?? 'scripted', usage, usd })) : null,
     replayUrl: over ? `/api/matches/${fakeId(n)}/replay` : null, error: status === 'failed' ? 'the model could not be used' : null, commentary: null,
   };
@@ -78,12 +78,16 @@ export interface FakeApi {
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
+  /** A replay file served for every finished match; without one, a replay is a 501. */
+  replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches answers 400 with this message. */
   createError: string | null;
   /** Every match request received, parsed, in order. */
   posts: MatchRequest[];
+  /** The access code each created match came with ('' for none), in step with `posts`. */
+  codes: string[];
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
   /** Stop tokens handed out, by match id; a stopped match is removed. */
@@ -96,7 +100,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], codes: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -132,6 +136,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       let body: MatchRequest;
       try { body = JSON.parse(await read(req)); } catch { return send(res, 400, { error: 'the request is not JSON' }); }
       api.posts.push(body);
+      api.codes.push((req.headers.authorization ?? '').replace(/^Bearer /, ''));
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
       const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
@@ -162,6 +167,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         api.tokens.delete(id);
         return send(res, 202, { ok: true });
       }
+      if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });

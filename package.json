@@ -17,7 +17,6 @@
     "typecheck:cloud": "tsc --noEmit -p cloud"
   },
   "dependencies": {
-    "@anthropic-ai/sdk": "^1.20.0",
     "assemblyscript": "^0.28.21",
     "fflate": "^0.8.4",
     "pngjs": "^7.0.0"
@@ -31,10 +30,11 @@
     "@fontsource/ibm-plex-sans": "^5.3.1",
     "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",
+    "@types/three": "^0.187.0",
     "@vitest/coverage-v8": "^5.1.2",
     "openskill": "^5.0.1",
-    "pixi.js": "^8.23.0",
     "playwright": "^1.63.0",
+    "three": "^0.187.0",
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",

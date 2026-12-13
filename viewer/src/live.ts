@@ -235,6 +235,8 @@ export interface DevOptions {
   prepMs?: number;
   /** Stop before the batch that would pass this tick, until `resume()`: for looking at a match held half way. */
   holdAt?: number;
+  /** Send the prep status and then nothing until `send()` is called: no timers, so a test decides what has arrived. */
+  byHand?: boolean;
 }
 
 /** A recorded replay fed batch by batch at a chosen rate: live mode without a server (`?live=<replay-url>&rate=`). */
@@ -252,7 +254,8 @@ export class DevSource extends Source {
     const rate = opts.rate && opts.rate > 0 ? opts.rate : 50, batch = Math.max(1, Math.floor(opts.batch && opts.batch > 0 ? opts.batch : rate / 10));
     this.events = replayEvents(lines, batch);
     this.gap = (1000 * batch) / rate;
-    this.timer = setTimeout(() => { this.connection(true); this.step(); }, 0);
+    this.held = !!opts.byHand;
+    this.timer = setTimeout(() => { this.timer = null; this.connection(true); if (opts.byHand) this.emit(this.events[this.next++]); else this.step(); }, 0);
   }
   static async fetch(url: string, opts: DevOptions = {}): Promise<DevSource> {
     const res = await fetch(url);
@@ -274,6 +277,17 @@ export class DevSource extends Source {
     // A status goes out with the lines it follows; the wait is before the next lines.
     const wait = after.type === 'status' ? 0 : e.type === 'status' && e.phase === 'prep' ? this.opts.prepMs ?? 1000 : this.gap;
     if (wait === 0) this.step(); else this.timer = setTimeout(() => this.step(), wait);
+  }
+  /** Send the next `batches` batches of lines now, each with the status after it (after the last, 'done'), whether
+   *  or not feeding is stopped. Returns how many were sent: fewer when the replay ran out. */
+  send(batches = 1): number {
+    let sent = 0;
+    while (!this.closed && this.next < this.events.length && (sent < batches || this.events[this.next].type !== 'lines')) {
+      const e = this.events[this.next++];
+      if (e.type === 'lines') sent++;
+      this.emit(e);
+    }
+    return sent;
   }
   pause(): void { this.held = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
   resume(): void { if (!this.held) return; this.held = false; if (this.timer === null) this.step(); }

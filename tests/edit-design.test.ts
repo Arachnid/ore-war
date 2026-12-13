@@ -25,7 +25,7 @@ describe('edit_design', () => {
     const before = lib.designs.get('w')!;
     const r = await tools.call('edit_design', { name: 'w', edits: [{ old_string: 'let speed: i32 = 1;', new_string: 'let speed: i32 = 2;' }] });
     expect(r.isError).toBeUndefined();
-    expect(r.text).toMatch(/^edited "w" \(1 replacement\) and saved it: cost 60 ore, /);
+    expect(r.text).toMatch(/^edited "w" \(1 replacement\) and saved it: cost 75 ore, /);
     const d = lib.designs.get('w')!;
     expect(d.source).toBe(SRC.replace('= 1;', '= 2;'));
     expect(d.parts).toEqual(BASIC);

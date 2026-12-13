@@ -5,6 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
+import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main, serveViewer } from '../src/cli';
 import { viewerDist } from './viewer-build';
@@ -30,6 +31,7 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); server?.close(); });
 
 const tick = () => page.evaluate(() => (window as any).__arena.controller.state.tick as number);
+const arena = <T>(body: string) => page.evaluate(`(() => { const a = window.__arena; ${body} })()`) as Promise<T>;
 
 describe('viewer', () => {
   it('shows the factions and starts at the first tick', async () => {
@@ -204,7 +206,6 @@ describe('viewer', () => {
   });
 
   it('switches between the truth and a faction\'s view: fog, and nothing drawn that the faction could not see', async () => {
-    const arena = <T>(body: string) => page.evaluate(`(() => { const a = window.__arena; ${body} })()`) as Promise<T>;
     const settled = () => page.waitForFunction(() => {
       const a = (window as any).__arena, now = a.sight.now(), d = a.scene.drawn();
       return !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
@@ -230,7 +231,7 @@ describe('viewer', () => {
         far: units.filter((u) => u.faction !== 0 && own.every((o) => Math.hypot(o.x - u.x, o.y - u.y) > reach)).map((u) => u.id),
         base: own.find((u) => u.kind === 'base').id, mine: own.filter((u) => u.linked).map((u) => u.id),
         depositsTruth: a.model.deposits(550).filter((x) => x.amount > 0).length,
-        fogChild: a.scene.app.stage.children[0].children.some((c) => c.label === 'fog' && c.visible),
+        fogChild: a.scene.drawn().fog,
       };`);
     expect(facts.far.length).toBeGreaterThan(3);
     for (const id of facts.far) { expect(d.hiddenUnits).toContain(id); expect(d.units).not.toContain(id); }
@@ -281,6 +282,130 @@ describe('viewer', () => {
     expect(await arena(`return [a.controller.state.view, a.controller.agent.view, a.controller.agent.open];`)).toEqual([1, 0, true]);
     await settled();
     expect((await arena<any>(`return a.scene.drawn();`)).fog).toBe(true);
+  });
+
+  it('draws the map in 3D: block models on the ground, seen from above and to the south', async () => {
+    await arena(`a.controller.pause(); a.controller.goTo(300); a.controller.setView('truth'); a.controller.select(null);`);
+    const u = await arena<{ id: number; x: number; y: number; colour: number }>(`const u = a.model.units(300).find((x) => x.kind === 'bot'); a.controller.setCamera(u.x + 0.5, u.y + 0.5, 4); return { id: u.id, x: u.x, y: u.y, colour: a.model.factions[u.faction].colour };`);
+    await page.waitForTimeout(300);
+    // the middle of the view is the cell asked for; a cell further north is higher up the page, and drawn smaller
+    const at = await arena<{ x: number; y: number }>(`return a.scene.screenOf(${u.x}, ${u.y});`), stage = (await page.locator('#stage').boundingBox())!;
+    expect(at.x).toBeCloseTo(stage.x + stage.width / 2, 0);
+    expect(at.y).toBeCloseTo(stage.y + stage.height / 2, 0);
+    const span = (y: number) => arena<number>(`return a.scene.screenOf(${u.x + 1}, ${y}).x - a.scene.screenOf(${u.x}, ${y}).x;`);
+    expect(await span(u.y)).toBeCloseTo(32 * 4, 0);
+    expect(await span(u.y - 3)).toBeLessThan(await span(u.y + 1));
+    expect((await arena<{ y: number }>(`return a.scene.screenOf(${u.x}, ${u.y - 1});`)).y).toBeLessThan(at.y);
+    // to a hundredth of a cell: well under a pixel, and as close as the page's own rounding of sizes lets it be
+    const back = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x}, ${at.y});`);
+    expect(back.x).toBeCloseTo(u.x + 0.5, 2);
+    expect(back.y).toBeCloseTo(u.y + 0.5, 2);
+    // the part of the ground in view is wider at the far side
+    const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
+    expect(view[1].x - view[0].x).toBeGreaterThan(view[2].x - view[3].x);
+    expect(view[0].y).toBeLessThan(u.y);
+    expect(view[3].y).toBeGreaterThan(u.y);
+    // the unit stands there: its team's ring on the ground round it, and a model of many colours in the ring
+    const png = PNG.sync.read(await page.screenshot({ clip: { x: at.x - 80, y: at.y - 80, width: 160, height: 160 } }));
+    const team = [(u.colour >> 16) & 255, (u.colour >> 8) & 255, u.colour & 255], seen = new Set<number>();
+    let ring = 0;
+    for (let i = 0; i < png.data.length; i += 4) {
+      if (Math.abs(png.data[i] - team[0]) + Math.abs(png.data[i + 1] - team[1]) + Math.abs(png.data[i + 2] - team[2]) < 60) ring++;
+      seen.add(((png.data[i] >> 5) << 6) | ((png.data[i + 1] >> 5) << 3) | (png.data[i + 2] >> 5));
+    }
+    expect(ring).toBeGreaterThan(150);
+    expect(seen.size).toBeGreaterThan(8);
+    expect(await arena(`return a.scene.drawnAt(${u.id});`)).toMatchObject({ x: u.x + 0.5, y: u.y + 0.5 });
+    // dragging moves the ground with the pointer, and the wheel zooms about it
+    await page.mouse.move(at.x + 100, at.y + 60);
+    const held = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 100}, ${at.y + 60});`);
+    await page.mouse.down(); await page.mouse.move(at.x + 20, at.y + 10, { steps: 4 }); await page.mouse.up();
+    const after = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 20}, ${at.y + 10});`);
+    expect(after.x).toBeCloseTo(held.x, 2);
+    expect(after.y).toBeCloseTo(held.y, 2);
+    await page.mouse.wheel(0, -300);
+    expect((await arena<{ zoom: number }>(`return a.controller.state.camera;`)).zoom).toBeGreaterThan(4);
+    const zoomed = await arena<{ x: number; y: number }>(`return a.scene.cellAt(${at.x + 20}, ${at.y + 10});`);
+    expect(zoomed.x).toBeCloseTo(held.x, 2);
+    expect(zoomed.y).toBeCloseTo(held.y, 2);
+    await arena(`a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
+  });
+
+  it('the camera turns and tilts: by link, by the right button, by keys; and what it shows follows', async () => {
+    await arena(`a.controller.pause(); a.controller.goTo(300); a.controller.setView('truth'); a.controller.select(null); a.controller.setAngle(0, 58); a.controller.setCamera(20.5, 20.5, 2);`);
+    const of = (x: number, y: number) => arena<{ x: number; y: number }>(`return a.scene.screenOf(${x}, ${y});`);
+    const mid = await of(20, 20);
+    expect((await of(20, 15)).y).toBeLessThan(mid.y); // north is up the page
+    expect((await of(25, 20)).x).toBeGreaterThan(mid.x);
+    // from the west, looking east: east is up the page and north is to the left
+    await arena(`a.controller.setAngle(90);`);
+    expect((await of(20, 20)).x).toBeCloseTo(mid.x, 6);
+    expect((await of(20, 20)).y).toBeCloseTo(mid.y, 6);
+    expect((await of(25, 20)).y).toBeLessThan(mid.y);
+    expect((await of(20, 15)).x).toBeLessThan(mid.x);
+    expect((await arena<{ x: number; y: number }>(`return a.scene.cellAt(${(await of(23, 18)).x}, ${(await of(23, 18)).y});`)).x).toBeCloseTo(23.5, 3);
+    // straight down, the map is flat on the page again: a cell is as deep as it is wide
+    await arena(`a.controller.setAngle(0, 89);`);
+    expect((await of(20, 21)).y - mid.y).toBeCloseTo(64, -1);
+    await arena(`a.controller.setAngle(0, 30);`);
+    expect((await of(20, 21)).y - mid.y).toBeLessThan(40);
+    // the right button turns (across) and tilts (up and down); the ground point in the middle stays
+    await arena(`a.controller.setAngle(0, 58);`);
+    await page.mouse.move(mid.x + 50, mid.y);
+    await page.mouse.down({ button: 'right' }); await page.mouse.move(mid.x + 150, mid.y - 40, { steps: 4 }); await page.mouse.up({ button: 'right' });
+    let cam = await arena<{ x: number; y: number; yaw: number; tilt: number }>(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ x: 20.5, y: 20.5 });
+    expect(cam.yaw).toBeCloseTo(40, 0);
+    expect(cam.tilt).toBeCloseTo(46, 0);
+    expect(await arena(`return a.controller.state.selected;`)).toBeNull();
+    // keys: Q and E turn, R and T tilt, Shift+N puts north back at the top and fits the map
+    await page.keyboard.press('e'); await page.keyboard.press('e'); await page.keyboard.press('q'); await page.keyboard.press('r');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam.yaw).toBeCloseTo(55, 0);
+    expect(cam.tilt).toBeCloseTo(54, 0);
+    // the minimap's outline of the view has turned with it
+    const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
+    expect(view[0].y).toBeLessThan(view[1].y - 1);
+    await page.keyboard.press('Shift+N');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ yaw: 0, tilt: 58, x: 24, y: 24 });
+    // a link can open turned
+    const p = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await p.goto(url + '?t=100&x=10&y=12&zoom=2&yaw=-30&tilt=35');
+    await p.waitForFunction(() => (window as any).__arena?.ready === true);
+    expect(await p.evaluate(() => (window as any).__arena.controller.state.camera)).toEqual({ x: 10, y: 12, zoom: 2, yaw: -30, tilt: 35 });
+    await p.close();
+  });
+
+  it('a turret turns to what it fires at, holds there, and comes back to the front', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    // the first shot of the match from a unit that then holds its fire long enough to be seen coming back
+    const shot = await arena<{ frame: number; from: number; to: number; bearing: number; front: number } | null>(`
+      const m = a.model;
+      for (let f = 0; f < m.length - 20; f++) for (const [from, to] of m.frame(f).shots) {
+        let again = false;
+        for (let g = f + 1; g <= f + 12; g++) if (m.frame(g).shots.some((s) => s[0] === from)) again = true;
+        const u = m.unit(f, from), t = m.unit(f, to) || m.unit(f - 1, to), later = m.unit(f + 12, from);
+        if (again || !u || !t || !later) continue;
+        return { frame: f, from, to, bearing: ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360, front: later.facing * 90 };
+      }
+      return null;`);
+    expect(shot).not.toBeNull();
+    const aim = async (frame: number) => { await arena(`a.controller.goTo(${frame});`); await page.waitForTimeout(250); return arena<number | null>(`return a.scene.aimOf(${shot!.from});`); };
+    const apart = (x: number, y: number) => Math.abs(((x - y + 540) % 360) - 180);
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // three ticks on it is still on its target, wherever the two of them have got to (or on where the target fell)
+    const held = (await aim(shot!.frame + 3))!;
+    const now = await arena<number>(`const m = a.model, f = ${shot!.frame + 3}, u = m.unit(f, ${shot!.from}); let t = m.unit(f, ${shot!.to}); for (let g = ${shot!.frame}; !t; g--) t = m.unit(g, ${shot!.to});
+      return ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360;`);
+    expect(apart(held, now)).toBeLessThan(0.01);
+    expect(apart((await aim(shot!.frame + 12))!, shot!.front)).toBeLessThan(0.01);
+    // stepping back shows the same thing again: it is worked out from the tick, not from what was drawn before
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // a unit with no gun has no turret to point
+    const unarmed = await arena<number>(`return a.model.units(${shot!.frame}).find((u) => u.kind === 'bot' && u.parts.weapon === 0).id;`);
+    expect(await arena(`return a.scene.aimOf(${unarmed});`)).toBeNull();
+    expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });

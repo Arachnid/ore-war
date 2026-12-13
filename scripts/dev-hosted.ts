@@ -9,7 +9,8 @@
 // gone when this stops.
 //
 // What it is not: it has no rate limit, no accounts and no protection beyond listening on 127.0.0.1 only; nothing
-// here is meant to face the internet. RUNNER_ALLOW_PRIVATE=1 lets model endpoints be plain http on this machine.
+// here is meant to face the internet. Model factions need an AI Gateway in the environment (CLOUDFLARE_ACCOUNT_ID
+// and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -18,13 +19,15 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { modelGate } from '../cloud/src/admin';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
 import { notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
-import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage } from '../src/server/ratings';
+import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage } from '../src/server/ratings';
+import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -37,8 +40,11 @@ export interface HostedOptions {
   dist?: string;
   /** Where finished replays go. Default: out/hosted. */
   outDir?: string;
-  /** Let model endpoints be http and on private addresses (the runners get RUNNER_ALLOW_PRIVATE=1). */
-  allowPrivate?: boolean;
+  /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
+  runnerEnv?: Record<string, string>;
+  /** The access code, as the Worker's ADMIN_TOKEN: a match with a model must carry it, and so must adding or removing
+   *  a rated series. Left out: the ADMIN_TOKEN variable; with neither, matches ask for none and nobody may change series. */
+  adminToken?: string;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -52,13 +58,13 @@ export interface Hosted { url: string; port: number; outDir: string; close(): Pr
 class ChildRunner implements RunnerTarget {
   private child: ChildProcess | null = null;
   private base = '';
-  constructor(private allowPrivate: boolean, private log: (line: string) => void) {}
+  constructor(private runnerEnv: Record<string, string>, private log: (line: string) => void) {}
 
   boot(): Promise<void> {
     return new Promise((ok, fail) => {
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
         cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, PORT: '0', HOST: '127.0.0.1', RUNNER_ALLOW_PRIVATE: this.allowPrivate ? '1' : '' },
+        env: { ...process.env, ...this.runnerEnv, PORT: '0', HOST: '127.0.0.1' },
       });
       this.child = child;
       let text = '';
@@ -105,8 +111,10 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), allowPrivate = !!o.allowPrivate;
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {}, adminToken = o.adminToken ?? process.env.ADMIN_TOKEN;
   const matches = new Map<string, Match>();
+  /** Rated series, as the Worker keeps them in D1 and R2. */
+  const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -262,10 +270,13 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The API ----
 
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits, allowPrivate);
+    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
+    // On this machine a model match is open unless an access code is set (ADMIN_TOKEN), as the Worker always wants.
+    const refused = modelGate(request, req.headers.authorization ?? null, adminToken, false);
+    if (refused) return fail(res, refused.status, refused.error);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
-    const target = new ChildRunner(allowPrivate, log);
+    const target = new ChildRunner(runnerEnv, log);
     const m: Match = {
       info: {
         id, status: 'starting', created: Date.now(), finished: null, map: request.map, seed: request.seed, ticks: 0, tickCap: request.rules?.tickCap ?? null,
@@ -279,7 +290,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     };
     matches.set(id, m);
     try {
-      await m.client.start(request); // the request, keys and all, goes to the runner and is kept nowhere here
+      await m.client.start(request);
     } catch (e) {
       await target.halt();
       matches.delete(id);
@@ -333,7 +344,44 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   }
 
   /** The ratings from the matches in memory, as the Worker works them out from D1. */
-  const ratings = () => rateAll([...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })));
+  const ratings = () => rateAll([
+    ...[...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })),
+    ...[...series.values()].flatMap((s) => seriesMatches(s.info.id, s.info.created, s.info.summary)),
+  ]);
+
+  /** Rated series: what the Worker's seriesApi does, in memory. */
+  async function seriesApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? 'GET';
+    const owner = (): boolean => {
+      const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(adminToken ?? '');
+      return wanted.length > 0 && given.length === wanted.length && timingSafeEqual(given, wanted);
+    };
+    if (path === '/api/series') {
+      if (method === 'GET') return json(res, 200, { series: [...series.values()].map((s) => s.info).sort((a, b) => b.created - a.created).slice(0, 50) } satisfies SeriesListPage);
+      if (method !== 'POST') return fail(res, 405, 'method not allowed');
+      if (!owner()) { req.resume(); return fail(res, 403, 'adding a series needs the owner\'s token'); }
+      const body = await readBody(req, SERIES_LIMITS.bytes);
+      let file: SeriesFile;
+      try { file = parseSeries(body); } catch (e) { return fail(res, 400, (e as Error).message); }
+      const id = randomBytes(8).toString('hex'), summary = summaryOf(file);
+      series.set(id, { info: { id, created: Date.now(), summary, fileUrl: seriesFilePath(id) }, file });
+      return json(res, 201, { id, url: seriesPath(id), rated: summary.pairs.filter((p) => p.rated).length } satisfies CreateSeriesResponse);
+    }
+    const found = /^\/api\/series\/([^/]+)(\/[a-z]+)?$/.exec(path);
+    const s = found && SERIES_ID.test(found[1]) ? series.get(found[1]) : undefined;
+    if (!found || !s) return fail(res, 404, found ? 'no such series' : 'not found');
+    const action = found[2];
+    if (action === undefined && method === 'DELETE') {
+      if (!owner()) return fail(res, 403, 'removing a series needs the owner\'s token');
+      series.delete(s.info.id);
+      return json(res, 200, { ok: true });
+    }
+    if (method !== 'GET') return fail(res, 405, 'method not allowed');
+    if (action === undefined) return json(res, 200, s.info);
+    if (action === '/ratings') return json(res, 200, seriesRatingsPage(ratings(), s.info.id));
+    if (action === '/file') return json(res, 200, s.file);
+    fail(res, 404, 'not found');
+  }
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
@@ -342,6 +390,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
       return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
     }
+    if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(req, res, path);
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res);
       if (method === 'GET') return gallery(res);
@@ -418,10 +467,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!existsSync(join(ROOT, 'viewer', 'dist', 'home.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
-  const allowPrivate = process.env.RUNNER_ALLOW_PRIVATE === '1';
-  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, allowPrivate, log: console.log }).then((h) => {
+  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, log: console.log }).then((h) => {
     console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);
-    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.${allowPrivate ? ' Model endpoints may be private addresses (RUNNER_ALLOW_PRIVATE=1).' : ''}`);
+    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.`);
     const stop = () => { void h.close().then(() => process.exit(0)); };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
   });

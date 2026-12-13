@@ -5,8 +5,13 @@ export interface Usage { calls: number; input: number; cacheRead: number; cacheW
 /** US dollars per million tokens. Cache prices default to the input price. */
 export interface Price { input: number; output: number; cacheRead?: number; cacheWrite?: number }
 
-/** List prices for the models this was first run with. A faction's `price` in the config overrides them. */
+/** List prices, by the model's name in Cloudflare's catalogue (developers.cloudflare.com/ai/models). A faction's
+ *  `price` in the config overrides them. */
 export const PRICES: Record<string, Price> = {
+  'anthropic/claude-opus-5.5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
+  'anthropic/claude-sonnet-5.5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
+  'anthropic/claude-fable-5': { input: 10, output: 50, cacheRead: 1, cacheWrite: 12.5 },
+  // The names in replays recorded before model calls went through the gateway, so their spend still shows.
   'claude-opus-5-5': { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5 },
   'claude-sonnet-5-5': { input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5 },
 };

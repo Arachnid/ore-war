@@ -2,6 +2,99 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: power and crystal replace fuel
+
+The owner asked to evaluate removing fuel and giving a second resource another job, then chose: power plus crystal; crystal is not renewable; batteries are measured in watt-ticks; no thinking at all on zero power. The evaluation (free scripted games on faultline, 12 per rule set, with a throwaway patch) is in the project's report "Ore War: replacing fuel": with fuel, 8 of 12 games ended with a base destroyed, at tick 4,780 on average, with 49 shots per 1,000 ticks and bots out of fuel 21% of the time; with self-powered bots, 11 of 12, tick 2,290, 154 shots, never out of energy.
+
+### Power: a plant and a battery on every bot
+- **Chosen:** fuel, tanks, the solar panel and its capacitor, refuelling, tank transfers and the base's fuel store are gone. Every bot has a `plant` (30/60/120 W, ore 0/20/50) and a `battery` (600/1,500/3,000 Wt, ore 5/15/30), both required at level 1 or above. The plant fills the battery each tick; moving (100 Wt a step), thinking (1 Wt per 160 steps), shooting (200/300 Wt), transmitting (25 Wt times ceil(p*p/48)) and flashing (40 W) draw on it. A bot is built with a full battery. A base needs no power.
+- **Why these numbers:** plants straddle what the drives draw at full speed (33/50/100 W), so a small plant cruises but cannot chase and shoot together, and a battery buys a burst: a full level 1 battery is two shots (a shot is 300 Wt at either weapon level, since both now do 5 damage), or six steps of sprint on a fast drive. Level 1 of the plant is free so the cheapest bot costs what it did. Radio and flashing were re-priced so that a level 1 battery can pay for them (at the old prices a full-range transmission or a flash cost more than it holds).
+- **No thinking on zero power (the owner's rule):** each tick a program gets the steps its battery can pay for, up to the cpu's budget, and none if it holds nothing. The old 25% "dry" rate is gone. The plant charges before the program runs, so a drained bot wakes with one tick's charge and recovers if it does little.
+- **Gone with fuel:** dry bots, and so towing a live bot to another base and the `consumed` event. Wrecks are still towed and captured. Replays are version 5; older ones are refused.
+- **Revisit:** all the numbers after live matches; whether a base should need power; whether an empty-battery bot should be easier to capture, now that it cannot be towed.
+
+### Crystal: a second resource that runs out
+- **Chosen:** fuel wells are crystal deposits, mined, carried and stored like ore, and gone when mined out (the owner's rule: not renewable). Only top part levels take crystal, with their ore, when a build starts: weapon 2 takes 60, armour 2 and 3 take 20 and 50, level 3 of the other parts 20 (`crystal` in `PARTS`). The factory waits while the store is short of either. A base starts with 150. Scrap and wrecks give no crystal back.
+- **Why:** scarcity moves from keeping bots alive to making them better. A side with no crystal can still build, move and shoot.
+- **Maps:** faultline has 300 in each home deposit and 1,200 in each pass; highlands and ridge-four keep their deposits at a tenth of the old fuel amounts.
+- **Examples:** the miner brings crystal on every fourth load, and on every load while the foreman calls NEED_CRYSTAL (its store is short of a raider's price). The raider no longer goes home.
+- **Revisit:** the prices (in the evaluation a weapon 2, armour 2 raider beat a weapon 1, armour 1 one at every crystal price tried, so the weapon numbers need a pass as well); whether crystal should also buy base repair.
+- **The examples after the change (free scripted games on faultline, base at 600 hit points):** every game ends with a base destroyed, far sooner than with fuel. Before the armour retune, 12 games a pairing with a 6,000 cap: foreman against foreman at a median tick of 1,536 (1,093 to 2,086), rush against rush 899 (547 to 1,267), the woken scripted baseline against itself 1,542, and the rush beat the foreman 8 to 4 (median 808). With the retuned armour and weapon 1, 16 games at a 4,000 cap: rush 7, foreman 9, median tick 751 (596 to 1,206); rush against rush 931 (716 to 1,441); foreman against foreman 1,617 (1,196 to 2,517). With fuel the rush won 12 or 13 of 16: the foreman's raiders now never run short or go home, and they shoot the nearest enemy, so the fighter was changed to shoot a bot in range before the base. The rush is no longer the stronger example, and matches are a third to a half as long as with fuel, so base hit points and the collapse's start (tick 2,400, later than every one of these games ended) want another look from the examples work.
+- **Example miners and crystal:** a miner fetches ore, and crystal on every fourth load or for 300 ticks after its base calls NEED_CRYSTAL. The foreman and the rusher call only when they hold the ore for the next armed bot and lack the crystal. The first version fetched crystal whenever no ore was known and on every third load, and the rusher's two miners brought 420 crystal and almost no ore by tick 200.
+
+## 2026-12-13: part levels that were not choices
+
+From the critics' review, section 7. Only what is priced in ore or is a plain stat is touched here; fuel prices belong to the work replacing fuel. One entry per pull request.
+
+### How it was measured: `scripts/part-duel.ts`
+- Equal ore of two designs on an open field, same plain program on both (shoot the enemy in range with the lowest id, else walk at the nearest), biggest tank so fuel never decides. 20 fights a pairing, sides swapped, budgets stepped from the starting ore to twice it so no design wins on rounding. Two sizes: 450 ore (2 to 5 bots a side, the size of fights in real matches) and 1,500 (8 to 20 a side).
+- The script confirmed the critics: before any change the higher armour level won 20 of 20 in every pairing, and weapon 2 beat weapon 1 20 to 0.
+
+### Armour: 0/15/35/60 ore for 10/20/35/55 hit points becomes 0/30/55/85 for 20/40/50/60
+- **Why it was a trap:** each level added more hit points per ore than the one before, and the rest of a fighter (about 135 ore) costs the same whatever it wears, so the top level was always the cheapest hit points.
+- **Chosen:** every level now adds less per ore than the one before, and the first step is the big one.
+
+| Pairing | 450 ore | 1,500 ore |
+| --- | --- | --- |
+| armour 1 v 2 | 12 to 8 | 8 to 7, 5 level |
+| armour 2 v 3 | 8 to 12 | 12 to 6, 2 level |
+| armour 1 v 3 | 14 to 4, 2 level | 7 to 8, 5 level |
+| armour 0 v 1 | 0 to 20 | 0 to 20 |
+
+- **Armour 0 still loses on a fighter, on purpose:** it is for bots that are not meant to be shot at. It has 20 hit points, not 10, so a miner takes four hits from a weapon 2, not two: the rush example lost a third of its early games to two dead miners.
+- **Knock-on:** the examples cost more (raider 165 to 185, fighter 180 to 205). The rush still beats the foreman 12 to 4 on faultline (16 games, 4,000 ticks, median end tick 2,493), so base hit points stay at 600.
+- **Not settled by this:** on narrow ground fewer, tougher bots do better than on an open field, and anything charged per bot (a tank of fuel today) favours the top level. The fuel replacement may put a crystal price on armour 2 and 3; if it does, re-run the table.
+- **Revisit if:** agents all settle on one level again.
+
+### Weapon 1: 30 ore for 3 damage becomes 25 ore for 5 damage, still range 2
+- **Why it was never worth taking:** weapon 2 had more damage (5 against 3), more range (3 against 2) and less fuel a point of damage, for 30 ore more on a bot that costs about 170. It won 20 of 20 at equal ore at either size.
+- **Chosen:** the two levels hit alike, and level 2 buys reach. At equal ore weapon 1 wins 10 of 20 small fights (2 to 5 bots a side) to weapon 2's 8; massed (8 to 20 a side) weapon 2 wins 20 of 20, because its second rank can fire over its first. Against a base, which does not move, weapon 1 is the cheaper damage.
+- **Tried and dropped:** the critics' 20 ore with damage left at 3 (lost 0 to 20), 20 ore for 4 damage (2 to 16), 20 ore for 5 damage (won 18 to 2: too cheap). Slowing weapon 2 would have changed how long the rush example takes and needed a new rule; a price did not.
+- **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
+- **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
+
+### cpu 3 dropped
+- **Chosen:** the cpu part has two levels (5 ore for 2,000 steps a tick, 20 ore for 6,000). The third (45 ore, 20,000 steps) is gone, and a design that asks for it is refused with the usual message.
+- **Why:** 19 of 20 agent designs in the live matches used cpu 1; every example fits in 2,000 steps. The critics' choice was to drop it or give it a second use, and a second use would be a new rule in a rulebook the same review calls too long.
+- **Cost:** a prep file saved with a cpu 3 design no longer loads that design. None of the kept ones has one.
+- **Revisit if:** a program with real need for more than 6,000 steps a tick turns up (own path-finding over the whole map is the likely one); then bring the level back at a price that is a real trade.
+
+### Hitch: 15 ore becomes 5
+- **Why it went unused:** a wreck pays half its build cost in ore and its program to read, but only to a bot that happens to be beside it with a hitch. At 15 ore on every bot that might pass one, nobody paid.
+- **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
+- **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
+
+## 2026-12-13: base hit points retuned against the rush
+
+### 400 to 600
+- **Chosen:** `RULES.base.hp` is 600. Measured on faultline with `scripts/outcomes.ts`, 16 games of 6,000 ticks at each value:
+
+| Base hp | rush v foreman: wins, bases destroyed, median tick | rush v rush: destroyed, median tick | foreman v foreman: destroyed |
+| --- | --- | --- | --- |
+| 400 | 15 to 1, 15, 477 | 16, 937 | 11 |
+| 600 | 13 to 3, 13, 1,922 | 13, 2,639 | 1 |
+| 800 | 13 to 3, 7, 2,007 | 11, 3,870 | 0 |
+| 1,000 | 13 to 3, 2, 3,823 | 5, 4,927 | 0 |
+| 1,400 | 13 to 3, 0 | 1, 5,293 | 0 |
+
+- **Why:** at 400 three unopposed fighters (32 shots of 5 each after the drive) end the game around tick 400, before an agent woken every 100 ticks has seen a fighter and answered, and before a one-shot base program has built a defender. At 600 the first wave cannot finish the job, the median kill is near tick 1,900, and bases still fall in four games of five when somebody attacks. From 800 up most games go to the cap. Who wins barely moves (13 to 3 from 600 up): hit points set when a game ends, not who is ahead.
+- **With the collapse and the 4,000-tick cap** (which landed while this was measured; same 16 seeds, 4,000 ticks): every game but one ends with a base destroyed at 400 and at 600. At 400 the rush beats the foreman 15 to 1 at a median tick of 477; at 600 it is 15 to 1 at a median tick of 2,457 (earliest 427), rush against rush ends at a median of 2,457, and two foremen at 3,369. At 800 the medians are 3,043, 2,902 and 3,634, with 4 of 16 foreman games reaching the cap. So the wear now ends the slow games that higher hit points used to leave open, and 600 keeps the early kill possible without making it the rule.
+- **The collapse scales with this number:** it takes 80% of a full base, one hit point at a time, so at 600 it is one point every 4 ticks (400 by tick 4,000). The collapse tests pin bases at 400 so they do not move with it.
+- **Fuel is about to go:** this number rests on fuel limiting a rush (a fighter's tank is 32 shots, and a base starts with 1,200 fuel, eight tanks). When fuel is replaced, re-run `npx tsx scripts/outcomes.ts maps/faultline.json 16 6000 '{"base":{"hp":N}}' 1 4 rush:foreman` and `rush:rush` and pick the value where an unanswered rush takes about 1,500 to 2,500 ticks to finish a base.
+- **Revisit if:** live matches end too early or too often at the cap.
+
+## 2026-12-13: mirror-rush example
+
+From the critics' review, section 8: a plain script of two miners and a stream of armoured fighters beat the shipped examples 8 to 0, and base hit points and prep practice were tuned against those examples.
+
+### A rush example ships beside the foreman
+- **Chosen:** two more example designs. `fighter` (drive 2, tank 2, armour 3, weapon 2, sensor 2, cpu 1, no antenna; 180 ore, 205 since the armour change) fills its tank, drives to the point opposite its own base and shoots the base there, then any bot in range. It never comes home: on faultline a tank is 54 fuel of travel and 32 shots, against 14 shots for a round trip. `rusher` is a base program on the blueprints miner, fighter: two miners, then fighters while ore and fuel allow.
+- **Miners are replaced:** the first version lost 4 of 12 to the foreman because passing raiders killed both miners and the rush had no income. The rusher now builds a miner when no ore has come in for 240 ticks, and keeps the last 70 ore for one unless ore is still arriving. With that it beats the foreman 15 of 16 on faultline (3,000 ticks, either site; base down at a median tick of 477) and the woken scripted baseline 16 of 16. Rush against rush splits 8 to 7.
+- **No base where the mirror says:** maps will not always be symmetric (the owner's call on fog), so a fighter that finds nothing at the mirror point wanders the map looking for the base rather than stopping.
+- **Practice:** `simulate_match` takes `opponent: "rush"`, and the rulebook says a setup that has not survived it is not ready. `examples` (the foreman) stays the default so old prep sessions read the same.
+- **Measuring:** `scripts/outcomes.ts` takes a seventh argument, the scripted player of each faction (`default`, `foreman`, `rush`, for example `rush:foreman`), and reports wins per faction.
+- **Cost:** the example designs are in every agent's system prompt, which grows by about 70 lines.
+- **Revisit if:** the rush should not be in the starting library at all (agents may simply copy it; then keep it only as a practice opponent), or `rush` should become the default practice opponent.
 ## 2026-12-13: critics' review, acted on
 
 The owner asked for every recommendation of the critics' review (2026-12-13) except the fuel changes and revealing base sites. One feature per pull request; each adds its entry here.
@@ -11,6 +104,24 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Why:** it was the tiebreak this log already named, and it rewards attacking, not hoarding.
 - **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
 - **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
+
+### The collapse, and a shorter match
+- **Chosen:** from tick 2,400 (`RULES.collapse.start`) every base loses one hit point at even intervals, 80% of a full base by the cap (`lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells (straight-line) of the centre of the map. Nobody there, or a tie for most, and every base loses. The default tick cap is 4,000, down from 9,000 (requests may still ask for up to 9,000). Programs read the start with `collapseAt()`. A match that ends by tick 2,400 has no collapse, so short practice and test matches are unchanged.
+- **Why:** the critics found that the cap rule rewards one chip and then turtling, that duels at full hit points draw, and that live matches were decided by about tick 1,000 or not at all. Wear by itself cannot destroy an untouched base (80%), but it finishes one that has lost a fifth, and the only way to stop it is to put bots in the middle, where the other side can find them. The start is a fixed tick, not a share of the cap, so that a practice match shorter than the real one does not show a collapse the real match would not have at that tick.
+- **Measured:** scripted baseline on `faultline`, 12 games of 4,000 ticks: 11 ended with a base destroyed (median tick 3,151) and one on hit points, no draws; with the collapse off, 3 destroyed and 9 on hit points. The baseline never goes to the centre, so this measures the wear, not the contest.
+- **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
+- **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
+
+### Rulebook: what the critics found missing
+- **Chosen:** the rulebook now says that listening needs no antenna; that `refuel()` beside the base draws on the base's store only; which of three distance measures each rule uses (straight-line for ranges, the 8 cells around for "next to", N/E/S/W for moving and mining); the order in which a tick's requests are carried out; and that the factory waits while all 8 cells round the base are taken. Words only: no rule changed.
+- **Why:** each was true in the simulator and unstated, and the prep transcripts show agents unsure of the first two (one kept an antenna "in case").
+- **Left for later pull requests:** failure results from `move()` and `fire()`, a count of living bots for the base, and which rules a one-shot ranking match needs at all.
+
+### Bot API: results a program can act on
+- **Chosen:** `moved()` and `fired()` say whether the move and the shot a bot asked for on its last tick were carried out (actions are settled after every program has run, so the answer comes a tick later). `pathDir` now answers -1 only for "already there" and -2 for "no way over the ground it knows". Replay version 4 (a unit has a new field).
+- **Why:** agents wrote in prep that they could not tell a blocked move from a made one.
+- **Dropped:** a `fleet(slot)` count of a base's living bots was written for this and removed before merging: the base's `fleet()` list (one-shot full-game view) landed first and answers the same need without telling a base of losses out of contact.
+- **Revisit if:** programs need the same result for mine, transfer and tow.
 
 ## 2026-12-13: design-editing tools
 
@@ -24,6 +135,33 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 ### `set_parts`: change part levels without the source
 - **Chosen:** `set_parts` takes a design name and only the parts to change (`{ "cargo": 2 }`); the rest keep their levels. Nothing is compiled: the program is kept as it is. The answer gives the old and new cost and the new figures. The look is read again, so a design that loses its weapon loses its turret. Offered in prep and in matches.
 - **Why partial:** the complaint was having to resend everything to change one level. A full parts list works too.
+
+### In prep the starting setup follows design names, and the agent is told
+- **Found:** 22 of 112 prep calls set the base program again after a save, which does nothing in prep: the starting base program and blueprints are kept as names, and a match or a practice match takes whatever is saved under those names.
+- **Chosen:** no change to behaviour. The prep rules now say so, `set_base_program`'s description says so, and a save, edit or parts change of a design in the starting setup answers that there is no need to call `set_base_program` again. In a match the old rule stands (the base holds the version it was given), and a re-saved base program now gets the same reminder a re-saved blueprint did.
+
+### Test bench: a base's stores and the bots it builds
+- **Found:** agents nearly gave up `run_test` (3 of 112 prep calls) because a test could not set a base's ore or get hold of the bots a base program built.
+- **Chosen:** six test calls. `setStore(base, ore, fuel)` sets a base's stores. `builtCount(faction)` and `builtBot(faction, i)` give the bots that faction's factory finished, in order, the dead included. `botCount(faction)` and `botAt(faction, i)` list its living bots however they came to be, oldest first. `unitRuns(unit, design)` says whether a unit runs a saved design. The one-shot prep advice names them.
+- **Note:** unit ids are not handed out in order, so the bench keeps its own order of appearance.
+
+## 2026-12-13: model calls through Cloudflare AI Gateway
+
+Nick's calls: use the AI Gateway API for every model call, with one adapter in the code; pay from Unified Billing credits, so no provider keys; and build a way to manage custom endpoints in the app (a later PR).
+
+- **One adapter.** `src/harness/adapters/chat.ts` speaks chat completions; `gateway.ts` decides where to send it. The Anthropic adapter and its SDK are gone. A config's `adapter` is `gateway` or `scripted`; the old names are refused with a message that says what to write instead.
+- **The route** is the REST API, `POST /accounts/{id}/ai/v1/chat/completions`, with the Cloudflare token. Models are named as the catalogue names them (`anthropic/claude-opus-5.5`). Checked live: tool calls, token counts and prompt caching all work for Anthropic and OpenAI models. The gateway's `/compat` route is used only for `custom-…` models (custom providers), the one place the docs give for them.
+- **Lost with the Anthropic adapter:** the server-side refusal fallback, and thinking blocks carried back verbatim between turns. Neither has a chat-completions equivalent.
+- **[call]** Cache marks (`cache_control`) go on the system prompt and the last message of every gateway call. Anthropic needs them (the second call of a probe read 2,000 of 2,600 tokens from cache); OpenAI models ignore them and cache on their own.
+- **[call]** `effort` is not sent unless a config sets it. `openai/gpt-5.5` refuses `reasoning_effort` together with tools on this route, and a default that breaks one maker is worse than none.
+- **[call]** `baseUrl` stays, on the command line only, to call a server of your own directly (a local model), with `apiKeyEnv` if it wants a key. The hosted API refuses both fields, so the runner no longer needs its private-address guard (`src/server/net.ts`, removed).
+- **[call]** Prices are the catalogue's list prices under the catalogue names; the gateway reports no cost per call. The old `claude-opus-5-5` and `claude-sonnet-5-5` entries stay so old replays and reports still price.
+- **Hosted commentary** follows: the request names the commentator's model and its budgets, nothing else. The room's second scrubber went with the keys; the runner still scrubs the gateway token from all it writes.
+- **[call]** Ratings: with the gateway a faction is the model it names, so the old "own base URL" exclusion becomes "a `custom-…` model" (a custom endpoint answers as whatever its owner points it at).
+- **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
+- **The hosted app** (second PR): the Container calls `http://ai.internal/v1`, which the Worker answers with its `AI` binding (`cloud/src/ai.ts`, a Containers outbound handler). Nick asked for no second token, and this needs none: the Container holds no credential, and its Internet access is now off.
+- **[call]** A match that spends credits (a model faction, a commentary) needs the server's access code, the Worker secret `ADMIN_TOKEN`, sent as a Bearer token; with no secret set such matches are refused. Scripted matches stay open. Without this anyone who found the address could spend the credits, six matches an hour each up to the 50 dollar cap. The same secret guards the other admin-only calls. **Revisit** when there are accounts.
+- **[call]** The binding's errors do not say who refused, so the handler answers 400 (not retried) when the text looks like a bad request and 502 (retried) otherwise.
 
 ## 2026-12-13: model ratings
 
@@ -44,7 +182,7 @@ Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and th
 ### What is rated
 - **The competitor is the model name the runner reports** (the dated name from the provider, or `scripted`). The scripted baseline is rated like a model, which gives the table a fixed reference. Effort, vision and budgets are not part of the name: the same model at two settings is one line. **Revisit** when the admin interface has configured models: rate the configuration, not the bare name.
 - **A model with several factions in one match** is one competitor at the average of its factions' places. **One model against itself** is not rated (nothing can be learned).
-- **A match counts only if** it finished with a result, is public (so every rating can be checked against matches anyone can watch), no faction brought its own base URL (such a faction could answer as any model), and it was not stopped by hand or by the wall clock (stopping while ahead must not bank a win). A match ended by its spend cap counts: the cap is set beforehand.
+- **A match counts only if** it finished with a result, is public (so every rating can be checked against matches anyone can watch), no faction plays through a custom endpoint (a `custom-…` model, which answers as whatever its owner points it at), and it was not stopped by hand or by the wall clock (stopping while ahead must not bank a win). A match ended by its spend cap counts: the cap is set beforehand.
 - **Not solved:** anyone can still create matches, so someone could run many matches at a setting that flatters a model. The admin thread's scheduled matches are the fix: when they exist, rate only those (set `rated` from the schedule, not from the request).
 - **Win, draw, loss in the table:** alone in first place; sharing first place; anything else.
 
@@ -56,9 +194,44 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Why it is safe to ask of an agent:** in a blind one-attempt trial, Sonnet 5.5, Opus 5.5 and Fable 5.2 each produced a usable six-unit fleet. The reader repairs sloppy input and never rejects it.
 - **Team colour (owner agreed):** agents choose primary and accent freely; the game assigns a team colour that must appear on a few blocks of every unit and is drawn as a ring beneath it.
 - **Also agreed:** agents design their base too; models stay 16 cells wide with a closer default zoom; the game does all motion; the agent gets a picture back from `save_design`.
-- **Deferred by the owner:** whether to render by stacking layers in the current PixiJS viewer or move the map view to a 3D engine. Work is ordered so the format, harness and replay changes do not depend on it.
+- **Deferred by the owner, then decided (below, "The map in 3D"):** whether to render by stacking layers in the PixiJS viewer or move the map view to a 3D engine.
 - **My calls, to revise:** when a unit has too few team-colour blocks, its accent blocks become team colour; looks are not shown to other agents; no camera rotation.
 - **Revisit if:** agent designs read as noise at map size, or designing looks visibly eats prep attention.
+
+### The map in 3D (step 7)
+- **Owner's decision:** move to a 3D engine, after seeing the live look trial (Sonnet 5.5 and Opus 5.5 each designed six bots and a base in one turn with no pictures back; all 14 looks kept, no repairs, $0.35) and the pros and cons of staying on PixiJS.
+- **Chosen engine: three.js** over Babylon.js and PlayCanvas. The scene is blocks generated from data, so there is nothing for an engine's asset pipeline, GUI, physics or editor to do, and both are several times the download. three.js 0.187, a dev dependency like the rest of the viewer's.
+- **PixiJS is removed**, not kept beside it for the 2D marks: ground marks are flat triangles in the 3D scene (`ink.ts`), and bars, badges and numbers are a 2D canvas over the map. Two engines in one page would have doubled what there is to keep working.
+- **[call]** The camera looks from the south, 58 degrees above the ground, with a narrow (24 degree) lens so that the far side of the map is not much smaller than the near. Its state is unchanged (a ground point and a zoom), so links, notes and shots made before still frame the same thing. The minimap draws the part of the ground in view as the four-sided shape it now is.
+- **[call]** "Fit" allows for the tilt: the near edge of what is fitted is drawn largest, so it is the near edge that has to fit, and the depth is squeezed. The scene works it out (`fitBox`) and the commentary director asks the scene, through an optional `fit` on `resolveCamera`'s viewport; a shots file's `fit` camera therefore frames a little closer than it did on the flat map.
+- **[call]** Fog is the ground's colours dimmed (unknown nearly black), since a flat layer above blocks slides against them at a tilt. Walls in unknown ground are dark too.
+- **[call]** Every unit has a ring in its team's colour on the ground. Example bots in grey livery were otherwise hard to tell apart from far away; the team blocks on the model alone are too few pixels at map size.
+- **[call]** Bots turn smoothly towards their next facing while they move (the 2D map snapped). Turrets do not aim yet; that is with the motion extras.
+- **[call]** The sun is low in the west, so that shadows fall east where the camera sees them; with it behind the camera they hid behind what cast them.
+- **[call]** Agent preview pictures stay with the software rasteriser: the same blocks and colours from a similar angle, not the same pixels as the match.
+- **Tests:** the block mesher and the ink are tested without a browser; the browser tests of the 2D map all still pass, changed in one line (which reached into PixiJS for the fog layer), and one new test covers what is 3D: perspective, the ground under the pointer when dragging and zooming, and a unit drawn with its ring.
+- **Revisit if:** frame rate suffers on big maps with hundreds of units (share one instanced mesh per design), or the page's size matters (the viewer's script is about 190 kB gzipped with three.js in it).
+
+### A camera that turns and tilts (step 8)
+- **Chosen:** the camera's state gains `yaw` (degrees round the point it looks at; 0 looks north from the south, 90 looks east from the west; kept to -180..180) and `tilt` (degrees above the ground, 20 to 89, 58 to start). `setCamera(x, y, zoom)` keeps the angle and `setAngle(yaw, tilt)` keeps the point and zoom, so everything that moved the camera before still works and leaves the angle alone.
+- **Controls:** drag with the right button, or Shift and the left, to turn (across) and tilt (up and down); Q and E turn by 15 degrees, R and T tilt by 8; Shift+N puts north at the top again and fits the map. A link can open turned: `?yaw=45&tilt=35`.
+- **[call]** Tilt stops at 20 degrees: lower, and the far edge of the view runs off to the horizon, where the minimap's outline of the view and "fit" stop meaning much. It stops at 89 so that "up the page" is always defined.
+- **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
+- **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
+
+### Camera angles in commentary shots
+- **Chosen:** a shot takes an optional `angle`: `{ yaw, tilt, turn }` in degrees, each optional. `yaw` and `tilt` are the viewer's own (0 and 58 when left out); `turn` is how far the camera goes round its point over the shot, at most 360 either way. It is on the shot, beside `camera`, and not inside it: `camera` says what to look at in four different ways, and the angle applies to all four alike.
+- **[call]** A shot with no angle is the plain view, whatever the shot before did, so a cut written before angles plays as it did, and the commentator never has to "put the camera back".
+- **[call]** A turn runs evenly over the shot's whole time on screen, hold and reading time included, so it never stops dead while a caption is still up. No easing, and no moving of the point looked at within a shot: one more thing for a model to get wrong, for little gain over two shots.
+- **[call]** "Fit" in a shot is worked out from where the camera stands at that moment, so a region stays in frame at any angle (and the zoom breathes a little as a fitted shot turns).
+- **Told to the commentator:** what each part does, three uses (low for a fight, nearly straight down to read positions, along a column on the move), to keep turns gentle and rare, and that most shots need none. The shots file's version stays 1: the field is optional and older files are unchanged.
+- **Revisit if:** cuts come back seasick (cap `turn` by the shot's length), or the commentator ignores angles altogether (show it a picture of a tilted view in its prompt).
+
+### Turrets that aim (step 9, first part)
+- **Chosen:** a turret turns to what its bot fires at, follows it for 6 ticks after the last shot, and eases back to the front over the next 5. Each shot kicks the turret back 1.4 blocks, easing home over a tick and a half, with a flash at the muzzle. Numbers in `viewer/src/motion.ts`.
+- **[call]** It is all worked out from the tick shown and the ticks before it, never from the frame drawn last, so playing, scrubbing and stepping backwards show the same thing. The price is that a turret snaps onto its target at the shot rather than swinging there first: the replay does not say a shot is coming, and looking ahead for one would show a bot's intent before it acted.
+- **[call]** A turret follows its target while the target is on the map, and stays on where it was once it is gone.
+- **Still to do in step 9:** glow for the `G` blocks, bots building in, wrecks breaking up.
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).
@@ -106,6 +279,100 @@ Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per
 - **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
 - **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
 - **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
+## 2026-12-13: the base sees what the agent sees, and its logs reach the agent
+
+The owner asked: "The base should have apis to get the same visibility over the map that the agent has, so it can coordinate operations between agent ticks. It needs to be able to emit logs the agent can see if it can't already, just like the bots."
+
+### What a base program can ask
+- **Chosen:** three base-only lists, each mirroring a table of the agent's report. `survey()` is everything in sight of the base and of its bots in radio contact, read with the `seen*` calls like a scan (the report's units in sight, wrecks and deposits in view). `fleet()` is its faction's bots: those in contact with position, hit points, fuel and cargo, and those out of contact where and when they were last known (the report's "linked units" and "out of contact" tables); `fleetSlot` gives the blueprint each runs. `deposits()` is every deposit the faction remembers with the amount and tick it was last seen (the report's "deposits known"). The terrain the faction knows a base already had, through `terrain()`.
+- **One memory, not two.** The report's tables came from `FactionView` in the harness. A base's program runs inside the simulator and must be replayable, so the memory moved into the simulator (`Match.recall`, brought up to date at the end of every tick, saved in snapshots); `FactionView` now copies it. The agent and its base therefore read the same thing by construction. Replays of programs that do not use the new calls verify as before: the state fingerprint is unchanged.
+- **[call] Free to call.** Like `scan()`, the lists cost only the steps of reading them. **Revisit** if bases lean on `survey()` every tick and matches slow down: it is the one that costs the host real work.
+- **[call] Order:** `survey()` and `deposits()` are nearest the base first with scan's direction-neutral tie-break, `fleet()` lowest id first, so a turned map plays the same game.
+- **Not given:** the report's event list (first sightings, losses) and the radio log. The base hears the radio itself and can keep its own record of what a survey shows. **Revisit** if base programs need "enemy base found at" without watching for it.
+- **Cost:** every simulated tick now updates each faction's memory, where before only matches with agents did. A 5,600-tick two-faction game takes about 1.3 seconds.
+
+### Logs
+- **Found:** a base could already call `log()` and `logi()`, and its lines showed in `run_test` and in replays like a bot's. But no match report carried any log line, of a base or a bot, so in a match the agent never saw them.
+- **[call] Chosen:** a wake-up report now has "Log lines from your base and your bots in contact since the last wake-up": the base's lines always, a bot's lines only if it was in radio contact when it wrote them. The newest 40 are shown (`HARNESS.logsInReport`) and the rest counted. A bot in contact is already an open book to its agent (position, state, what it sees), so its log gives away nothing a radio would have to carry; a bot out of contact stays silent. **Revisit** if this makes the 32-bit radio words pointless for bot-to-agent reports: the stricter rule is base lines only.
+- **Practice matches:** the same lines appear in the turn updates. The old "first log lines of your units" block is now only the first lines written out of contact, which no report carries, kept as a debugging aid like "program trouble".
+
+## 2026-12-13 (practice that shows the stall; second one-shot match)
+
+_Since changed: the report lines this entry added (idle factory, fuel store, designs out of power or standing still, deposits that ran out) were removed when the practice report became the agent's own turn updates; see "a one-shot agent sees the whole practice game". The practice length following the config's tickCap, the faultline practice map and the prep transcript remain._
+
+Asked for by the owner after the first one-shot match, where both prepared setups stalled on fuel in a way their practice matches had not shown.
+
+### Practice matches run the match's length and say what went wrong
+- **Chosen:** `simulate_match` defaults to the config's `tickCap` (6,000 when it sets none; at most 9,000; it was 3,000 and 6,000). Its report gained: FACTORY IDLE (the longest stretch with nothing queued while the store held ore for the cheapest blueprint, and the total); FUEL STORE NEARLY EMPTY (ticks under 20, and the first); for the agent's own side, per design, the share of time with no power and how many bots stood in one cell 300 ticks or more with power, and where; and every deposit that ran out, with the tick. Prep files keep the session's transcript.
+- **Why:** the old report gave stores at twelve moments and nothing about what bots were doing. Replayed on the first match's setups, the new one says "idle with ore to spend for 4,765 of the match's 6,000 ticks".
+- **Not done:** why a bot stood still (blocked or waiting) is not reported; that needs the simulator to record refused moves.
+
+### The live one-shot example practises on the match map
+- **Chosen:** `examples/live-one-shot.json` sets `practiceMap` to `faultline`. The default practice map is unchanged.
+- **Why:** the built-in practice map is smaller and easier on fuel; setups tuned on it did not travel (the first match's blue setup loses to the examples on `faultline`).
+- **Revisit if:** prep is meant to be blind to the match map. Then the practice map should be made as large and as short of fuel as the real ones.
+
+### Second one-shot match
+- **Result:** blue destroyed red's base at tick 4,941; blue's base was never hit. 58 bots built and 43 destroyed (15 attackers and 10 strikers, against 5 and 1 in the first match). $6.32 in all, the match $0.32. The replay verifies.
+- **Prep:** both agents used all 12 practice matches, and both lowered the fuel they keep before building a fighter (600 and 700 down to 150 and 250), made fighters solar, and gave waiting groups a time limit.
+- **Open:** red ran short of nearby ore from tick 750 and fielded half as many bots. One match; check more seeds and swapped sites before reading it as a lean in the map.
+
+## 2026-12-13 (one-shot live match)
+
+One one-shot match on master with solar in watts, base-run factories and practice matches in prep: two Claude Opus 5.5 factions (effort medium) on `faultline`, seed 7, 6,000 ticks, `examples/live-one-shot.json`. Findings only; nothing in the rules was changed.
+
+### What happened
+- **Result:** blue won at the cap, 400 base hit points to 300. No base fell. The replay verifies.
+- **Cost:** $5.80: prep $1.90 (blue) and $3.58 (red, two tries), the match $0.32. Another match on the same prep files costs about $0.32, against $2.99 for the woken match.
+- **Prep:** both agents wrote a base program that runs the factory from blueprints, used the practice matches and changed their setups after them. At tick 0 each did nothing but set the base program.
+- **Attack:** blue's first three attackers went together to the mirror of their own base, took 100 hit points off red's base at tick 870 and died to its guards. That decided the match. Red built one fighter all game: its factory waited for a group and for 600 fuel in store, and never had both.
+- **Wells and centre:** used. Blue mined all 4,000 centre ore and both pass wells nearly dry; red's miners worked the south pass well beside blue's from tick 3,000. No fight over a well until the last ticks.
+- **Solar:** nobody fed a base from panels. Both used a panel to cover a guard's or miner's own running costs.
+- **Stalls:** no movement deadlock and no step-budget overruns. Red's base store was empty from tick 1,500 to 3,000.
+
+### Fuel is scarce next to ore
+- **Found:** both factories stalled on fuel with ore piling up (blue ended with 4,855 ore unspent, red sat on 1,440 for 3,500 ticks), so few fighters were built: blue 5, red 1. Both agents wrote "fuel is the bottleneck, ore piles up" in their notes.
+- **Not changed.** Options: raise well rates on `faultline`, lower `startFuel`'s share taken by each build (a build fills the new bot's tank from the store), or let a base turn ore into fuel at a poor rate.
+
+### Prep ends on one empty reply
+- **Found:** red's first prep stopped at its second model call: the reply hit `maxTokensPerCall` (6,000) while the model was still thinking, and the session ended with the example designs only. The rerun used 16,000 (set in the example config).
+- **Not changed.** Options: retry such a call once with a larger limit, and raise the default for prep.
+
+## 2026-12-13 (first live evaluation)
+
+One live match, run as the entry below asked: two Claude Opus 5.5 factions (effort medium, vision on) on `faultline`, seed 7, 3,000 ticks, `examples/live-duel.json`. Nothing in the rules was changed; these are findings, and the choices they point to are the owner's.
+
+### What happened
+- **Result:** a draw at the cap, both bases on 400 of 400. No shot hit a base. The replay verifies.
+- **Cost:** $4.31 in all ($1.32 prep, $2.99 the match; 86 model calls and about 40,000 output tokens in the match). From tick 1,900 both agents mostly just ended their turn.
+- **Attacks:** one-sided. Blue raided red's pocket three times (ticks 350, 1,150 and 1,550 to 1,800) with six raiders, killed seven bots and lost five to red's guards. Red never left its pocket. Neither agent ever saw the other's base; blue's notes at tick 1,900 read "Attack futile -> TURTLE for 400hp draw/win".
+- **Wells:** barely contested. Red held the north pass well with a relay and haulers from tick 600 until blue killed them (the well dipped once, 750 to 487). Blue never used a pass well, nobody used the south one, and only 480 of the centre's 4,000 ore was mined.
+- **Deadlocks:** no movement deadlock. The stalls were fuel: red's base tank was empty from tick 1,000 to the end with a full home well 4 cells away, and three blue miners sat dry by their base for 1,000 ticks. The 6,582 step-budget overruns in the replay are all five dry miners thinking at the 25% dry rate; with fuel no bot came near its cap.
+- **Worked as designed:** red towed a blue wreck home, read its radio key and recall code, and built jammers that sent blue's own recall order. Both sides used per-bot data and reflash with data throughout.
+
+### Solar makes the wells optional (since changed: see "solar as a per-bot power budget" below)
+- **Found:** blue built nine 65-ore bots with a solar panel that park by the base and transfer their fuel into it. A panel gives about 33 fuel per 100 ticks, more than a home well (30) and with nothing to defend. Blue ended with 1,456 fuel in store and never needed a well; red ended up building solar guards too.
+- **Not changed.** Options: raise the panel's cost (40 ore) or `solarInterval` (3), or stop a bot giving fuel to a base unless it mined it.
+
+### A draw is free and the enemy base is hard to find
+- **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
+- **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
+
+## 2026-12-13: a one-shot agent sees the whole practice game
+
+The owner asked: "In one shot mode, the agent should get a summary that's equivalent to all the turn updates it would have gotten in interactive mode, so it sees the whole game, assuming that's not too much for its context. This includes regular map updates. Remove any summaries made obsolete by this change."
+
+### Turn updates in `simulate_match`
+- **Where it applies:** the practice matches of prep. That is the only place a one-shot agent reads a finished game: in a real one-shot match it is woken once, at tick 0, and nothing is shown to it afterwards (agents carry only their prep file between matches). **Revisit** if a review after a real match is wanted; `UpdateLog` (`src/harness/updates.ts`) would give it the same record.
+- **Chosen:** the report is now the agent's own side told as turn updates: one for every wake-up report a woken agent would have had (every 100 ticks) and one at the end. They are built by `observe`, the function a woken agent's report comes from, from a `FactionView` tracked as a match tracks it, so the two cannot drift apart. A test plays the same match woken and unwoken and checks that every part of every report can be read back from the updates.
+- **Size, measured:** the plain reports of a 5,600-tick mirror game of the example setup on `faultline` come to about 102,000 characters, and that is without the map, which a report leaves to `read_map` once it is past 1,500 characters. Too much, twelve runs a session into a 150,000-token context.
+- **[call] Compression that drops nothing:** after the first update, a part that reads the same as in the update before is left out; deposits are listed only when the amount last seen changes; map rows only when more of them is known (whole rows at full width, so they line up with earlier ones). Notes and direct messages are left out: nobody is awake. The same game is then about 47,000 characters with the full map history in it; 3,000 ticks on the practice map about 14,000.
+- **[call] When it still does not fit:** the answer has room for 60,000 characters of updates (`HARNESS.simulate.recordChars`; other tools stay at 6,000). Updates are kept at 100, 200, 400, 800 and 1,600 ticks, and the shortest interval at which the whole game fits is shown; each update covers everything since the one before, so events are never lost, only the in-between positions. The agent can ask for a longer interval with `updates_every` to spend less context. **Revisit:** 60,000 characters is roughly 15,000 to 20,000 tokens a run; lower it if prep sessions get expensive.
+- **Removed as obsolete:** the agent's own "built", "alive at the end, destroyed, scrapped, flashed, hauled in" and base lines, and the twelve-row timeline of stores, bots, queue and base hit points. All of it is in the updates, with when and where.
+- **Kept:** the result line; the opponent's totals (the truth at the end, which no report of the agent's own would show it); and the agent's program trouble and first log lines, which no wake-up report carries.
+- **[call]** A wake-up report, and so an update, now says when a bot was scrapped at the base ("unit 12 scrapped at your base for 40 ore"). A base program can scrap by itself since one-shot play, and the agent was not told.
+- **Open pull request 3** (live-match findings) adds more summaries to the old report: the factory standing idle, the fuel store running low, designs standing still or dry, deposits running out. Each can be read off the updates, so by the owner's rule they are obsolete too; they are not on master and are left to that pull request.
 
 ## 2026-12-13: one-shot play
 

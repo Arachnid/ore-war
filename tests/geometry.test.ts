@@ -85,10 +85,10 @@ describe('rng', () => {
 });
 
 describe('parts', () => {
-  const p = { drive: 1, tank: 1, solar: 0, armour: 1, weapon: 0, cargo: 1, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
+  const p = { drive: 1, plant: 1, battery: 1, armour: 1, weapon: 0, cargo: 1, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
   it('costs more with better parts', () => {
     expect(designCost({ ...p, weapon: 2 })).toBeGreaterThan(designCost(p));
-    expect(designCost({ ...p, solar: 1 })).toBeGreaterThan(designCost(p));
+    expect(designCost({ ...p, plant: 2 })).toBeGreaterThan(designCost(p));
   });
   it('turns levels into stats', () => {
     const s = designStats({ ...p, cpu: 2, antenna: 2 });
@@ -100,7 +100,7 @@ describe('parts', () => {
     expect(validateParts(p)).toBeNull();
     expect(validateParts({ ...p, cpu: 9 })).toMatch(/cpu/);
     expect(validateParts({ ...p, drive: 0 })).toMatch(/drive/);
-    expect(validateParts({ drive: 1 } as any)).toMatch(/tank/);
+    expect(validateParts({ drive: 1 } as any)).toMatch(/plant/);
   });
   it('keeps the spec-fixed radio numbers', () => {
     expect(RULES.channels).toBe(8);

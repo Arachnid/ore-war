@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { world, open, addDesign, run, IDLE, tell } from './helpers';
-import { RULES } from '../src/config';
+import { PARTS, RULES } from '../src/config';
 import type { Match } from '../src/sim/sim';
 import type { Unit } from '../src/sim/types';
 
@@ -45,29 +45,30 @@ describe('moves resolve all at once', () => {
     const m = world(open(20, 12));
     const chain = await walkers(m, [[0, 5, 3, E], [0, 6, 3, E], [0, 7, 3, E]]);
     m.spawn(1, await addDesign(m, 1, IDLE), 8, 3);
-    const fuel = chain.map((u) => u.fuel);
+    const charge = chain.map((u) => m.chargeOf(u));
     run(m, 3);
     expect(at(chain)).toEqual(['5,3', '6,3', '7,3']);
-    expect(chain.map((u) => u.fuel)).toEqual(fuel);
+    expect(chain.map((u) => m.chargeOf(u))).toEqual(charge.map((c) => c - 1)); // a full battery, less a few program steps
     expect(chain.map((u) => u.cooldown)).toEqual([0, 0, 0]);
   });
 
   it('friendly bots meeting head-on pass each other', async () => {
     const m = world(open(20, 12));
     const [a, b] = await walkers(m, [[0, 5, 3, E], [0, 6, 3, W]]);
-    const fa = a.fuel;
+    m.setCharge(a, 300);
     run(m, 1);
     expect(at([a, b])).toEqual(['6,3', '5,3']);
-    expect(a.fuel).toBe(fa - RULES.fuelPerMove);
+    expect(m.chargeOf(a)).toBeLessThanOrEqual(300 + PARTS.plant.watts[1] - RULES.moveEnergy);
+    expect(m.chargeOf(a)).toBeGreaterThan(300 + PARTS.plant.watts[1] - RULES.moveEnergy - 3);
   });
 
   it('enemies meeting head-on block each other and pay nothing', async () => {
     const m = world(open(20, 12));
     const [a, b] = await walkers(m, [[0, 5, 3, E], [1, 6, 3, W]]);
-    const fuel = [a.fuel, b.fuel];
+    const charge = [m.chargeOf(a), m.chargeOf(b)];
     run(m, 4);
     expect(at([a, b])).toEqual(['5,3', '6,3']);
-    expect([a.fuel, b.fuel]).toEqual(fuel);
+    expect([m.chargeOf(a), m.chargeOf(b)]).toEqual(charge.map((c) => c - 1));
   });
 
   it('two bots stepping into the same cell: exactly one gets it, and which one is the luck of the draw', async () => {
@@ -75,12 +76,12 @@ describe('moves resolve all at once', () => {
     for (let seed = 1; seed <= 16; seed++) {
       const m = world(open(12, 12), { seed });
       const [a, b] = await walkers(m, [[0, 4, 5, E], [0, 6, 5, W]]);
-      const fuel = [a.fuel, b.fuel];
+      const charge = [m.chargeOf(a), m.chargeOf(b)];
       run(m, 1);
       const moved = [a, b].filter((u) => u.x === 5);
       expect(moved.length, `seed ${seed}`).toBe(1);
       const loser = moved[0] === a ? b : a;
-      expect(loser.fuel).toBe(fuel[moved[0] === a ? 1 : 0]);
+      expect(m.chargeOf(loser)).toBe(charge[moved[0] === a ? 1 : 0] - 1);
       winners.add(moved[0] === a ? 'from the west' : 'from the east');
     }
     expect(winners.size).toBe(2);
@@ -169,7 +170,7 @@ describe('pathDir and the bots next to it', () => {
 
   it('two friendly bots following pathDir head-on in the open step round each other', async () => {
     const m = world(open(20, 12));
-    const d = await addDesign(m, 0, GOTO, { drive: 3 });
+    const d = await addDesign(m, 0, GOTO, { drive: 3, plant: 3 });
     const a = tell(m, m.spawn(0, d, 3, 5), [16, 5]), b = tell(m, m.spawn(0, d, 16, 5), [3, 5]);
     run(m, 30);
     expect(at([a, b])).toEqual(['16,5', '3,5']);

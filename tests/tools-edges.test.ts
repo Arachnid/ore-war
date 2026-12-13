@@ -20,7 +20,7 @@ describe('tools: library and notes', () => {
     await tools.call('set_base_program', { design: 'h' });
     lib.tests.set('t', 'x');
     const t = (await tools.call('list_designs', {})).text;
-    expect(t).toMatch(/^w \(bot, 60 ore, parts \{/);
+    expect(t).toMatch(/^w \(bot, 75 ore, parts \{/);
     expect(t).toContain('h (base)');
     expect(t).toContain('base program at match start: h');
     expect(t).toContain('tests: t');
@@ -123,7 +123,7 @@ describe('tools: match commands', () => {
     expect((await tools.call('set_base_program', { design: 'miner' })).isError).toBe(true);
     expect((await tools.call('set_base_program', { design: 7 })).text).toBe('design must be the name of a saved design');
     lib.baseProgram = null;
-    expect((await tools.call('set_base_program', { design: 'base' })).text).toBe('base program is now "base". Blueprints: 0 miner, 1 relay, 2 raider');
+    expect((await tools.call('set_base_program', { design: 'base' })).text).toBe('base program is now "base". Blueprints: 0 miner, 1 relay, 2 raider, 3 fighter');
     expect(lib.baseProgram).toBe('base');
     expect(tools.commands.map((c) => c.t)).toEqual(['baseProgram']);
   });

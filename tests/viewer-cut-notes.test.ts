@@ -217,7 +217,7 @@ describe('viewer: recording a cut with notes', () => {
     if (!a || !a.director) { requestAnimationFrame(wait); return; }
     window.__samples = [];
     const seen = (id) => { const el = document.getElementById(id); return !!el && el.getClientRects().length > 0; };
-    a.scene.app.ticker.add(() => {
+    a.scene.onFrame(() => {
       const s = a.director.director.state, el = document.getElementById('cut-notes'), drawn = a.scene.drawn();
       window.__samples.push({ phase: s.phase, shot: s.shot, card: seen('cut-notes') ? [...el.children].map((r) => Number(r.dataset.note)) : null,
         chosen: [...a.controller.notes.chosen], marked: a.notes.highlighted().notes, view: drawn.view, waiting: drawn.waiting, fog: drawn.fog, lag: drawn.lag, tick: s.tick,
@@ -229,8 +229,16 @@ describe('viewer: recording a cut with notes', () => {
     page = await fresh();
     try {
       await page.addInitScript(SAMPLER);
-      await page.goto(`${url}?shots=files/cut.json&record=1&${query}`);
-      await page.waitForFunction(() => (window as any).__cut?.done === true, undefined, { timeout: 60_000 });
+      // A recording keeps to the real clock, so a machine that takes longer over a frame than a shot lasts (two
+      // seconds, for the short ones) draws nothing of that shot. Here the cut's time is passed by hand instead, a
+      // quarter of a second for each frame drawn: every shot is drawn several times however slow the machine.
+      await page.goto(`${url}?shots=files/cut.json&record=wait&clock=hand&${query}`);
+      await page.waitForFunction(() => (window as any).__cut?.ready === true || (window as any).__cut?.error, undefined, { timeout: 120_000 });
+      await page.evaluate(async () => {
+        const w = window as any, frame = () => new Promise<void>((ok) => requestAnimationFrame(() => ok()));
+        w.__cutStart?.();
+        while (w.__cut.error === undefined && !w.__cut.done) { w.__arena.director.pass(500); await frame(); }
+      });
       await frames();
       expect(await page.evaluate(() => (window as any).__cut.error)).toBeUndefined();
       expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
@@ -260,13 +268,13 @@ describe('viewer: recording a cut with notes', () => {
       for (const s of still ? these : these.filter((x) => x.tick < cut.shots[shot].from + 64).slice(0, 1)) expect(s, `shot ${shot}`).toMatchObject({ view: cut.shots[shot].view, waiting: false, fog: true, lag: 0 });
       for (const s of these) expect(s.view).toBe(cut.shots[shot].view);
     }
-  }, 90_000);
+  }, 240_000);
 
   it('plays without notes when the notes file is refused, and does not say so over the picture', async () => {
     const samples = await record('notes=files/notes-wrong.json');
     for (const s of samples) expect(s).toMatchObject({ seen: [], card: null, chosen: [], marked: [] });
     expect(samples.some((s) => s.phase === 'shot' && s.shot === 4)).toBe(true);
-  }, 90_000);
+  }, 240_000);
 });
 
 describe('viewer: dropping a shots file or a notes file', () => {

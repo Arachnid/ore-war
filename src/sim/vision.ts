@@ -1,7 +1,7 @@
 import { dist2, lineOfSight } from './geometry';
 import type { State, Unit } from './types';
 
-export const KIND = { BOT: 1, BASE: 2, WRECK: 3, ORE: 4, FUEL: 5 } as const;
+export const KIND = { BOT: 1, BASE: 2, WRECK: 3, ORE: 4, CRYSTAL: 5 } as const;
 export interface Seen { kind: number; id: number; faction: number; x: number; y: number; hp: number; d2: number }
 
 /**
@@ -22,12 +22,18 @@ export function visibleFrom(state: State, openCell: (x: number, y: number) => bo
   };
   for (const u of state.units) if (u.id !== selfId) consider(u.kind === 'base' ? KIND.BASE : KIND.BOT, u.id, u.faction, u.x, u.y, u.hp);
   for (const w of state.wrecks) if (!w.carriedBy) consider(KIND.WRECK, w.id, w.faction, w.x, w.y, 0);
-  for (const d of state.deposits) consider(d.kind === 'ore' ? KIND.ORE : KIND.FUEL, 0, -1, d.x, d.y, d.amount);
+  for (const d of state.deposits) consider(d.kind === 'ore' ? KIND.ORE : KIND.CRYSTAL, 0, -1, d.x, d.y, d.amount);
+  out.sort(nearestFirst(x, y, size));
+  return out;
+}
+
+/** The order things are listed in from a cell: nearest first; of two equally near, by kind and id, then the one more
+ *  nearly towards the middle of the map, then the one clockwise of that direction. */
+export function nearestFirst(x: number, y: number, size: { width: number; height: number }): (a: Seen, b: Seen) => number {
   // Twice the vector to the middle of the map, so that it is whole.
   const cx = size.width - 1 - 2 * x, cy = size.height - 1 - 2 * y;
   const along = (s: Seen) => (s.x - x) * cx + (s.y - y) * cy, side = (s: Seen) => (s.x - x) * cy - (s.y - y) * cx;
-  out.sort((a, b) => a.d2 - b.d2 || a.kind - b.kind || a.id - b.id || along(b) - along(a) || side(b) - side(a) || a.x - b.x || a.y - b.y);
-  return out;
+  return (a, b) => a.d2 - b.d2 || a.kind - b.kind || a.id - b.id || along(b) - along(a) || side(b) - side(a) || a.x - b.x || a.y - b.y;
 }
 
 /** Ids of the units with a chain of radio range back to their base. A hop needs to be within both ends' range. */

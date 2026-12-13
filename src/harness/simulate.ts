@@ -1,11 +1,14 @@
 // A full match with no agent in it, for prep: the agent's starting setup (base program, blueprints and an opening
 // queue) plays a whole game on a practice map against another setup, and the agent reads what happened.
-// It is the same thing a one-shot match is after its one wake-up.
+// It is the same thing a one-shot match is after its one wake-up. What the agent reads is the whole game as a woken
+// agent would have seen it: every wake-up report it would have been given (src/harness/updates.ts).
 import { HARNESS, type Rules } from '../config';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { MapFile } from '../sim/types';
 import type { SavedDesign } from './library';
+import { FactionView } from './observe';
+import { UPDATES_KEY, UpdateLog } from './updates';
 
 /** One side's starting setup: what an agent would have in place when its one wake-up ends. */
 export interface SimSide {
@@ -17,11 +20,28 @@ export interface SimSide {
   /** Builds queued by hand at tick 0, in order. */
   opening?: { design: string; count?: number; message?: number[] }[];
 }
-export interface SimOptions { map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number; /** Starting site of the first side; the other gets the next. */ site?: number }
+export interface SimOptions {
+  map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number;
+  /** Starting site of the first side; the other gets the other. */
+  site?: number;
+  /** Whose view the turn updates are told from: 0 (default) the first side, 1 the second. False: none are kept,
+   *  which is quicker when only the result is wanted (a series). */
+  viewer?: 0 | 1 | false;
+  /** The longest a game may be. Default: what an agent's practice match is held to (HARNESS.simulate.maxTicks). */
+  maxTicks?: number;
+}
+
+/** The example setup as a side starting at `site`: the example `foreman` base program with the example bots, and a
+ *  relay sent out a few steps towards the middle of the map, as the example base expects. */
+export function exampleSide(designs: ReadonlyMap<string, SavedDesign>, blueprints: string[], map: MapFile, site: number): Omit<SimSide, 'name'> {
+  const home = map.sites[site] ?? map.sites[0];
+  const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+}
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
-  ore: number; fuel: number;
+  ore: number; crystal: number;
   built: Record<string, number>; alive: Record<string, number>;
   lost: number; scrapped: number; taken: number; captured: number;
   /** Damage its base took, and the first tick it did. */
@@ -31,8 +51,10 @@ export interface SimFaction {
 }
 export interface SimReport {
   ticks: number; places: number[]; factions: SimFaction[];
-  /** tick, then per faction: ore, fuel, bots, queue, base hp */
-  timeline: { tick: number; sides: { ore: number; fuel: number; bots: number; queue: number; hp: number }[] }[];
+  /** The interval a woken agent's reports come at. */
+  wakeInterval: number;
+  /** The first side's turn updates, at the wake interval and at each longer interval on offer, shortest first. */
+  updates: { every: number; text: string[] }[];
 }
 
 /** Put a side's setup into a match. Returns what is wrong with it, or null. */
@@ -69,7 +91,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? S.defaultTicks, S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, o.maxTicks ?? S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });
@@ -77,25 +99,24 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
 
   const baseIds = m.state.factions.map((f) => f.baseId);
   const factions: SimFaction[] = sides.map((s) => ({
-    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, fuel: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
+    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
   }));
-  const timeline: SimReport['timeline'] = [];
-  const every = Math.max(1, Math.ceil(ticks / S.timelineRows));
-  const sample = () => timeline.push({ tick: m.state.tick, sides: m.state.factions.map((f, i) => {
-    const b = m.unit(f.baseId);
-    return { ore: b?.ore ?? 0, fuel: b?.fuel ?? 0, bots: m.state.units.filter((u) => u.kind === 'bot' && u.faction === i).length, queue: f.queue.length, hp: Math.max(0, b?.hp ?? 0) };
-  }) });
+  // The first side's view of the match, kept as a woken match keeps it, and its turn updates at each interval.
+  const view = o.viewer === false ? null : new FactionView(o.viewer ?? 0);
+  const logs = view ? S.updateEvery.map((k) => new UpdateLog(view, k * m.rules.wakeInterval)) : [];
   const nameOf = (id: number): string => { const u = m.unit(id); return u ? (u.kind === 'base' ? 'base' : m.designs[u.programDesign]?.name ?? '?') : '?'; };
   /** The faction a unit belonged to when it was last seen alive, for attributing a tick's records. */
   const owner = new Map<number, number>();
 
   while (!m.finished()) {
-    if (m.state.tick % every === 0) sample();
+    for (const l of logs) l.step(m);
     for (const u of m.state.units) owner.set(u.id, u.faction);
     const names = new Map<number, string>();
     for (const u of m.state.units) names.set(u.id, nameOf(u.id));
+    const heardBefore = m.state.factions.map((f) => f.logs.length);
     const rec = m.tick();
+    view?.track(m);
     for (const e of rec.ev) {
       const f = e.faction === undefined ? undefined : factions[e.faction];
       if (!f) continue;
@@ -103,7 +124,6 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       else if (e.type === 'died') f.lost++;
       else if (e.type === 'scrapped') f.scrapped++;
       else if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) { f.taken++; factions[e.from].lost++; }
-      else if (e.type === 'consumed' && e.from !== undefined) { f.captured++; factions[e.from].lost++; }
       else if (e.type === 'delivered') f.captured++;
     }
     for (const [, to, dmg] of rec.shots) {
@@ -120,16 +140,22 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       bump(f.traps, `${who}: ${kind}`);
       if (why !== 'budget' && f.trapSamples.length < S.samples) f.trapSamples.push(`t${rec.t} ${who} (unit ${id}): ${why}`);
     }
+    // Lines that reached the faction's side are in its turn updates. The rest were written out of radio contact:
+    // no report carries them, so the first few are kept for the agent to debug by.
+    const heard = m.state.factions.map((f, i) => f.logs.slice(heardBefore[i]).map((l) => `${l.id}:${l.text}`));
     for (const [id, text] of rec.logs) {
       const fi = owner.get(id) ?? m.unit(id)?.faction;
-      if (fi !== undefined && factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
+      if (fi === undefined) continue;
+      const at = heard[fi].indexOf(`${id}:${text}`);
+      if (at >= 0) heard[fi].splice(at, 1);
+      else if (factions[fi].logs.length < S.logLines) factions[fi].logs.push(`t${rec.t} ${names.get(id) ?? nameOf(id)} (unit ${id}): ${text}`);
     }
   }
-  sample();
+  for (const l of logs) l.step(m, true);
   const places = m.placings();
   m.state.factions.forEach((fs, i) => {
     const f = factions[i], b = m.unit(fs.baseId);
-    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.fuel = b?.fuel ?? 0;
+    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.crystal = b?.crystal ?? 0;
     for (const u of m.state.units) {
       if (u.kind !== 'bot' || u.faction !== i) continue;
       bump(f.alive, m.designs[u.programDesign]?.name ?? '?');
@@ -137,32 +163,46 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
       if (dead && f.stopped.length < S.samples) f.stopped.push(`${m.designs[u.programDesign]?.name ?? '?'} (unit ${u.id}): ${dead}`);
     }
   });
-  return { ticks: m.state.tick, places, factions, timeline };
+  return { ticks: m.state.tick, places, factions, wakeInterval: m.rules.wakeInterval, updates: logs.map((l) => ({ every: l.every, text: l.updates })) };
 }
 
 const counts = (r: Record<string, number>): string => Object.entries(r).map(([k, n]) => `${n} ${k}`).join(', ') || 'none';
 
-/** The report as the agent reads it. `you` is faction 0. */
-export function describeSimulation(r: SimReport): string {
+/** The updates the agent is shown: at the interval asked for (or the next longer one on offer), else at the shortest
+ *  interval at which the whole game fits in `chars`. `cut` says how many were left off the end for want of room. */
+export function chooseUpdates(r: SimReport, o: { every?: number; chars?: number } = {}): { every: number; text: string; cut: number } {
+  const room = o.chars ?? HARNESS.simulate.recordChars;
+  const size = (u: { text: string[] }) => u.text.reduce((n, t) => n + t.length + 2, 0);
+  const last = r.updates[r.updates.length - 1];
+  const u = o.every !== undefined ? r.updates.find((x) => x.every >= o.every!) ?? last : r.updates.find((x) => size(x) <= room) ?? last;
+  const shown: string[] = [];
+  let used = 0;
+  for (const t of u.text) { if (shown.length && used + t.length + 2 > room) break; shown.push(t); used += t.length + 2; }
+  return { every: u.every, text: shown.join('\n\n'), cut: u.text.length - shown.length };
+}
+
+/** The report as the agent reads it. `you` is faction 0. The agent's own side is told as turn updates; the opponent's,
+ *  which no report of its own would show it, as totals. */
+export function describeSimulation(r: SimReport, o: { every?: number; chars?: number } = {}): string {
   const [me, them] = r.factions;
   const out: string[] = [];
   const result = r.places[0] === r.places[1] ? `DRAW: both bases stand with ${me.baseHp === them.baseHp ? 'equal' : 'the same'} hit points`
     : r.places[0] < r.places[1] ? (them.eliminatedAt >= 0 ? `YOU WON: the opponent's base fell at tick ${them.eliminatedAt}` : 'YOU WON on base hit points at the tick cap')
       : me.eliminatedAt >= 0 ? `YOU LOST: your base fell at tick ${me.eliminatedAt}` : 'YOU LOST on base hit points at the tick cap';
   out.push(`${result}. The match ran ${r.ticks} ticks.`);
-  r.factions.forEach((f, i) => {
-    out.push(`--- ${i === 0 ? 'you' : 'opponent'} (${f.name}) ---`);
-    out.push(`base ${f.baseHp} hp${f.baseDamage ? `, took ${f.baseDamage} damage, first hit at tick ${f.firstHit}` : ', never hit'}; stores at the end: ${f.ore} ore, ${f.fuel} fuel`);
-    out.push(`built: ${counts(f.built)}`);
-    out.push(`alive at the end: ${counts(f.alive)}; destroyed or taken: ${f.lost}; scrapped: ${f.scrapped}; enemy bots flashed: ${f.taken}; wrecks and dry bots hauled in: ${f.captured}`);
-    if (i === 0) {
-      out.push(`program trouble (ticks): ${counts(f.traps)}`);
-      for (const t of f.trapSamples) out.push(`  ${t}`);
-      for (const t of f.stopped) out.push(`  never ran again: ${t}`);
-      if (f.logs.length) out.push(`first log lines of your units:`, ...f.logs.map((l) => `  ${l}`));
-    }
-  });
-  out.push('--- timeline: tick | you: ore fuel bots queue base-hp | opponent: ore fuel bots queue base-hp ---');
-  for (const row of r.timeline) out.push(`${row.tick} | ${row.sides.map((s) => `${s.ore} ${s.fuel} ${s.bots} ${s.queue} ${s.hp}`).join(' | ')}`);
+  out.push(`--- opponent (${them.name}), the truth at the end ---`);
+  out.push(`base ${them.baseHp} hp${them.baseDamage ? `, took ${them.baseDamage} damage, first hit at tick ${them.firstHit}` : ', never hit'}; stores at the end: ${them.ore} ore, ${them.crystal} crystal`);
+  out.push(`built: ${counts(them.built)}`);
+  out.push(`alive at the end: ${counts(them.alive)}; destroyed or taken: ${them.lost}; scrapped: ${them.scrapped}; enemy bots flashed: ${them.taken}; wrecks hauled in: ${them.captured}`);
+  out.push('--- your programs ---');
+  out.push(`program trouble (ticks): ${counts(me.traps)}`);
+  for (const t of me.trapSamples) out.push(`  ${t}`);
+  for (const t of me.stopped) out.push(`  never ran again: ${t}`);
+  if (me.logs.length) out.push(`first log lines your bots wrote out of radio contact (these reach no report; the lines of your base and of bots in contact are in the updates below):`, ...me.logs.map((l) => `  ${l}`));
+  const u = chooseUpdates(r, o);
+  out.push(`--- the match as your wake-up reports would have shown it, one update every ${u.every} ticks${u.every === r.wakeInterval ? '' : ` (a woken agent gets one every ${r.wakeInterval})`} ---`);
+  out.push(UPDATES_KEY + (u.every === r.wakeInterval ? '' : ` Each update covers everything since the one before. This is the shortest interval at which the whole match fits here${o.every === undefined ? '' : ', or the one you asked for'}.`));
+  out.push(u.text);
+  if (u.cut) out.push(`… ${u.cut} later update(s) do not fit here. Ask for a longer interval with updates_every, or play fewer ticks.`);
   return out.join('\n');
 }

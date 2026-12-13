@@ -33,8 +33,8 @@ export interface MapFacts {
   players: number;
   /** Straight-line distance in cells between the two nearest bases, rounded; null with fewer than two sites. */
   baseDistance: number | null;
-  ore: number; fuel: number;
-  oreDeposits: number; fuelWells: number;
+  ore: number; crystal: number;
+  oreDeposits: number; crystalDeposits: number;
 }
 
 export function mapFacts(map: MapFile): MapFacts {
@@ -46,7 +46,7 @@ export function mapFacts(map: MapFile): MapFacts {
   const sum = (kind: string) => of(kind).reduce((a, d) => a + d.amount, 0);
   return {
     size: `${map.width} × ${map.height}`, players: map.sites.length, baseDistance: Number.isFinite(nearest) ? Math.round(nearest) : null,
-    ore: sum('ore'), fuel: sum('fuel'), oreDeposits: of('ore').length, fuelWells: of('fuel').length,
+    ore: sum('ore'), crystal: sum('crystal'), oreDeposits: of('ore').length, crystalDeposits: of('crystal').length,
   };
 }
 
@@ -54,7 +54,7 @@ export function mapFacts(map: MapFile): MapFacts {
 export function describeMap(map: MapFile): string {
   const f = mapFacts(map);
   return `${map.name}: ${f.size} cells, up to ${f.players} factions` + (f.baseDistance === null ? '' : `, nearest bases ${f.baseDistance} cells apart`)
-    + `, ${f.oreDeposits} ore deposits, ${f.fuelWells} fuel wells.`;
+    + `, ${f.oreDeposits} ore deposits, ${f.crystalDeposits} crystal deposits.`;
 }
 
 const css = (c: number) => '#' + c.toString(16).padStart(6, '0');
@@ -73,7 +73,7 @@ export function drawPreview(canvas: HTMLCanvasElement, p: MapPreview, max = 192)
   }
   const dot = Math.max(3, cell + 1);
   for (const d of p.deposits) {
-    g.fillStyle = css(d.kind === 'fuel' ? COLOURS.fuel : COLOURS.ore);
+    g.fillStyle = css(d.kind === 'crystal' ? COLOURS.crystal : COLOURS.ore);
     g.fillRect(Math.round((d.x + 0.5) * cell - dot / 2), Math.round((d.y + 0.5) * cell - dot / 2), dot, dot);
   }
   const base = Math.max(7, cell * 3);

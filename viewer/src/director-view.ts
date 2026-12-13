@@ -6,15 +6,13 @@
 // acting only through the controller. While the cut is paused the explorer is the viewer's own again.
 // A shots file is written by a model: its title and narration go on the page as text, never as HTML.
 // The elements and their styles are made here, so the page itself does not change.
-import { UPDATE_PRIORITY } from 'pixi.js';
 import { replayDigest } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutNotes } from './cut-notes';
 import type { ReplayModel } from './model';
-import type { Scene } from './scene';
+import { CELL, type Scene } from './scene';
 import { AHEAD_SECONDS } from './sight';
-import { CELL } from './sprites';
 
 const STYLE = `
   #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; gap: 10px; padding: 0 8%; text-align: center; background: rgba(14, 16, 19, 0.84); pointer-events: none; }
@@ -101,10 +99,10 @@ export class DirectorView {
     if (record) {
       // Everything but the map goes; the map takes the page.
       document.body.classList.add('record');
-      scene.app.resize();
+      scene.resize();
     }
     // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
-    scene.app.ticker.add(this.tick, undefined, UPDATE_PRIORITY.HIGH);
+    scene.beforeFrame(this.tick);
     this.frame();
   }
 
@@ -140,11 +138,15 @@ export class DirectorView {
 
   /** Take the cut off the page, as when another is to play in its place. The viewer stays as it is. */
   destroy(): void {
-    this.scene.app.ticker.remove(this.tick);
+    this.scene.removeBeforeFrame(this.tick);
     this.director.pause();
     for (const el of [this.card, this.caption, this.bar]) el.remove();
     this.notes.destroy();
   }
+
+  /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
+   *  or a script sees every stretch of the cut drawn however slowly the machine draws; the next frame shows it. */
+  pass(ms: number): void { if (this.director.playing) this.director.advance(ms); }
 
   /** Once per drawn frame: move the cut on by the time that has passed and make the viewer show it. */
   private frame(): void {
@@ -152,7 +154,8 @@ export class DirectorView {
     this.lastFrameAt = now;
     if (this.startBy !== null && ((!this.warming && !this.scene.sight.now().waiting) || now >= this.startBy)) { this.startBy = null; this.director.play(); }
     // A recording keeps to the clock whatever a frame took, so that it ends when it should.
-    else if (was) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
+    // (With the clock in hand, `?clock=hand`, drawn frames move nothing: see `pass`.)
+    else if (was && !this.ctl.handClock) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
@@ -187,17 +190,21 @@ export class DirectorView {
     if (playing) {
       // The controller plays at the shot's speed and the scene moves it on each frame; it is put where the
       // cut's own clock says it should be once that has happened, so the two cannot drift apart.
-      const rate = s.speed / TICKS_PER_SECOND, step = (this.scene.app.ticker.deltaMS / 1000) * s.speed;
+      const rate = s.speed / TICKS_PER_SECOND, step = (this.scene.deltaMS / 1000) * s.speed;
       if (ctl.state.speed !== rate) ctl.setSpeed(rate);
       if (!ctl.state.playing) { ctl.goTo(s.tick); ctl.play(); }
       ctl.time = s.time - step;
+      if (ctl.handClock) { ctl.time = s.time; ctl.pass(0); } // no frame will move the controller on: put it there now
     } else {
       if (ctl.state.playing) ctl.pause();
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
     }
-    const { width, height } = this.scene.app.screen, map = this.model.map;
+    // The angle first: how much of the map fits the view depends on where the camera stands.
+    const had = ctl.state.camera;
+    if (Math.abs(had.yaw - s.yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(s.yaw, s.tilt);
+    const { width, height } = this.scene.screen, map = this.model.map;
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
-    const cam = resolveCamera(s.camera, { width, height, cell: CELL }, map, unit), have = ctl.state.camera;
+    const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
 
     // Text from the shots file: as text.

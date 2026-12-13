@@ -23,7 +23,7 @@ import type { Match } from '../src/sim/sim';
 import { BASIC, IDLE, addDesign, open, run, world } from './helpers';
 
 const BUDGETS: Budgets = { toolCallsPerWake: 6, outputTokensPerWake: 10_000, maxTokensPerCall: 2_000, contextTokens: 100_000 };
-const OBS = (text: string): Observation => ({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } });
+const OBS = (text: string): Observation => ({ tick: 0, text, data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } });
 const use = (name: string, input: unknown, id = 'c' + Math.random()): Block => ({ type: 'tool_use', id, name, input });
 const SMALL: MapFile = { name: 'small', width: 30, height: 12, rows: open(30, 12), deposits: [{ x: 6, y: 4, kind: 'ore', amount: 300 }, { x: 23, y: 7, kind: 'ore', amount: 300 }], sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] };
 
@@ -152,7 +152,7 @@ describe('tools', () => {
     expect(parts.text).toMatch(/parts\.weapon must be 0\.\.2/);
     const good = await tools.call('save_design', { name: 'x', kind: 'bot', parts: BASIC, source: IDLE });
     expect(good.isError).toBeUndefined();
-    expect(good.text).toMatch(/cost 60 ore/);
+    expect(good.text).toMatch(/cost 75 ore/);
   });
 
   it('rejects arguments of the wrong shape', async () => {
@@ -475,7 +475,7 @@ describe('observation', () => {
     expect(see().data.own.map((u) => u.id).sort()).toEqual([near.id, far.id].sort());
     expect((await tools.call('scrap', { unit: far.id })).isError).toBe(true);
     const r = await tools.call('scrap', { unit: near.id });
-    expect(r.text).toMatch(new RegExp(`unit ${near.id} scrapped: \\d+ ore and \\d+ fuel back to the base`));
+    expect(r.text).toMatch(new RegExp(`unit ${near.id} scrapped: \\d+ ore and \\d+ crystal back to the base`));
     step(1);
     const o = see();
     expect(o.data.own.map((u) => u.id)).toEqual([far.id]);
@@ -619,9 +619,8 @@ describe('system prompt', () => {
     expect(p).toContain('the bot changes sides');
     expect(p).not.toMatch(/keeps its faction|still counts as theirs/);
     expect(p).toContain('It carries words, not code');
-    expect(p).toContain('From a wreck, or a bot of yours that ran dry, what the bot knew');
-    expect(p).toContain('A hitch also tows a dry bot, of any faction');
-    expect(p).toContain('Its owner is told only what a death would tell them');
+    expect(p).toContain('From a wreck, what the bot knew');
+    expect(p).not.toMatch(/dry bot/);
     expect(p).toContain('From a live bot, the bot itself');
     expect(p).toContain('Assume your opponents will read every program you field');
     expect(p).toMatch(/Mountains block movement, sight and shots; water blocks movement only/);
@@ -686,6 +685,9 @@ describe('prep, match and series', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'arena-')), 'prep.json');
     writePrep(path, file);
     expect(readFileSync(path, 'utf8')).not.toContain('"wasm"');
+    // The session itself is kept, in order, for people to read; a session that did nothing leaves none.
+    expect((readPrep(path).transcript as { name: string }[]).map((c) => c.name)).toEqual(['save_design', 'write_notes']);
+    expect((await runPrep(new ScriptedAgent(async () => {}), 'scripted')).transcript).toBeUndefined();
     const seenNotes: string[] = [];
     const builder: Policy = async (o, tools, wake) => { seenNotes.push(o.text); if (wake === 0) await tools.call('queue_build', { design: 'digger' }); };
     const r = await runMatch({ map: SMALL, seed: 3, sites: [0, 1], rules: { tickCap: 200 }, factions: [scripted('a', builder, readPrep(path)), scripted('b', async () => {})] });

@@ -23,6 +23,9 @@ export interface PrepFile {
   tests: { name: string; source: string }[];
   /** Tokens the prep session used. */
   usage?: Usage;
+  /** What the model said and did in prep, in order: its words, its reasoning summaries, each tool call and what came
+   *  back. For people working out why a setup is as it is. A match never reads it and the model is never shown it. */
+  transcript?: unknown[];
 }
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,23}$/;

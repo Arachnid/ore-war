@@ -1,15 +1,16 @@
 // Drives the built gallery and setup form in a real browser against the fake API.
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
 import { cannedMatches, cannedRatings, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
-let api: FakeApi, browser: Browser, context: BrowserContext, page: Page;
+let api: FakeApi, browser: Browser, context: BrowserContext, page: Page, replay: Uint8Array;
 const consoleText: string[] = [], errors: string[] = [];
 
 beforeAll(async () => {
@@ -17,14 +18,17 @@ beforeAll(async () => {
   const dist = join(mkdtempSync(join(tmpdir(), 'ore-war-pages-')), 'dist');
   copyViewerDist(dist);
   api = await startFakeApi(dist);
+  const played = mkdtempSync(join(tmpdir(), 'ore-war-pages-replay-'));
+  expect(await main(['run', join(root, 'examples/scripted.json'), '--out', played, '--ticks', '400'], () => {})).toBe(0);
+  replay = readFileSync(join(played, 'match-1.replay.gz'));
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
 }, 120_000);
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null;
-  api.posts.length = 0; api.requests.length = 0; consoleText.length = 0;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null;
+  api.posts.length = 0; api.codes.length = 0; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
@@ -183,9 +187,28 @@ describe('a match report', () => {
     await page.screenshot({ path: join(root, 'out/app-match-mobile.png'), fullPage: true });
   });
 
+  it('shows the box score and the bases\' hit points from the replay', async () => {
+    api.replay = replay;
+    await page.goto(`${api.url}/match?id=${fakeId(107)}`);
+    await page.waitForSelector('#box-rows tr');
+    const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
+    expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
+    expect(rows[0][0]).toBe('red');
+    for (const r of rows) { expect(r[1]).toMatch(/^(\d+ \/ \d+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
+    expect(await page.locator('#hp polyline').count()).toBe(4);
+    expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-box-mobile.png'), fullPage: true });
+  });
+
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
     await page.goto(`${api.url}/match?id=${fakeId(106)}`);
     await page.waitForSelector('#sides li');
+    expect(await page.locator('#box').isHidden()).toBe(true); // no replay to read: no box score
     expect(await page.locator('#headline').innerText()).toBe('claude-sonnet-5-5 and gpt-x drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
@@ -337,9 +360,9 @@ describe('new match form', () => {
     expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four']);
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
     const card = page.locator('#maps label.map').first();
-    expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Fuel [\d,]+ in \d+ wells/);
+    expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Crystal [\d,]+ in \d+ deposits/);
     expect(await card.locator('canvas').getAttribute('aria-label')).toMatch(/^faultline: 64 × 44 cells, up to 2 factions/);
-    // the picture really is the map: rock, water, ore, fuel and a base colour are all on it
+    // the picture really is the map: rock, water, ore, crystal and a base colour are all on it
     const colours = await card.locator('canvas').evaluate((c: HTMLCanvasElement) => {
       const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, seen = new Set<string>();
       for (let i = 0; i < d.length; i += 4) seen.add('#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join(''));
@@ -372,39 +395,29 @@ describe('new match form', () => {
   it('shows only the inputs that apply to each kind of player', async () => {
     await openForm();
     const f = faction(2);
-    expect(await f.locator('[data-f="apiKey"]').isHidden()).toBe(true);
-    await f.locator('[data-f="adapter"]').selectOption('openai');
-    for (const key of ['model', 'baseUrl', 'apiKey', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isVisible(), key).toBe(true);
-    await f.locator('[data-f="adapter"]').selectOption('anthropic');
-    expect(await f.locator('[data-f="baseUrl"]').isHidden()).toBe(true);
-    expect(await f.locator('[data-f="model"]').inputValue()).toBe('claude-sonnet-5-5');
-    const key = f.locator('[data-f="apiKey"]');
-    expect(await key.getAttribute('type')).toBe('password');
-    expect(await key.getAttribute('autocomplete')).toBe('off');
-    expect(await key.getAttribute('name')).toBeNull();
-    await key.fill(KEY);
-    await f.locator('[data-f="adapter"]').selectOption('scripted');
-    expect(await key.inputValue()).toBe(''); // a key for a faction that no longer needs one is dropped
-    expect(await page.locator('#key-note').innerText()).toMatch(/in memory for this match only[\s\S]*never stored, never logged, and never written to the replay/);
+    for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isHidden(), key).toBe(true);
+    await f.locator('[data-f="adapter"]').selectOption('gateway');
+    for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isVisible(), key).toBe(true);
+    expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
+    // no model key is asked for anywhere: the site's gateway pays (the one secret on the form is the site's access code)
+    expect(await page.locator('fieldset.faction input[type="password"]').count()).toBe(0);
+    expect(await page.locator('#key-note').innerText()).toMatch(/paid for from its credits/);
   });
 
   it('explains what is wrong, by field, and sends nothing', async () => {
     await openForm();
     await faction(1).locator('[data-f="model"]').fill('');
     await faction(2).locator('[data-f="name"]').fill('red');
-    await faction(2).locator('[data-f="adapter"]').selectOption('openai');
+    await faction(2).locator('[data-f="adapter"]').selectOption('gateway');
     await faction(2).locator('[data-f="model"]').fill('gpt-x');
-    await faction(2).locator('[data-f="baseUrl"]').fill('http://192.168.0.10:11434/v1');
     await page.locator('#tick-cap').fill('9001');
     await page.locator('#spend-cap').fill('0');
     await page.locator('#seed').fill('abc');
     await page.locator('#start').click();
     expect(await summary()).toEqual([
-      'Faction 1: say which model plays, for example claude-opus-5-5.',
-      'Faction 1: enter the API key for this model.',
+      'Faction 1: say which model plays, for example anthropic/claude-opus-5.5.',
       'Faction 2: another faction is already called "red".',
-      'Faction 2: the base URL must start with https://.',
-      'Faction 2: enter the API key for this model.',
+      'Faction 2: use the model\'s name in Cloudflare\'s catalogue, which has the provider first, for example anthropic/claude-opus-5.5.',
       'The tick cap must be a whole number from 100 to 9000.',
       'The spend cap must be an amount in dollars above 0 and no more than 50, for example 5.',
       'The seed must be a whole number from 0 to 4294967295, or left empty.',
@@ -416,7 +429,7 @@ describe('new match form', () => {
     expect(await model.getAttribute('aria-invalid')).toBe('true');
     expect(await page.locator(`#${await model.getAttribute('id')}-error`).innerText()).toMatch(/say which model plays/);
     // a link in the summary puts the keyboard in its field
-    await page.locator('#errors-list a').nth(5).click();
+    await page.locator('#errors-list a').nth(3).click();
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('tick-cap');
     expect(api.posts).toEqual([]);
     expect(await page.locator('#done').isHidden()).toBe(true);
@@ -430,7 +443,7 @@ describe('new match form', () => {
   it('updates the cost note as the form changes', async () => {
     await openForm();
     const note = () => page.locator('#estimate').innerText();
-    expect(await note()).toMatch(/30 wake-ups[\s\S]*claude-sonnet-5-5: at most about \$4\.20 of output/);
+    expect(await note()).toMatch(/30 wake-ups[\s\S]*anthropic\/claude-sonnet-5\.5: at most about \$4\.20 of output/);
     await page.locator('#tick-cap').fill('9000');
     expect(await note()).toMatch(/90 wake-ups[\s\S]*\$11\.40/);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
@@ -438,17 +451,14 @@ describe('new match form', () => {
     expect(await page.locator('#spend-cap').isDisabled()).toBe(true);
   });
 
-  it('starts a match: posts exactly the request, keeps the stop token, and leaks the key nowhere', async () => {
+  it('starts a match: posts exactly the request and keeps the stop token', async () => {
     await openForm();
     await page.locator('#maps input[value="ridge-four"]').check();
     await page.locator('#add-faction').click();
-    await faction(1).locator('[data-f="model"]').fill('claude-opus-5-5');
-    await faction(1).locator('[data-f="apiKey"]').fill(KEY);
+    await faction(1).locator('[data-f="model"]').fill('anthropic/claude-opus-5.5');
     await faction(1).locator('[data-f="vision"]').check();
-    await faction(3).locator('[data-f="adapter"]').selectOption('openai');
-    await faction(3).locator('[data-f="model"]').fill('gpt-x');
-    await faction(3).locator('[data-f="baseUrl"]').fill('https://api.example.com/v1');
-    await faction(3).locator('[data-f="apiKey"]').fill(`${KEY}-second`);
+    await faction(3).locator('[data-f="adapter"]').selectOption('gateway');
+    await faction(3).locator('[data-f="model"]').fill('openai/gpt-x');
     await page.locator('#tick-cap').fill('6000');
     await page.locator('#spend-cap').fill('7.5');
     await page.locator('#seed').fill('42');
@@ -458,9 +468,9 @@ describe('new match form', () => {
     expect(api.posts).toEqual([{
       map: 'ridge-four', seed: 42, rules: { tickCap: 6000 },
       factions: [
-        { name: 'red', adapter: 'anthropic', model: 'claude-opus-5-5', apiKey: KEY, vision: true },
+        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: true },
         { name: 'blue', adapter: 'scripted' },
-        { name: 'amber', adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: `${KEY}-second`, vision: false },
+        { name: 'amber', adapter: 'gateway', model: 'openai/gpt-x', vision: false },
       ],
       spendCapUsd: 7.5,
     }]);
@@ -475,15 +485,7 @@ describe('new match form', () => {
     // the stop token is kept for this tab, under the match's id
     expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
 
-    // the key: gone from the fields, and never in an address, storage, the console, a cookie or the page
-    expect(await page.locator('input[data-key]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['', '', '', '']); // three factions and the commentator
-    const marker = 'TESTKEY';
-    const stored = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie, location.href, history.length, document.documentElement.outerHTML]));
-    expect(stored).not.toContain(marker);
     expect(page.url()).toBe(`${api.url}/new`);
-    expect(api.requests.join('\n')).not.toContain(marker);
-    expect(consoleText.join('\n')).not.toContain(marker);
-    expect(JSON.stringify(await context.storageState())).not.toContain(marker);
     await page.screenshot({ path: join(root, 'out/app-new-started.png'), fullPage: true });
 
     // the helper the watch page will use works with what was kept: the token stops the match
@@ -498,12 +500,10 @@ describe('new match form', () => {
     await page.locator('#watch-go').click();
     await page.waitForURL(`${api.url}/m/${id}`);
     expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
-    expect(page.url()).not.toContain(marker);
   });
 
   it('shows a refusal from the server as text and lets the form be sent again', async () => {
     await openForm();
-    await faction(1).locator('[data-f="apiKey"]').fill(KEY);
     api.createError = 'too many matches are running <script>window.__xss=1</script>';
     await page.locator('#start').click();
     await page.waitForSelector('#errors:not([hidden])');
@@ -516,7 +516,7 @@ describe('new match form', () => {
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts.length).toBe(2);
-    expect(api.posts[1].factions[0].apiKey).toBe(KEY);
+    expect(api.posts[1].factions[0].model).toBe('anthropic/claude-sonnet-5.5');
   });
 
   it('can be filled in with the keyboard alone', async () => {
@@ -526,7 +526,7 @@ describe('new match form', () => {
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('highlands');
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.f)).toBe('name');
-    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="model"]', '[data-f="apiKey"]', '[data-f="vision"]']) {
+    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="model"]', '[data-f="vision"]']) {
       expect(await page.locator(sel).first().evaluate((el) => { const id = el.id; return !!id && !!document.querySelector(`label[for="${id}"]`); }), sel).toBe(true);
     }
   });
@@ -538,61 +538,74 @@ describe('new match form', () => {
     await page.screenshot({ path: join(root, 'out/app-new-mobile.png'), fullPage: true });
   });
 
-  it('asks for a commentary only when told to: its fields, its errors, its request, and its key leaks nowhere', async () => {
+  it('asks for a commentary only when told to: its fields, its errors and its request', async () => {
     await openForm();
     // Off by default: nothing of it shows, and nothing of it is sent.
     expect(await page.locator('#commentary-on').isChecked()).toBe(false);
     expect(await page.locator('#commentary-fields').isHidden()).toBe(true);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
     await page.locator('#commentary-on').check();
-    for (const id of ['c-adapter', 'c-model', 'c-key', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
-    expect(await page.locator('#c-base-url').isHidden()).toBe(true);
-    expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['claude-opus-5-5', '5']);
-    expect([await page.locator('#c-key').getAttribute('type'), await page.locator('#c-key').getAttribute('name'), await page.locator('#c-key').getAttribute('autocomplete')]).toEqual(['password', null, 'off']);
-    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is paid for with its own key, apart from the match: one session of at most 200 tool calls/);
+    for (const id of ['c-model', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
+    expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
+    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is counted apart from the match: one session of at most 200 tool calls/);
 
     // What is wrong with it, by field.
-    await page.locator('#c-adapter').selectOption('openai');
     await page.locator('#c-model').fill('');
-    await page.locator('#c-base-url').fill('http://10.0.0.1/v1');
     await page.locator('#c-max-usd').fill('16');
     await page.locator('#start').click();
     expect(await summary()).toEqual([
-      'Commentary: say which model writes it, for example claude-opus-5-5.',
-      'Commentary: the base URL must start with https://.',
-      'Commentary: enter the API key for this model.',
+      'Commentary: say which model writes it, for example anthropic/claude-opus-5.5.',
       'Commentary: the spending limit must be an amount in dollars above 0 and no more than 15, for example 5.',
     ]);
     expect(await page.locator('#c-max-usd').getAttribute('aria-invalid')).toBe('true');
-    expect(await page.locator('#c-key-error').innerText()).toMatch(/enter the API key/);
-    await page.locator('#errors-list a').nth(2).click();
-    expect(await page.evaluate(() => document.activeElement?.id)).toBe('c-key');
+    expect(await page.locator('#c-model-error').innerText()).toMatch(/say which model writes it/);
+    await page.locator('#errors-list a').nth(0).click();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('c-model');
     expect(api.posts).toEqual([]);
 
-    // Switching it off drops its key; switching it on again starts from none.
-    await page.locator('#c-key').fill(KEY);
-    await page.locator('#commentary-on').uncheck();
-    await page.locator('#commentary-on').check();
-    expect(await page.locator('#c-key').inputValue()).toBe('');
-
-    await page.locator('#c-model').fill('gpt-x');
-    await page.locator('#c-base-url').fill('https://api.example.com/v1');
-    await page.locator('#c-key').fill(KEY);
+    await page.locator('#c-model').fill('openai/gpt-x');
     await page.locator('#c-max-usd').fill('2.5');
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts).toEqual([{
       map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
-      commentary: { adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: KEY, budgets: { maxUsd: 2.5 } },
+      commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
     }]);
-    // The key: gone from its field, and never in an address, storage, the console or the page.
-    expect(await page.locator('#c-key').inputValue()).toBe('');
-    const marker = 'TESTKEY';
-    const stored = await page.evaluate(() => JSON.stringify([Object.entries(localStorage), Object.entries(sessionStorage), document.cookie, location.href, document.documentElement.outerHTML]));
-    expect(stored).not.toContain(marker);
-    expect(api.requests.join('\n')).not.toContain(marker);
-    expect(consoleText.join('\n')).not.toContain(marker);
-    expect(JSON.stringify(await context.storageState())).not.toContain(marker);
+  });
+
+  it('asks for the access code only for a match that spends AI credits, and sends it in a header', async () => {
+    await openForm();
+    // The form opens with a model faction: the code is asked for.
+    expect(await page.locator('#access-field').isVisible()).toBe(true);
+    expect([await page.locator('#access-code').getAttribute('type'), await page.locator('#access-code').getAttribute('autocomplete')]).toEqual(['password', 'current-password']);
+    await page.locator('#access-code').fill('  THE-ACCESS-CODE ');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.codes).toEqual(['THE-ACCESS-CODE']);
+    expect(JSON.stringify(api.posts) + api.requests.join('\n') + page.url()).not.toContain('THE-ACCESS-CODE');
+
+    // Scripted factions only: nothing to pay for, so no code is asked for or sent, even one already typed.
+    await openForm();
+    await page.locator('#access-code').fill('THE-ACCESS-CODE');
+    await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
+    expect(await page.locator('#access-field').isHidden()).toBe(true);
+    await page.locator('#commentary-on').check();
+    expect(await page.locator('#access-field').isVisible()).toBe(true);
+    await page.locator('#commentary-on').uncheck();
+    expect(await page.locator('#access-field').isHidden()).toBe(true);
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.codes).toEqual(['THE-ACCESS-CODE', '']);
+
+    // A server that refuses the code says so on the form.
+    await openForm();
+    api.createError = 'the access code is wrong';
+    try {
+      await page.locator('#start').click();
+      await page.waitForSelector('#errors:not([hidden])');
+      expect((await summary()).join(' ')).toMatch(/The match was not started\. the access code is wrong/);
+    } finally { api.createError = null; }
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

@@ -37,7 +37,7 @@ describe('spending', () => {
   });
 
   it('a wake-up reports the tokens of every model call it made', async () => {
-    const rec = await metered().wake({ tick: 0, text: 'go', data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } }, new ToolExecutor(await Library.withExamples()));
+    const rec = await metered().wake({ tick: 0, text: 'go', data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } }, new ToolExecutor(await Library.withExamples()));
     expect(rec.usage).toEqual(TWO_CALLS);
   });
 

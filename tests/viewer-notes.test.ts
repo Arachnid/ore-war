@@ -125,14 +125,15 @@ describe('viewer: notes', () => {
     expect(await first.locator('.about').innerText()).toMatch(/red\s*blue/);
     // the panel opens and closes by its button, its cross and the n key, through the controller
     await page.locator('#notes .close').click();
-    expect(await panel.isHidden()).toBe(true);
+    await panel.waitFor({ state: 'hidden' });
     expect(await arena('a.controller.notes.open')).toBe(false);
     await page.locator('#notes-toggle').click();
-    expect(await panel.isVisible()).toBe(true);
+    await panel.waitFor({ state: 'visible' });
+    // the panel is redrawn with the next frame of the map, which on a slow machine is not at once
     await page.keyboard.press('n');
-    expect(await panel.isHidden()).toBe(true);
+    await panel.waitFor({ state: 'hidden' });
     await page.keyboard.press('n');
-    expect(await panel.isVisible()).toBe(true);
+    await panel.waitFor({ state: 'visible' });
   });
 
   it('marks notes on a row of the timeline, which the filter hides', async () => {

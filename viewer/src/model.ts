@@ -8,7 +8,7 @@ import { addLine } from '../../src/replay/reader';
 
 export interface UnitView {
   id: number; kind: 'bot' | 'base'; faction: number; x: number; y: number;
-  hp: number; maxHp: number; fuel: number; tank: number; ore: number; cargoFuel: number;
+  hp: number; maxHp: number; /** a bot: watt-ticks in its battery; a base: crystal in store */ charge: number; battery: number; ore: number; cargoCrystal: number;
   facing: number; towing: number; linked: boolean;
   /** Name of the program it runs, and of the design it was built as (they differ after a reflash). */
   program: string; design: string; programDesign: number; partsDesign: number; parts: Parts | null;
@@ -16,14 +16,14 @@ export interface UnitView {
   firmware: string;
 }
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
-export interface DepositView { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; initial: number }
-export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; fuel: number }
-export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed' and 'consumed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
+export interface DepositView { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; initial: number }
+export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; crystal: number }
+export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
-export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null }
+export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null; partsDesign: number }
 
-interface PartTable { armour: { hp: number[] }; tank: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
+interface PartTable { armour: { hp: number[] }; battery: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
 const LOOK_BACK = 600; // frames searched for a unit's recent lines
 
 const NONE: readonly ReplayEvent[] = [];
@@ -90,13 +90,13 @@ export class ReplayModel {
   tickOf(i: number): number { return this.frame(i).t; }
 
   private view(row: number[]): UnitView {
-    const [id, kind, faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked, programDesign, partsDesign, firmware = programDesign] = row;
+    const [id, kind, faction, x, y, hp, charge, ore, cargoCrystal, facing, towing, linked, programDesign, partsDesign, firmware = programDesign] = row;
     const built = this.designs.get(partsDesign), parts = built?.parts ?? null;
     const table = this.replay.header.parts as PartTable, base = this.replay.header.rules.base;
     return {
-      id, kind: kind ? 'base' : 'bot', faction, x, y, hp, fuel, ore, cargoFuel, facing, towing, linked: !!linked,
+      id, kind: kind ? 'base' : 'bot', faction, x, y, hp, charge, ore, cargoCrystal, facing, towing, linked: !!linked,
       maxHp: parts ? table.armour.hp[parts.armour] : base.hp,
-      tank: parts ? table.tank.capacity[parts.tank] : 0,
+      battery: parts ? table.battery.capacity[parts.battery] : 0,
       program: this.designs.get(programDesign)?.name ?? (kind ? 'none' : '?'),
       design: kind ? 'base' : built?.name ?? '?', programDesign, partsDesign, parts,
       firmware: this.designs.get(firmware)?.name ?? (kind ? 'none' : '?'),
@@ -120,11 +120,11 @@ export class ReplayModel {
   }
 
   standing(i: number): Standing[] {
-    const out: Standing[] = this.factions.map((f) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, fuel: 0 }));
+    const out: Standing[] = this.factions.map((f) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0 }));
     for (const r of this.frame(i).units) {
       const s = out[r[2]];
       if (!s) continue;
-      if (r[1]) { s.alive = true; s.baseHp = r[5]; s.fuel = r[6]; s.ore = r[7]; } else s.bots++;
+      if (r[1]) { s.alive = true; s.baseHp = r[5]; s.crystal = r[6]; s.ore = r[7]; } else s.bots++;
     }
     return out;
   }
@@ -135,7 +135,7 @@ export class ReplayModel {
     const last = this.lastRow.get(id);
     if (!last) return undefined;
     const v = this.view(last.row);
-    return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame, parts: v.parts };
+    return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame, parts: v.parts, partsDesign: v.partsDesign };
   }
   /** An event in words for the feed, or null for one that is not worth a line. */
   eventText(e: ReplayEvent): string | null {
@@ -147,7 +147,6 @@ export class ReplayModel {
       case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;
       case 'eliminated': return `${name(e.faction)} is eliminated`;
       case 'delivered': return `${name(e.faction)} hauled in the wreck of ${k ? name(k.faction) + ' ' : ''}${what}`;
-      case 'consumed': return `${name(e.faction)} hauled in ${name(e.from)}'s dry ${what}`;
       case 'scrapped': return `${name(e.faction)} scrapped its ${what}`;
       case 'flashed': return e.from !== undefined && e.from !== e.faction ? `${name(e.faction)} took over ${name(e.from)}'s ${what}` : `${name(e.faction)} reflashed its ${what} in the field`;
       default: return null;

@@ -19,20 +19,19 @@
 </header>
 <main id="main">
   <h1>New match</h1>
-  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction uses your own API key and your provider bills you for it.</p>
+  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction is called through this site's AI Gateway, which pays for it; no key is asked for.</p>
 
   <div id="errors" hidden tabindex="-1" role="alert" aria-labelledby="errors-title">
     <h2 id="errors-title">This match cannot start yet</h2>
     <ul id="errors-list"></ul>
   </div>
 
-  <!-- method="post" so that a submit before the script loads can never put a key in the address -->
   <form id="setup" method="post" action="/api/matches" novalidate autocomplete="off">
     <fieldset id="map-field" aria-describedby="map-error">
       <legend>Map</legend>
       <div id="maps" class="maps" role="radiogroup" aria-label="Map"><p class="note" id="maps-loading">Loading maps…</p></div>
       <ul class="legend" aria-hidden="true">
-        <li><i style="--c:#59616b"></i>rock</li><li><i style="--c:#1f4f7a"></i>water</li><li><i style="--c:#d98a3d"></i>ore</li><li><i style="--c:#4cc3d9"></i>fuel well</li><li><i style="--c:#e5484d"></i>base sites</li>
+        <li><i style="--c:#59616b"></i>rock</li><li><i style="--c:#1f4f7a"></i>water</li><li><i style="--c:#d98a3d"></i>ore</li><li><i style="--c:#4cc3d9"></i>crystal</li><li><i style="--c:#e5484d"></i>base sites</li>
       </ul>
       <p class="error" id="map-error" hidden></p>
     </fieldset>
@@ -45,36 +44,19 @@
         <span class="note" id="factions-note" role="status"></span>
       </div>
       <p class="error" id="factions-error" hidden></p>
-      <p class="keynote" id="key-note"><b>What happens to your API key.</b> It is sent once, in the body of this request, over an encrypted connection. The server holds it in memory for this match only, uses it to call the model you named, and drops it when the match ends. It is never stored, never logged, and never written to the replay. This page does not keep it either: it is not put in the address, in browser storage or in the console, and the field is cleared when the match starts.</p>
+      <p class="keynote" id="key-note"><b>Who pays for a model.</b> Models are called through the Cloudflare AI Gateway of whoever runs this site and are paid for from its credits. The spend cap below is what stops a match that costs too much.</p>
     </fieldset>
 
     <fieldset id="commentary-field">
       <legend>Commentary</legend>
       <label class="check" for="commentary-on"><input type="checkbox" id="commentary-on" aria-describedby="commentary-hint">Write a commentary when the match ends</label>
-      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. It uses its own model and API key, and its cost is counted apart from the factions' spend cap.</p>
+      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. Its model is called through the same gateway as the factions', and its cost is counted apart from their spend cap.</p>
       <div class="grid" id="commentary-fields" hidden>
-        <div class="field">
-          <label for="c-adapter">Written by</label>
-          <select id="c-adapter"><option value="anthropic">Anthropic model</option><option value="openai">OpenAI-compatible model</option></select>
-        </div>
         <div class="field">
           <label for="c-model">Model</label>
           <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="c-model-hint c-model-error">
-          <p class="hint" id="c-model-hint">The model name as the provider spells it.</p>
+          <p class="hint" id="c-model-hint">Its name in Cloudflare's model catalogue, such as anthropic/claude-opus-5.5.</p>
           <p class="error" id="c-model-error" hidden></p>
-        </div>
-        <div class="field" id="c-base-url-wrap" hidden>
-          <label for="c-base-url">Base URL (optional)</label>
-          <input type="url" id="c-base-url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" aria-describedby="c-base-url-hint c-base-url-error">
-          <p class="hint" id="c-base-url-hint">For another OpenAI-compatible provider. It must be https and a public host.</p>
-          <p class="error" id="c-base-url-error" hidden></p>
-        </div>
-        <div class="field">
-          <label for="c-key">API key</label>
-          <!-- No name attribute, as for a faction's key: the script reads it; the browser never submits or remembers it. -->
-          <input type="password" id="c-key" maxlength="400" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" data-key aria-describedby="c-key-hint c-key-error">
-          <p class="hint" id="c-key-hint">Used for this commentary only, and handled as a faction's key is. See the note above.</p>
-          <p class="error" id="c-key-error" hidden></p>
         </div>
         <div class="field">
           <label for="c-max-usd">Spending limit, US dollars</label>
@@ -108,6 +90,15 @@
         </div>
       </div>
       <ul id="estimate" aria-label="What this match may cost" aria-live="polite"></ul>
+    </fieldset>
+
+    <fieldset id="access-field" hidden>
+      <legend>Access</legend>
+      <div class="field">
+        <label for="access-code">Access code</label>
+        <input type="password" id="access-code" name="access-code" maxlength="200" autocomplete="current-password" spellcheck="false" autocapitalize="off" aria-describedby="access-code-hint">
+        <p class="hint" id="access-code-hint">A match with a model or a commentary spends the AI credits of whoever runs this site, so it needs their access code. It is sent with this one request and kept nowhere on this page. A server on your own machine may need none.</p>
+      </div>
     </fieldset>
 
     <div class="actions">

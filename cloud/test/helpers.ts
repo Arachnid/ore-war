@@ -4,8 +4,9 @@ import type { TestEnv } from './worker';
 
 export const E = env as unknown as TestEnv;
 export const app = (exports as unknown as { default: { fetch(request: Request): Promise<Response> } }).default;
-export const KEY = 'sk-test-FAKEKEY-0123456789abcdef';
 export const BASE = 'https://ore.example';
+/** The server's access code (vitest.config.ts). `post` sends it when a match is created, unless told otherwise. */
+export const ACCESS = 'test-access-code-0123456789';
 
 let address = 0;
 export const created: string[] = [];
@@ -15,7 +16,7 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
     map: 'faultline',
     rules: { tickCap: 300 },
     factions: [
-      { name: 'Red', adapter: 'anthropic', model: 'claude-test', apiKey: KEY, baseUrl: 'https://api.example.com/v1' },
+      { name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' },
       { name: 'Blue', adapter: 'scripted' },
     ],
     ...over,
@@ -25,7 +26,7 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
 export function post(path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return app.fetch(new Request(`${BASE}${path}`, {
     method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body),
-    headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${++address % 250}`, ...headers },
+    headers: { 'content-type': 'application/json', 'cf-connecting-ip': `203.0.113.${++address % 250}`, ...(path === '/api/matches' ? { authorization: `Bearer ${ACCESS}` } : {}), ...headers },
   }));
 }
 export const get = (path: string): Promise<Response> => app.fetch(new Request(`${BASE}${path}`));
