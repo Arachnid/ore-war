@@ -1,6 +1,6 @@
 // Things a bot program must not be able to do to the host or the match. From the final review.
 import { describe, expect, it } from 'vitest';
-import { compileProgram } from '../src/bot/compile';
+import { compileProgram, warmCompiler } from '../src/bot/compile';
 import { BotInstance } from '../src/bot/runtime';
 import { addDesign, open, world } from './helpers';
 
@@ -152,6 +152,20 @@ export function tick(): void { move(g<i32>(0)); }`);
     expect(r.ok).toBe(false);
     if (!r.ok) expect(r.errors).toMatch(/compiler/i);
     expect((await compileProgram(FINE + ' // after a crash')).ok).toBe(true);
+  }, 60_000);
+
+  it('the compiler can be loaded ahead of the first compile, and again after it was stopped', async () => {
+    expect(await warmCompiler()).toBe(true);
+    expect(await warmCompiler()).toBe(true);
+    expect((await compileProgram(FINE + ' // after warming')).ok).toBe(true);
+    // A timeout stops the worker. Loading its replacement is not counted against the next program's time:
+    // warming and compiling at once both wait for the one load.
+    let src = '@inline function b0(x: i32): i32 { return x + 1; }\n';
+    for (let i = 1; i <= 18; i++) src += `@inline function b${i}(x: i32): i32 { return b${i - 1}(b${i - 1}(x)); }\n`;
+    expect((await compileProgram(src + 'export function tick(): void { move(b18(posX())); }', undefined, { timeoutMs: 1000 })).ok).toBe(false);
+    const [warm, r] = await Promise.all([warmCompiler(), compileProgram(FINE + ' // while warming')]);
+    expect(warm).toBe(true);
+    expect(r.ok).toBe(true);
   }, 60_000);
 
   it('source that keeps the compiler busy too long is rejected, and the next compile works', async () => {
