@@ -11,6 +11,8 @@
     "build:viewer": "vite build viewer",
     "typecheck": "tsc --noEmit",
     "coverage": "vitest run --coverage",
+    "coverage:shard": "ORE_WAR_SHARD=1 vitest run --coverage --reporter=blob --reporter=default",
+    "coverage:merge": "vitest run --merge-reports --coverage",
     "test:cloud": "vitest run --root cloud",
     "typecheck:cloud": "tsc --noEmit -p cloud"
   },
