@@ -1,13 +1,14 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { cutPath, watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 
-export type { AdapterName as Adapter, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
+export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
 export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo };
 
 export const API = '/api';
 
-/** The app's own addresses, in one place. `watch` is the viewer's live and explorer page. */
-export const ROUTES = { gallery: '/', newMatch: '/new', watch: watchPath };
+/** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
+ *  playing the commentator's cut of the match. */
+export const ROUTES = { gallery: '/', newMatch: '/new', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }

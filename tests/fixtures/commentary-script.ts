@@ -36,9 +36,10 @@ export const shortCommentary = (text = 'Both bases sit and wait for their bots.'
 ];
 
 export interface FakeModel { url: string; calls: { key: string; body: any }[]; close(): void }
-/** A stand-in for an OpenAI-compatible endpoint that plays a script, one reply per request, each after `delayMs`.
- *  A number is an HTTP error status. Like a careless endpoint, it repeats the key it was sent in what "the model" says. */
-export async function fakeOpenAi(script: (Block[] | number)[], delayMs = 0): Promise<FakeModel> {
+/** A stand-in for an OpenAI-compatible endpoint that plays a script, one reply per request; no reply is sent
+ *  before `gate` settles. A number is an HTTP error status. Like a careless endpoint, it repeats the key it was
+ *  sent in what "the model" says. */
+export async function fakeOpenAi(script: (Block[] | number)[], gate: Promise<void> = Promise.resolve()): Promise<FakeModel> {
   const calls: FakeModel['calls'] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -47,14 +48,14 @@ export async function fakeOpenAi(script: (Block[] | number)[], delayMs = 0): Pro
       const key = String(req.headers.authorization).replace(/^Bearer /, '');
       calls.push({ key, body: JSON.parse(raw) });
       const step = script[calls.length - 1] ?? [say('done')];
-      setTimeout(() => {
+      void gate.then(() => {
         res.setHeader('content-type', 'application/json');
         if (typeof step === 'number') { res.writeHead(step); res.end(JSON.stringify({ error: { message: `bad credentials ${key}` } })); return; }
         const tool_calls = step.flatMap((b) => (b.type === 'tool_use' ? [{ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input) } }] : []));
         const content = `echo ${key} ` + step.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join(' ');
         res.writeHead(200);
         res.end(JSON.stringify({ choices: [{ finish_reason: tool_calls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content, ...(tool_calls.length ? { tool_calls } : {}) } }], usage: { prompt_tokens: 500, completion_tokens: 80 } }));
-      }, delayMs);
+      });
     });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));

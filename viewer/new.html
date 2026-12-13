@@ -46,6 +46,43 @@
       <p class="keynote" id="key-note"><b>What happens to your API key.</b> It is sent once, in the body of this request, over an encrypted connection. The server holds it in memory for this match only, uses it to call the model you named, and drops it when the match ends. It is never stored, never logged, and never written to the replay. This page does not keep it either: it is not put in the address, in browser storage or in the console, and the field is cleared when the match starts.</p>
     </fieldset>
 
+    <fieldset id="commentary-field">
+      <legend>Commentary</legend>
+      <label class="check" for="commentary-on"><input type="checkbox" id="commentary-on" aria-describedby="commentary-hint">Write a commentary when the match ends</label>
+      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. It uses its own model and API key, and its cost is counted apart from the factions' spend cap.</p>
+      <div class="grid" id="commentary-fields" hidden>
+        <div class="field">
+          <label for="c-adapter">Written by</label>
+          <select id="c-adapter"><option value="anthropic">Anthropic model</option><option value="openai">OpenAI-compatible model</option></select>
+        </div>
+        <div class="field">
+          <label for="c-model">Model</label>
+          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="c-model-hint c-model-error">
+          <p class="hint" id="c-model-hint">The model name as the provider spells it.</p>
+          <p class="error" id="c-model-error" hidden></p>
+        </div>
+        <div class="field" id="c-base-url-wrap" hidden>
+          <label for="c-base-url">Base URL (optional)</label>
+          <input type="url" id="c-base-url" maxlength="300" autocomplete="off" spellcheck="false" placeholder="https://api.openai.com/v1" aria-describedby="c-base-url-hint c-base-url-error">
+          <p class="hint" id="c-base-url-hint">For another OpenAI-compatible provider. It must be https and a public host.</p>
+          <p class="error" id="c-base-url-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="c-key">API key</label>
+          <!-- No name attribute, as for a faction's key: the script reads it; the browser never submits or remembers it. -->
+          <input type="password" id="c-key" maxlength="400" autocomplete="off" spellcheck="false" autocapitalize="off" autocorrect="off" data-key aria-describedby="c-key-hint c-key-error">
+          <p class="hint" id="c-key-hint">Used for this commentary only, and handled as a faction's key is. See the note above.</p>
+          <p class="error" id="c-key-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="c-max-usd">Spending limit, US dollars</label>
+          <input type="text" inputmode="decimal" id="c-max-usd" value="5" aria-describedby="c-max-usd-hint c-max-usd-error">
+          <p class="hint" id="c-max-usd-hint">The commentary stops, keeping what it has written, once it has cost this much at list prices. At most 15.</p>
+          <p class="error" id="c-max-usd-error" hidden></p>
+        </div>
+      </div>
+    </fieldset>
+
     <fieldset>
       <legend>Limits</legend>
       <div class="grid">
