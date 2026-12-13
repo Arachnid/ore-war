@@ -18,6 +18,8 @@ export const TEST_API: ApiFn[] = [
   f('world(w: i32, h: i32): void', 'Start an empty w×h world (8..64). Call first. Factions 0..3 exist, with no bases.'),
   f('wall(x: i32, y: i32): void', 'Put a mountain in a cell: it stops movement and sight.'),
   f('water(x: i32, y: i32): void', 'Put water in a cell: it stops movement only.'),
+  f('forest(x: i32, y: i32): void', `Put a tree in a cell: it stops movement, sight and shots, like a mountain, until bots shoot its ${RULES.forestHp} hit points away with fireAt.`),
+  f('forestHp(x: i32, y: i32): i32', 'Hit points of the tree in a cell, or 0 if there is none (never was, or felled).'),
   f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or CRYSTAL deposit in a cell.'),
   f('base(faction: i32, x: i32, y: i32): i32', 'Give a faction a base. Returns its unit id.'),
   f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
@@ -127,12 +129,14 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         if (match) { fail('world() may only be called once'); return; }
         if (!(w >= 8 && w <= 64 && h >= 8 && h <= 64)) { fail('world size must be 8..64'); return; }
         match = new Match({
-          map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), deposits: [], sites: [] },
+          map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), forest: new Uint8Array(w * h), deposits: [], sites: [] },
           seed: 1, factions: [0, 1, 2, 3].map((i) => ({ name: 'f' + i, site: null })),
         });
       },
       wall: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.walls[y * m.map.width + x] = 1; },
       water: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.water[y * m.map.width + x] = 1; },
+      forest: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.forest[y * m.map.width + x] = m.rules.forestHp; },
+      forestHp: (x, y) => { const m = need(); return m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height ? m.map.forest[y * m.map.width + x] : 0; },
       deposit: (x, y, kind, amount) => {
         const m = need(); if (!m) return;
         if (x < 0 || y < 0 || x >= m.map.width || y >= m.map.height || amount <= 0) { fail('deposit must be inside the world with a positive amount'); return; }
