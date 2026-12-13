@@ -26,6 +26,7 @@
     "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",
     "@vitest/coverage-v8": "^5.1.2",
+    "openskill": "^5.0.1",
     "pixi.js": "^8.23.0",
     "playwright": "^1.63.0",
     "tsx": "^4.23.15",

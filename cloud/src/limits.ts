@@ -11,6 +11,7 @@ export interface LimitVars {
   STOP_GRACE_S?: string;
   DEFAULT_SPEND_CAP_USD?: string;
   MAX_SPEND_CAP_USD?: string;
+  MAX_COMMENTARY_USD?: string;
   MAX_BODY_BYTES?: string;
   MAX_FACTIONS?: string;
   RATE_LIMIT_MAX?: string;
@@ -29,6 +30,7 @@ export interface Limits {
   stopGraceMs: number;
   defaultSpendCapUsd: number;
   maxSpendCapUsd: number;
+  maxCommentaryUsd: number;
   maxBodyBytes: number;
   maxFactions: number;
   rateMax: number;
@@ -53,6 +55,7 @@ export function limitsOf(env: LimitVars = {}): Limits {
     stopGraceMs: num(env.STOP_GRACE_S, 180) * 1000,
     defaultSpendCapUsd: num(env.DEFAULT_SPEND_CAP_USD, SPEND_CAPS.defaultUsd),
     maxSpendCapUsd: num(env.MAX_SPEND_CAP_USD, SPEND_CAPS.maxUsd),
+    maxCommentaryUsd: Math.min(num(env.MAX_COMMENTARY_USD, LIMITS.commentary.max.maxUsd), LIMITS.commentary.max.maxUsd), // the runner's ceiling; a var can only lower it
     maxBodyBytes: num(env.MAX_BODY_BYTES, 16384),
     maxFactions: num(env.MAX_FACTIONS, 8),
     rateMax: num(env.RATE_LIMIT_MAX, 6),

@@ -2,7 +2,7 @@
 // the budget maxima); this is the cheap first gate and the place the Worker's own limits apply.
 // Nothing from Workers here: the local stand-in (scripts/dev-hosted.ts) uses it too.
 import type { CreateMatchBody } from '../../src/server/api';
-import type { AdapterName as Adapter, FactionRequest, MatchRequest } from '../../src/server/protocol';
+import { LIMITS, type AdapterName as Adapter, type CommentaryRequest, type FactionRequest, type MatchRequest } from '../../src/server/protocol';
 import type { Limits } from './limits';
 
 export class BadRequest extends Error {
@@ -42,10 +42,35 @@ function faction(v: unknown, i: number): FactionRequest {
   return out;
 }
 
+/** The commentator: a model by its catalogue name, and budgets. The runner holds the budgets to its own maxima; the
+ *  spending limit is always sent, held here to the Worker's (MAX_COMMENTARY_USD). */
+function commentary(v: unknown, limits: Limits): CommentaryRequest {
+  const where = 'commentary';
+  if (limits.maxCommentaryUsd <= 0) throw new BadRequest(`${where}: this server writes no commentaries`);
+  if (!isObject(v)) throw new BadRequest(`${where}: must be an object`);
+  onlyKeys(v, ['model', 'effort', 'budgets'], where);
+  const out: CommentaryRequest = { model: text(v.model, `${where}.model`, 120, /^[\w.:\/@-]+$/) };
+  if (v.effort !== undefined) out.effort = text(v.effort, `${where}.effort`, 20, /^[a-z]+$/);
+  const budgets: NonNullable<CommentaryRequest['budgets']> = {};
+  if (v.budgets !== undefined) {
+    if (!isObject(v.budgets)) throw new BadRequest(`${where}.budgets: must be an object`);
+    onlyKeys(v.budgets, ['toolCalls', 'outputTokens', 'maxUsd'], `${where}.budgets`);
+    for (const k of ['toolCalls', 'outputTokens', 'maxUsd'] as const) {
+      const n = v.budgets[k];
+      if (n === undefined) continue;
+      if (typeof n !== 'number' || !Number.isFinite(n) || n <= 0) throw new BadRequest(`${where}.budgets.${k}: must be a number above 0`);
+      budgets[k] = n;
+    }
+  }
+  budgets.maxUsd = Math.min(budgets.maxUsd ?? LIMITS.commentary.defaults.maxUsd, limits.maxCommentaryUsd);
+  out.budgets = budgets;
+  return out;
+}
+
 /** The request for the runner (rebuilt field by field, so nothing unexpected passes through) and the gallery flag. */
 export function validateCreate(body: unknown, limits: Limits): { request: MatchRequest & { seed: number; spendCapUsd: number }; isPublic: boolean } {
   if (!isObject(body)) throw new BadRequest('the body must be a JSON object');
-  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'public'], 'match');
+  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'commentary', 'public'], 'match');
   const map = text(body.map, 'map', 64, /^[a-z0-9][a-z0-9-]*$/);
 
   let seed: number;
@@ -95,6 +120,7 @@ export function validateCreate(body: unknown, limits: Limits): { request: MatchR
   const request: MatchRequest & { seed: number; spendCapUsd: number } = { map, seed, factions, spendCapUsd };
   if (rules) request.rules = rules;
   if (budgets) request.budgets = budgets;
+  if (body.commentary !== undefined) request.commentary = commentary(body.commentary, limits);
   return { request, isPublic: body.public !== false };
 }
 

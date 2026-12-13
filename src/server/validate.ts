@@ -6,7 +6,7 @@ import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
-import { LIMITS, type FactionRequest, type MatchRequest } from './protocol';
+import { LIMITS, type CommentaryCaps, type CommentaryRequest, type FactionRequest } from './protocol';
 
 /** A request the runner will not serve. The message goes to the caller. */
 export class RequestError extends Error {
@@ -20,9 +20,11 @@ export interface ValidMatch {
   budgets: Budgets;
   factions: FactionRequest[];
   spendCapUsd?: number;
+  /** The commentator and its budgets, each set and within the limits. */
+  commentary?: CommentaryRequest & { budgets: CommentaryCaps };
 }
 export interface ValidateOptions {
-  mapsDir: string; maxBudgets?: Budgets;
+  mapsDir: string; maxBudgets?: Budgets; maxCommentary?: CommentaryCaps;
   /** Whether the runner has a gateway to call models through. Without one only scripted factions can play. */
   models: boolean;
 }
@@ -34,10 +36,44 @@ function onlyKeys(v: Record<string, unknown>, allowed: string[], what: string): 
 const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'none'];
 const FACTION_KEYS = ['name', 'adapter', 'model', 'vision', 'effort'];
 const BUDGET_KEYS = Object.keys(DEFAULT_BUDGETS) as (keyof Budgets)[];
+const COMMENTARY_KEYS = ['model', 'effort', 'budgets'];
+const CAP_KEYS = Object.keys(LIMITS.commentary.max) as (keyof CommentaryCaps)[];
+
+const NO_GATEWAY = 'this server has no AI Gateway set, so only scripted factions can play here, and no commentary can be written';
+/** A model's name and effort, as a faction and the commentator both give them. */
+function checkModel(f: Record<string, unknown>, what: string, who: string, o: ValidateOptions): void {
+  if (typeof f.model !== 'string' || !MODEL_ID.test(f.model)) return bad(`${what}.model: ${who} needs the model's name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5"`);
+  if (!o.models) throw new RequestError(503, NO_GATEWAY);
+  if (f.effort !== undefined && (typeof f.effort !== 'string' || !EFFORTS.includes(f.effort))) return bad(`${what}.effort: must be one of ${EFFORTS.join(', ')}`);
+}
+
+/** The commentator a request asks for, with every budget filled in and none above the server's. */
+function checkCommentary(c: unknown, o: ValidateOptions): NonNullable<ValidMatch['commentary']> {
+  const what = 'commentary';
+  if (!isObject(c)) return bad(`${what}: must be an object (leave it out for a match with no commentary)`);
+  onlyKeys(c, COMMENTARY_KEYS, what);
+  checkModel(c, what, 'the commentator', o);
+  const max = o.maxCommentary ?? LIMITS.commentary.max;
+  const budgets: CommentaryCaps = { ...LIMITS.commentary.defaults };
+  if (c.budgets !== undefined) {
+    if (!isObject(c.budgets)) return bad(`${what}.budgets: must be an object`);
+    onlyKeys(c.budgets, CAP_KEYS, `${what}.budgets`);
+    for (const k of CAP_KEYS) {
+      const v = c.budgets[k];
+      if (v === undefined) continue;
+      if (k === 'maxUsd' ? typeof v !== 'number' || !Number.isFinite(v) || v <= 0 : typeof v !== 'number' || !Number.isInteger(v) || v < 1) return bad(`${what}.budgets.${k}: must be ${k === 'maxUsd' ? 'a number of dollars above 0' : 'a whole number, 1 or more'}`);
+      budgets[k] = v as number;
+    }
+  }
+  for (const k of CAP_KEYS) budgets[k] = Math.min(budgets[k], max[k]);
+  return {
+    model: c.model as string, budgets, ...(c.effort !== undefined ? { effort: c.effort as string } : {}),
+  };
+}
 
 export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMatch {
   if (!isObject(body)) return bad('the request body must be a JSON object');
-  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd'], 'request');
+  onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'commentary'], 'request');
 
   // The map is a name, never a path: only letters, digits, "-" and "_" get as far as the file system.
   const named = typeof body.map === 'string' ? /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(\.json)?$/.exec(body.map) : null;
@@ -90,17 +126,16 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
       factions.push({ name: f.name, adapter: 'scripted' });
       continue;
     }
-    if (typeof f.model !== 'string' || !MODEL_ID.test(f.model)) return bad(`${what}.model: a model faction needs the model's name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5"`);
-    if (!o.models) throw new RequestError(503, 'this server has no AI Gateway set, so only scripted factions can play here');
+    checkModel(f, what, 'a model faction', o);
     if (f.vision !== undefined && typeof f.vision !== 'boolean') return bad(`${what}.vision: must be true or false`);
-    if (f.effort !== undefined && (typeof f.effort !== 'string' || !EFFORTS.includes(f.effort))) return bad(`${what}.effort: must be one of ${EFFORTS.join(', ')}`);
     factions.push({
-      name: f.name, adapter: f.adapter, model: f.model, ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
+      name: f.name, adapter: f.adapter, model: f.model as string, ...(f.vision ? { vision: true } : {}), ...(f.effort !== undefined ? { effort: f.effort as string } : {}),
     });
   }
   try { loadMap(map, factions.length); } catch (e) { return bad(`map: ${(e as Error).message}`); }
 
   const cap = body.spendCapUsd;
   if (cap !== undefined && (typeof cap !== 'number' || !Number.isFinite(cap) || cap <= 0)) return bad('spendCapUsd: must be a number of dollars above 0');
-  return { mapName: named[1], map, seed, rules, tickCap: rules.tickCap ?? RULES.tickCap, budgets, factions, ...(cap !== undefined ? { spendCapUsd: cap as number } : {}) };
+  const commentary = body.commentary === undefined ? undefined : checkCommentary(body.commentary, o);
+  return { mapName: named[1], map, seed, rules, tickCap: rules.tickCap ?? RULES.tickCap, budgets, factions, ...(cap !== undefined ? { spendCapUsd: cap as number } : {}), ...(commentary ? { commentary } : {}) };
 }

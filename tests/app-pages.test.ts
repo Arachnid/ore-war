@@ -64,6 +64,30 @@ describe('gallery', () => {
     await page.screenshot({ path: join(root, 'out/app-gallery-desktop.png'), fullPage: true });
   });
 
+  it('marks a match that has a cut, links to it, and shows the commentator\'s name as text', async () => {
+    const id = fakeId(107), evil = '<img src=x onerror="window.__xss=1">';
+    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[1].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 0.4, error: 'the tool-call budget ran out; what was written is kept', notesUrl: `/api/matches/${fakeId(106)}/notes`, shotsUrl: null };
+    api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
+    api.running[0].status = 'commentary';
+    api.running[0].commentary = { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null };
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#matches article.match');
+    const first = rowsOf('#matches').first();
+    expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
+    expect(await first.locator('.status.cut').innerText()).toBe('Has a cut');
+    expect(await first.locator('.status.cut').getAttribute('title')).toBe(`A commentary by ${evil}`);
+    expect(await first.locator('a.cut').innerText()).toBe('Watch the cut');
+    expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
+    expect(await first.locator('a.watch').getAttribute('href')).toBe(`/m/${id}`);
+    // Notes without shots are no cut; nor is a commentary that failed, or one still being written.
+    expect(await page.locator('#matches a.cut').count()).toBe(1);
+    expect(await page.locator('#matches img, #running a.cut').count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
+    expect(await rowsOf('#running').first().locator('.status.live').innerText()).toBe('Over; commentary being written');
+    await page.screenshot({ path: join(root, 'out/app-gallery-cut.png'), fullPage: true });
+  });
+
   it('lists running matches apart from the finished ones', async () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#running article.match');
@@ -320,6 +344,42 @@ describe('new match form', () => {
     await openForm();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-new-mobile.png'), fullPage: true });
+  });
+
+  it('asks for a commentary only when told to: its fields, its errors and its request', async () => {
+    await openForm();
+    // Off by default: nothing of it shows, and nothing of it is sent.
+    expect(await page.locator('#commentary-on').isChecked()).toBe(false);
+    expect(await page.locator('#commentary-fields').isHidden()).toBe(true);
+    await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
+    await page.locator('#commentary-on').check();
+    for (const id of ['c-model', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
+    expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
+    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is counted apart from the match: one session of at most 200 tool calls/);
+
+    // What is wrong with it, by field.
+    await page.locator('#c-model').fill('');
+    await page.locator('#c-max-usd').fill('16');
+    await page.locator('#start').click();
+    expect(await summary()).toEqual([
+      'Commentary: say which model writes it, for example anthropic/claude-opus-5.5.',
+      'Commentary: the spending limit must be an amount in dollars above 0 and no more than 15, for example 5.',
+    ]);
+    expect(await page.locator('#c-max-usd').getAttribute('aria-invalid')).toBe('true');
+    expect(await page.locator('#c-model-error').innerText()).toMatch(/say which model writes it/);
+    await page.locator('#errors-list a').nth(0).click();
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('c-model');
+    expect(api.posts).toEqual([]);
+
+    await page.locator('#c-model').fill('openai/gpt-x');
+    await page.locator('#c-max-usd').fill('2.5');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.posts).toEqual([{
+      map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
+      commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
+    }]);
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

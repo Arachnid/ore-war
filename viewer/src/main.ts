@@ -1,10 +1,11 @@
 import { parseReplay } from '../../src/replay/reader';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
-import { openCut, type CutHost } from './director-view';
+import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
-import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { matchPath, notesPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { offerCut, settled } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
 import { NotesView } from './notes-view';
@@ -17,6 +18,12 @@ import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
 const message = document.getElementById('message')!;
+/** A dropped file larger than this is no shots file (the director refuses one over 2 MB as it is). */
+const MAX_DROPPED = 4_000_000;
+/** A recording waits this long at most for its notes file before it starts without. */
+const NOTES_WAIT_MS = 10_000;
+/** Settles when the notes file the page was asked for (`?notes=`) has been loaded or refused. */
+let notesAsked: Promise<unknown> = Promise.resolve();
 
 function say(text: string, extra?: Node): void {
   const p = document.createElement('div');
@@ -43,14 +50,52 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
   // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
-  const arena = (window as unknown as { __arena: CutHost & { director?: unknown } }).__arena;
+  const arena = (window as unknown as { __arena: CutHost & { director?: DirectorView | null } }).__arena;
+  // A recording starts by itself: the notes it was given are there before it does (or have been refused).
+  if (params.get('record') === '1' || params.get('record') === 'wait') await Promise.race([notesAsked, new Promise((ok) => setTimeout(ok, NOTES_WAIT_MS))]);
   arena.director = await openCut(params, bytes, arena, message);
+  // A shots file dropped on the page plays over this replay at once, in place of any cut there was. It is told
+  // from a notes file as notes-view.ts tells them (`shots` and no `notes`); every other file is left to that.
+  window.addEventListener('drop', async (e) => {
+    const file = e.dataTransfer?.files[0];
+    if (!file || file.size > MAX_DROPPED) return;
+    try { const j = JSON.parse(await file.text()); if (!j || typeof j !== 'object' || !('shots' in j) || 'notes' in j) return; } catch { return; }
+    const url = URL.createObjectURL(file);
+    try {
+      const cut = await openCut(new URLSearchParams({ shots: url, play: '1' }), bytes, arena, message);
+      if (!cut) return; // refused, with the reasons on the page: a cut that was playing stays
+      arena.director?.destroy();
+      arena.director = cut;
+      delete message.dataset.cut;
+      message.hidden = true;
+    } finally { URL.revokeObjectURL(url); }
+  });
+}
+
+/** A hosted match followed live has ended with a commentary. Once the server has its files: offer the cut, and
+ *  show the notes over the match, checked against the saved replay (the page has only had its lines so far). */
+async function afterCommentary(id: string): Promise<void> {
+  const c = (await settled(id))?.commentary;
+  if (!c) return;
+  if (c.shotsUrl) offerCut(id, !!c.notesUrl);
+  if (!c.notesUrl) return;
+  const page = window as unknown as { __arena?: { ready?: boolean; notes?: NotesView } };
+  for (let i = 0; i < 100 && !page.__arena?.ready; i++) await new Promise((ok) => setTimeout(ok, 200));
+  const notes = page.__arena?.notes;
+  if (!notes) return; // the explorer never opened: a match with no tick
+  try {
+    const res = await fetch(replayPath(encodeURIComponent(id)));
+    if (!res.ok) return;
+    notes.useReplay(new Uint8Array(await res.arrayBuffer()));
+    await notes.fromUrl(notesPath(encodeURIComponent(id)));
+  } catch { /* the notes stay a reload away */ }
 }
 
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
- *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had. */
-function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null): void {
-  let opened = false, failures = 0, connected = false;
+ *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had.
+ *  `id`: the hosted match this is, if it is one. */
+function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null, id?: string): void {
+  let opened = false, failures = 0, connected = false, commented = false;
   source.onConnection((up) => { connected ||= up; });
   source.onError((_m, fatal) => {
     // Only a stream that never came up at all is given up on: one that drops is being re-made.
@@ -62,6 +107,7 @@ function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null 
   });
   new LiveSession(source, {
     onChange: (s) => {
+      if (id && !commented && s.state.phase === 'done' && s.state.commentary?.state === 'done') { commented = true; void afterCommentary(id); }
       if (opened) return;
       const { head, detail } = liveText(s.state), over = s.state.phase === 'done' || s.state.phase === 'failed';
       say(`${head} · ${detail}${s.state.phase === 'done' ? ' · no ticks were recorded' : ''}`, over ? undefined : stop ?? undefined);
@@ -99,7 +145,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   scene.app.ticker.add(() => agents.flush());
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);
-  if (params.get('notes')) void notes.fromUrl(params.get('notes')!);
+  if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);
 
   // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
@@ -144,13 +190,20 @@ async function watch(id: string): Promise<void> {
     if (res.ok) info = await res.json() as MatchInfo;
   } catch { /* the stream below says so if the server cannot be reached */ }
   if (info?.status === 'done' || info?.status === 'failed') {
-    if (info.replayUrl) return load(info.replayUrl);
+    if (info.replayUrl) {
+      // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
+      const c = info.commentary;
+      if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));
+      await load(info.replayUrl);
+      if (c?.shotsUrl && !params.has('shots')) offerCut(id, !!c.notesUrl);
+      return;
+    }
     say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
     return;
   }
   // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
-  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id));
+  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);
 }
 
 // A page at /m/<id> (or ?match=<id>) is a hosted match on this origin; ?live=<replay-url>&rate= plays a recorded

@@ -109,6 +109,12 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const listed = (await gallery()).matches.find((m) => m.id === id)!;
     expect(listed).toMatchObject({ status: 'done', map: 'faultline', ticks: 1500, tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
     expect(listed.factions.map((f) => f.model)).toEqual(['scripted', 'scripted']);
+    // The ratings: served here as by the Worker. One model against itself counts, and moves nothing.
+    expect(listed.rated).toBe(true);
+    const rated = async (path: string) => { const r = await fetch(`${hosted.url}${path}`); return [r.status, await r.json()]; };
+    expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0 }]);
+    expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
+    expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
     await page.goto(`${hosted.url}/`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
@@ -206,6 +212,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(stored.join('\n')).not.toContain(marker);
     expect(logs.join('\n')).not.toContain(marker);
     expect(JSON.stringify([await info(id), await gallery()])).not.toContain(marker);
+    expect((await info(id)).rated).toBe(false); // its own base URL, and stopped by hand
     expect(JSON.stringify(await context.storageState())).not.toContain(marker);
     await context.close();
   }, 240_000);

@@ -3,12 +3,15 @@ import { HARNESS, RULES } from '../../../src/config';
 import { PRICES } from '../../../src/harness/spend';
 import { SPEND_CAPS } from '../../../src/server/api';
 import { LIMITS as RUNNER } from '../../../src/server/protocol';
-import type { Adapter, FactionRequest, MatchRequest } from './api';
+import type { Adapter, CommentaryRequest, FactionRequest, MatchRequest } from './api';
 
 /** One faction as typed: every field as the text in its input. */
 export interface FactionForm { name: string; adapter: Adapter; model: string; vision: boolean }
-export interface MatchForm { map: string; seed: string; tickCap: string; spendCapUsd: string; factions: FactionForm[] }
-/** `field` names an input: `map`, `seed`, `tickCap`, `spendCapUsd`, `factions`, or `factions.<n>.<name|model>`. */
+/** The commentator as typed. `on` false: no commentary is asked for, and the rest is not looked at. */
+export interface CommentaryForm { on: boolean; model: string; maxUsd: string }
+export interface MatchForm { map: string; seed: string; tickCap: string; spendCapUsd: string; factions: FactionForm[]; commentary?: CommentaryForm }
+/** `field` names an input: `map`, `seed`, `tickCap`, `spendCapUsd`, `factions`, `factions.<n>.<name|model>`,
+ *  or `commentary.<model|maxUsd>`. */
 export interface FieldError { field: string; message: string }
 
 export const LIMITS = {
@@ -19,6 +22,8 @@ export const LIMITS = {
   maxSpendUsd: SPEND_CAPS.maxUsd,
   defaultSpendUsd: SPEND_CAPS.defaultUsd,
   nameChars: 24, modelChars: 100,
+  /** A commentary's own spending limit: what the form starts with, and the most the server allows. */
+  commentaryUsd: RUNNER.commentary.defaults.maxUsd, maxCommentaryUsd: RUNNER.commentary.max.maxUsd, commentaryToolCalls: RUNNER.commentary.max.toolCalls,
   maxSeed: 0xffffffff,
 };
 import { MODEL_ID } from '../../../src/harness/adapters/gateway';
@@ -62,6 +67,14 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
     const seed = whole(form.seed);
     if (seed === null || seed > LIMITS.maxSeed) bad('seed', `The seed must be a whole number from 0 to ${LIMITS.maxSeed}, or left empty.`);
   }
+  const c = form.commentary;
+  if (c?.on) {
+    const who = 'Commentary', model = c.model.trim();
+    if (!model) bad('commentary.model', `${who}: say which model writes it, for example ${KNOWN_MODELS[0]}.`);
+    else if (model.length > LIMITS.modelChars || !MODEL_ID.test(model)) bad('commentary.model', `${who}: use the model's name in Cloudflare's catalogue, which has the provider first, for example ${KNOWN_MODELS[0]}.`);
+    const usd = /^\d{1,4}(\.\d{1,2})?$/.test(c.maxUsd.trim()) ? Number(c.maxUsd.trim()) : null;
+    if (usd === null || usd <= 0 || usd > LIMITS.maxCommentaryUsd) bad('commentary.maxUsd', `${who}: the spending limit must be an amount in dollars above 0 and no more than ${LIMITS.maxCommentaryUsd}, for example ${LIMITS.commentaryUsd}.`);
+  }
   return errors;
 }
 
@@ -74,12 +87,15 @@ export function buildRequest(form: MatchForm): MatchRequest {
     out.vision = f.vision;
     return out;
   });
+  const c = form.commentary;
+  const commentary: CommentaryRequest | null = c?.on ? { model: c.model.trim(), budgets: { maxUsd: Number(c.maxUsd.trim()) } } : null;
   return {
     map: form.map,
     ...(form.seed.trim() ? { seed: Number(form.seed.trim()) } : {}),
     rules: { tickCap: Number(form.tickCap.trim()) },
     factions,
     ...(form.factions.some(isModel) ? { spendCapUsd: Number(form.spendCapUsd.trim()) } : {}),
+    ...(commentary ? { commentary } : {}),
   };
 }
 

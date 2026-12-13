@@ -1,5 +1,5 @@
 // What the page shows of a match in progress: a LIVE mark with the phase, the tick the runner has reached and
-// what the agents have spent, and a button that follows the newest tick. Reads `controller.live`; acts only
+// what the agents have spent, how its commentary is coming on, and a button that follows the newest tick. Reads `controller.live`; acts only
 // through the controller. Its elements and their styles are made here, so the page itself does not change.
 import { stopMatch } from './app/api';
 import { forgetStopToken, stopTokenFor } from './app/stop-token';
@@ -14,6 +14,8 @@ const STYLE = `
   #live b::before { content: ''; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: currentColor; margin-right: 6px; animation: live-pulse 1.4s ease-in-out infinite; }
   #live.over b { color: var(--dim); } #live.over b::before { animation: none; }
   #live.failed span { color: #f87171; white-space: normal; max-width: 320px; }
+  #live.commentary b { color: var(--accent); }
+  #live.over span { white-space: normal; max-width: 420px; }
   #live.away b::before { animation: none; opacity: 0.4; }
   @keyframes live-pulse { 50% { opacity: 0.25; } }
   @media (prefers-reduced-motion: reduce) { #live b::before { animation: none; } }
@@ -26,11 +28,16 @@ export function liveText(live: LiveState): { head: string; detail: string } {
   const total = spent.reduce((a, b) => a + b, 0);
   const spend = spent.length && total > 0 ? ` · spent ${money(total)}` : '';
   const ticks = live.tickCap ? `tick ${live.tick} / ${live.tickCap}` : `tick ${live.tick}`;
+  // The commentary's own words: what it has written, or why there is none. Text from the server, shown as text.
+  const c = live.commentary;
+  const written = c ? `${c.notes} ${c.notes === 1 ? 'note' : 'notes'}, ${c.shots} ${c.shots === 1 ? 'shot' : 'shots'}` : '';
+  const commentary = !c ? '' : c.state === 'failed' ? ` · no commentary: ${c.message ?? 'it failed'}` : c.state === 'done' ? ` · commentary: ${written}${c.finished === false ? ' (cut short)' : ''}` : '';
   switch (live.phase) {
     case 'connecting': return { head: 'LIVE', detail: live.error ?? 'connecting…' };
     case 'prep': return { head: 'LIVE', detail: `prep: the agents are writing their programs${spend}` };
     case 'running': return { head: 'LIVE', detail: `${live.connected ? 'running' : live.error ?? 'reconnecting…'} · ${ticks}${spend}` };
-    case 'done': return { head: 'ENDED', detail: `${ticks}${spend}` };
+    case 'commentary': return { head: 'COMMENTARY', detail: `${live.connected ? 'the match is over; the commentator is studying it' : live.error ?? 'reconnecting…'} · ${written || 'starting'}${typeof c?.usd === 'number' && c.usd > 0 ? ` · spent ${money(c.usd)}` : ''}` };
+    case 'done': return { head: 'ENDED', detail: `${ticks}${spend}${commentary}` };
     case 'failed': return { head: 'FAILED', detail: live.error ?? 'the match failed' };
   }
 }
@@ -67,12 +74,13 @@ export class LiveView {
     this.shown = key;
     this.box.hidden = !live;
     const open = !!live && live.phase !== 'done' && live.phase !== 'failed';
-    this.button.hidden = !open;
+    this.button.hidden = !open || live.phase === 'commentary'; // no newer tick will come
     if (this.stop) this.stop.hidden = !open;
     if (!live) return;
     const { head, detail } = liveText(live);
     this.head.textContent = head; this.detail.textContent = detail;
-    this.box.className = [live.phase === 'done' ? 'over' : '', live.phase === 'failed' ? 'failed over' : '', open && !live.connected ? 'away' : ''].filter(Boolean).join(' ');
+    this.box.className = [live.phase === 'done' ? 'over' : '', live.phase === 'failed' ? 'failed over' : '', live.phase === 'commentary' ? 'commentary' : '', open && !live.connected ? 'away' : ''].filter(Boolean).join(' ');
+    this.box.dataset.commentary = live.commentary?.state ?? '';
     this.box.dataset.phase = live.phase;
     const spent = live.spend.map((x, i) => `${this.factions[i] ?? `faction ${i}`}: ${typeof x === 'number' ? money(x) : 'unknown'}`).join(' · ');
     this.box.title = spent ? `Spend at list prices: ${spent}` : '';
@@ -91,7 +99,7 @@ export function stopButton(id: string): HTMLButtonElement | null {
   button.id = 'stop';
   const idle = () => { button.disabled = false; button.textContent = 'Stop match'; };
   idle();
-  button.title = 'End this match at its next wake-up. The replay is kept.';
+  button.title = 'End this match at its next wake-up (or its commentary, once the match is over). The replay is kept.';
   button.addEventListener('click', () => {
     button.disabled = true; button.textContent = 'Stopping…';
     stopMatch(id, token).then(() => forgetStopToken(id), (e: unknown) => { idle(); button.title = `The match was not stopped. ${e instanceof Error ? e.message : ''}`; });

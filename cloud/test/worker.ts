@@ -26,6 +26,8 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   private state: FakeState = { request: null, booted: false, up: false, stopped: false, halted: false, connects: [], replays: 0, events: 0 };
   private firstSeq = 1; // the runner numbers its events from 1
   private replayBroken = false;
+  private files: { notes?: string; shots?: string } = {};
+  private filesBroken = false;
 
   // ---- What the Container's Durable Object offers ----
   async boot(): Promise<void> { this.state.booted = this.state.up = true; }
@@ -65,6 +67,11 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       const lines = this.log.flatMap((e) => (e.type === 'lines' ? e.lines : []));
       return new Response(`REPLAY ${JSON.stringify(lines)}`, { headers: { 'content-type': 'application/gzip' } });
     }
+    if (request.method === 'GET' && (url.pathname === '/notes' || url.pathname === '/shots')) {
+      const text = this.files[url.pathname === '/notes' ? 'notes' : 'shots'];
+      if (this.filesBroken) return new Response('no file', { status: 500 });
+      return text === undefined ? Response.json({ error: 'there is none' }, { status: 404 }) : new Response(text, { headers: { 'content-type': 'application/json' } });
+    }
     if (request.method === 'POST' && url.pathname === '/stop') {
       this.state.stopped = true;
       return Response.json({ ok: true });
@@ -91,6 +98,9 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   /** The Container dies. */
   async crash(): Promise<void> { this.down(); }
   async breakReplay(broken: boolean): Promise<void> { this.replayBroken = broken; }
+  /** What `GET /notes` and `GET /shots` answer, as text: the commentary's files. */
+  async setFiles(files: { notes?: string; shots?: string }): Promise<void> { this.files = files; }
+  async breakFiles(broken: boolean): Promise<void> { this.filesBroken = broken; }
   async look(): Promise<FakeState> { return structuredClone(this.state); }
 
   private down(): void {

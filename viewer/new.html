@@ -45,6 +45,26 @@
       <p class="keynote" id="key-note"><b>Who pays for a model.</b> Models are called through the Cloudflare AI Gateway of whoever runs this site and are paid for from its credits. The spend cap below is what stops a match that costs too much.</p>
     </fieldset>
 
+    <fieldset id="commentary-field">
+      <legend>Commentary</legend>
+      <label class="check" for="commentary-on"><input type="checkbox" id="commentary-on" aria-describedby="commentary-hint">Write a commentary when the match ends</label>
+      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. Its model is called through the same gateway as the factions', and its cost is counted apart from their spend cap.</p>
+      <div class="grid" id="commentary-fields" hidden>
+        <div class="field">
+          <label for="c-model">Model</label>
+          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="c-model-hint c-model-error">
+          <p class="hint" id="c-model-hint">Its name in Cloudflare's model catalogue, such as anthropic/claude-opus-5.5.</p>
+          <p class="error" id="c-model-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="c-max-usd">Spending limit, US dollars</label>
+          <input type="text" inputmode="decimal" id="c-max-usd" value="5" aria-describedby="c-max-usd-hint c-max-usd-error">
+          <p class="hint" id="c-max-usd-hint">The commentary stops, keeping what it has written, once it has cost this much at list prices. At most 15.</p>
+          <p class="error" id="c-max-usd-error" hidden></p>
+        </div>
+      </div>
+    </fieldset>
+
     <fieldset>
       <legend>Limits</legend>
       <div class="grid">

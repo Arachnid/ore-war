@@ -47,7 +47,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     if (claimed || runner.busy) { req.resume(); return refuse(res, 409, 'this runner already has a match; it runs one match in its lifetime'); }
     claimed = true;
     try {
-      const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.adapterFor });
+      const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.adapterFor || !!o.commentatorFor });
       send(res, 202, { id: runner.start(match) } satisfies MatchAccepted);
     } catch (e) {
       if (!(e instanceof RequestError)) throw e;
@@ -82,7 +82,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://runner');
     const route = `${req.method} ${url.pathname}`;
-    const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/health': 'GET' };
+    const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };
     if (route === 'GET /health') return send(res, 200, { ok: true, phase: runner.phase, id: runner.id, tick: runner.tick } satisfies HealthReply);
     if (route === 'POST /match') {
       createMatch(req, res).catch((e) => { log(`internal error: ${String((e as Error)?.stack ?? e)}`); if (!res.headersSent) refuse(res, 500, 'internal error'); else res.end(); });
@@ -95,6 +95,13 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
       res.writeHead(200, { 'content-type': 'application/gzip', 'cache-control': 'no-store', 'content-length': String(bytes.length), 'x-match-phase': runner.phase });
       res.end(bytes);
       return;
+    }
+    if (route === 'GET /notes' || route === 'GET /shots') {
+      // The commentary's files, once it is over. Neither exists before that, without a commentary, or when it failed.
+      const what = route === 'GET /notes' ? 'notes' : 'shots', file = runner.finished ? runner[what]() : null;
+      if (file) return send(res, 200, file);
+      const c = runner.commentary;
+      return refuse(res, 404, !runner.busy ? 'there is no match' : c?.state === 'failed' ? `the commentary failed: ${c.message}` : runner.finished ? `this match has no ${what}` : `there are no ${what} yet`);
     }
     if (route === 'POST /stop') {
       req.resume();
