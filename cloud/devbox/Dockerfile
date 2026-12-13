@@ -1,10 +1,11 @@
 # A faction's dev box: OpenCode (the standard coding-agent harness), git, and the game's `orewar` command line.
-# One Container per faction per match (cloud/src/devbox.ts). It has no internet: its model calls, its game commands
-# and its git traffic each go to one host that the Worker answers (outbound handlers), and nothing else gets out.
+# One Container per player, kept for good, its disk saved between matches (cloud/src/devbox.ts). It has no internet:
+# its model calls, its game commands, its git traffic and its saved disk each go to one host that the Worker answers
+# (outbound handlers), and nothing else gets out.
 #   docker build -f cloud/devbox/Dockerfile -t ore-war-devbox .
 ARG NODE_IMAGE=node:22-slim
 FROM ${NODE_IMAGE}
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates \
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
 # Pinned: a new OpenCode is a change to the arena, made on purpose. tsx runs the game's sources as they are.
 ARG OPENCODE_VERSION=1.19.6
@@ -17,7 +18,7 @@ COPY cloud/devbox/orewar /usr/local/bin/orewar
 COPY cloud/devbox/start.sh /usr/local/bin/devbox-start
 COPY --chown=node:node cloud/devbox/opencode.json /home/node/.config/opencode/opencode.json
 COPY --chown=node:node cloud/devbox/AGENTS.md /opt/ore-war/AGENTS.md
-RUN chmod +x /usr/local/bin/orewar /usr/local/bin/devbox-start
+RUN chmod +x /usr/local/bin/orewar /usr/local/bin/devbox-start && mkdir /work && chown node:node /work
 USER node
 WORKDIR /home/node
 # The box has no internet when it runs, so OpenCode's model list and its AI Gateway provider package are fetched

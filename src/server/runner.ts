@@ -10,6 +10,7 @@ import { HARNESS, type Budgets } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
 import { LlmAgent } from '../harness/agent';
+import { debriefPrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor } from '../harness/door';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
@@ -39,6 +40,8 @@ export interface RunnerOptions {
   commentatorFor?: (commentary: CommentaryRequest) => ModelAdapter;
   /** How long a commentary may take before it is ended with what it has. Default: LIMITS.commentary.wallClockMs. */
   commentaryMs?: number;
+  /** How long a dev-box agent's debrief may take. Default: HARNESS.devbox.debriefMs. */
+  debriefMs?: number;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -81,6 +84,10 @@ export class Runner {
   private finalReplay: Uint8Array | null = null;
   private watchers = new Set<() => void>();
   private stopRequested = false;
+  /** Aborted when a stop is requested: ends a dev-box debrief in hand. */
+  private stopper = new AbortController();
+  /** The dev-box agents of the match in hand, debriefed when it is over. */
+  private boxAgents: { agent: OutsideAgent; faction: number; branch?: string }[] = [];
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
   private meters: (Metered | null)[] = [];
@@ -129,6 +136,7 @@ export class Runner {
     if (!this.busy || this.finished) return false;
     if (!this.stopRequested) this.log(`match ${this.id}: stop requested`);
     this.stopRequested = true;
+    this.stopper.abort();
     return true;
   }
 
@@ -240,6 +248,7 @@ export class Runner {
     this.tick = r.ticks;
     this.finalReplay = r.replay;
     const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(why && r.stopped ? { stopped: why } : {}) };
+    await this.debrief(match, result);
     this.forget();
     if (match.commentary) await this.commentate(match.commentary, r.replay, result);
     this.forgetCommentator();
@@ -254,7 +263,33 @@ export class Runner {
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
     const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
     this.secrets.push(box.token);
-    return { name: f.name, model: f.model!, prep: box.setup, makeAgent: (system) => new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs }) };
+    return {
+      name: f.name, model: f.model!, prep: box.setup,
+      makeAgent: (system) => {
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs });
+        this.boxAgents.push({ agent, faction: i, ...(box.branch ? { branch: box.branch } : {}) });
+        return agent;
+      },
+    };
+  }
+
+  /**
+   * Once the match is over, each dev-box agent gets one more turn, its debrief: it hears the result, and keeps what
+   * it wants (merging its match branch into main) and updates its notes for later matches. All at once, each with
+   * its time limit; a stop request ends them. The match's result stands whatever happens here.
+   */
+  private async debrief(match: ValidMatch, result: MatchSummary): Promise<void> {
+    const agents = this.boxAgents;
+    this.boxAgents = [];
+    if (!agents.length || this.stopRequested) return;
+    const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
+    const names = match.factions.map((f) => f.name);
+    await Promise.all(agents.map(async ({ agent, faction, branch }) => {
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)) });
+      const r = await agent.debrief(prompt, ms, this.stopper.signal);
+      const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
+      this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
+    }));
   }
 
   /** The commentary on the finished replay. Whatever comes of it, the match is done and its replay stands. */

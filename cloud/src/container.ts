@@ -14,14 +14,21 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
   pingEndpoint = 'runner/health';
   envVars = { PORT: String(RUNNER_PORT), HOST: '0.0.0.0', AI_GATEWAY_URL: AI_URL };
 
+  /** The longest a runner may live: a little longer than the longest match the room allows. */
+  private readonly lifeS: number;
+
   constructor(ctx: DurableObjectState<{}>, env: Env) {
-    // The room destroys the Container when the match is over. `sleepAfter` is only the backstop if the room never
-    // does: a little longer than the longest match the room allows.
+    // The room destroys the Container when the match is over. `sleepAfter` and the deadline set at boot are the
+    // backstops if it never does. `sleepAfter` alone is not enough: a request in flight that never ends holds it off.
     const limits = limitsOf(env);
-    super(ctx, env, { sleepAfter: Math.ceil((limits.wallClockMs + limits.stopGraceMs) / 1000) + 600 });
+    const lifeS = Math.ceil((limits.wallClockMs + limits.stopGraceMs) / 1000) + 600;
+    super(ctx, env, { sleepAfter: lifeS });
+    this.lifeS = lifeS;
   }
 
   async boot(): Promise<void> {
+    // Before anything that can hang: however this goes, the Container is destroyed at its deadline.
+    await this.schedule(this.lifeS, 'deadline');
     await this.startAndWaitForPorts({ ports: RUNNER_PORT, cancellationOptions: { instanceGetTimeoutMS: 60_000, portReadyTimeoutMS: 60_000 } });
   }
 
@@ -31,6 +38,13 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
   }
 
   async halt(): Promise<void> {
+    await this.destroy();
+  }
+
+  /** Scheduled at boot. */
+  async deadline(): Promise<void> {
+    if (!this.ctx.container?.running) return;
+    console.warn(`runner ${this.ctx.id}: passed its deadline; destroying it`);
     await this.destroy();
   }
 }

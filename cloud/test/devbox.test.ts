@@ -1,7 +1,8 @@
 // Dev boxes: the three hosts a box may reach, the runner's way to its OpenCode, and starting one for a player.
 import { describe, expect, it } from 'vitest';
+import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, gatewayFetch, gitFetch, repoName, type ArtifactsNamespace, type ArtifactsRepo, type DevBoxEnv } from '../src/devbox';
+import { artifactsSnapshot, bootBox, boxFetch, DISK_MAX_BYTES, gatewayFetch, gitFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo, type DevBoxEnv } from '../src/devbox';
 
 const ACCOUNT = 'acct123', TOKEN = 'cfat_worker-token';
 const env: DevBoxEnv = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, AI_GATEWAY_ID: 'default', GATEWAY_ADMIN_TOKEN: TOKEN };
@@ -40,13 +41,35 @@ describe('dev boxes', () => {
     expect((await gitFetch(new Request('http://git.internal/other.git/info/refs'), fakeRepo(null), fetcher)).status).toBe(404);
   });
 
-  it('are reached by the runner by match and faction', async () => {
+  it('are reached by the runner by player, and only for the match they are playing', async () => {
     const names: string[] = [], paths: string[] = [];
-    const DEVBOX = { idFromName: (n: string) => (names.push(n), n), get: () => ({ fetch: async (r: Request) => (paths.push(new URL(r.url).pathname + new URL(r.url).search), new Response('hi')) }) } as unknown as DurableObjectNamespace;
-    expect(await (await boxFetch(new Request('http://box.internal/m%201/1/session/ses_1/message?directory=%2Fwork'), { DEVBOX })).text()).toBe('hi');
-    expect(names).toEqual(['m 1:1']);
+    const DEVBOX = { idFromName: (n: string) => (names.push(n), n), get: () => ({
+      config: async () => ({ matchId: 'm 1' }),
+      fetch: async (r: Request) => (paths.push(new URL(r.url).pathname + new URL(r.url).search), new Response('hi')),
+    }) } as unknown as DurableObjectNamespace;
+    expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/session/ses_1/message?directory=%2Fwork'), { DEVBOX })).text()).toBe('hi');
+    expect(names).toEqual(['player:p1']);
     expect(paths).toEqual(['/session/ses_1/message?directory=%2Fwork']);
+    expect((await boxFetch(new Request('http://box.internal/p1/m2/session'), { DEVBOX })).status).toBe(409);
     expect((await boxFetch(new Request('http://box.internal/nope'), { DEVBOX })).status).toBe(404);
+  });
+
+  it('keep their disk in R2 between matches, one per player, within a size limit', async () => {
+    const kept = new Map<string, string>();
+    const bucket = {
+      get: async (k: string) => (kept.has(k) ? { body: kept.get(k), size: kept.get(k)!.length } : null),
+      put: async (k: string, body: ReadableStream) => { kept.set(k, await new Response(body).text()); },
+    } as unknown as R2Bucket;
+    const put = (body: string, length = String(body.length)) => new Request('http://store.internal/home.tgz', { method: 'PUT', body, headers: { 'content-length': length } });
+    expect((await storeFetch(new Request('http://store.internal/home.tgz'), bucket, 'p1')).status).toBe(404);
+    expect((await storeFetch(put('disk'), bucket, 'p1')).status).toBe(201);
+    expect(kept.get('devbox/p1/home.tgz')).toBe('disk');
+    expect(await (await storeFetch(new Request('http://store.internal/home.tgz'), bucket, 'p1')).text()).toBe('disk');
+    expect((await storeFetch(put('x', String(DISK_MAX_BYTES + 1)), bucket, 'p1')).status).toBe(413);
+    expect((await storeFetch(new Request('http://store.internal/home.tgz', { method: 'PUT' }), bucket, 'p1')).status).toBe(411);
+    expect((await storeFetch(new Request('http://store.internal/home.tgz', { method: 'DELETE' }), bucket, 'p1')).status).toBe(405);
+    expect((await storeFetch(new Request('http://store.internal/other'), bucket, 'p1')).status).toBe(404);
+    expect((await storeFetch(new Request('http://store.internal/home.tgz'), undefined, 'p1')).status).toBe(503);
   });
 
   it('name a player\'s repository after its model', () => {
@@ -54,21 +77,35 @@ describe('dev boxes', () => {
     expect(repoName('///')).toBe('player');
   });
 
-  it('start from the setup on the repository\'s main branch, making the repository for a new player', async () => {
+  it('start a match on its own branch from the setup on main, making the repository for a new player', async () => {
     const files = repoFiles(starterSetup());
-    const created: string[] = [], booted: unknown[] = [];
+    const created: string[] = [], booted: unknown[] = [], released: string[] = [];
     let exists = false;
     const ARTIFACTS: ArtifactsNamespace = {
       get: async () => { if (!exists) throw new Error('not found'); return fakeRepo(files); },
       create: async (name) => { created.push(name); exists = true; },
     };
-    const DEVBOX = { idFromName: (n: string) => n, get: () => ({ boot: async (cfg: unknown) => { booted.push(cfg); } }) } as unknown as DurableObjectNamespace;
-    const setup = await bootBox({ ARTIFACTS, DEVBOX }, 'm1', 0, 'anthropic/claude-haiku-5.5', 'tok');
+    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); }, release: async (m: string) => { released.push(`${n} ${m}`); } }) } as unknown as DurableObjectNamespace;
+    const box = await bootBox({ ARTIFACTS, DEVBOX }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
-    expect(booted).toEqual([{ matchId: 'm1', faction: 0, repo: 'anthropic-claude-haiku-5-5', token: 'tok' }]);
-    expect(setup.baseProgram).toBe('base');
-    expect(setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
-    await expect(bootBox({}, 'm1', 0, 'x', 't')).rejects.toThrow(/not set up/);
+    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
+    expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
+    expect(box.branch).toBe('match/m1');
+    expect(box.setup.baseProgram).toBe('base');
+    expect(box.setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
+    await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1');
+    expect(released).toEqual(['player:anthropic-claude-haiku-5-5 m1']);
+    await releaseBox({}, 'x', 'm1');
+    await expect(bootBox({}, { matchId: 'm1', model: 'x', token: 't', deadline: 1 })).rejects.toThrow(/not set up/);
     expect(await artifactsSnapshot(fakeRepo(files), 'main').read('nope')).toBeNull();
+  });
+});
+
+describe('a match with dev-box players', () => {
+  it('refuses one player on both sides: it has one box and one repository', async () => {
+    const stub = E.ROOM.get(E.ROOM.idFromName('mirror')) as unknown as { start(init: unknown): Promise<{ ok: boolean; status?: number; error?: string }> };
+    const f = { adapter: 'devbox', model: 'anthropic/claude-haiku-5.5' };
+    const r = await stub.start({ id: 'mirror', created: Date.now(), public: false, rateable: false, request: { map: 'faultline', seed: 1, factions: [{ name: 'a', ...f }, { name: 'b', ...f }] } });
+    expect(r).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/only one faction/) });
   });
 });
