@@ -18,7 +18,7 @@ function info(n: number, daysAgo: number, status: MatchInfo['status'], map: stri
   const at = Date.UTC(2026, 11, 13 - daysAgo, 18, 30), over = status === 'done' || status === 'failed';
   const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   return {
-    id: fakeId(n), status, created: at, finished: over ? at : null, map, seed, ticks, tickCap, public: true,
+    id: fakeId(n), status, created: at, finished: over ? at : null, map, seed, ticks, tickCap, public: true, rated: false,
     factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'anthropic' : 'scripted', model, place })),
     spend: spent ? sides.map(([name, model, , usd]) => ({ name, model: model ?? 'scripted', usage, usd })) : null,
     replayUrl: over ? `/api/matches/${fakeId(n)}/replay` : null, error: status === 'failed' ? 'the model could not be used' : null,
@@ -94,7 +94,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
       api.tokens.set(id, stopToken);
       api.running.unshift({
-        id, status: 'starting', created: Date.now(), finished: null, map: body.map, seed: body.seed ?? 1, ticks: 0, tickCap: body.rules?.tickCap ?? null, public: true,
+        id, status: 'starting', created: Date.now(), finished: null, map: body.map, seed: body.seed ?? 1, ticks: 0, tickCap: body.rules?.tickCap ?? null, public: true, rated: false,
         factions: body.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })), spend: null, replayUrl: null, error: null,
       });
       const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };

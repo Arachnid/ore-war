@@ -23,6 +23,7 @@ import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/r
 import { BadRequest, validateCreate } from '../cloud/src/validate';
 import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { RunnerEvent, StatusEvent } from '../src/server/protocol';
+import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage } from '../src/server/ratings';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -138,7 +139,10 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       info.ticks = Math.max(info.ticks, event.tick, event.result?.ticks ?? 0);
       info.tickCap = event.tickCap;
       info.spend = event.spend;
-      if (event.result) info.factions.forEach((f, i) => { f.place = event.result!.places[i] ?? null; });
+      if (event.result) {
+        info.factions.forEach((f, i) => { f.place = event.result!.places[i] ?? null; });
+        info.rated = counts({ rateable: info.rated, done: event.phase === 'done', stopped: event.result.stopped, places: info.factions.map((f) => f.place) });
+      } else if (event.phase === 'failed') info.rated = false;
       m.events = m.events.filter((e) => e.type !== 'status'); // only the latest is worth keeping
     } else {
       info.error = event.message.slice(0, 300);
@@ -193,6 +197,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     info.replayUrl = m.replayFile ? replayPath(info.id) : null;
     info.finished = Date.now();
     info.status = outcome;
+    if (outcome === 'failed') info.rated = false;
     log(`match ${info.id}: ${outcome}${info.error ? `: ${info.error}` : ''}`);
     for (const ws of m.sockets) ws.close('match over');
     await m.target.halt();
@@ -210,7 +215,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       info: {
         id, status: 'starting', created: Date.now(), finished: null, map: request.map, seed: request.seed, ticks: 0, tickCap: request.rules?.tickCap ?? null,
         factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })),
-        spend: null, public: isPublic, replayUrl: replayPath(id), error: null,
+        spend: null, public: isPublic, rated: rateable(request.factions, isPublic), replayUrl: replayPath(id), error: null,
       },
       stopToken, target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null,
     };
@@ -261,8 +266,16 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     json(res, 202, { ok: true } satisfies StopReply);
   }
 
-  async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+  /** The ratings from the matches in memory, as the Worker works them out from D1. */
+  const ratings = () => rateAll([...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })));
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
+    if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
+    if (path === '/api/ratings/model' && method === 'GET') {
+      const found = modelRatingPage(ratings(), query.get('name') ?? '');
+      return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
+    }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res);
       if (method === 'GET') return gallery(res);
@@ -275,6 +288,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (action === undefined && method === 'GET') return json(res, 200, m.info);
     if (action === '/replay' && method === 'GET') return replay(m, res);
     if (action === '/stop' && method === 'POST') return stop(m, req, res);
+    if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings(), m.info.id));
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
     fail(res, action === undefined || ['/live', '/replay', '/stop'].includes(action) ? 405 : 404, 'not found');
   }
@@ -317,7 +331,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     if (!url.pathname.startsWith('/api/')) return page(res, url);
-    api(req, res, url.pathname).catch((e) => {
+    api(req, res, url.pathname, url.searchParams).catch((e) => {
       if (e instanceof BadRequest) return fail(res, e.status, e.message);
       log(`${req.method} ${url.pathname}: ${(e as Error).message}`); // never the request: it may carry keys
       if (!res.headersSent) fail(res, 500, 'something went wrong'); else res.end();

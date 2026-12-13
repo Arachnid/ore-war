@@ -1,6 +1,7 @@
 // The Worker: the API under /api, the watch page under /m/:id, and everything else from the static assets.
 import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
+import { matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
 import { limitsOf, type Env, type Limits } from './env';
 import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
@@ -8,7 +9,7 @@ import { BadRequest, readLimitedJson, validateCreate } from './validate';
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
   map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
-  public: number; replay_key: string | null; stop_token_hash: string; error: string | null;
+  public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -41,7 +42,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
+    public: row.public === 1, rated: row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
   };
 }
 
@@ -72,18 +73,19 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
 
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
+  const canRate = rateable(match.factions, isPublic);
   const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
-    `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash)
-     SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8
+    `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, rated)
+     SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8, ?11
      WHERE (SELECT COUNT(*) FROM matches WHERE status = 'running' AND created > ?9) < ?10`,
-  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent).run();
+  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent, canRate ? 1 : 0).run();
   if (taken.meta.changes !== 1) return fail(503, 'the server is running as many matches as it allows; try again in a while', { 'retry-after': '60' });
 
   let started;
   try {
-    started = await room(env, id).start({ id, created: now, request: match, public: isPublic });
+    started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
     await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ? WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
@@ -176,6 +178,31 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   return json(body);
 }
 
+/** The ratings, worked out afresh from the rated matches: a few numbers per match, so thousands of rows are quick.
+ *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
+async function ratings(env: Env): Promise<Ratings> {
+  const rows = (await env.DB.prepare("SELECT id, finished, factions FROM matches WHERE rated = 1 AND status = 'done' ORDER BY finished, id").all<{ id: string; finished: number; factions: string }>()).results;
+  return rateAll(rows.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })));
+}
+const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
+
+async function ratingsApi(request: Request, env: Env, path: string): Promise<Response> {
+  if (path !== '/api/ratings' && path !== '/api/ratings/model') return fail(404, 'not found');
+  if (request.method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+  if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
+  const name = new URL(request.url).searchParams.get('name');
+  if (!name || name.length > 120) return fail(400, 'name: the model to look up');
+  const found = modelRatingPage(await ratings(env), name);
+  return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no rated matches for this model');
+}
+
+async function matchRatings(env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  if (row.rated !== 1 || row.status !== 'done') return json(matchRatingsPage({ table: [], changes: [] }, id));
+  return json(matchRatingsPage(await ratings(env), id), 200, RATINGS_CACHE);
+}
+
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
   if (path === '/api/matches') {
@@ -183,6 +210,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method === 'GET') return gallery(request, env);
     return fail(405, 'method not allowed', { allow: 'GET, POST' });
   }
+  if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;
@@ -191,7 +219,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/live' && method === 'GET') return live(request, env, id);
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
-  if (action === undefined || ['/live', '/replay', '/stop'].includes(action)) return fail(405, 'method not allowed');
+  if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
+  if (action === undefined || ['/live', '/replay', '/stop', '/ratings'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

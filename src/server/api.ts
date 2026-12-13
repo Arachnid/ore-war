@@ -35,6 +35,8 @@ export interface MatchInfo {
   /** As the runner last reported it, one entry per faction; null before its first report. */
   spend: FactionSpend[] | null;
   public: boolean;
+  /** Counts towards the model ratings (ratings.ts); while the match is live, whether it still can. */
+  rated: boolean;
   /** Set while the match is live (the replay so far) and once a replay is saved. */
   replayUrl: string | null;
   /** Why a failed match failed. */
