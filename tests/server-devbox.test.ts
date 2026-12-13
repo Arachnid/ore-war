@@ -49,13 +49,18 @@ describe('dev-box factions', () => {
     const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
     const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
       map: 'faultline', seed: 2, rules: { tickCap: 300 },
-      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup } }, { name: 'blue', adapter: 'scripted' }],
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1' } }, { name: 'blue', adapter: 'scripted' }],
     }) });
     expect(res.status, await res.clone().text()).toBe(202);
     await s.runner.done;
     expect(s.runner.phase).toBe('done');
     expect(box.prompts[0]).toMatch(/also at `orewar rules`/);
     expect(box.prompts[1]).not.toMatch(/orewar rules/);
+    // Once the match is over: the debrief, the last prompt, with the result and the match's branch.
+    const debrief = box.prompts.at(-1)!;
+    expect(debrief).toMatch(/^The match is over after 300 ticks\./);
+    expect(debrief).toContain('`match/m1`');
+    expect(debrief).toContain('NOTES.md');
     expect(box.said[0].length).toBeGreaterThan(1000);
     expect(box.said[1]).toMatch(/queued 1 × "miner"/);
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
@@ -74,7 +79,7 @@ describe('dev-box factions', () => {
     const setup = { version: 1, designs: [] };
     expect(validateMatchRequest(req({ box: { url: 'http://box.internal/1/0', token: TOKEN, setup } }), o).factions[0].box?.url).toBe('http://box.internal/1/0');
     for (const [box, msg] of [[undefined, /needs one/], [7, /must be an object/], [{ url: 'ftp://x', token: TOKEN, setup }, /url/], [{ url: 'http://x', token: 'short', setup }, /token/],
-      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/]] as const)
+      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/]] as const)
       expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
     expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
   });

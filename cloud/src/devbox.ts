@@ -1,10 +1,17 @@
-// Dev boxes: one Container per dev-box faction per match, running OpenCode in the player's git repository
-// (cloud/devbox/). The box has no internet. Three hosts are answered here instead, so it holds no secret:
+// Dev boxes: one Container per player (one per model), kept for good. Its disk is saved when it stops and put back
+// when it next starts, so from match to match the agent finds the machine as it left it; its repository lives in
+// Artifacts. Each match it is on a branch of its own, made from main. The box has no internet. Four hosts are
+// answered here instead, so it holds no secret:
 //   gateway.ai.cloudflare.com  its model calls (HTTPS, intercepted), sent on with the Worker's gateway token
-//   game.internal              its `orewar` commands, to the runner's door for this match
+//   game.internal              its `orewar` commands, to the runner's door for its current match
 //   git.internal               the player's repository in Artifacts, with a short-lived token added
-// The runner reaches the box's OpenCode at http://box.internal/<match>/<faction>/ (an outbound handler of the
+//   store.internal             where its disk is saved (R2)
+// The runner reaches the box's OpenCode at http://box.internal/<player>/<match>/ (an outbound handler of the
 // runner's Container, in container.ts).
+//
+// A box costs money while it runs, so it is stopped however its match goes: the room stops it when the match is over;
+// it stops itself at its deadline (a schedule set before it starts, which a hung request cannot hold off, unlike
+// `sleepAfter`); and a box that ignores the stop signal is killed a few minutes later.
 import { Container, type OutboundHandlerContext } from '@cloudflare/containers';
 import { prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
 import type { PrepFile } from '../../src/harness/prep-file';
@@ -14,12 +21,18 @@ export const BOX_PORT = 4096;
 export const BOX_HOST = 'box.internal';
 export const GAME_HOST = 'game.internal';
 export const GIT_HOST = 'git.internal';
+export const STORE_HOST = 'store.internal';
 export const GATEWAY_HOST = 'gateway.ai.cloudflare.com';
+/** How long a stopped box may take to save its disk before it is killed. */
+export const KILL_AFTER_S = 300;
+/** The most a saved disk may weigh. */
+export const DISK_MAX_BYTES = 1024 ** 3;
 /** The Artifacts namespace players' repositories live in. */
 export const PLAYERS = 'players';
 
-/** What a box needs to know about itself, kept in its Durable Object for its outbound handlers. */
-export interface BoxConfig { matchId: string; faction: number; repo: string; token: string }
+/** What a box needs to know about its current match, kept in its Durable Object for its outbound handlers. `deadline`
+ *  (ms since the epoch): when it is stopped whatever is going on; 0 once the match has let it go. */
+export interface BoxConfig { matchId: string; repo: string; token: string; branch: string; deadline: number }
 
 /** The Artifacts binding, declared as loosely as this file uses it. */
 export interface ArtifactsRepo {
@@ -32,12 +45,16 @@ export interface ArtifactsNamespace {
   get(name: string): Promise<ArtifactsRepo>;
   create(name: string, opts?: { description?: string; setDefaultBranch?: string }): Promise<unknown>;
 }
-export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; GATEWAY_ADMIN_TOKEN?: string; CLOUDFLARE_ACCOUNT_ID?: string; AI_GATEWAY_ID?: string }
+export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; REPLAYS?: R2Bucket; GATEWAY_ADMIN_TOKEN?: string; CLOUDFLARE_ACCOUNT_ID?: string; AI_GATEWAY_ID?: string }
 
 /** A player's repository name: its model, made safe. One repository per model. */
 export const repoName = (model: string): string => model.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 63) || 'player';
-/** The Durable Object name of one faction's box in one match. */
-export const boxName = (matchId: string, faction: number): string => `${matchId}:${faction}`;
+/** The Durable Object name of a player's box. */
+export const boxName = (repo: string): string => `player:${repo}`;
+/** The branch a player's box works on in one match. */
+export const matchBranch = (matchId: string): string => `match/${matchId}`;
+/** Where a player's saved disk is kept in R2. */
+export const diskKey = (repo: string): string => `devbox/${repo}/home.tgz`;
 
 export class DevBox extends Container<Env> {
   defaultPort = BOX_PORT;
@@ -45,18 +62,28 @@ export class DevBox extends Container<Env> {
   interceptHttps = true;
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
-    // The room halts its boxes when the match ends; this is the backstop.
-    super(ctx, env, { sleepAfter: '2h' });
+    // Idle for this long, it is stopped. Requests in flight hold this off, which is why there is a deadline as well.
+    super(ctx, env, { sleepAfter: '30m' });
   }
 
-  /** Start the box for one faction, and wait until OpenCode answers. */
+  private get running(): boolean { return !!this.ctx.container?.running; }
+
+  /**
+   * Start the box for a match, and wait until OpenCode answers. A box still busy with another match before that
+   * match's deadline refuses; one left over from an earlier match is stopped (its disk saved) and started afresh.
+   */
   async boot(cfg: BoxConfig): Promise<void> {
+    const prev = await this.config();
+    if (prev && prev.matchId !== cfg.matchId && Date.now() < prev.deadline && this.running) throw new Error(`busy: it is playing match ${prev.matchId}`);
     await this.ctx.storage.put('config', cfg);
+    // Before anything that can hang: however this goes, the box is stopped at the deadline.
+    await this.schedule(new Date(cfg.deadline), 'deadline', cfg.matchId);
+    if (this.running) await this.stopAndWait();
     const env = this.env as unknown as DevBoxEnv;
     await this.startAndWaitForPorts({
       ports: BOX_PORT,
       startOptions: { envVars: {
-        OREWAR_TOKEN: cfg.token,
+        OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch,
         // OpenCode's gateway provider: the real token is put in on the way out, so the box gets a stand-in.
         CLOUDFLARE_ACCOUNT_ID: env.CLOUDFLARE_ACCOUNT_ID ?? '', CLOUDFLARE_GATEWAY_ID: env.AI_GATEWAY_ID || 'default', CLOUDFLARE_API_TOKEN: 'set-by-the-worker',
       } },
@@ -64,7 +91,45 @@ export class DevBox extends Container<Env> {
     });
   }
   async config(): Promise<BoxConfig | undefined> { return this.ctx.storage.get<BoxConfig>('config'); }
-  async halt(): Promise<void> { await this.destroy(); }
+
+  /** The match is over: stop the box (it saves its disk) and let the next match have it. Only that match's call counts. */
+  async release(matchId: string): Promise<void> {
+    const cfg = await this.config();
+    if (!cfg || cfg.matchId !== matchId) return;
+    await this.ctx.storage.put('config', { ...cfg, deadline: 0 });
+    await this.shutDown(matchId);
+  }
+
+  /** Scheduled at boot. */
+  async deadline(matchId: string): Promise<void> {
+    if ((await this.config())?.matchId !== matchId || !this.running) return;
+    console.warn(`dev box ${this.ctx.id}: match ${matchId} passed its deadline; stopping the box`);
+    await this.shutDown(matchId);
+  }
+  /** Scheduled by a stop: a box that is still up this long after it was told to stop is killed. */
+  async kill(matchId: string): Promise<void> {
+    if ((await this.config())?.matchId !== matchId || !this.running) return;
+    console.warn(`dev box ${this.ctx.id}: did not stop after ${KILL_AFTER_S} s; killing it`);
+    await this.destroy();
+  }
+  override async onActivityExpired(): Promise<void> {
+    const cfg = await this.config();
+    await this.shutDown(cfg?.matchId ?? '');
+  }
+
+  /** SIGTERM (the box saves its disk on it), with the kill scheduled behind it. */
+  private async shutDown(matchId: string): Promise<void> {
+    if (!this.running) return;
+    await this.schedule(KILL_AFTER_S, 'kill', matchId);
+    await this.stop();
+  }
+  /** Stop a box left running and wait for it (up to the time it may take to save), killing it if it will not stop. */
+  private async stopAndWait(): Promise<void> {
+    await this.stop();
+    const until = Date.now() + 120_000;
+    while (this.running && Date.now() < until) await new Promise((ok) => setTimeout(ok, 1000));
+    if (this.running) await this.destroy();
+  }
 }
 
 async function configOf(env: Env, ctx: OutboundHandlerContext): Promise<BoxConfig> {
@@ -99,6 +164,23 @@ export async function gitFetch(request: Request, repo: ArtifactsRepo, fetcher: t
   return fetcher(new Request(remote + url.pathname.slice('/repo.git'.length) + url.search, { method: request.method, headers, body: request.body, ...(request.body ? { duplex: 'half' } : {}) } as RequestInit));
 }
 
+/** Where a box keeps its disk between matches: GET and PUT http://store.internal/home.tgz. */
+export async function storeFetch(request: Request, bucket: R2Bucket | undefined, repo: string): Promise<Response> {
+  if (!bucket) return refuse(503, 'saved disks are not set up on this server');
+  if (new URL(request.url).pathname !== '/home.tgz') return refuse(404, 'the saved disk is at http://store.internal/home.tgz');
+  const key = diskKey(repo);
+  if (request.method === 'GET') {
+    const o = await bucket.get(key);
+    return o ? new Response(o.body, { headers: { 'content-length': String(o.size) } }) : refuse(404, 'nothing saved yet');
+  }
+  if (request.method !== 'PUT') return refuse(405, 'GET or PUT');
+  const length = Number(request.headers.get('content-length'));
+  if (!request.body || !Number.isFinite(length) || length <= 0) return refuse(411, 'say how long it is (content-length)');
+  if (length > DISK_MAX_BYTES) return refuse(413, `a saved disk may be at most ${DISK_MAX_BYTES} bytes`);
+  await bucket.put(key, request.body);
+  return new Response('saved', { status: 201 });
+}
+
 DevBox.outboundByHost = {
   [GATEWAY_HOST]: (request, env) => gatewayFetch(request, env as unknown as DevBoxEnv),
   [GAME_HOST]: async (request, env, ctx) => {
@@ -112,14 +194,16 @@ DevBox.outboundByHost = {
     if (!e.ARTIFACTS) return refuse(503, 'repositories are not set up on this server');
     return gitFetch(request, await e.ARTIFACTS.get(cfg.repo));
   },
+  [STORE_HOST]: async (request, env, ctx) => storeFetch(request, (env as unknown as DevBoxEnv).REPLAYS, (await configOf(env as Env, ctx)).repo),
 };
 
-/** The runner's calls to a box's OpenCode: http://box.internal/<match>/<faction>/<path>. */
+/** The runner's calls to a box's OpenCode: http://box.internal/<player>/<match>/<path>, while the box is that match's. */
 export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Response> {
   const url = new URL(request.url);
-  const m = /^\/([^/]+)\/(\d+)(\/.*)?$/.exec(url.pathname);
+  const m = /^\/([^/]+)\/([^/]+)(\/.*)?$/.exec(url.pathname);
   if (!m || !env.DEVBOX) return refuse(404, 'no such box');
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1]), Number(m[2]))));
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & { config(): Promise<BoxConfig | undefined> };
+  if ((await box.config())?.matchId !== decodeURIComponent(m[2])) return refuse(409, 'that box is not playing this match');
   return box.fetch(new Request(`http://box${m[3] ?? '/'}${url.search}`, request));
 }
 
@@ -128,26 +212,31 @@ export function artifactsSnapshot(repo: ArtifactsRepo, commit: string): RepoSnap
   return { commit, read: async (path) => { const b = await repo.readFile({ ref: commit, path }); return b ? b.text() : null; } };
 }
 
+/** What the room tells the runner about a dev-box faction. */
+export interface BootedBox { url: string; branch: string; setup: PrepFile }
+
 /**
- * Makes sure a player's repository exists, then boots its box, which writes the starter setup into an empty one.
- * Answers the setup the faction starts from: the repository's `main` once the box is up.
+ * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
+ * empty repository, and checks out the match's branch). Answers where the runner finds it, and the setup the
+ * faction starts from: the repository's `main` once the box is up. `deadline`: when the box is stopped regardless.
  */
-export async function bootBox(env: DevBoxEnv, matchId: string, faction: number, model: string, token: string): Promise<PrepFile> {
+export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: string; token: string; deadline: number }): Promise<BootedBox> {
   if (!env.ARTIFACTS || !env.DEVBOX) throw new Error('dev boxes are not set up on this server');
-  const repo = repoName(model);
+  const repo = repoName(o.model);
   let handle: ArtifactsRepo;
   try { handle = await env.ARTIFACTS.get(repo); } catch {
-    await env.ARTIFACTS.create(repo, { description: `Ore War player ${model}`, setDefaultBranch: 'main' });
+    await env.ARTIFACTS.create(repo, { description: `Ore War player ${o.model}`, setDefaultBranch: 'main' });
     handle = await env.ARTIFACTS.get(repo);
   }
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(matchId, faction))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
-  await box.boot({ matchId, faction, repo, token });
-  return prepFromRepo(artifactsSnapshot(handle, 'main'), model);
+  const branch = matchBranch(o.matchId);
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
+  await box.boot({ matchId: o.matchId, repo, token: o.token, branch, deadline: o.deadline });
+  return { url: `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`, branch, setup: await prepFromRepo(artifactsSnapshot(handle, 'main'), o.model) };
 }
 
-/** Ends a box; nothing is lost that was pushed. */
-export async function haltBox(env: DevBoxEnv, matchId: string, faction: number): Promise<void> {
+/** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. */
+export async function releaseBox(env: DevBoxEnv, model: string, matchId: string): Promise<void> {
   if (!env.DEVBOX) return;
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(matchId, faction))) as unknown as { halt(): Promise<void> };
-  await box.halt();
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repoName(model)))) as unknown as { release(matchId: string): Promise<void> };
+  await box.release(matchId);
 }

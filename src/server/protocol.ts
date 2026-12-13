@@ -10,7 +10,11 @@ import type { ReplayLine } from '../replay/format';
 export type AdapterName = 'gateway' | 'scripted' | 'devbox';
 /** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
  *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
-export interface DevBoxRef { url: string; token: string; setup: BoxSetup; directory?: string }
+export interface DevBoxRef {
+  url: string; token: string; setup: BoxSetup; directory?: string;
+  /** The branch the box has checked out for this match. Named to the agent when the match is over, in its debrief. */
+  branch?: string;
+}
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */
 export type BoxSetup = Omit<PrepFile, 'transcript'>;

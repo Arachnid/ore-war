@@ -183,8 +183,9 @@ export const HARNESS = {
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
-  // An agent in a dev box (an outside harness): how long one wake-up may take, game commands, shell work and all.
-  devbox: { turnMs: 180_000 },
+  // An agent in a dev box (an outside harness): how long one wake-up may take, game commands, shell work and all; and
+  // how long its debrief may take once the match is over (merging what it keeps into main, updating its notes).
+  devbox: { turnMs: 180_000, debriefMs: 300_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

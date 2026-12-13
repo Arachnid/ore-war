@@ -1,17 +1,63 @@
 #!/bin/sh
-# Starts a dev box: the player's repository checked out in /work (the starter setup written into it the first
-# time), then OpenCode's server, which the game drives one wake-up at a time.
+# Starts a player's dev box for one match. The box is the player's for good: its disk from the last match is put
+# back first (/home/node and /work, saved to http://store.internal when it last stopped). Then the repository: a new
+# player's empty one gets the starter setup on main; work left uncommitted last time is committed on the branch it
+# was on; and this match's branch ($OREWAR_BRANCH) is made from main. Then OpenCode's server, which the game drives
+# one wake-up at a time. On SIGTERM (the match is over, or the box is out of time) the disk is saved again.
 set -eu
+# Overridable for tests (tests/devbox-start.test.ts); a real box uses the defaults.
+STORE=${OREWAR_STORE_URL:-http://store.internal/home.tgz}
+REPO=${OREWAR_REPO_URL:-http://git.internal/repo.git}
+WORK=${OREWAR_WORK:-/work}
+HOMEDIR=${HOME:-/home/node}
+GAME_SRC=${OREWAR_SRC:-/opt/ore-war}
+PORT=${OREWAR_BOX_PORT:-4096}
 # Model calls are HTTPS, which the Worker intercepts: trust the certificate it answers with.
 CA=/etc/cloudflare/certs/cloudflare-containers-ca.crt
 if [ -f "$CA" ]; then export NODE_EXTRA_CA_CERTS="$CA"; fi
+
+SAVED=$(mktemp)
+if [ ! -d "$WORK/.git" ] && curl -fsS -o "$SAVED" "$STORE"; then
+  tar xzf "$SAVED" -C / && echo "put back the disk from the last match"
+fi
+rm -f "$SAVED"
 git config --global user.name "Ore War agent"
 git config --global user.email "agent@ore-war.invalid"
 git config --global init.defaultBranch main
 # git.internal is the player's repository; the Worker adds the credentials on the way out.
-if [ ! -d /work/.git ]; then git clone -q http://git.internal/repo.git /work; fi
-tsx /opt/ore-war/src/devbox/init.ts /work
-cp /opt/ore-war/AGENTS.md /work/AGENTS.md
-grep -qx AGENTS.md /work/.git/info/exclude 2>/dev/null || echo AGENTS.md >> /work/.git/info/exclude
-cd /work
-exec opencode serve --hostname 0.0.0.0 --port 4096
+if [ ! -d "$WORK/.git" ]; then git clone -q "$REPO" "$WORK"; fi
+cd "$WORK"
+git fetch -q --prune origin
+if [ -n "$(git status --porcelain)" ]; then
+  was=$(git branch --show-current)
+  git add -A && git commit -qm "Left uncommitted when the box last stopped"
+  case "$was" in match/*) git push -q origin "$was" || true ;; esac
+fi
+if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
+  # A new player: the starter setup, pushed to main.
+  git checkout -q -B main
+  tsx "$GAME_SRC/src/devbox/init.ts" "$WORK"
+  git fetch -q origin
+fi
+git checkout -q -B "${OREWAR_BRANCH:-match/local}" refs/remotes/origin/main
+git push -q -u origin HEAD
+cp "$GAME_SRC/AGENTS.md" AGENTS.md
+grep -qx AGENTS.md .git/info/exclude 2>/dev/null || echo AGENTS.md >> .git/info/exclude
+
+${OREWAR_SERVE:-opencode serve --hostname 0.0.0.0 --port $PORT} &
+PID=$!
+save() {
+  trap '' TERM INT
+  kill -TERM "$PID" 2>/dev/null || true
+  wait "$PID" 2>/dev/null || true
+  # The disk as the agent left it, less caches the image already holds.
+  out=$(mktemp)
+  if tar czf "$out" -C / --exclude="${HOMEDIR#/}/.cache" --exclude="${HOMEDIR#/}/.npm" "${HOMEDIR#/}" "${WORK#/}" 2>/dev/null \
+     && curl -fsS -T "$out" "$STORE" >/dev/null; then echo "saved the disk"; else echo "could not save the disk" >&2; fi
+  rm -f "$out"
+  exit 0
+}
+trap save TERM INT
+# If OpenCode ends by itself, the disk is saved all the same.
+wait "$PID" || true
+save

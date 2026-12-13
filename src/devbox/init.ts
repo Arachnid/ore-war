@@ -3,7 +3,7 @@
 // back from the repository); every later box finds the player's own work and leaves it alone.
 //   tsx src/devbox/init.ts <working copy>
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { MANIFEST, starterSetup } from '../harness/repo';
@@ -17,7 +17,7 @@ export function initWorkingCopy(dir: string, push = true): boolean {
   return true;
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+if (process.argv[1] && import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href) {
   const wrote = initWorkingCopy(process.argv[2] ?? '/work', process.argv[3] !== '--no-push');
   console.log(wrote ? 'wrote the starter setup' : 'the repository already holds a setup');
 }
