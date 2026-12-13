@@ -1,5 +1,7 @@
 import { parseReplay } from '../../src/replay/reader';
+import { AgentPanel } from './agents';
 import { Controller } from './controller';
+import { AgentFeed } from './feed';
 import { ReplayModel } from './model';
 import { Scene } from './scene';
 import { Ui } from './ui';
@@ -38,6 +40,9 @@ async function start(bytes: Uint8Array): Promise<void> {
   const ui = new Ui(model, controller, scene);
   ui.fit();
   scene.app.ticker.add(() => ui.flush());
+  const feed = new AgentFeed(model.replay);
+  const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
+  scene.app.ticker.add(() => agents.flush());
 
   // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
@@ -46,10 +51,15 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (select !== undefined) controller.select(select);
   if (speed !== undefined && speed > 0) controller.setSpeed(speed);
   if (num('x') !== undefined || num('y') !== undefined || num('zoom') !== undefined) controller.setCamera(num('x') ?? cam.x, num('y') ?? cam.y, num('zoom') ?? cam.zoom);
+  // ?agent=0 opens the agent panel on faction 0; ?agent=dms on the direct messages.
+  const agent = params.get('agent');
+  if (agent === 'dms') controller.showAgent('dms');
+  else if (agent !== null && Number.isInteger(Number(agent)) && Number(agent) >= 0 && Number(agent) < model.factions.length) controller.showAgent(Number(agent));
   if (params.get('play') === '1') controller.play();
   ui.flush();
+  agents.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, feed, ready: true };
 }
 
 async function load(): Promise<void> {
