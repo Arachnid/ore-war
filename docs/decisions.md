@@ -24,6 +24,13 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
 - **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
 
+### The collapse, and a shorter match
+- **Chosen:** from tick 2,400 (`RULES.collapse.start`) every base loses one hit point at even intervals, 80% of a full base by the cap (`lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells (straight-line) of the centre of the map. Nobody there, or a tie for most, and every base loses. The default tick cap is 4,000, down from 9,000 (requests may still ask for up to 9,000). Programs read the start with `collapseAt()`. A match that ends by tick 2,400 has no collapse, so short practice and test matches are unchanged.
+- **Why:** the critics found that the cap rule rewards one chip and then turtling, that duels at full hit points draw, and that live matches were decided by about tick 1,000 or not at all. Wear by itself cannot destroy an untouched base (80%), but it finishes one that has lost a fifth, and the only way to stop it is to put bots in the middle, where the other side can find them. The start is a fixed tick, not a share of the cap, so that a practice match shorter than the real one does not show a collapse the real match would not have at that tick.
+- **Measured:** scripted baseline on `faultline`, 12 games of 4,000 ticks: 11 ended with a base destroyed (median tick 3,151) and one on hit points, no draws; with the collapse off, 3 destroyed and 9 on hit points. The baseline never goes to the centre, so this measures the wear, not the contest.
+- **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
+- **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
@@ -40,6 +47,11 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 ### In prep the starting setup follows design names, and the agent is told
 - **Found:** 22 of 112 prep calls set the base program again after a save, which does nothing in prep: the starting base program and blueprints are kept as names, and a match or a practice match takes whatever is saved under those names.
 - **Chosen:** no change to behaviour. The prep rules now say so, `set_base_program`'s description says so, and a save, edit or parts change of a design in the starting setup answers that there is no need to call `set_base_program` again. In a match the old rule stands (the base holds the version it was given), and a re-saved base program now gets the same reminder a re-saved blueprint did.
+
+### Test bench: a base's stores and the bots it builds
+- **Found:** agents nearly gave up `run_test` (3 of 112 prep calls) because a test could not set a base's ore or get hold of the bots a base program built.
+- **Chosen:** six test calls. `setStore(base, ore, fuel)` sets a base's stores. `builtCount(faction)` and `builtBot(faction, i)` give the bots that faction's factory finished, in order, the dead included. `botCount(faction)` and `botAt(faction, i)` list its living bots however they came to be, oldest first. `unitRuns(unit, design)` says whether a unit runs a saved design. The one-shot prep advice names them.
+- **Note:** unit ids are not handed out in order, so the bench keeps its own order of appearance.
 
 ## 2026-12-13: rated series (critics' recommendation 3)
 
@@ -133,6 +145,21 @@ Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per
 - **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
 - **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
 - **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
+## 2026-12-13: a one-shot agent sees the whole practice game
+
+The owner asked: "In one shot mode, the agent should get a summary that's equivalent to all the turn updates it would have gotten in interactive mode, so it sees the whole game, assuming that's not too much for its context. This includes regular map updates. Remove any summaries made obsolete by this change."
+
+### Turn updates in `simulate_match`
+- **Where it applies:** the practice matches of prep. That is the only place a one-shot agent reads a finished game: in a real one-shot match it is woken once, at tick 0, and nothing is shown to it afterwards (agents carry only their prep file between matches). **Revisit** if a review after a real match is wanted; `UpdateLog` (`src/harness/updates.ts`) would give it the same record.
+- **Chosen:** the report is now the agent's own side told as turn updates: one for every wake-up report a woken agent would have had (every 100 ticks) and one at the end. They are built by `observe`, the function a woken agent's report comes from, from a `FactionView` tracked as a match tracks it, so the two cannot drift apart. A test plays the same match woken and unwoken and checks that every part of every report can be read back from the updates.
+- **Size, measured:** the plain reports of a 5,600-tick mirror game of the example setup on `faultline` come to about 102,000 characters, and that is without the map, which a report leaves to `read_map` once it is past 1,500 characters. Too much, twelve runs a session into a 150,000-token context.
+- **[call] Compression that drops nothing:** after the first update, a part that reads the same as in the update before is left out; deposits are listed only when the amount last seen changes; map rows only when more of them is known (whole rows at full width, so they line up with earlier ones). Notes and direct messages are left out: nobody is awake. The same game is then about 47,000 characters with the full map history in it; 3,000 ticks on the practice map about 14,000.
+- **[call] When it still does not fit:** the answer has room for 60,000 characters of updates (`HARNESS.simulate.recordChars`; other tools stay at 6,000). Updates are kept at 100, 200, 400, 800 and 1,600 ticks, and the shortest interval at which the whole game fits is shown; each update covers everything since the one before, so events are never lost, only the in-between positions. The agent can ask for a longer interval with `updates_every` to spend less context. **Revisit:** 60,000 characters is roughly 15,000 to 20,000 tokens a run; lower it if prep sessions get expensive.
+- **Removed as obsolete:** the agent's own "built", "alive at the end, destroyed, scrapped, flashed, hauled in" and base lines, and the twelve-row timeline of stores, bots, queue and base hit points. All of it is in the updates, with when and where.
+- **Kept:** the result line; the opponent's totals (the truth at the end, which no report of the agent's own would show it); and the agent's program trouble and first log lines, which no wake-up report carries.
+- **[call]** A wake-up report, and so an update, now says when a bot was scrapped at the base ("unit 12 scrapped at your base for 40 ore"). A base program can scrap by itself since one-shot play, and the agent was not told.
+- **Open pull request 3** (live-match findings) adds more summaries to the old report: the factory standing idle, the fuel store running low, designs standing still or dry, deposits running out. Each can be read off the updates, so by the owner's rule they are obsolete too; they are not on master and are left to that pull request.
 
 ## 2026-12-13: one-shot play
 

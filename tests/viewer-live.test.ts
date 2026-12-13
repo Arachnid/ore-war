@@ -369,6 +369,32 @@ describe('the recorded-replay source', () => {
     session.close();
   });
 
+  it('by hand: says prep and then sends only what it is told to, with no timers', () => {
+    vi.useFakeTimers();
+    const source = new DevSource(agents, { rate: 100, batch: 20, byHand: true });
+    const phases: string[] = [];
+    source.onStatus((s) => phases.push(s.phase));
+    const session = new LiveSession(source);
+    vi.advanceTimersByTime(60_000);
+    expect(phases).toEqual(['prep']);
+    expect(session.model).toBeNull();
+    expect(source.send()).toBe(1);
+    expect(session.model!.length).toBe(20);
+    expect(source.send(4)).toBe(4);
+    vi.advanceTimersByTime(60_000);
+    expect(session.model!.length).toBe(100);
+    expect(session.state.phase).toBe('running');
+    // Asked for more than there is: the rest, and the word that the match is over.
+    const left = Math.ceil((whole(agents).length - 100) / 20);
+    expect(source.send(1000)).toBe(left);
+    expect(source.finished).toBe(true);
+    expect(session.state.phase).toBe('done');
+    expect(phases[phases.length - 1]).toBe('done');
+    expect(source.send()).toBe(0);
+    expect(picture(session.model!, session.timeline!.events(), session.feed!)).toEqual(whole(agents));
+    session.close();
+  });
+
   it('stops when closed', () => {
     vi.useFakeTimers();
     const source = new DevSource(agents, { prepMs: 0 });
@@ -570,6 +596,16 @@ describe('the WebSocket source', () => {
 
 describe('following', () => {
   const live = (length: number) => { const c = new Controller(length, { x: 0, y: 0, zoom: 1 }, 2); c.setLive({ phase: 'running', connected: true }); return c; };
+
+  it('with the clock in hand, drawn frames move nothing and `pass` does', () => {
+    const c = live(101);
+    c.handClock = true;
+    c.follow(true);
+    for (let i = 0; i < 100; i++) c.advance(16);
+    expect([c.state.tick, c.time]).toEqual([0, 0]);
+    c.pass(100); // 100 ticks behind: catching up at 50 ticks a second
+    expect(c.state.tick).toBe(5);
+  });
 
   it('plays through each batch to the newest tick and waits there', () => {
     const c = live(1);

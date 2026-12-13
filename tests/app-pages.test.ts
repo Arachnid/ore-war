@@ -1,15 +1,16 @@
 // Drives the built gallery and setup form in a real browser against the fake API.
-import { mkdirSync, mkdtempSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
 import { cannedMatches, cannedRatings, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
-let api: FakeApi, browser: Browser, context: BrowserContext, page: Page;
+let api: FakeApi, browser: Browser, context: BrowserContext, page: Page, replay: Uint8Array;
 const consoleText: string[] = [], errors: string[] = [];
 
 beforeAll(async () => {
@@ -17,13 +18,16 @@ beforeAll(async () => {
   const dist = join(mkdtempSync(join(tmpdir(), 'ore-war-pages-')), 'dist');
   copyViewerDist(dist);
   api = await startFakeApi(dist);
+  const played = mkdtempSync(join(tmpdir(), 'ore-war-pages-replay-'));
+  expect(await main(['run', join(root, 'examples/scripted.json'), '--out', played, '--ticks', '400'], () => {})).toBe(0);
+  replay = readFileSync(join(played, 'match-1.replay.gz'));
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
 }, 120_000);
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null;
   api.posts.length = 0; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -183,9 +187,28 @@ describe('a match report', () => {
     await page.screenshot({ path: join(root, 'out/app-match-mobile.png'), fullPage: true });
   });
 
+  it('shows the box score and the bases\' hit points from the replay', async () => {
+    api.replay = replay;
+    await page.goto(`${api.url}/match?id=${fakeId(107)}`);
+    await page.waitForSelector('#box-rows tr');
+    const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
+    expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
+    expect(rows[0][0]).toBe('red');
+    for (const r of rows) { expect(r[1]).toMatch(/^(\d+ \/ \d+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
+    expect(await page.locator('#hp polyline').count()).toBe(4);
+    expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-box-mobile.png'), fullPage: true });
+  });
+
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
     await page.goto(`${api.url}/match?id=${fakeId(106)}`);
     await page.waitForSelector('#sides li');
+    expect(await page.locator('#box').isHidden()).toBe(true); // no replay to read: no box score
     expect(await page.locator('#headline').innerText()).toBe('claude-sonnet-5-5 and gpt-x drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
