@@ -51,7 +51,8 @@ describe('a dev box starting', () => {
       return { box, out: () => out, exited: new Promise((ok) => box.on('exit', ok)) };
     };
     const ready = async (b: ReturnType<typeof boot>, branch: string) => {
-      await until(() => existsSync(join(work, 'AGENTS.md')) || b.box.exitCode !== null, `the box (${b.out()})`);
+      // Ready once it says so: a stop signal before then (before its trap is set) would kill it without saving.
+      await until(() => b.out().includes('box ready') || b.box.exitCode !== null, `the box (${b.out()})`);
       expect(b.box.exitCode, b.out()).toBeNull();
       await until(() => { try { return !!git('-C', remote, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`); } catch { return false; } }, branch);
     };
