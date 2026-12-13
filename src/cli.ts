@@ -1,9 +1,10 @@
-// arena prep | run | view | verify
+// arena prep | run | view | verify | render
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import { RenderError, render } from './commentary/render';
 import { HARNESS, type Budgets, type Rules } from './config';
 import { AnthropicAdapter } from './harness/adapters/anthropic';
 import { OpenAiAdapter } from './harness/adapters/openai';
@@ -51,7 +52,10 @@ const USAGE = `Usage:
                                                                      one-shot wakes each agent once, at tick 0
   arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
   arena verify <replay.gz>                                           re-run a replay and check it matches
-  arena view <replay.gz> [--port <n>]                                 open the viewer on a replay`;
+  arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
+  arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720]
+               [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
+                                                                     narration as <file.webm>.vtt beside it`;
 
 class UserError extends Error {}
 
@@ -227,11 +231,22 @@ async function view(args: string[], flags: Record<string, string>, log: Log): Pr
   return new Promise<number>(() => {}); // until interrupted
 }
 
+/** Record a cut as a video (src/commentary/render.ts). */
+async function renderCut(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist <dir>]');
+  const size = (name: string) => (flags[name] !== undefined ? int(flags[name], `--${name}`) : undefined);
+  // --mp4 alone: beside the video, under the same name.
+  const mp4 = flags.mp4 === undefined ? undefined : flags.mp4 || flags.out.replace(/\.webm$/i, '') + '.mp4';
+  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), dist: flags.dist }, log);
+  return 0;
+}
+
 export async function main(argv: string[], log: Log = console.log): Promise<number> {
   const flags: Record<string, string> = {};
   const args: string[] = [];
   for (let i = 0; i < argv.length; i++) {
-    if (argv[i].startsWith('--')) flags[argv[i].slice(2)] = argv[++i] ?? '';
+    // A flag's value is the word after it; a flag with another flag after it (or nothing) has none.
+    if (argv[i].startsWith('--')) flags[argv[i].slice(2)] = argv[i + 1] === undefined || argv[i + 1].startsWith('--') ? '' : argv[++i];
     else args.push(argv[i]);
   }
   const [cmd, ...rest] = args;
@@ -240,10 +255,11 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'prep') return await prep(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
+    if (cmd === 'render') return await renderCut(rest, flags, log);
     log(USAGE);
     return 1;
   } catch (e) {
-    if (e instanceof UserError) { log(e.message); return 1; }
+    if (e instanceof UserError || e instanceof RenderError) { log(e.message); return 1; }
     throw e;
   }
 }
