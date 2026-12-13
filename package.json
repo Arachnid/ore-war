@@ -9,6 +9,7 @@
     "orewar": "tsx src/devbox/orewar.ts",
     "serve": "tsx src/server/main.ts",
     "dev:hosted": "npm run build:viewer && tsx scripts/dev-hosted.ts",
+    "smoke:hosted": "tsx scripts/smoke-hosted.ts",
     "build:viewer": "vite build viewer",
     "typecheck": "tsc --noEmit",
     "coverage": "vitest run --coverage",
