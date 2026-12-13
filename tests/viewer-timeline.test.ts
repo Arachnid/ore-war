@@ -12,7 +12,7 @@ import { Controller } from '../viewer/src/controller';
 import { ReplayModel } from '../viewer/src/model';
 import { BURST_GAP, bucket, eventsNear, filterEvents, firstContacts, frameOfTick, frameToX, LANES, matches, timelineEvents, xToFrame, type TimelineEvent } from '../viewer/src/timeline';
 
-const parts = (sensor: number): Parts => ({ drive: 1, tank: 1, solar: 0, armour: 1, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor, cpu: 1 });
+const parts = (sensor: number): Parts => ({ drive: 1, plant: 1, battery: 1, armour: 1, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor, cpu: 1 });
 /** A unit row as the tick record holds it. */
 const row = (id: number, kind: 0 | 1, faction: number, x: number, y: number, partsDesign = kind ? -1 : 10 + faction) =>
   [id, kind, faction, x, y, 10, 10, 0, 0, 0, 0, 1, partsDesign, partsDesign, partsDesign];
@@ -102,11 +102,10 @@ describe('timeline: events from the simulator', () => {
     expect(own).toMatchObject({ kind: 'reflashed', faction: 0, text: 'red reflashed its own scout0 #6 in the field' });
   });
 
-  it('marks wrecks and dry bots hauled in, with whose they were', () => {
-    const m = withEvents({ 30: ev({ type: 'delivered', id: 5, faction: 0 }), 31: ev({ type: 'consumed', id: 7, faction: 1, from: 2, x: 3, y: 3 }), 32: ev({ type: 'built', id: 9, faction: 0 }) });
+  it('marks wrecks hauled in, with whose they were', () => {
+    const m = withEvents({ 30: ev({ type: 'delivered', id: 5, faction: 0 }), 32: ev({ type: 'built', id: 9, faction: 0 }) });
     const list = timelineEvents(m);
     expect(list.find((e) => e.kind === 'delivered')).toMatchObject({ frame: 30, faction: 0, other: [1], text: "red hauled in the wreck of blue's scout1 #5" });
-    expect(list.find((e) => e.kind === 'consumed')).toMatchObject({ frame: 31, faction: 1, other: [2], text: "blue hauled in amber's dry scout2 #7" });
     expect(list.some((e) => e.frame === 32)).toBe(false); // builds are not marked
   });
 

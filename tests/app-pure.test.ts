@@ -81,10 +81,10 @@ describe('map picker data', () => {
     expect(f).toMatchObject({ size: '64 × 44', players: 2, baseDistance: Math.round(Math.hypot(51 - 12, 28 - 15)) });
     const raw = JSON.parse(readFileSync(join(root, 'maps/faultline.json'), 'utf8'));
     expect(f.ore).toBe(raw.deposits.filter((d: any) => d.kind === 'ore').reduce((a: number, d: any) => a + d.amount, 0));
-    expect(f.oreDeposits + f.fuelWells).toBe(raw.deposits.length);
+    expect(f.oreDeposits + f.crystalDeposits).toBe(raw.deposits.length);
     expect(mapFacts(maps.find((m) => m.name === 'ridge-four')!)).toMatchObject({ players: 4, baseDistance: 37 });
     expect(mapFacts({ name: 'solo', width: 1, height: 1, rows: ['.'], deposits: [], sites: [{ x: 0, y: 0 }] }).baseDistance).toBeNull();
-    expect(describeMap(maps.find((m) => m.name === 'faultline')!)).toMatch(/^faultline: 64 × 44 cells, up to 2 factions, nearest bases 41 cells apart, \d+ ore deposits, \d+ fuel wells\.$/);
+    expect(describeMap(maps.find((m) => m.name === 'faultline')!)).toMatch(/^faultline: 64 × 44 cells, up to 2 factions, nearest bases 41 cells apart, \d+ ore deposits, \d+ crystal deposits\.$/);
   });
 });
 

@@ -1,9 +1,9 @@
 // How do scripted two-faction games end under given rules? Plays the scripted baseline against itself and reports
 // how many games ended with a base destroyed (and when), how many reached the tick cap, base hit points at the end,
-// shots at bases, and the fuel in each base's store over time (to spot starvation).
+// shots at bases, and the crystal in each base's store over time (to spot starvation).
 // usage: npx tsx scripts/outcomes.ts <map.json> [games=8] [ticks=6000] [rules-json={}] [firstSeed=1] [jobs=1]
 //   rules-json overrides RULES in src/config.ts, e.g. '{"base":{"hp":500}}' (nested objects are merged with the defaults).
-//   A "parts" key patches PARTS in this process instead, for trying part numbers: '{"parts":{"weapon":{"fuel":[0,1,2]}}}'.
+//   A "parts" key patches PARTS in this process instead, for trying part numbers: '{"parts":{"weapon":{"energy":[0,100,200]}}}'.
 // Sites alternate between games. With jobs > 1 the games are split over that many child processes.
 import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
@@ -20,8 +20,8 @@ export interface GameOutcome {
   end: 'elimination' | 'hp' | 'draw';
   baseHp: number[];        // per faction at the end, 0 for a fallen base
   shotsAtBases: number; damageToBases: number;
-  fuel: number[][];        // [sample][faction]: fuel in each base's store at each sample tick (-1 once the base is gone)
-  dryShare: number;        // share of (100-tick samples x bases alive) with an empty fuel store
+  crystal: number[][];        // [sample][faction]: crystal in each base's store at each sample tick (-1 once the base is gone)
+  dryShare: number;        // share of (100-tick samples x bases alive) with an empty crystal store
   wallMs: number;
 }
 
@@ -52,7 +52,7 @@ export async function playGame(map: MapFile, seed: number, ticks: number, rulesO
   const rp = parseReplay(r.replay);
   const baseOf = new Map<number, number>(); // base unit id -> faction
   let shots = 0, dmg = 0, dry = 0, alive = 0;
-  const fuel: number[][] = [];
+  const crystal: number[][] = [];
   const last = rp.ticks[rp.ticks.length - 1];
   for (const t of rp.ticks) {
     for (const u of t.units) if (u[1] === 1) baseOf.set(u[0], u[2]);
@@ -60,12 +60,12 @@ export async function playGame(map: MapFile, seed: number, ticks: number, rulesO
     if ((t.t + 1) % 100 === 0 || SAMPLES.includes(t.t + 1)) {
       const row = [0, 1].map((f) => t.units.find((u) => u[1] === 1 && u[2] === f)?.[6] ?? -1);
       if ((t.t + 1) % 100 === 0) for (const v of row) if (v >= 0) { alive++; if (v === 0) dry++; }
-      if (SAMPLES.includes(t.t + 1)) fuel.push(row);
+      if (SAMPLES.includes(t.t + 1)) crystal.push(row);
     }
   }
   const baseHp = [0, 1].map((f) => Math.max(0, last.units.find((u) => u[1] === 1 && u[2] === f)?.[5] ?? 0));
   const end = r.ticks < ticks || baseHp.includes(0) ? 'elimination' : baseHp[0] === baseHp[1] ? 'draw' : 'hp';
-  return { seed, ticks: r.ticks, cap: ticks, end, baseHp, shotsAtBases: shots, damageToBases: dmg, fuel, dryShare: alive ? dry / alive : 0, wallMs: Date.now() - t0 };
+  return { seed, ticks: r.ticks, cap: ticks, end, baseHp, shotsAtBases: shots, damageToBases: dmg, crystal, dryShare: alive ? dry / alive : 0, wallMs: Date.now() - t0 };
 }
 
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[(s.length - 1) >> 1] : NaN; };
@@ -80,8 +80,8 @@ export function summarize(games: GameOutcome[]): string {
     `  base destroyed by tick: ${[2000, 3000, 4000, 5000, 6000, 8000, 9000].filter((t) => t <= (games[0]?.cap ?? 0)).map((t) => `${t}:${elim.filter((g) => g.ticks <= t).length}`).join(' ')}`,
     `  at cap: decided on hp ${atCap.filter((g) => g.end === 'hp').length}, draws ${atCap.filter((g) => g.end === 'draw').length}; mean base hp at cap ${atCap.length ? Math.round(atCap.flatMap((g) => g.baseHp).reduce((a, b) => a + b, 0) / (2 * atCap.length)) : '-'}, lowest ${atCap.length ? Math.min(...atCap.flatMap((g) => g.baseHp)) : '-'}`,
     `  shots at bases per game: mean ${Math.round(games.reduce((a, g) => a + g.shotsAtBases, 0) / n)} (damage ${Math.round(games.reduce((a, g) => a + g.damageToBases, 0) / n)})`,
-    `  base fuel store, median over live bases at tick: ${SAMPLES.filter((s) => s <= (games[0]?.cap ?? 0)).map((s, i) => `${s}:${median(games.flatMap((g) => (g.fuel[i] ?? []).filter((v) => v >= 0)))}`).join(' ')}`,
-    `  base fuel store empty: ${(100 * games.reduce((a, g) => a + g.dryShare, 0) / n).toFixed(1)}% of 100-tick samples`,
+    `  base crystal store, median over live bases at tick: ${SAMPLES.filter((s) => s <= (games[0]?.cap ?? 0)).map((s, i) => `${s}:${median(games.flatMap((g) => (g.crystal[i] ?? []).filter((v) => v >= 0)))}`).join(' ')}`,
+    `  base crystal store empty: ${(100 * games.reduce((a, g) => a + g.dryShare, 0) / n).toFixed(1)}% of 100-tick samples`,
     `  wall time: ${(games.reduce((a, g) => a + g.wallMs, 0) / 1000).toFixed(0)} s of play (${(games.reduce((a, g) => a + g.wallMs, 0) / n / 1000).toFixed(1)} s a game)`,
   ];
   return lines.join('\n');

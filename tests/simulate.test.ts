@@ -19,7 +19,7 @@ import { BASIC, IDLE, open, world } from './helpers';
 
 const SMALL: MapFile = {
   name: 'small', width: 32, height: 14, rows: open(32, 14),
-  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'fuel', amount: 400 }, { x: 26, y: 5, kind: 'fuel', amount: 400 }],
+  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
 };
 const side = (lib: Library, o: Partial<SimSide> = {}): SimSide => ({ name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'], ...o });
@@ -35,7 +35,7 @@ describe('the practice map', () => {
     const all = new Set(m.deposits.map(key));
     for (const d of m.deposits) expect(all.has(key({ ...d, x: m.width - 1 - d.x, y: m.height - 1 - d.y }))).toBe(true);
     expect(m.sites[1]).toEqual({ x: m.width - 1 - m.sites[0].x, y: m.height - 1 - m.sites[0].y });
-    expect(m.deposits.some((d) => d.kind === 'fuel')).toBe(true);
+    expect(m.deposits.some((d) => d.kind === 'crystal')).toBe(true);
     expect(m.rows.join('')).toMatch(/#/);
     expect(m.rows.join('')).toMatch(/~/);
   });
@@ -53,7 +53,7 @@ describe('simulateMatch', () => {
       expect(f.baseHp).toBeGreaterThan(0);
       expect(f.eliminatedAt).toBe(-1);
     }
-    expect(r.timeline[0]).toEqual({ tick: 0, sides: [{ ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 400 }, { ore: 400, fuel: 1200, bots: 0, queue: 0, hp: 400 }] });
+    expect(r.timeline[0]).toEqual({ tick: 0, sides: [{ ore: 400, crystal: 150, bots: 0, queue: 0, hp: 400 }, { ore: 400, crystal: 150, bots: 0, queue: 0, hp: 400 }] });
     expect(r.timeline[r.timeline.length - 1].tick).toBe(900);
     expect(r.timeline.length).toBe(HARNESS.simulate.timelineRows + 1);
     expect(r.timeline.some((row) => row.sides[0].bots > 0)).toBe(true);

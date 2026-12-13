@@ -1,18 +1,18 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { world, open, addDesign, run, logsOf, tell, IDLE, BASIC } from './helpers';
-import { designCost, designStats, PARTS, RULES, txFuelCost } from '../src/config';
+import { designCost, designCrystal, designStats, PARTS, RULES, txCost } from '../src/config';
 
 const FIND = (kind: string, cond: string, act: string) =>
   `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == ${kind} && ${cond}) { ${act} return; } } }`;
 
 describe('factory', () => {
-  it('spends ore, takes build time, and delivers a fuelled bot next to the base', async () => {
+  it('spends ore, takes build time, and delivers a charged bot next to the base', async () => {
     const m = world(open(12, 12));
     const d = await addDesign(m, 0, IDLE);
     const cost = designCost(BASIC);
     const base = m.unit(m.state.factions[0].baseId)!;
-    const ore0 = base.ore, fuel0 = base.fuel;
+    const ore0 = base.ore, crystal0 = base.crystal;
     expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].ok).toBe(true);
     run(m, 1);
     expect(base.ore).toBe(ore0 - cost);
@@ -23,8 +23,27 @@ describe('factory', () => {
     const bots = m.state.units.filter((u) => u.kind === 'bot');
     expect(bots.length).toBe(1);
     expect(Math.max(Math.abs(bots[0].x - base.x), Math.abs(bots[0].y - base.y))).toBe(1);
-    expect(bots[0].fuel).toBeGreaterThan(designStats(BASIC).tank - 3);
-    expect(base.fuel).toBeLessThanOrEqual(fuel0 - designStats(BASIC).tank + 1);
+    expect(m.chargeOf(bots[0])).toBeGreaterThan(designStats(BASIC).battery - 3);
+    expect(base.crystal).toBe(crystal0); // a design with no top-level part takes no crystal
+  });
+  it('a design with top-level parts takes crystal with its ore, waits while the store is short, and gives both back when cancelled', async () => {
+    const m = world(open(12, 12));
+    const parts = { ...BASIC, weapon: 2, armour: 2 };
+    const d = await addDesign(m, 0, IDLE, parts);
+    const need = designCrystal(parts);
+    expect(need).toBe(PARTS.weapon.crystal[2] + PARTS.armour.crystal[2]);
+    expect(designCrystal(BASIC)).toBe(0);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    base.ore = 1000; base.crystal = need - 1;
+    m.apply([{ t: 'build', faction: 0, designId: d }]);
+    run(m, 5);
+    expect([base.ore, base.crystal]).toEqual([1000, need - 1]);       // nothing taken: it waits
+    expect(m.state.factions[0].queue[0].started).toBe(false);
+    base.crystal = need + 5;
+    run(m, 1);
+    expect([base.ore, base.crystal]).toEqual([1000 - designCost(parts), 5]);
+    expect(m.apply([{ t: 'cancel', faction: 0, index: 0 }])[0].ok).toBe(true);
+    expect([base.ore, base.crystal]).toEqual([1000, need + 5]);
   });
   it('delivers the bot on the same side of the base, relative to the middle of the map, whichever way the map is turned', async () => {
     const sites = [{ x: 3, y: 3 }, { x: 9, y: 3 }, { x: 9, y: 9 }, { x: 3, y: 9 }]; // each a quarter turn on from the last
@@ -58,14 +77,17 @@ describe('factory', () => {
 
 describe('movement', () => {
   const EAST = `export function tick(): void { move(E); }`;
-  it('moves at the drive\'s speed and burns fuel', async () => {
+  it('moves at the drive\'s speed and pays for each step', async () => {
     const m = world(open(20, 12));
     const d = await addDesign(m, 0, EAST);
     const b = m.spawn(0, d, 3, 6);
-    const f0 = b.fuel;
+    m.setCharge(b, 400);
     run(m, 9);
     expect(b.x).toBe(6); // drive 1 moves every 3rd tick
-    expect(f0 - b.fuel).toBe(3 * RULES.fuelPerMove);
+    const spent = 400 + 9 * PARTS.plant.watts[1] - m.chargeOf(b);
+    expect(spent).toBeGreaterThanOrEqual(3 * RULES.moveEnergy);
+    expect(spent).toBeLessThan(3 * RULES.moveEnergy + 5); // the program's few steps
+    m.setCharge(b, 600);
     const fast = m.spawn(0, await addDesign(m, 0, EAST, { drive: 3 }), 3, 8);
     run(m, 5);
     expect(fast.x).toBe(8);
@@ -78,56 +100,41 @@ describe('movement', () => {
     run(m, 4);
     expect([a.x, b.x, c.x, blocker.x, e.x]).toEqual([3, 3, 2, 3, 9]);
   });
-  it('a bot with no fuel cannot move, and a solar panel puts nothing in a tank', async () => {
-    const m = world(open(20, 12));
-    const dry = m.spawn(0, await addDesign(m, 0, EAST), 3, 6);
-    const sun = m.spawn(0, await addDesign(m, 0, IDLE, { solar: 1 }), 3, 8);
-    dry.fuel = 0; sun.fuel = 0;
-    run(m, 30);
-    expect(dry.x).toBe(3);
-    expect(dry.fuel).toBe(0);
-    expect(sun.fuel).toBe(0);
-  });
-  it('a solar bot with an empty tank keeps walking, slower than the slowest drive', async () => {
-    const m = world(open(120, 8));
-    const b = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1 }), 2, 4);
-    b.fuel = 0;
-    run(m, 300);
-    // 20 W against 100 Wt a step: a step every 5 ticks, where the drive alone would manage one every 3.
-    expect(b.x - 2).toBeGreaterThanOrEqual(55);
-    expect(b.x - 2).toBeLessThanOrEqual(60);
-  });
-  it('a base with no fuel at all can dig itself out with one solar fuel miner', async () => {
-    // Fuel 8 cells from the base. The miner starts empty, like anything a dry base builds.
-    const m = world(open(30, 10), { sites: [{ x: 3, y: 5 }, { x: 27, y: 5 }], deposits: [{ x: 12, y: 5, kind: 'fuel', amount: 5000 }] });
+  it('crystal is mined, carried home and stored like ore, and the deposit is gone when it is mined out', async () => {
+    const m = world(open(30, 10), { sites: [{ x: 3, y: 5 }, { x: 27, y: 5 }], deposits: [{ x: 12, y: 5, kind: 'crystal', amount: 100 }] });
     const base = m.unit(m.state.factions[0].baseId)!;
-    base.fuel = 0;
+    const store = base.crystal;
     const src = `export function tick(): void {
       const bx = baseX(), by = baseY();
-      let baseId = 0;
+      let baseId = 0; let there = false;
       const n = scan();
-      for (let i = 0; i < n; i++) if (seenKind(i) == BASE && seenFaction(i) == faction()) baseId = seenId(i);
-      if (cargoFree() == 0) {
-        if (baseId != 0 && abs(bx - posX()) <= 1 && abs(by - posY()) <= 1) transfer(baseId, FUEL, cargoFuel());
+      for (let i = 0; i < n; i++) {
+        if (seenKind(i) == BASE && seenFaction(i) == faction()) baseId = seenId(i);
+        if (seenKind(i) == CRYSTAL) there = true;
+      }
+      const atIt = posX() == 11 && posY() == 5;
+      if (cargoCrystal() > 0 && (cargoFree() == 0 || (atIt && !there) || !atIt)) {
+        if (baseId != 0 && abs(bx - posX()) <= 1 && abs(by - posY()) <= 1) transfer(baseId, CRYSTAL, cargoCrystal());
         else { const d = pathDir(bx, by); if (d >= 0) move(d); }
-      } else if (posX() == 11 && posY() == 5) mine(E);
+      } else if (atIt) mine(E);
       else { const d = pathDir(11, 5); if (d >= 0) move(d); }
     }`;
-    const d = await addDesign(m, 0, src, { solar: 1, cargo: 2, sensor: 2 });
-    expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].ok).toBe(true);
-    run(m, 500);
-    // The panel moves the miner (a step every 5 ticks); everything it brings home came out of the well.
-    expect(base.fuel).toBeGreaterThanOrEqual(400);
+    const d = await addDesign(m, 0, src, { plant: 2, cargo: 3, sensor: 2 });
+    m.spawn(0, d, 5, 5);
+    run(m, 400);
+    expect(m.state.deposits).toEqual([]);
+    expect(base.crystal).toBe(store + 100);
   });
-  it('thinking burns fuel', async () => {
+  it('thinking draws from the battery, a watt-tick for every stepsPerWt steps', async () => {
     const m = world(open(20, 12));
     const src = `export function tick(): void { let s = 0; for (let i = 0; i < 300; i++) s += i; listen(s & 7); }`;
     const b = m.spawn(0, await addDesign(m, 0, src, { cpu: 3 }), 3, 6);
-    const f0 = b.fuel;
+    m.setCharge(b, 0);
     const recs = run(m, 20);
     const steps = recs.reduce((a, r) => a + (r.steps.find((s) => s[0] === b.id)?.[1] ?? 0), 0);
-    expect(steps).toBeGreaterThan(RULES.stepsPerFuel);
-    expect(f0 - b.fuel).toBe(Math.floor(steps / RULES.stepsPerFuel));
+    expect(steps).toBeGreaterThan(20 * RULES.stepsPerWt);
+    const spent = 20 * PARTS.plant.watts[1] - m.chargeOf(b);
+    expect(Math.abs(spent - steps / RULES.stepsPerWt)).toBeLessThanOrEqual(1);
   });
 });
 
@@ -172,12 +179,12 @@ describe('terrain', () => {
 describe('mining and hauling', () => {
   const HOLD = PARTS.cargo.capacity[1];
   it('mining fills cargo and drains the deposit; unloading next to the base credits it', async () => {
-    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: HOLD + 2 }, { x: 8, y: 7, kind: 'fuel', amount: 100 }] });
+    const m = world(open(14, 10), { deposits: [{ x: 8, y: 5, kind: 'ore', amount: HOLD + 2 }, { x: 8, y: 7, kind: 'crystal', amount: 100 }] });
     const miner = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 5);
-    const fueler = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 7);
+    const second = m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 7);
     run(m, 1);
     expect(miner.ore).toBe(RULES.mineRate);
-    expect(fueler.cargoFuel).toBe(RULES.mineRate);
+    expect(second.cargoCrystal).toBe(RULES.mineRate);
     run(m, 5);
     expect(miner.ore).toBe(HOLD); // a full level-1 hold
     expect(m.state.deposits.find((d) => d.x === 8 && d.y === 5)!.amount).toBe(2);
@@ -194,16 +201,6 @@ describe('mining and hauling', () => {
     m.spawn(0, await addDesign(m, 0, `export function tick(): void { mine(E); }`), 7, 5);
     run(m, 1);
     expect(m.state.deposits.length).toBe(0);
-  });
-  it('refuels from the own base store when next to it', async () => {
-    const m = world(open(14, 10));
-    const base = m.unit(m.state.factions[0].baseId)!;
-    const b = m.spawn(0, await addDesign(m, 0, `export function tick(): void { refuel(1000); }`), base.x + 1, base.y + 1);
-    b.fuel = 5;
-    const store = base.fuel;
-    run(m, 1);
-    expect(b.fuel).toBe(designStats(BASIC).tank);
-    expect(base.fuel).toBe(store - (designStats(BASIC).tank - 5));
   });
 });
 
@@ -319,16 +316,6 @@ describe('touch link', () => {
     const recs = run(m, 3);
     expect(logsOf(recs, r.id)).toEqual([]);
   });
-  it('moves tank fuel between adjacent bots', async () => {
-    const m = world(open(12, 8));
-    const giver = m.spawn(0, await addDesign(m, 0, FIND('BOT', 'true', 'transfer(seenId(i), TANK, 20);')), 5, 4);
-    const taker = m.spawn(0, await addDesign(m, 0, IDLE), 6, 4);
-    taker.fuel = 0;
-    const g0 = giver.fuel;
-    run(m, 1);
-    expect(taker.fuel).toBe(20);
-    expect(giver.fuel).toBe(g0 - 20);
-  });
 });
 
 describe('flashing', () => {
@@ -339,12 +326,13 @@ describe('flashing', () => {
     const m = world(open(12, 8));
     const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE, { armour: 3 });
     const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 5); // diagonal neighbours
-    const fuel = a.fuel, hp = b.hp;
+    const hp = b.hp;
+    m.setCharge(a, 600);
     const recs = run(m, RULES.flashTicks - 1);
     expect(b.programDesign).toBe(idle);
     recs.push(...run(m, 1));
     expect([b.programDesign, b.believed, b.faction, b.partsDesign, b.hp]).toEqual([virus, virus, 0, idle, hp]);
-    expect(fuel - a.fuel).toBeGreaterThanOrEqual(RULES.flashTicks * RULES.flashFuel);
+    expect(m.chargeOf(a)).toBeLessThanOrEqual(600 - RULES.flashTicks * (RULES.flashPower - PARTS.plant.watts[1]));
     expect(said(recs, a.id).slice(0, 2)).toEqual([`2: ${RULES.flashTicks - 1}`, `2: ${RULES.flashTicks - 2}`]);
     expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 1, designId: virus, x: b.x, y: b.y });
     // It sits idle for a moment, then runs the new program from a clean start.
@@ -395,7 +383,7 @@ describe('flashing', () => {
     run(m, 1);
     expect(b.programDesign).toBe(virus);
   });
-  it('flash refuses a base and a bot that is not adjacent, and a bot with no fuel cannot flash', async () => {
+  it('flash refuses a base and a bot that is not adjacent, and a bot that cannot pay for it does not flash', async () => {
     const m = world(open(12, 8));
     const atBase = await addDesign(m, 0, FIND('BASE', 'true', 'logi(2, flash(seenId(i)));'));
     const b = m.spawn(0, atBase, 2, 1);
@@ -406,7 +394,6 @@ describe('flashing', () => {
     expect(said(recs, b.id)[0]).toBe('2: -1');
     expect(said(recs, far.id)[0]).toBe('2: -1');
     expect([target.programDesign, beside.programDesign]).toEqual([idle, idle]);
-    expect(dry.fuel).toBe(0);
   });
   it('two bots flashing each other swap programs', async () => {
     const m = world(open(12, 8));
@@ -485,16 +472,16 @@ describe('flashing', () => {
 });
 
 describe('scrapping', () => {
-  it('a base breaks up one of its own docked bots for half its cost, its cargo and its fuel, and leaves no wreck', async () => {
+  it('a base breaks up one of its own docked bots for half its cost and its cargo, and leaves no wreck', async () => {
     const m = world(open(12, 8));
     const base = m.unit(m.state.factions[0].baseId)!;
     const bot = m.spawn(0, await addDesign(m, 0, IDLE), 2, 2);
-    bot.ore = 7; bot.cargoFuel = 5; bot.fuel = 31;
-    const ore = base.ore, fuel = base.fuel;
+    bot.ore = 7; bot.cargoCrystal = 5;
+    const ore = base.ore, crystal = base.crystal;
     expect(m.apply([{ t: 'scrap', faction: 0, unitId: bot.id }])[0]).toEqual({ ok: true });
     expect(m.unit(bot.id)).toBeUndefined();
     expect(base.ore - ore).toBe(Math.floor((designCost(BASIC) * RULES.scrapPct) / 100) + 7);
-    expect(base.fuel - fuel).toBe(36);
+    expect(base.crystal - crystal).toBe(5);
     const rec = run(m, 1)[0];
     expect(m.state.wrecks).toEqual([]);
     expect(rec.ev).toContainEqual({ type: 'scrapped', id: bot.id, faction: 0, x: 2, y: 2 });
@@ -600,7 +587,7 @@ export function tick(): void {
     const size: number = file.width;
     const play = async (k: number) => {
       // Thinking is free here: programs written with N before W in an if-chain take a few more steps facing west.
-      const m = world(file.rows, { deposits: file.deposits, sites: file.sites.map((_s: unknown, i: number) => file.sites[(i + k) % 4]), rules: { stepsPerFuel: 1e12 } });
+      const m = world(file.rows, { deposits: file.deposits, sites: file.sites.map((_s: unknown, i: number) => file.sites[(i + k) % 4]), rules: { stepsPerWt: 1e9 } });
       for (let f = 0; f < 4; f++) {
         const d = await addDesign(m, f, CREW, { weapon: 1, sensor: 2 });
         for (const role of [0, 1, 1]) m.apply([{ t: 'build', faction: f, designId: d, message: [role] }]);
@@ -610,7 +597,7 @@ export function tick(): void {
     const a = await play(0), b = await play(1);
     const units = (m: typeof a, turned: boolean) => m.state.units.map((u) => {
       const [x, y] = turned ? [size - 1 - u.y, u.x] : [u.x, u.y];
-      return `${u.id} f${u.faction} ${x},${y} hp${u.hp} fuel${u.fuel} ore${u.ore}`;
+      return `${u.id} f${u.faction} ${x},${y} hp${u.hp} charge${m.chargeOf(u)} ore${u.ore}`;
     }).sort();
     let shots = 0, mined = 0;
     for (let t = 0; t < 700; t++) {
@@ -634,7 +621,7 @@ describe('what is known of the ground', () => {
 
   it('a bot can name only the ground it has seen for itself', async () => {
     const m = world(rows(30, 8, [[20, 4]]), { sites: [{ x: 1, y: 1 }, { x: 28, y: 6 }] });
-    const look = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(20, 4)); logi(2, terrain(6, 4)); logi(3, terrain(40, 4)); logi(4, UNKNOWN); move(E); }`, { drive: 3 });
+    const look = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(20, 4)); logi(2, terrain(6, 4)); logi(3, terrain(40, 4)); logi(4, UNKNOWN); move(E); }`, { drive: 3, plant: 3 });
     const b = m.spawn(0, look, 5, 4);                       // sensor 1: it sees 3 cells
     expect(logsOf(run(m, 1), b.id)).toEqual(['1: 4', '2: 0', '3: 2', '4: 4']);
     const later = run(m, 14);

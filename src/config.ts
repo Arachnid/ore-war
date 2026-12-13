@@ -17,14 +17,14 @@ export const RULES = {
   // 100 W for one tick takes 100 Wt. Nothing else powers a bot, and a base needs no power.
   stepsPerWt: 160,  // program steps one watt-tick pays for. A bot with nothing in its battery does not think at all
   moveEnergy: 100,  // watt-ticks per step moved
-  txEnergy: 100,    // watt-ticks per unit of transmission cost (see txCost)
+  txEnergy: 25,     // watt-ticks per unit of transmission cost (see txCost): 25 Wt at power 5, 850 at power 40
   towSlowdown: 2,
   txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
-  flashPower: 100, // watts drawn while flashing
+  flashPower: 40,  // watts drawn while flashing: 800 Wt for the whole of it, which a full level 1 battery and plant cover
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   memKeyframe: 500,
   hashInterval: 100,
@@ -37,17 +37,19 @@ export interface Parts {
 }
 
 // Index = level. `min` is the lowest level allowed.
+// `crystal` is what a level takes from the base's crystal store when the build starts, on top of its ore cost.
+// Only top levels take any: a faction with no crystal can still build, move and shoot.
 export const PARTS = {
-  drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
-  plant: { min: 1, cost: [0, 10, 30, 60], watts: [0, 30, 60, 120] },
-  battery: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 600, 1500, 3000] }, // watt-ticks
-  armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
-  weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], energy: [0, 200, 300] },
-  cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
-  hitch: { min: 0, cost: [0, 15] },
-  antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 12, 24, 40] },
-  sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },
-  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 2000, 6000, 20000] },
+  drive: { min: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
+  plant: { min: 1, cost: [0, 0, 20, 50], crystal: [0, 0, 0, 20], watts: [0, 30, 60, 120] },
+  battery: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], capacity: [0, 600, 1500, 3000] }, // watt-ticks
+  armour: { min: 0, cost: [0, 15, 35, 60], crystal: [0, 0, 20, 50], hp: [10, 20, 35, 55] },
+  weapon: { min: 0, cost: [0, 30, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 3, 5], energy: [0, 200, 300] },
+  cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
+  hitch: { min: 0, cost: [0, 15], crystal: [0, 0] },
+  antenna: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },
+  sensor: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], radius: [0, 3, 5, 7] },
+  cpu: { min: 1, cost: [0, 5, 20, 45], crystal: [0, 0, 0, 30], steps: [0, 2000, 6000, 20000] },
 } as const;
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];
@@ -68,6 +70,13 @@ export function validateParts(p: Parts): string | null {
 export function designCost(p: Parts): number {
   let c = 0;
   for (const name of PART_NAMES) c += PARTS[name].cost[p[name]];
+  return c;
+}
+
+/** Crystal a design takes from the base's store when its build starts. */
+export function designCrystal(p: Parts): number {
+  let c = 0;
+  for (const name of PART_NAMES) c += PARTS[name].crystal[p[name]];
   return c;
 }
 

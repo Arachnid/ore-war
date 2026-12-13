@@ -13,7 +13,7 @@ import { RULES, PARTS } from '../src/config';
 
 const MAP: MapFile = {
   name: 'duel', width: 24, height: 16, rows: open(24, 16),
-  deposits: [{ x: 6, y: 3, kind: 'ore', amount: 200 }, { x: 17, y: 12, kind: 'fuel', amount: 200 }],
+  deposits: [{ x: 6, y: 3, kind: 'ore', amount: 200 }, { x: 17, y: 12, kind: 'crystal', amount: 200 }],
   sites: [{ x: 2, y: 3 }, { x: 21, y: 12 }],
 };
 const ROAMER = `export function tick(): void {

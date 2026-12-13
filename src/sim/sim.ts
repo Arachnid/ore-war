@@ -1,4 +1,4 @@
-import { RULES, designCost, designStats, txCost, type Rules, type Stats } from '../config';
+import { RULES, designCost, designCrystal, designStats, txCost, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
@@ -216,13 +216,13 @@ export class Match {
         if (typeof d === 'string') return { ok: false, error: d };
         const x = extras(c);
         if (typeof x === 'string') return { ok: false, error: x };
-        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), started: false, ...x });
+        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), crystal: designCrystal(d.parts!), started: false, ...x });
         return { ok: true };
       }
       if (c.t === 'cancel') {
         const item = f.queue[c.index];
         if (!item) return { ok: false, error: `no build at position ${c.index}` };
-        if (item.started) base.ore += item.cost;
+        if (item.started) { base.ore += item.cost; base.crystal += item.crystal; }
         f.queue.splice(c.index, 1);
         return { ok: true };
       }
@@ -307,12 +307,12 @@ export class Match {
       }
       if (x.cancel !== undefined) {
         const item = f.queue[x.cancel];
-        if (item) { if (item.started) base.ore += item.cost; f.queue.splice(x.cancel, 1); }
+        if (item) { if (item.started) { base.ore += item.cost; base.crystal += item.crystal; } f.queue.splice(x.cancel, 1); }
       }
       if (x.build && f.queue.length < R.baseQueueMax) {
         const [slot, fw, message] = x.build;
         const designId = f.blueprints[slot], fx = firmware(fw);
-        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
+        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), crystal: designCrystal(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
       }
     }
   }
@@ -677,8 +677,8 @@ export class Match {
       const item = f.queue[0];
       if (!f.alive || !base || !item) return;
       if (!item.started) {
-        if (base.ore < item.cost) return;
-        base.ore -= item.cost; item.started = true;
+        if (base.ore < item.cost || base.crystal < item.crystal) return;
+        base.ore -= item.cost; base.crystal -= item.crystal; item.started = true;
       }
       item.progress += R.buildRate;
       if (item.progress < item.cost) return;
@@ -929,6 +929,7 @@ export class Match {
       },
       // A base's own orders, from its blueprints.
       blueprints: () => (isBot ? 0 : s.factions[u.faction].blueprints.length),
+      blueprintCrystal: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCrystal(this.designs[id].parts!); },
       blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!); },
       queueLen: () => (isBot ? 0 : s.factions[u.faction].queue.length),
       seenSlot: (i) => {

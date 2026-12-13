@@ -148,10 +148,10 @@ const wakeLine = (tick: number, faction: number, more: Partial<WakeLine> = {}): 
   ({ k: 'wake', tick, faction, observation: { text: '' }, transcript: [], commands: [], dms: [], notes: '', ...more });
 
 describe('events that are not settled while a match runs', () => {
-  const parts = { drive: 1, tank: 1, solar: 0, armour: 1, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
+  const parts = { drive: 1, plant: 1, battery: 1, armour: 1, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
   const design = (id: number): ReplayLine => ({ k: 'design', id, faction: id, name: `gun${id}`, kind: 'bot', parts, source: '', wasm: '' });
   // Red's base 1 at (2,2), blue's base 2 at (37,7), amber's base 3 at (20,8). Blue's bot 5 shoots red's base in two
-  // bursts, flashes red's bot 4 over to its side, hauls in a wreck and a dry bot; red's base is destroyed at the end.
+  // bursts, flashes red's bot 4 over to its side, hauls in a wreck; red's base is destroyed at the end.
   const units = [row(1, 1, 0, 2, 2), row(2, 1, 1, 37, 7), row(3, 1, 2, 20, 8), row(4, 0, 0, 30, 1), row(5, 0, 1, 3, 2), row(6, 0, 2, 20, 2)];
   const turned = units.map((r) => (r[0] === 4 ? row(4, 0, 1, 30, 1) : r));
   const lines: ReplayLine[] = [tinyHeader, design(0), design(1), design(2), wakeLine(0, 0), wakeLine(0, 1, { dms: [{ to: 0, text: 'hello' }, { to: 2, text: 'and you' }] }), wakeLine(0, 2)];
@@ -162,7 +162,7 @@ describe('events that are not settled while a match runs', () => {
     if ((t >= 10 && t < 14) || t === 60 || t === 230 || t === 259) more.shots = [[5, 1, 3]];
     if (t === 20) more.ev = [{ type: 'flashed', faction: 1, from: 0, id: 4, x: 30, y: 1 }, { type: 'flashed', faction: 2, from: 2, id: 6, x: 20, y: 2 }];
     if (t === 30) more.ev = [{ type: 'died', faction: 2, id: 6, x: 20, y: 2 }];
-    if (t === 40) more.ev = [{ type: 'delivered', faction: 1, id: 6, x: 37, y: 7 }, { type: 'consumed', faction: 1, from: 0, id: 4, x: 37, y: 7 }];
+    if (t === 40) more.ev = [{ type: 'delivered', faction: 1, id: 6, x: 37, y: 7 }];
     if (t === 259) more.ev = [{ type: 'died', faction: 0, id: 1, x: 2, y: 2 }, { type: 'eliminated', faction: 0, id: 1 }];
     if (t === 50) more.deposits = [[5, 5, 40]];
     let u = t < 20 ? units : turned;
@@ -176,7 +176,7 @@ describe('events that are not settled while a match runs', () => {
 
   it('are placed line by line as a reading of the lines so far would place them', () => {
     const kinds = new Set(whole(lines).timeline.map((e: { kind: string }) => e.kind));
-    for (const k of ['wake', 'contact', 'baseHit', 'seized', 'reflashed', 'destroyed', 'delivered', 'consumed', 'eliminated']) expect(kinds, k).toContain(k);
+    for (const k of ['wake', 'contact', 'baseHit', 'seized', 'reflashed', 'destroyed', 'delivered', 'eliminated']) expect(kinds, k).toContain(k);
     let checked = 0;
     const end = grown(lines, batches(lines, 1), (done, pic) => {
       const prefix = lines.slice(0, done);

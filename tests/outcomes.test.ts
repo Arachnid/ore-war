@@ -11,8 +11,8 @@ describe('scripts/outcomes', () => {
     expect(r.tickCap).toBe(50);
   });
 
-  it('summarizes eliminations, cap results and fuel', () => {
-    const g = (o: Partial<GameOutcome>): GameOutcome => ({ seed: 1, ticks: 6000, cap: 6000, end: 'hp', baseHp: [100, 50], shotsAtBases: 10, damageToBases: 50, fuel: [[0, 10]], dryShare: 0.5, wallMs: 1000, ...o });
+  it('summarizes eliminations, cap results and crystal', () => {
+    const g = (o: Partial<GameOutcome>): GameOutcome => ({ seed: 1, ticks: 6000, cap: 6000, end: 'hp', baseHp: [100, 50], shotsAtBases: 10, damageToBases: 50, crystal: [[0, 10]], dryShare: 0.5, wallMs: 1000, ...o });
     const text = summarize([g({ end: 'elimination', ticks: 3000, baseHp: [0, 200] }), g({}), g({ end: 'draw', baseHp: [80, 80] })]);
     expect(text).toContain('base destroyed: 1/3 (33%), median tick 3000');
     expect(text).toContain('decided on hp 1, draws 1');
@@ -26,7 +26,7 @@ describe('scripts/outcomes', () => {
     const o = await playGame(map, 1, 600, {});
     expect(o.ticks).toBe(600);
     expect(o.end).not.toBe('elimination');
-    expect(o.fuel).toHaveLength(1);
-    expect(o.fuel[0].every((v) => v >= 0)).toBe(true);
+    expect(o.crystal).toHaveLength(1);
+    expect(o.crystal[0].every((v) => v >= 0)).toBe(true);
   }, 60_000);
 });

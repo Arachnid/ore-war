@@ -74,14 +74,12 @@ function gates(m: GameMap, base: P, other: P): number {
 }
 
 describe('the faultline map', () => {
-  it('loads for two factions, 64 by 44, with mountains, water, ore and refilling fuel wells', () => {
+  it('loads for two factions, 64 by 44, with mountains, water, ore and crystal', () => {
     const m = loadMap(file(), 2);
     expect([m.width, m.height, m.sites.length]).toEqual([64, 44, 2]);
     expect(m.walls.some((c) => c === 1) && m.water.some((c) => c === 1)).toBe(true);
     expect(m.deposits.some((d) => d.kind === 'ore')).toBe(true);
-    const wells = m.deposits.filter((d) => d.kind === 'fuel');
-    expect(wells.length).toBeGreaterThanOrEqual(4);
-    for (const w of wells) expect(w.regen).toBeGreaterThan(0);
+    expect(m.deposits.filter((d) => d.kind === 'crystal').length).toBeGreaterThanOrEqual(4);
   });
 
   it('is the same from both sites: a half turn about the centre maps terrain, deposits and sites onto themselves', () => {
@@ -92,13 +90,13 @@ describe('the faultline map', () => {
       if (f.rows[t.y][t.x] !== f.rows[y][x]) throw new Error(`terrain at ${x},${y} differs from its half turn ${t.x},${t.y}`);
     }
     expect(half(f.sites[0])).toEqual(f.sites[1]);
-    const key = (d: MapFile['deposits'][number]) => JSON.stringify([d.x, d.y, d.kind, d.amount, d.regen ?? null, d.cap ?? null]);
+    const key = (d: MapFile['deposits'][number]) => JSON.stringify([d.x, d.y, d.kind, d.amount]);
     const all = new Set(f.deposits.map(key));
     expect(all.size).toBe(f.deposits.length);
     for (const d of f.deposits) expect(all).toContain(key({ ...d, ...half(d) }));
   });
 
-  it('the bases are 50 to 60 steps apart on foot, so a medium tank (150) makes the round trip', () => {
+  it('the bases are 50 to 60 steps apart on foot, so neither side is a short walk from the other', () => {
     const m = loadMap(file(), 2);
     const d = walk(m, m.sites[0]).at(m.sites[1]);
     expect(d).toBeGreaterThanOrEqual(50);
@@ -138,13 +136,13 @@ describe('the faultline map', () => {
     }
   });
 
-  it('the rich contested wells are as far on foot from one base as from the other, and each side has wells of its own', () => {
+  it('the rich contested crystal is as far on foot from one base as from the other, and each side has crystal of its own', () => {
     const m = loadMap(file(), 2), [a, b] = m.sites;
     const wa = walk(m, a), wb = walk(m, b);
-    const rich = m.deposits.filter((d) => d.kind === 'fuel' && (d.cap ?? 0) >= 600);
+    const rich = m.deposits.filter((d) => d.kind === 'crystal' && d.amount >= 1000);
     expect(rich.length).toBeGreaterThanOrEqual(2);
-    for (const d of rich) expect(Math.abs(wa.at(d)! - wb.at(d)!), `well at ${d.x},${d.y}`).toBeLessThanOrEqual(2);
-    const home = m.deposits.filter((d) => d.kind === 'fuel' && wa.at(d)! <= 12);
+    for (const d of rich) expect(Math.abs(wa.at(d)! - wb.at(d)!), `crystal at ${d.x},${d.y}`).toBeLessThanOrEqual(2);
+    const home = m.deposits.filter((d) => d.kind === 'crystal' && wa.at(d)! <= 12);
     expect(home.length).toBeGreaterThanOrEqual(1);
   });
 

@@ -125,7 +125,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     data.base = { id: base.id, x: base.x, y: base.y };
     out.push(`Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
     out.push(f.queue.length
-      ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore`])])
+      ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`])])
       : 'Factory queue: empty');
   }
 

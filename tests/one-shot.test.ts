@@ -20,7 +20,7 @@ import { open, world } from './helpers';
 
 const MAP: MapFile = {
   name: 'one-shot', width: 32, height: 14, rows: open(32, 14),
-  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'fuel', amount: 400 }, { x: 26, y: 5, kind: 'fuel', amount: 400 }],
+  deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
 };
 const BUDGETS: Budgets = { toolCallsPerWake: 6, outputTokensPerWake: 10_000, maxTokensPerCall: 2_000, contextTokens: 100_000 };
@@ -33,12 +33,12 @@ describe('a one-shot match', () => {
   it('wakes each agent once, at tick 0, and runs to the end on the base programs alone', async () => {
     const woken: number[][] = [[], []], progress: number[] = [];
     const r = await runMatch({
-      map: MAP, seed: 5, sites: [0, 1], rules: { tickCap: 1200 }, oneShot: true,
+      map: MAP, seed: 5, sites: [0, 1], rules: { tickCap: 600 }, oneShot: true,
       factions: [scripted('red', oneShotPolicy, woken[0]), scripted('blue', oneShotPolicy, woken[1])],
       onProgress: (tick) => progress.push(tick),
     });
     expect(woken).toEqual([[0], [0]]);
-    expect(progress).toEqual([0, 100, 200, 300, 400, 500, 600, 700, 800, 900, 1000, 1100]);
+    expect(progress).toEqual([0, 100, 200, 300, 400, 500]);
     const replay = parseReplay(r.replay);
     expect(replay.header.oneShot).toBe(true);
     expect(replay.wakes.map((w) => [w.tick, w.faction])).toEqual([[0, 0], [0, 1]]);
@@ -52,7 +52,7 @@ describe('a one-shot match', () => {
       expect(mine.filter((b) => b.name === 'miner').length).toBeGreaterThanOrEqual(4);
       expect(mine[mine.length - 1].tick).toBeGreaterThan(100);
     }
-    expect(r.ticks).toBe(1200);
+    expect(r.ticks).toBe(600);
     expect(r.skipped).toBe(0);
   });
 

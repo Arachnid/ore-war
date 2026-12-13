@@ -19,9 +19,9 @@ WALLS = [
 # Deposits, as (x, y, kind, amount), each repeated at every quarter turn.
 DEPOSITS = [
     (9, 8, 'ore', 1200),     # home ore
-    (12, 5, 'fuel', 5000),   # home fuel
+    (12, 5, 'crystal', 500),   # home crystal
     (15, 16, 'ore', 1000),   # second ore, a walk away
-    (23, 7, 'fuel', 4000),   # shared with the next site round
+    (23, 7, 'crystal', 400),   # shared with the next site round
     (23, 23, 'ore', 750),    # the middle: four cells, 3000 in all
 ]
 SITE = (5, 5)

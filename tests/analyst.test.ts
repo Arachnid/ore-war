@@ -17,7 +17,7 @@ let S: Analyst, A: Analyst, G: Analyst;
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-analyst-'));
   // Long enough for first contacts, shots, bots destroyed and wrecks.
-  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2200'], () => {})).toBe(0);
+  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2000'], () => {})).toBe(0);
   scripted = parseReplay(readFileSync(join(out, 'match-1.replay.gz')));
   agents = parseReplay(await agentMatch(400));
   signals = parseReplay(await signalMatch());
@@ -51,18 +51,18 @@ describe('match summary', () => {
   it('says who played, how it ended, what happened and how each side fared', () => {
     const text = S.summary();
     expect(text).toContain('Match on map "ridge-four"');
-    expect(text).toContain('2200 ticks recorded (0 to 2199)');
+    expect(text).toContain('2000 ticks recorded (0 to 1999)');
     for (const f of ['red', 'blue', 'amber', 'green']) expect(text).toMatch(new RegExp(`  \\d ${f} \\(model scripted\\), base #\\d+ at \\(\\d+,\\d+\\)`));
-    expect(text).toMatch(/Result at tick 2200: 1st=? \w+, /);
+    expect(text).toMatch(/Result at tick 2000: 1st=? \w+, /);
     const built = scripted.ticks.reduce((n, t) => n + t.ev.filter((e) => e.type === 'built').length, 0), shots = scripted.ticks.reduce((n, t) => n + t.shots.length, 0);
     expect(shots).toBeGreaterThan(0);
     expect(text).toContain(`built ${built},`); expect(text).toContain(`shot ${shots},`); expect(text).toMatch(/died \d+/); expect(text).toMatch(/wake \d+, command \d+/);
     // The economy table: a few rows, the first and the last tick among them, one column per faction.
-    const rows = text.split('\n').filter((l) => /^  \d+ +\d+\/\d+\/\d+\/\d+/.test(l));
+    const rows = text.split('\n').filter((l) => /^  \d+ +(\d+\/\d+\/\d+\/\d+|out)/.test(l));
     expect(rows.length).toBe(LIMITS.curve);
-    expect(rows[0]).toMatch(/^  0 +0\/\d+\/1200\/400 +0\//); expect(rows[rows.length - 1]).toMatch(/^  2199 /);
-    const base = scripted.ticks[2199].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[2199].units.filter((u) => u[1] === 0 && u[2] === 0).length;
-    expect(rows[rows.length - 1]).toContain(`${bots}/${base[7]}/${base[6]}/${base[5]}`);
+    expect(rows[0]).toMatch(/^  0 +0\/\d+\/150\/400 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1999 /);
+    const base = scripted.ticks[1999].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[1999].units.filter((u) => u[1] === 0 && u[2] === 0).length;
+    expect(rows[rows.length - 1]).toContain(base ? `${bots}/${base[7]}/${base[6]}/${base[5]}` : 'out');
     expect(text).toMatch(/tick \d+: first contact between \w+ and \w+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) had #\d+ \(\w+ \w+\) at \(\d+,\d+\) within sight/);
     expect(text).toMatch(/  red: \d+ "base" \(base\)|  red: \d+ "\w+" \(bot, built \d+\)/);
     expect(text.length).toBeLessThanOrEqual(LIMITS.answer);
@@ -91,7 +91,7 @@ describe('events', () => {
   it('lists what happened, filtered by ticks, type, faction and unit, a page at a time', () => {
     const all = allRows((from) => S.events({ from }));
     expect(all.pages).toBeGreaterThan(2);
-    expect(all.head).toBe(`Events in ticks 0 to 2199, of every type but log and shot: ${all.rows.length}.`);
+    expect(all.head).toBe(`Events in ticks 0 to 1999, of every type but log and shot: ${all.rows.length}.`);
     const ticks = all.rows.map((r) => Number(/^tick (\d+) \[/.exec(r)![1]));
     expect([...ticks].sort((a, b) => a - b)).toEqual(ticks);
     expect(all.rows.some((r) => r.includes('[shot]') || r.includes('[log]'))).toBe(false);
@@ -125,20 +125,19 @@ describe('events', () => {
         { t: 'baseProgram', faction: 0, designId: 7 }, { t: 'reflash', faction: 0, unitId: bot, designId: 1 }, { t: 'scrap', faction: 0, unitId: bot }, { t: 'mystery' } as never] }],
       ticks: signals.ticks.map((t) => (t !== t0 ? t : { ...t, traps: [[bot, 'ran out\nof steps']], ev: [
         { type: 'flashed', id: bot, faction: 1, from: 0, designId: 1, x: 4, y: 5 }, { type: 'flashed', id: bot, faction: 0, from: 0, designId: 1, x: 4, y: 5 },
-        { type: 'delivered', id: bot, faction: 1 }, { type: 'consumed', id: bot, faction: 1, from: 0, x: 4, y: 5 }, { type: 'scrapped', id: bot, faction: 0, x: 4, y: 5 },
+        { type: 'delivered', id: bot, faction: 1 }, { type: 'scrapped', id: bot, faction: 0, x: 4, y: 5 },
         { type: 'eliminated', id: base, faction: 0 }, { type: 'novel' }] })),
     });
     const text = made.events({ from_tick: 50, to_tick: 50, type: [...EVENT_TYPES] });
     for (const want of ['build "listener", telling it [1, 2], carrying "caller"', 'cancel build queue item 0', 'run design 7 on the base with blueprints "listener", "caller"', `reflash #${bot} with "caller"`, `scrap #${bot}`, '{"t":"mystery"}',
       `blue flashed red's #${bot} at (4,5): it changed side and now runs "caller"`, `red reflashed its own #${bot} in the field at (4,5) with "caller"`, `blue hauled the wreck of #${bot} (red listener) into its base`,
-      `blue towed red's dry #${bot} to its base and took it in`, `red scrapped #${bot} (red listener) at its base`, `red's base #${base} was destroyed: red is eliminated`, `[trap] the program of #${bot} (red listener) stopped: ran out of steps`])
+      `red scrapped #${bot} (red listener) at its base`, `red's base #${base} was destroyed: red is eliminated`, `[trap] the program of #${bot} (red listener) stopped: ran out of steps`])
       expect(text).toContain(want);
     expect(made.summary()).toContain('novel 1');
     expect(made.events({ from_tick: 50, to_tick: 50, type: 'command', unit: bot }).split('\n').length).toBe(3);
     // How it ended shows in its life, and its program stopping.
     expect(made.unitLife({ unit: bot })).toMatch(/Its program stopped: tick 50: ran out of steps\.\nEnd: scrapped at its base at tick 50, last at .* Its wreck was hauled into blue's base at tick 50\./);
-    const towed = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t !== t0 ? t : { ...t, ev: [{ type: 'consumed', id: bot, faction: 1, from: 0, x: 4, y: 5 }, { type: 'died', id: 99 }, { type: 'built' }] })) });
-    expect(towed.unitLife({ unit: bot })).toContain("End: towed dry to blue's base and taken in at tick 50, last at");
+    const towed = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t !== t0 ? t : { ...t, ev: [{ type: 'died', id: 99 }, { type: 'built' }] })) });
     expect(towed.events({ from_tick: 50, to_tick: 50 })).toContain('[died] #99 was destroyed\n'); expect(towed.events({ from_tick: 50, to_tick: 50 })).toContain('[built] unknown built  from no program');
     expect(made.unitLife({ unit: base })).toContain('End: destroyed, which eliminated its faction at tick 50');
   });
@@ -147,7 +146,7 @@ describe('events', () => {
     bad(S.events({ faction: 9 }), /there is no faction 9\. Factions: 0 red, 1 blue, 2 amber, 3 green/);
     bad(S.events({ faction: 'mauve' }), 'there is no faction "mauve"');
     bad(S.events({ unit: 5 }), 'there is no unit 5 in the record');
-    bad(S.events({ from_tick: 5000 }), 'there is no from_tick 5000: the match has ticks 0 to 2199');
+    bad(S.events({ from_tick: 5000 }), 'there is no from_tick 5000: the match has ticks 0 to 1999');
     bad(S.events({ from_tick: 10, to_tick: 5 }), 'from_tick (10) is after to_tick (5)');
     bad(S.events({ from_tick: 1.5 }), 'from_tick must be a whole number');
     bad(S.events({ from_tick: -1 }), 'from_tick must be 0 or more');
@@ -170,7 +169,7 @@ describe('a unit\'s life', () => {
     for (const p of pts) { const [, t, x, y] = /^(\d+): (\d+),(\d+)$/.exec(p)!.map(Number); const row = scripted.ticks[t].units.find((u) => u[0] === id)!; expect([row[3], row[4]]).toEqual([x, y]); }
     expect(pts[0]).toMatch(new RegExp(`^${built.t}: `)); expect(pts[pts.length - 1]).toMatch(new RegExp(`^${first.t - 1}: `));
     expect(text).toMatch(/Moved \d+ cells in \d+ ticks; in radio contact with its base for \d+ of them\./);
-    expect(text).toMatch(/Carried: most ore \d+.*Tank: \d+ at tick \d+, lowest \d+ \(tick \d+\), \d+ at tick \d+\./);
+    expect(text).toMatch(/Carried: most ore \d+.*Battery \(watt-ticks\): \d+ at tick \d+, lowest \d+ \(tick \d+\), \d+ at tick \d+\./);
     expect(text).toMatch(/Took \d+ in \d+ shots? \(first at tick \d+; from #\d+ \(\w+ \w+\)/);
     expect(text).toMatch(new RegExp(`End: destroyed at tick ${first.t}, last at \\(\\d+,\\d+\\)\\.`));
     expect(text.length).toBeLessThan(LIMITS.answer);
@@ -186,7 +185,7 @@ describe('a unit\'s life', () => {
   });
   it('tells a base, a bot alive at the end and one that vanishes', () => {
     const [listener, caller] = idsOf(signals, 0), base = idsOf(signals, 1, 0)[0];
-    expect(G.unitLife({ unit: base })).toMatch(/^#\d+: the base of red at \(3,5\)\.\nIn the record from tick 0 to tick 139\.\nOwner: red from tick 0\.\nStores: ore 340 at tick 0, 280 at tick 139; fuel 1200 at tick 0, 1080 at tick 139\./);
+    expect(G.unitLife({ unit: base })).toMatch(/^#\d+: the base of red at \(3,5\)\.\nIn the record from tick 0 to tick 139\.\nOwner: red from tick 0\.\nStores: ore 340 at tick 0, 280 at tick 139; crystal 150 at tick 0, 150 at tick 139\./);
     expect(G.unitLife({ unit: listener })).toContain('End: still on the map at the last tick (139), at (23,5) with 20 hit points.');
     expect(G.unitLife({ unit: listener })).toContain('Signals: sent 0 radio words, heard 1; sent 0 touch packets, was sent 1. Log lines: 1.');
     expect(G.unitLife({ unit: caller })).toContain('sent 1 radio word, heard 0; sent 1 touch packet, was sent 1');
@@ -206,16 +205,16 @@ describe('the map around a cell', () => {
     const lines = text.split('\n');
     expect(lines[0]).toBe('Tick 100, cells x 0 to 11 (left to right), y 0 to 11 (top to bottom):');
     expect(lines.slice(1, 13)).toEqual(['  0 ............', '  1 ............', '  2 ..........#~', '  3 ............', '  4 ............', '  5 ...A........', '  6 ...a........', '  7 ............', '  8 ............', '  9 ......$.....', ' 10 ............', ' 11 ............']);
-    expect(lines[13]).toContain('Legend: . open, # mountain, ~ water, $ ore, % fuel well, x wreck'); expect(lines[13]).toContain('A/a red, B/b blue');
+    expect(lines[13]).toContain('Legend: . open, # mountain, ~ water, $ ore, % crystal, x wreck'); expect(lines[13]).toContain('A/a red, B/b blue');
     expect(lines[14]).toBe('In it: 2 units, 1 other thing.');
-    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 400, ore 280, fuel 1080$/);
-    expect(lines[16]).toMatch(/^#\d+ \(red caller\) at \(3,6\): hp 20, tank 59, ore 0, cargo fuel 0, in contact, runs "caller"$/);
+    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 400, ore 280, crystal 150$/);
+    expect(lines[16]).toMatch(/^#\d+ \(red caller\) at \(3,6\): hp 20, battery \d+ Wt, ore 0, cargo crystal 0, in contact, runs "caller"$/);
     expect(lines[17]).toBe('ore deposit at (6,9): 50 left');
     // The other side of the map, a smaller radius, the edge.
     const east = G.mapAt({ tick: 139, x: 23, y: 5, radius: 3 }).split('\n');
     expect(east[0]).toBe('Tick 139, cells x 20 to 23 (left to right), y 2 to 8 (top to bottom):');
     expect(east[4]).toBe('  5 ...a'); expect(east[5]).toBe('  6 B...');
-    expect(G.mapAt({ tick: 0, x: 15, y: 2, radius: 1 })).toContain('fuel deposit at (15,2): 80 left');
+    expect(G.mapAt({ tick: 0, x: 15, y: 2, radius: 1 })).toContain('crystal deposit at (15,2): 80 left');
     expect(G.mapAt({ tick: 0, x: 12, y: 9, radius: 1 })).toMatch(/In it: 0 units, 0 other things\.\nNothing but ground\.$/);
   });
   it('shows wrecks, mined deposits and bots out of contact as the record has them', () => {
@@ -226,12 +225,12 @@ describe('the map around a cell', () => {
     expect(scripted.ticks[t.t].units.some((u) => u[3] === w[1] && u[4] === w[2]) ? /[a-d]/ : /x/).toSatisfy((re: RegExp) => re.test(cell));
     // A deposit that has been mined shows what is left at that tick.
     const mined = scripted.ticks.find((x) => x.deposits.length)!, [dx, dy, left] = mined.deposits[mined.deposits.length - 1];
-    expect(S.mapAt({ tick: mined.t, x: dx, y: dy, radius: 1 })).toMatch(new RegExp(`(ore|fuel) deposit at \\(${dx},${dy}\\): ${left} left`));
+    expect(S.mapAt({ tick: mined.t, x: dx, y: dy, radius: 1 })).toMatch(new RegExp(`(ore|crystal) deposit at \\(${dx},${dy}\\): ${left} left`));
     const before = scripted.header.map.deposits.find((d) => d.x === dx && d.y === dy)!;
     if (mined.t > 0) expect(S.mapAt({ tick: 0, x: dx, y: dy, radius: 1 })).toContain(`deposit at (${dx},${dy}): ${before.amount} left`);
     const out = scripted.ticks.findLast((x) => x.units.some((u) => u[1] === 0 && !u[11]))!, lost = out.units.find((u) => u[1] === 0 && !u[11])!;
     expect(S.mapAt({ tick: out.t, x: lost[3], y: lost[4], radius: 1 })).toMatch(new RegExp(`#${lost[0]} \\(.*out of contact`));
-    const big = S.mapAt({ tick: 2199, x: 20, y: 15, radius: 12 });
+    const big = S.mapAt({ tick: 1999, x: 20, y: 15, radius: 12 });
     expect(big.length).toBeLessThanOrEqual(LIMITS.answer); expect(isError(big)).toBe(false);
     // An ore deposit mined out is gone from the map; a tow is said.
     const tug = out.units.find((u) => u[1] === 0)!;
@@ -286,7 +285,7 @@ describe('designs', () => {
     const list = allRows((from) => S.designs({ from }));
     expect(list.head).toBe(`Designs: ${scripted.designs.length}. Read one with design_source.`); expect(list.rows.length).toBe(scripted.designs.length);
     expect(list.rows[0]).toMatch(/^0 "\w+": (bot|base) design of red, \d+ lines/);
-    expect(list.rows.some((r) => /built [1-9]\d*; parts: drive \d tank \d solar \d armour \d weapon \d cargo \d hitch \d antenna \d sensor \d cpu \d$/.test(r))).toBe(true);
+    expect(list.rows.some((r) => /built [1-9]\d*; parts: drive \d plant \d battery \d armour \d weapon \d cargo \d hitch \d antenna \d sensor \d cpu \d$/.test(r))).toBe(true);
     const d = [...scripted.designs].sort((a, b) => b.source.length - a.source.length)[0], lines = d.source.split('\n');
     const src = allRows((from) => S.source({ design: d.id, from }));
     expect(src.pages).toBeGreaterThan(1);
@@ -316,7 +315,7 @@ describe('radio and touch', () => {
     const all = allRows((from) => S.radio({ from_tick: some.t, to_tick: some.t + 60, from }));
     expect(all.rows.length).toBe(scripted.ticks.slice(some.t, some.t + 61).reduce((n, t) => n + t.tx.length, 0));
     expect(all.rows[0]).toMatch(/^tick \d+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) sent 0x[0-9a-f]{8} \(-?\d+\) on channel \d, power \d+; heard by (nobody|#\d+)/);
-    expect(S.radio({ from_tick: 0, to_tick: 2199 })).toContain(`: ${sent}. `);
+    expect(S.radio({ from_tick: 0, to_tick: 1999 })).toContain(`: ${sent}. `);
     // Nobody in range hears nothing; a word mixed with another is said to be; a sender destroyed that tick has no place.
     const [listener, caller] = idsOf(signals, 0), tx = signals.ticks.find((t) => t.tx.length)!;
     const made = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t !== tx ? t : { ...t, tx: [...t.tx, [listener, 5, 1, 1]], rx: t.rx.map((r) => (r[0] === listener ? [r[0], r[1], 7, r[3], r[4]] : r)) })) });

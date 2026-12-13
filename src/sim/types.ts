@@ -52,7 +52,7 @@ export interface Wreck {
 }
 export interface Deposit { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }
 /** `message`: bytes the base touch-sends the new bot, there on the first tick its program runs. */
-export interface QueueItem { designId: number; message?: number[]; progress: number; cost: number; started: boolean; firmware?: number }
+export interface QueueItem { designId: number; message?: number[]; progress: number; cost: number; /** crystal taken with the ore when the build starts */ crystal: number; started: boolean; firmware?: number }
 export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; memory: Uint8Array; globals: [string, string][]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
