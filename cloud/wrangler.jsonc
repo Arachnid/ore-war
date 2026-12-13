@@ -54,6 +54,7 @@
     "STOP_GRACE_S": "180",                // ...and is failed if it has not ended this long after being asked
     "DEFAULT_SPEND_CAP_USD": "5",         // used when a request has no spendCapUsd
     "MAX_SPEND_CAP_USD": "50",
+    "MAX_COMMENTARY_USD": "15",           // the most a commentary's own spending limit may be (never above 15); 0: no commentaries
     "MAX_BODY_BYTES": "16384",            // the largest POST /api/matches body
     "MAX_FACTIONS": "8",
     "RATE_LIMIT_MAX": "6",                // matches one address may create per window
