@@ -8,7 +8,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pagePath } from '../cloud/src/routes';
 import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
-import type { ModelRating, RatingsPage } from '../src/server/ratings';
+import type { ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
@@ -45,6 +45,16 @@ const rating = (model: string, value: number, spread: number, wins: number, draw
 });
 export function cannedRatings(): ModelRating[] {
   return [rating('claude-opus-5-5', 1104, 212, 3, 1, 0), rating('claude-sonnet-5-5', 1010, 240, 1, 1, 2), rating('scripted', 962, 198, 0, 0, 2)];
+}
+/** A model's rated matches, newest first: its rating climbing to where it stands, the uncertainty narrowing. */
+export function cannedHistory(m: ModelRating): RatingChange[] {
+  return Array.from({ length: m.matches }, (_, i): RatingChange => {
+    const left = m.matches - 1 - i; // matches still to come after this one
+    return {
+      match: fakeId(100 + left), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
+      before: m.rating - 30 * (i + 1) + (i % 2 ? 50 : 0), after: m.rating - 30 * i, mu: 25, sigma: m.sigma * (1 + 0.15 * i),
+    };
+  });
 }
 export function cannedRunning(): MatchInfo[] {
   return [info(108, 0, 'running', 'highlands', 4, 1200, 6000, [['red', 'claude-opus-5-5', null, 1.1], ['blue', 'claude-opus-5-5', null, 1.1]])];
@@ -99,6 +109,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const page: RatingsPage = { models: api.ratings, matches: api.ratings.reduce((n, m) => n + m.matches, 0) / 2 };
       return send(res, 200, page);
     }
+    if (path === '/api/ratings/model' && method === 'GET') {
+      if (api.ratingsError) return send(res, 500, { error: api.ratingsError });
+      const at = api.ratings.findIndex((m) => m.model === url.searchParams.get('name'));
+      if (at < 0) return send(res, 404, { error: 'no rated matches for this model' });
+      const page: ModelRatingPage = { model: api.ratings[at], position: at + 1, history: cannedHistory(api.ratings[at]) };
+      return send(res, 200, page);
+    }
     if (path === '/api/matches' && method === 'POST') {
       let body: MatchRequest;
       try { body = JSON.parse(await read(req)); } catch { return send(res, 400, { error: 'the request is not JSON' }); }
@@ -131,7 +148,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' ? `${to}.html` : to));
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));

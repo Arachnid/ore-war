@@ -13,6 +13,16 @@ The owner asked for the critics' recommendations to be acted on. Code in `src/ha
 - **Chosen: on a four-site map the two setups take sites 0 and 1** (adjacent corners on `highlands` and `ridge-four`). **Revisit if** a two-site map list grows: prefer maps made for two.
 - **Not done here:** games run one after another on one core (a few minutes a pair); no replay is saved per game (a game can be re-run from its map, seed and site).
 
+## 2026-12-13: critics' review, acted on
+
+The owner asked for every recommendation of the critics' review (2026-12-13) except the fuel changes and revealing base sites. One feature per pull request; each adds its entry here.
+
+### Tiebreak at the cap: damage dealt to bases
+- **Chosen:** survivors with equal base hit points are ranked by the damage their own shots did to other factions' bases (`FactionState.baseDamage`; shots at one's own base do not count). Equal on both is still a draw. The replay version is now 3, since the state that is hashed has a new field.
+- **Why:** it was the tiebreak this log already named, and it rewards attacking, not hoarding.
+- **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
+- **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
@@ -21,6 +31,10 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Chosen:** `edit_design` takes a design name and a list of edits, each `{ old_string, new_string, replace_all? }`. They are made in order, the result is compiled once and saved under the same name with its parts and look. All or nothing: if an edit does not apply or the result does not compile, the design is unchanged. `old_string` must be found exactly once unless `replace_all` is set; when it is found more often the answer gives the line numbers. At most 20 edits a call. Offered in prep and in matches.
 - **Why a list:** a rename and the like only compile together, and each compile is a tool call out of the agent's budget.
 - **Revisit:** it edits designs only, not saved tests (a test is run by sending it, so there is nothing to save a resend of).
+
+### `set_parts`: change part levels without the source
+- **Chosen:** `set_parts` takes a design name and only the parts to change (`{ "cargo": 2 }`); the rest keep their levels. Nothing is compiled: the program is kept as it is. The answer gives the old and new cost and the new figures. The look is read again, so a design that loses its weapon loses its turret. Offered in prep and in matches.
+- **Why partial:** the complaint was having to resend everything to change one level. A full parts list works too.
 
 ## 2026-12-13: model ratings
 
