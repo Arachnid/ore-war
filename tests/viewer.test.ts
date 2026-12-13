@@ -152,7 +152,7 @@ describe('viewer', () => {
     await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
     await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
     await page.keyboard.press('i');
-    expect(await page.locator('#inspector').isHidden()).toBe(true);
+    await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
   });
 
   it('a link can open at a tick with a unit selected', async () => {

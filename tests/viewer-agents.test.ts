@@ -130,12 +130,13 @@ describe('agent panel', () => {
 
   it('the a key and the close button hide it, the Agents button shows it', async () => {
     await page.locator('#map').click({ position: { x: 20, y: 20 } });
+    // The panel follows the controller on the map's next frame: wait for it.
     await page.keyboard.press('a');
-    expect(await page.locator('#agents').isHidden()).toBe(true);
+    await page.locator('#agents').waitFor({ state: 'hidden' });
     await page.locator('#agents-toggle').click();
-    expect(await page.locator('#agents').isVisible()).toBe(true);
+    await page.locator('#agents').waitFor({ state: 'visible' });
     await page.locator('#agents .close').click();
-    expect(await page.locator('#agents').isHidden()).toBe(true);
+    await page.locator('#agents').waitFor({ state: 'hidden' });
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });
