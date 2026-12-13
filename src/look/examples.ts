@@ -1,0 +1,28 @@
+// Looks for the example designs every faction starts with. Pale hulls, so the team colour does the telling apart:
+// factions that keep the examples differ only by it.
+import type { Livery, Look } from './types';
+
+export const EXAMPLE_LIVERY: Livery = { primary: '#c4c9cf', accent: '#4a5560' };
+
+export const EXAMPLE_LOOKS: Record<string, Look> = {
+  // A dump truck: cab in front under a team-colour band, a deep bin of ore behind.
+  miner: {
+    colour: ['........', '....PPPP', '...PWWWW', '.D.PWWWW', '.DDPTTTT', '.D.PPPPP', '..SSSSSS', '..SDDDDD', '..SDOODD', '.DSDDOOD', '.DSDOODO', '.DSDDDOO', '..SDODDD', '..SSSSSS', '...T.GG.', '........'],
+    height: ['00000000', '00003333', '00034444', '02034444', '02233333', '02033333', '00444444', '00411111', '00412211', '02411221', '02412212', '02411122', '00412111', '00444444', '00020110', '00000000'],
+  },
+  // A small post: a tall dish mast in the middle, a solar panel out each side.
+  relay: {
+    colour: ['........', '........', '........', '......PP', '.....PPP', 'BBB..PTT', 'BBBSSPLL', 'BBBSSPLL', 'BBB..PTT', '.....PPP', '......GG', '........', '........', '........', '........', '........'],
+    height: ['00000000', '00000000', '00000000', '00000022', '00000222', '11100233', '11122355', '11122355', '11100233', '00000222', '00000011', '00000000', '00000000', '00000000', '00000000', '00000000'],
+  },
+  // A tracked wedge with a team-colour prow and flanks, and twin guns.
+  raider: {
+    colour: ['........', '.......T', '......PT', '.DD..PPP', '.DD.PPPP', '.DDPPPSS', '.DDPPSSS', '.DDPPSSS', '.DDPPSSS', '.DDPPSSS', '.DDPTPSS', '.DDPTPPP', '.DD.PPPP', '.DD..GG.', '........', '........'],
+    height: ['00000000', '00000002', '00000022', '02200223', '02202233', '02222333', '02223444', '02223444', '02223444', '02223444', '02223333', '02223222', '02202222', '02200110', '00000000', '00000000'],
+    turret: {
+      colour: ['..L.', '..L.', '..L.', '..L.', '.SLS', 'SSSS', 'STTS', '.SS.'],
+      height: ['0010', '0010', '0010', '0010', '0121', '1222', '1232', '0110'],
+      pivot_row: 5, mount_row: 8,
+    },
+  },
+};
