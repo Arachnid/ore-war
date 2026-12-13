@@ -80,6 +80,21 @@ describe('a look as blocks', () => {
     expect(found).toBeGreaterThanOrEqual(4 * 4);
   });
 
+  it('can draw just one role, with the faces the other blocks hide still left out', () => {
+    const look = { colour: ['.GPP'], height: ['0322'] } as never;
+    const all = gridMesh(look, DEFAULT_LIVERY, 0), glow = gridMesh(look, DEFAULT_LIVERY, 0);
+    const only = gridMesh(look, DEFAULT_LIVERY, 0, 'G');
+    expect(faces(all).up).toBe(6);
+    expect(faces(only).up).toBe(2); // the two glowing cells, mirrored
+    // their outer sides go to the ground; their inner sides only down to the top of the hull beside them
+    expect(faces(only).east + faces(only).west).toBe(4);
+    const lows = [...only.position].filter((_v, i) => i % 3 === 1 && only.normal[Math.floor(i / 3) * 3] !== 0);
+    expect(lows.filter((y) => y === 0)).toHaveLength(4);
+    expect(lows.filter((y) => y === 2)).toHaveLength(4);
+    expect(glow.w).toBe(only.w);
+    expect(faces(gridMesh(look, DEFAULT_LIVERY, 0, 'W')).up).toBe(0);
+  });
+
   it('seats a turret on the hull at its mount row, turning about its pivot', () => {
     const seat = turretSeat(look)!, hull = buildModel(look);
     expect(seat.x).toBe(hull.w / 2);

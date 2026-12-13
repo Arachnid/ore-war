@@ -33,3 +33,38 @@ export function recoil(age: number): number {
   const t = 1 - age / RECOIL_TICKS;
   return RECOIL_BLOCKS * t * t;
 }
+
+/** For how many ticks a new bot rises out of the ground beside its base. */
+export const BUILD_TICKS = 5;
+/** How much of its height a bot has `age` ticks after it was built: a tenth at once, all of it by BUILD_TICKS, easing in. */
+export function buildIn(age: number): number {
+  if (age < 0) return 0.1;
+  const t = Math.min(1, age / BUILD_TICKS);
+  return 0.1 + 0.9 * (1 - (1 - t) * (1 - t));
+}
+
+/** How many pieces a unit breaks into, and for how many ticks they fly. */
+export const DEBRIS_PIECES = 12, DEBRIS_TICKS = 8;
+function chance(a: number, b: number): number {
+  let h = (a * 374761393 + b * 668265263) | 0;
+  h = (h ^ (h >>> 13)) * 1274126177;
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+/**
+ * Where piece `k` of unit `id` is `age` ticks after the unit was destroyed, from where it stood: `x` east, `y` south
+ * and `up`, in cells; its `size` in cells and how far it has tumbled (`spin`, radians). The same every time for the
+ * same unit. Null before the unit dies and once the piece has come to rest and gone.
+ */
+export function debris(id: number, k: number, age: number): { x: number; y: number; up: number; size: number; spin: number } | null {
+  if (age < 0 || age >= DEBRIS_TICKS || k < 0 || k >= DEBRIS_PIECES) return null;
+  const way = chance(id, k * 3 + 1) * Math.PI * 2, out = 0.08 + 0.14 * chance(id, k * 3 + 2), lift = 0.25 + 0.3 * chance(id, k * 3 + 3);
+  const fall = 0.2; // cells a tick, each tick: thrown up at `lift` it lands after 2 * lift / fall ticks, under 6, so every piece is down before it goes
+  const flight = (2 * lift) / fall, t = Math.min(age, flight);
+  return {
+    x: Math.sin(way) * out * t, y: -Math.cos(way) * out * t, up: Math.max(0, lift * t - (fall * t * t) / 2),
+    size: 0.16 * (1 - 0.6 * (age / DEBRIS_TICKS)) * (0.6 + 0.8 * chance(id, k + 77)), spin: t * (1 + 2 * chance(id, k + 31)),
+  };
+}
+
+/** How bright the glowing blocks (lamps, engines) are at a moment of the match, in ticks: a slow pulse, 0.75 to 1. */
+export function glow(time: number): number { return 0.875 + 0.125 * Math.sin(time * 0.9); }
