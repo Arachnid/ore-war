@@ -17,7 +17,21 @@ export interface SimSide {
   /** Builds queued by hand at tick 0, in order. */
   opening?: { design: string; count?: number; message?: number[] }[];
 }
-export interface SimOptions { map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number; /** Starting site of the first side; the other gets the next. */ site?: number }
+export interface SimOptions {
+  map: MapFile; rules?: Partial<Rules>; seed?: number; ticks?: number;
+  /** Starting site of the first side; the other gets the other. */
+  site?: number;
+  /** The longest a game may be. Default: what an agent's practice match is held to (HARNESS.simulate.maxTicks). */
+  maxTicks?: number;
+}
+
+/** The example setup as a side starting at `site`: the example `foreman` base program with the example bots, and a
+ *  relay sent out a few steps towards the middle of the map, as the example base expects. */
+export function exampleSide(designs: ReadonlyMap<string, SavedDesign>, blueprints: string[], map: MapFile, site: number): Omit<SimSide, 'name'> {
+  const home = map.sites[site] ?? map.sites[0];
+  const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+  return { designs, base: 'foreman', blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+}
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
@@ -69,7 +83,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? S.defaultTicks, S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? S.defaultTicks, o.maxTicks ?? S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });
