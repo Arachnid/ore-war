@@ -76,7 +76,9 @@ const USAGE = `Usage:
   arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>] [--one-shot true|false]
                                                                      play a match, or a series if the config says so;
                                                                      one-shot wakes each agent once, at tick 0
-  arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
+  arena prep <config.json> [faction] [--out <dir>] [--count <n>]      run the prep session for each model (or one);
+                                                                     --count n runs n independent sessions each,
+                                                                     saved as prep-<name>-1.json … -n.json
   arena rate <series.json> [--out <dir>] [--seeds <n>] [--ticks <n>] [--same-model true|false]
                                                                      play prepared setups against each other over many
                                                                      seeds, both sites and every map, with no model
@@ -153,6 +155,10 @@ function adapterFor(f: EndpointConfig, who: string, source: GatewaySource, secre
   }
   return makeAdapter({ model: f.model!, baseUrl: f.baseUrl, apiKey, effort: f.effort, maxTokensParam: f.maxTokensParam, timeoutMs: f.timeoutMs, metadata: { app: 'ore-war-cli', who } }, gateway);
 }
+/** The most independent prep sessions `arena prep --count` runs per model. */
+const MAX_PREPS = 9;
+/** `prep-red.json` -> `prep-red-2.json`. */
+const numbered = (path: string, k: number): string => { const ext = extname(path); return `${path.slice(0, path.length - ext.length)}-${k}${ext}`; };
 const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resolve(dir, f.prep) : join(out, `prep-${f.name}.json`));
 
 async function run(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
@@ -235,21 +241,29 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
   }
   mkdirSync(out, { recursive: true });
+  // --count n: n independent sessions per model, saved as prep-<name>-1.json … -n.json. One prep is one sample of
+  // what a model can do; a rated series (arena rate) takes several.
+  const count = flags.count === undefined ? 1 : int(flags.count, '--count');
+  if (count < 1 || count > MAX_PREPS) throw new UserError(`--count must be 1..${MAX_PREPS}`);
   let failed = 0;
   const gateway = gatewayOf();
   for (const f of todo) {
-    const secrets: string[] = [];
-    const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
-    log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
-    // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
-    if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
-    const path = prepPath(f, dir, out);
-    mkdirSync(dirname(path), { recursive: true });
-    writePrep(path, file);
-    if (file.skipped) { failed++; log(`${f.name}: prep did not finish: ${file.skipped}`); }
-    log(`${f.name}: ${file.designs.length} design(s), ${file.tests.length} test(s), ${file.notes.length} characters of notes  ->  ${path}`);
-    if (file.usage) log(`${f.name}: prep used ${describeUsage(file.usage, usd(file.usage, f.price ?? PRICES[f.model ?? '']))}`);
+    for (let k = 1; k <= count; k++) {
+      const who = count > 1 ? `${f.name} (prep ${k} of ${count})` : f.name;
+      const secrets: string[] = [];
+      // A fresh agent every time: sessions share nothing.
+      const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
+      log(`${who}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
+      let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+      // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
+      if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
+      const path = count > 1 ? numbered(prepPath(f, dir, out), k) : prepPath(f, dir, out);
+      mkdirSync(dirname(path), { recursive: true });
+      writePrep(path, file);
+      if (file.skipped) { failed++; log(`${who}: prep did not finish: ${file.skipped}`); }
+      log(`${who}: ${file.designs.length} design(s), ${file.tests.length} test(s), ${file.notes.length} characters of notes  ->  ${path}`);
+      if (file.usage) log(`${who}: prep used ${describeUsage(file.usage, usd(file.usage, f.price ?? PRICES[f.model ?? '']))}`);
+    }
   }
   return failed ? 1 : 0;
 }
