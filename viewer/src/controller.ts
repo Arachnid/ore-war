@@ -208,8 +208,13 @@ export class Controller {
   showNotes(on = true): void { this.notes = { ...this.notes, open: on && !!this.notes.file }; this.changed(); }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
+  /** Playback time passes only when `pass` is called, not as frames are drawn (`?clock=hand`): for a test or a
+   *  script that must see the same playback on any machine, however slowly it draws. */
+  handClock = false;
   /** Called once per drawn frame with the milliseconds since the last one. */
-  advance(ms: number): void {
+  advance(ms: number): void { if (!this.handClock) this.pass(ms); }
+  /** Let this many milliseconds of playback pass. */
+  pass(ms: number): void {
     if (!this.state.playing) return;
     const live = this.live, last = this.last(), before = this.state.tick;
     if (live?.following) {

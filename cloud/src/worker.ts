@@ -259,8 +259,9 @@ function page(request: Request, env: Env, path: string): Promise<Response> | Res
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
-  // The assets serve index.html at `/` (and redirect `/index.html` there), and gallery.html at `/gallery`.
-  const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/gallery');
+  // The assets serve index.html at `/` (and redirect `/index.html` there), home.html at `/home`, and the other
+  // pages under their own names (`/matches`, `/new`).
+  const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/home');
   if (to === path) return env.ASSETS.fetch(request);
   url.pathname = to;
   return env.ASSETS.fetch(new Request(url, request));

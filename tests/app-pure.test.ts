@@ -3,8 +3,10 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, createMatch, listMatches, stopMatch, type MatchRequest } from '../viewer/src/app/api';
-import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
+import { ratingChart } from '../viewer/src/app/chart';
+import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -262,5 +264,114 @@ describe('the stop token store', () => {
     const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
     expect(() => { saveStopToken('m1', 't', broken); forgetStopToken('m1', broken); }).not.toThrow();
     expect(stopTokenFor('m1', broken)).toBeNull();
+  });
+});
+
+describe('a result in words', () => {
+  const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'gateway' : 'scripted', model, place }) as MatchInfo['factions'][number];
+  it('names models, or factions when the models are the same', () => {
+    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'a and scripted drew', winners: [] });
+    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'a beat b, c and scripted', winners: ['a'] });
+  });
+  it('is empty without a result', () => {
+    expect(resultWords([f('red', 'a', null), f('blue', 'b', 0)])).toEqual({ text: '', winners: [] });
+    expect(resultWords([])).toEqual({ text: '', winners: [] });
+    expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
+  });
+  it('adds the map, the length and a shared model', () => {
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all a');
+    expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
+    expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
+  });
+});
+
+describe('the standings request', () => {
+  it('reads the table and refuses an answer that is not one', async () => {
+    const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
+  });
+});
+
+describe('the match of the day', () => {
+  const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
+  it('is the newest finished match with a cut, or else the newest finished one', () => {
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s')])?.id).toBe('c');
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
+    expect(matchOfTheDay([])).toBeNull();
+  });
+});
+
+describe('the rating graph', () => {
+  it('draws a line inside a band, with rules on round numbers', () => {
+    const c = ratingChart([{ rating: 1000, spread: 300 }, { rating: 1040, spread: 250 }, { rating: 1100, spread: 200 }]);
+    expect(c.points).toHaveLength(3);
+    expect(c.points[0].x).toBeLessThan(c.points[2].x);
+    expect(c.points[0].y).toBeGreaterThan(c.points[2].y); // a higher rating is drawn higher
+    expect(c.line.split(' ')).toHaveLength(3);
+    expect(c.band.split(' ')).toHaveLength(6);
+    expect(c.rules.map((r) => r.rating)).toEqual([600, 800, 1000, 1200, 1400]);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(c.height);
+  });
+  it('puts a single point in the middle and draws nothing for none', () => {
+    const one = ratingChart([{ rating: 1000, spread: 0 }], 760, 230, 48, 12);
+    expect(one.points).toEqual([{ x: 398, y: expect.any(Number) }]);
+    expect(one.rules.length).toBeGreaterThanOrEqual(2);
+    expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
+    expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe('the box score', () => {
+  const frame = (t: number, hp: [number, number], bots: number[]) => ({
+    t, deposits: [], wrecks: [], ev: [] as { type: string; faction?: number; id?: number }[],
+    units: [[1, 1, 0, 1, 1, hp[0], 5, 30], [2, 1, 1, 8, 8, hp[1], 5, 12], ...bots.map((f, i) => [10 + i, 0, f, 3 + i, 3, 10, 1, 0])].filter((u) => u[1] === 0 || u[5] > 0),
+  });
+  function model(frames: ReturnType<typeof frame>[]): Parameters<typeof boxScore>[0] {
+    const standing = (i: number) => [0, 1].map((f) => {
+      const base = frames[i].units.find((u) => u[1] === 1 && u[2] === f);
+      return { name: f ? 'blue' : 'red', model: 'm', colour: f ? 0x0000ff : 0xff0000, alive: !!base, baseHp: base ? base[5] : 0, bots: frames[i].units.filter((u) => u[1] === 0 && u[2] === f).length, ore: base ? base[7] : 0, fuel: 0 };
+    });
+    return {
+      length: frames.length, standing, tickOf: (i: number) => frames[i].t, replay: { header: { rules: { base: { hp: 400 } } } },
+      events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))), known: (id: number) => ({ kind: id < 10 ? 'base' : 'bot' }),
+    } as unknown as Parameters<typeof boxScore>[0];
+  }
+  const frames = Array.from({ length: 10 }, (_, i) => frame(i * 10, [400, Math.max(0, 400 - i * 50)], i < 5 ? [0, 0, 1] : [0, 0]));
+  frames[1].ev.push({ type: 'built', faction: 0, id: 10 }, { type: 'built', faction: 0, id: 11 }, { type: 'built', faction: 1, id: 12 }, { type: 'sighted', faction: 0, id: 12 });
+  frames[5].ev.push({ type: 'died', faction: 1, id: 12 });
+  frames[8].ev.push({ type: 'died', faction: 1, id: 2 }, { type: 'eliminated', faction: 1 }, { type: 'built', faction: 7, id: 99 });
+  let box: Box;
+  it('reads the last frame and counts bots built and lost, not bases', () => {
+    box = boxScore(model(frames));
+    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
+      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 1, ore: 0 },
+    ]);
+    expect(box.baseMax).toBe(400);
+    expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    expect(box.hp[1]).toEqual([400, 350, 300, 250, 200, 150, 100, 50, 0, 0]);
+  });
+  it('samples a long match and always keeps its last frame', () => {
+    const few = boxScore(model(frames), 4);
+    expect(few.ticks).toEqual([0, 40, 80, 90]);
+    expect(few.hp[1]).toEqual([400, 200, 0, 0]);
+    expect(boxScore(model([]))).toEqual({ rows: [], baseMax: 400, ticks: [], hp: [] });
+  });
+  it('lays the lines out inside the box, full hit points at the top and none at the bottom', () => {
+    const chart = hpChart(box);
+    expect(chart.lines).toHaveLength(2);
+    expect(chart.lines[0].split(' ')[0]).toBe('60,12');
+    expect(chart.lines[1].split(' ').pop()).toBe('748,184');
+    expect(chart.rules).toEqual([{ y: 184, hp: 0 }, { y: 98, hp: 200 }, { y: 12, hp: 400 }]);
+    expect(chart.marks).toEqual([{ x: 60, tick: 0 }, { x: 404, tick: 45 }, { x: 748, tick: 90 }]);
+    expect(chart.ends).toEqual([{ x: 748, y: 12 }, { x: 748, y: 184 }]);
+    expect(hpChart({ rows: [], baseMax: 400, ticks: [], hp: [] })).toMatchObject({ lines: [], marks: [], ends: [] });
+    expect(hpChart({ ...box, ticks: [5], hp: [[400], [300]] }).marks).toEqual([{ x: 60, tick: 5 }]);
   });
 });

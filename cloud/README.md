@@ -61,7 +61,7 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `ROOM_BUFFER_MAX_BYTES` | 268435456 | How much of a live match the room keeps for late joiners (see below). |
 | `LIVE_TAIL_S` | 600 | How long after the end the room can still send a reconnecting watcher the last events. |
 | `WATCHDOG_S`, `RUNNER_RETRIES`, `RUNNER_RETRY_MS` | 20, 5, 2000 | How often the room's alarm checks on the match, and how it retries a lost event stream. |
-| `WATCH_PAGE` / `HOME_PAGE` | `/` / `/gallery` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the gallery, `gallery.html`). |
+| `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
 | `ADMIN_TOKEN` | (secret) | The access code for matches that spend AI credits. See step 8. |
@@ -99,7 +99,7 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 **`GET /api/matches?cursor=&limit=`**: `{ matches: MatchInfo[], cursor: string|null, running?: MatchInfo[] }`. `matches` are the finished (`done`) public matches, newest first, 24 a page (`limit` up to 100); pass `cursor` back for the next page; `null` means the end. The first page also carries `running`: the public matches in progress.
 
-**Pages.** `/` is the gallery (`gallery.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
+**Pages.** `/` is the standings (`home.html`), `/matches` the gallery (`matches.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
 
 ### Ratings
 

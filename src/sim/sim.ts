@@ -1,4 +1,4 @@
-import { RULES, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
+import { RULES, collapseOf, designCost, designStats, txFuelCost, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
@@ -107,7 +107,7 @@ export class Match {
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
-      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, blueprints: [], queue: [], captures: [], heard: [], events: [] };
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, blueprints: [], queue: [], captures: [], heard: [], events: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
       const s = this.map.sites[f.site];
@@ -460,12 +460,22 @@ export class Match {
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
       this.draw(u, st.weaponFuel * R.stepsPerFuel);
       damage.set(v.id, (damage.get(v.id) ?? 0) + st.weaponDamage);
+      if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += st.weaponDamage;
       rec.shots.push([u.id, v.id, st.weaponDamage]);
     }
     for (const [id, dmg] of damage) {
       const v = this.byId.get(id)!;
       v.hp -= dmg;
       if (v.kind === 'base') s.factions[v.faction].events.push({ tick: t, type: 'base_hit', amount: dmg });
+    }
+    // The collapse: late in a match every base wears away, except that of the faction holding the middle of the map.
+    const col = collapseOf(R);
+    if (col && t >= col.start && (t - col.start) % col.every === 0) {
+      const holder = this.centreHolder();
+      s.factions.forEach((f, fi) => {
+        const base = this.byId.get(f.baseId);
+        if (f.alive && base && fi !== holder) base.hp -= 1;
+      });
     }
     // Radio and touch, sent now, delivered next tick.
     const txs: Tx[] = this.injected;
@@ -602,13 +612,31 @@ export class Match {
     return rec;
   }
 
+  /** The tick from which bases wear away, or -1 when the collapse is off. */
+  collapseStart(): number {
+    return collapseOf(this.rules)?.start ?? -1;
+  }
+
+  /** The faction holding the middle of the map: the one with more bots than any other within `collapse.radius` cells
+   *  (straight-line) of the map's centre point. -1 when nobody is there or the most numerous are level. */
+  centreHolder(): number {
+    const { width, height } = this.map, r2 = 4 * this.rules.collapse.radius ** 2;
+    const n = this.state.factions.map(() => 0);
+    // doubled coordinates, so the centre of an even-sided map (between four cells) needs no fractions
+    for (const u of this.state.units)
+      if (u.kind === 'bot' && (2 * u.x - (width - 1)) ** 2 + (2 * u.y - (height - 1)) ** 2 <= r2) n[u.faction]++;
+    const most = Math.max(0, ...n);
+    return most > 0 && n.filter((c) => c === most).length === 1 ? n.indexOf(most) : -1;
+  }
+
   finished(): boolean {
     const withBase = this.state.factions.filter((f) => f.baseId !== 0);
     return this.state.tick >= this.rules.tickCap || (withBase.length > 1 && withBase.filter((f) => f.alive).length <= 1);
   }
 
   /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
-   *  Survivors come first, by base hit points alone; nothing they own counts, and equal hit points is a draw.
+   *  Survivors come first, by base hit points, then by the damage their shots did to other factions' bases; nothing they
+   *  own counts, and survivors equal on both draw.
    *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
   placings(): number[] {
     const fs = this.state.factions;
@@ -617,7 +645,7 @@ export class Match {
     const better = (a: number, b: number): number => {
       const fa = fs[a], fb = fs[b];
       if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
-      return fa.alive ? hp(a) - hp(b) : fa.eliminatedAt - fb.eliminatedAt;
+      return fa.alive ? hp(a) - hp(b) || fa.baseDamage - fb.baseDamage : fa.eliminatedAt - fb.eliminatedAt;
     };
     return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
   }
@@ -958,7 +986,7 @@ export class Match {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
       posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel, charge: () => this.chargeOf(u),
       cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
-      now: () => s.tick, stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
+      now: () => s.tick, collapseAt: () => this.collapseStart(), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
       terrain: (x, y) => (!this.inside(x, y) ? 2 : !knows(this.cell(x, y)) ? 4 : this.map.walls[this.cell(x, y)] ? 1 : this.map.water[this.cell(x, y)] ? 3 : 0),

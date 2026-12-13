@@ -218,8 +218,9 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     const secrets: string[] = [];
     const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
-    if (file.skipped) file.skipped = scrubber(secrets)(file.skipped); // an endpoint may echo a key in its error
+    let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+    // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
+    if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });
     writePrep(path, file);

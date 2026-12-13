@@ -19,7 +19,7 @@ export interface Env extends LimitVars, AiEnv {
   ADMIN_TOKEN?: string;
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */
   IP_HASH_SALT?: string;
-  /** The asset served for `/m/:id` (the viewer) and for `/` (the gallery). */
+  /** The asset served for `/m/:id` (the viewer) and for `/` (the standings). */
   WATCH_PAGE?: string;
   HOME_PAGE?: string;
 }

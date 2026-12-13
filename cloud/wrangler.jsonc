@@ -65,7 +65,7 @@
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
     "AI_GATEWAY_ID": "default",           // the AI Gateway model calls are logged and billed under
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
-    "HOME_PAGE": "/gallery"               // the asset served for /: the gallery (gallery.html)
+    "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
 
   "observability": { "enabled": true }

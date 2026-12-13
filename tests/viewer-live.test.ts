@@ -369,6 +369,32 @@ describe('the recorded-replay source', () => {
     session.close();
   });
 
+  it('by hand: says prep and then sends only what it is told to, with no timers', () => {
+    vi.useFakeTimers();
+    const source = new DevSource(agents, { rate: 100, batch: 20, byHand: true });
+    const phases: string[] = [];
+    source.onStatus((s) => phases.push(s.phase));
+    const session = new LiveSession(source);
+    vi.advanceTimersByTime(60_000);
+    expect(phases).toEqual(['prep']);
+    expect(session.model).toBeNull();
+    expect(source.send()).toBe(1);
+    expect(session.model!.length).toBe(20);
+    expect(source.send(4)).toBe(4);
+    vi.advanceTimersByTime(60_000);
+    expect(session.model!.length).toBe(100);
+    expect(session.state.phase).toBe('running');
+    // Asked for more than there is: the rest, and the word that the match is over.
+    const left = Math.ceil((whole(agents).length - 100) / 20);
+    expect(source.send(1000)).toBe(left);
+    expect(source.finished).toBe(true);
+    expect(session.state.phase).toBe('done');
+    expect(phases[phases.length - 1]).toBe('done');
+    expect(source.send()).toBe(0);
+    expect(picture(session.model!, session.timeline!.events(), session.feed!)).toEqual(whole(agents));
+    session.close();
+  });
+
   it('stops when closed', () => {
     vi.useFakeTimers();
     const source = new DevSource(agents, { prepMs: 0 });
@@ -482,6 +508,30 @@ describe('the WebSocket source', () => {
     expect(last().closed).toBe(true);
   });
 
+  it('a late joiner to a match that is waiting on a model learns its phase from a status older than the lines kept', async () => {
+    const events = replayEvents(agents, 100);
+    const lineEvents = events.filter((e) => e.type === 'lines');
+    // The runner's last word was a status; since then it has sent three batches of lines and is waiting on a model.
+    // The server keeps the latest status and the last two batches.
+    const status = { ...events.find((e) => e.type === 'status' && e.phase === 'running')!, seq: lineEvents[0].seq - 1 };
+    const kept = lineEvents.slice(1, 3), line = lineEvents[0].lines.length;
+    const source = new SocketSource('ws://host/live', { connect, fetchReplay: async () => new TextEncoder().encode(agents.slice(0, line).map((l) => JSON.stringify(l)).join('\n')) });
+    const session = new LiveSession(source);
+    await new Promise((ok) => setTimeout(ok, 5));
+    last().open();
+    last().send({ type: 'gap', from: kept[0].seq, line, replayUrl: '/r' });
+    for (const e of [status, ...kept]) last().send(e);
+    await new Promise((ok) => setTimeout(ok, 5));
+    expect(session.model!.replay.ticks.length).toBe(300);
+    expect(session.state).toMatchObject({ phase: 'running', connected: true });
+    // The same status again, or an older one, changes nothing; nor is a line taken twice.
+    last().send({ ...status, phase: 'prep', seq: status.seq - 1 });
+    last().send(kept[1]);
+    expect(session.state.phase).toBe('running');
+    expect(session.model!.replay.ticks.length).toBe(300);
+    source.close();
+  });
+
   it('passes on the runner\'s error and its failed status, and gives up when told to', () => {
     vi.useFakeTimers();
     const source = new SocketSource('ws://host/live?x=1', { connect, retryMs: 10, giveUpAfter: 2 });
@@ -546,6 +596,16 @@ describe('the WebSocket source', () => {
 
 describe('following', () => {
   const live = (length: number) => { const c = new Controller(length, { x: 0, y: 0, zoom: 1 }, 2); c.setLive({ phase: 'running', connected: true }); return c; };
+
+  it('with the clock in hand, drawn frames move nothing and `pass` does', () => {
+    const c = live(101);
+    c.handClock = true;
+    c.follow(true);
+    for (let i = 0; i < 100; i++) c.advance(16);
+    expect([c.state.tick, c.time]).toEqual([0, 0]);
+    c.pass(100); // 100 ticks behind: catching up at 50 ticks a second
+    expect(c.state.tick).toBe(5);
+  });
 
   it('plays through each batch to the newest tick and waits there', () => {
     const c = live(1);

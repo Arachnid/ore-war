@@ -5,7 +5,7 @@ import type { MapFile, Command, TickRecord } from '../sim/types';
 import type { Livery, Look } from '../look/types';
 
 /** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command). */
-export const REPLAY_VERSION = 2;
+export const REPLAY_VERSION = 3;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
