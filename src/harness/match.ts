@@ -1,4 +1,4 @@
-import { HARNESS, RULES, type Budgets, type Rules } from '../config';
+import { HARNESS, RULES, oneShotRules, type Budgets, type Rules } from '../config';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { Command, MapFile } from '../sim/types';
@@ -81,8 +81,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const n = setup.factions.length;
   const oneShot = !!setup.oneShot;
   const budgets = { ...(oneShot ? ONE_SHOT_BUDGETS : DEFAULT_BUDGETS), ...setup.budgets };
+  const rules = oneShot ? oneShotRules(setup.rules) : setup.rules;
   const names = setup.factions.map((f) => f.name);
-  const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules: setup.rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
+  const match = new Match({ map: loadMap(setup.map, n), seed: setup.seed, rules, factions: setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i] })) });
   const writer = new ReplayWriter(setup.onLine);
   const rec = new MatchRecorder(writer, match);
   rec.header(setup.map, setup.seed, setup.factions.map((f, i) => ({ name: f.name, site: setup.sites[i], model: f.model, ...(f.instructions ? { instructions: f.instructions } : {}) })), oneShot);
@@ -95,7 +96,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const examples = f.examples ?? setup.examples ?? true;
     const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
-    const system = systemPrompt({ mode: 'match', budgets, rules: setup.rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot });
+    const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot });
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot }), agent: f.makeAgent(system) };
   }));
 
