@@ -57,7 +57,7 @@ const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tic
 
 const PRACTICE = `# Practice matches
 
-simulate_match plays a whole match with nobody awake: your base program with its blueprints (and an opening queue, if you give one) against another setup, on a practice map, from tick 0 to the end. It takes a moment and costs nothing but one tool call; you have ${HARNESS.simulate.runs} runs. The answer says who won and why, what each side built and lost, where your programs trapped or ran out of steps, your units' first log lines, and a timeline of stores, bots, queue and base hit points for both sides.
+simulate_match plays a whole match with nobody awake: your base program with its blueprints (and an opening queue, if you give one) against another setup, on a practice map, from tick 0 to the end. It takes a moment and costs nothing but one tool call; you have ${HARNESS.simulate.runs} runs. The answer says who won and why, what each side built and lost, where your programs trapped or ran out of steps, whether your factory stood idle with ore it could have spent, your units' first log lines, and a timeline of stores, bots, queue and base hit points for both sides.
 
 Use it as your main test of the whole setup, and work in rounds: run a match, read what went wrong (a base that stopped building, miners that never came home, an army that never found the enemy, a store of ore nobody spent), change a design or the base program, and run it again. Keep going until you are satisfied with what you start every match with, and leave a few tool calls for saving it.
 

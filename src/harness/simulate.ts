@@ -1,7 +1,7 @@
 // A full match with no agent in it, for prep: the agent's starting setup (base program, blueprints and an opening
 // queue) plays a whole game on a practice map against another setup, and the agent reads what happened.
 // It is the same thing a one-shot match is after its one wake-up.
-import { HARNESS, type Rules } from '../config';
+import { HARNESS, designCost, type Rules } from '../config';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { MapFile } from '../sim/types';
@@ -28,6 +28,10 @@ export interface SimFaction {
   baseDamage: number; firstHit: number;
   traps: Record<string, number>; trapSamples: string[]; stopped: string[];
   logs: string[];
+  /** The factory standing idle (nothing queued) while the store held enough ore for the cheapest blueprint: every such
+   *  tick counted in `ticks`, and the longest unbroken stretch with the stores as they were through it. Null for a
+   *  base with no blueprints, which cannot build for itself. */
+  idle: { ticks: number; from: number; to: number; ore: number; fuelMin: number; fuelMax: number } | null;
 }
 export interface SimReport {
   ticks: number; places: number[]; factions: SimFaction[];
@@ -69,7 +73,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? S.defaultTicks, S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });
@@ -79,7 +83,21 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const factions: SimFaction[] = sides.map((s) => ({
     name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, fuel: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
+    idle: s.blueprints.length ? { ticks: 0, from: 0, to: 0, ore: 0, fuelMin: 0, fuelMax: 0 } : null,
   }));
+  // What the cheapest blueprint costs each side, and the idle stretch each is in now (from < 0: none).
+  const cheapest = sides.map((s) => Math.min(...s.blueprints.map((n) => { const d = s.designs.get(n); return d?.parts ? designCost(d.parts) : Infinity; })));
+  const run = sides.map(() => ({ from: -1, fuelMin: 0, fuelMax: 0 }));
+  const idleCheck = () => m.state.factions.forEach((fs, i) => {
+    const f = factions[i], b = m.unit(fs.baseId), r = run[i];
+    if (!f.idle) return;
+    if (!b || fs.queue.length || b.ore < cheapest[i]) { r.from = -1; return; }
+    const t = m.state.tick;
+    if (r.from < 0) { r.from = t; r.fuelMin = r.fuelMax = b.fuel; }
+    r.fuelMin = Math.min(r.fuelMin, b.fuel); r.fuelMax = Math.max(r.fuelMax, b.fuel);
+    f.idle.ticks++;
+    if (t - r.from >= f.idle.to - f.idle.from) f.idle = { ticks: f.idle.ticks, from: r.from, to: t + 1, ore: b.ore, fuelMin: r.fuelMin, fuelMax: r.fuelMax };
+  });
   const timeline: SimReport['timeline'] = [];
   const every = Math.max(1, Math.ceil(ticks / S.timelineRows));
   const sample = () => timeline.push({ tick: m.state.tick, sides: m.state.factions.map((f, i) => {
@@ -92,6 +110,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
 
   while (!m.finished()) {
     if (m.state.tick % every === 0) sample();
+    idleCheck();
     for (const u of m.state.units) owner.set(u.id, u.faction);
     const names = new Map<number, string>();
     for (const u of m.state.units) names.set(u.id, nameOf(u.id));
@@ -140,6 +159,8 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   return { ticks: m.state.tick, places, factions, timeline };
 }
 
+/** An idle stretch shorter than this is ordinary waiting and is not reported. */
+const IDLE_WORTH_SAYING = 300;
 const counts = (r: Record<string, number>): string => Object.entries(r).map(([k, n]) => `${n} ${k}`).join(', ') || 'none';
 
 /** The report as the agent reads it. `you` is faction 0. */
@@ -154,6 +175,7 @@ export function describeSimulation(r: SimReport): string {
     out.push(`--- ${i === 0 ? 'you' : 'opponent'} (${f.name}) ---`);
     out.push(`base ${f.baseHp} hp${f.baseDamage ? `, took ${f.baseDamage} damage, first hit at tick ${f.firstHit}` : ', never hit'}; stores at the end: ${f.ore} ore, ${f.fuel} fuel`);
     out.push(`built: ${counts(f.built)}`);
+    if (f.idle && f.idle.to - f.idle.from >= IDLE_WORTH_SAYING) out.push(`FACTORY IDLE: nothing was queued from tick ${f.idle.from} to tick ${f.idle.to} (${f.idle.to - f.idle.from} ticks) though the store held enough ore for the cheapest blueprint all that time (${f.idle.ore} ore at the end of it; fuel in store between ${f.idle.fuelMin} and ${f.idle.fuelMax}). Idle with ore to spend for ${f.idle.ticks} of the match's ${r.ticks} ticks in all. Ore in the store at the cap counts for nothing.`);
     out.push(`alive at the end: ${counts(f.alive)}; destroyed or taken: ${f.lost}; scrapped: ${f.scrapped}; enemy bots flashed: ${f.taken}; wrecks and dry bots hauled in: ${f.captured}`);
     if (i === 0) {
       out.push(`program trouble (ticks): ${counts(f.traps)}`);
