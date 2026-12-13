@@ -1,4 +1,5 @@
 import { defineConfig } from 'vitest/config';
+import ShardSequencer from './tests/shard-sequencer.ts';
 export default defineConfig({
   test: {
     include: ['tests/**/*.test.ts'],
@@ -6,6 +7,7 @@ export default defineConfig({
     testTimeout: 60000,
     hookTimeout: 120000, // set-up hooks play whole matches and build the viewer; CI machines are slow
     pool: 'forks',
+    sequence: { sequencer: ShardSequencer }, // deals CI's shards by how long each file takes
     coverage: {
       provider: 'v8',
       // TypeScript sources only: the compile worker (src/bot/asc-worker.mjs) runs in a
