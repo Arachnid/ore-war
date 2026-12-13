@@ -23,7 +23,7 @@ npm run arena -- view out/scripted/match-1.replay.gz
 | Command | What it does |
 |---|---|
 | `arena run <config> [--out dir] [--ticks n] [--seed n] [--one-shot true\|false]` | Plays one match, or a series if the config has `"series": true`. One-shot (`"oneShot": true` in the config, or the flag) wakes each agent once, at tick 0. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
-| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
+| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. The file also holds the session's `transcript` (what the model said, its reasoning summaries, every tool call and result, practice matches included) for people to read; matches ignore it. |
 | `arena rate <series.json> [--out dir] [--seeds n] [--ticks n] [--same-model true\|false]` | Plays prepared setups against each other over many seeds, both starting sites and every map listed, with no model calls. Writes `series.json` and `series.md`: a win rate with an interval, a margin and a verdict for every pair, and model against model. See [Rated series](#rated-series). |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
@@ -230,7 +230,7 @@ One match is a poor measure of a model: with the same two setups, the seed and t
 - **The result.** For each pair: wins, draws and losses, the win rate with a draw counted as half and its 95% interval (Wilson), the mean margin in base hit points at the end with its interval, and a verdict. A pair names a setup as ahead only when the whole interval is on one side of 50%; otherwise it is "not separated". The same figures are pooled per setup and model against model. `series.json` also holds every game (map, seed, site, result, hit points, the tick a base fell), so any game can be played again: a series is deterministic.
 - **For ratings.** A pair's verdict is fit to count towards a model rating when it has at least 20 games over at least two maps, each from both sites; `arena rate` says so when a series falls short.
 
-`examples/rate.json` is a config to start from. Thirty-two 6,000-tick games take a few minutes a pair on one core.
+`examples/rate.json` is a config to start from. The choices made here and why are in [`docs/decisions-rated-series.md`](docs/decisions-rated-series.md). Thirty-two 6,000-tick games take a few minutes a pair on one core.
 
 ### Maps
 

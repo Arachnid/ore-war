@@ -31,6 +31,11 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Not done:** maps cannot name their own point to hold; it is always the centre. Every shipped map has open ground and ore there. Being spared is all or nothing; nothing is announced in the replay when the collapse starts.
 - **Revisit if:** matches are decided by who parks one cheap bot in the middle unopposed (then count only armed bots, or require holding for a time); a map's centre is walled off; or the fuel thread's changes alter how long a match should be.
 
+### Rulebook: what the critics found missing
+- **Chosen:** the rulebook now says that listening needs no antenna; that `refuel()` beside the base draws on the base's store only; which of three distance measures each rule uses (straight-line for ranges, the 8 cells around for "next to", N/E/S/W for moving and mining); the order in which a tick's requests are carried out; and that the factory waits while all 8 cells round the base are taken. Words only: no rule changed.
+- **Why:** each was true in the simulator and unstated, and the prep transcripts show agents unsure of the first two (one kept an antenna "in case").
+- **Left for later pull requests:** failure results from `move()` and `fire()`, a count of living bots for the base, and which rules a one-shot ranking match needs at all.
+
 ## 2026-12-13: design-editing tools
 
 From section 6 of the critics' review: agents re-sent whole sources to make small changes, and skipped improvements to avoid a resave.
@@ -52,17 +57,6 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Found:** agents nearly gave up `run_test` (3 of 112 prep calls) because a test could not set a base's ore or get hold of the bots a base program built.
 - **Chosen:** six test calls. `setStore(base, ore, fuel)` sets a base's stores. `builtCount(faction)` and `builtBot(faction, i)` give the bots that faction's factory finished, in order, the dead included. `botCount(faction)` and `botAt(faction, i)` list its living bots however they came to be, oldest first. `unitRuns(unit, design)` says whether a unit runs a saved design. The one-shot prep advice names them.
 - **Note:** unit ids are not handed out in order, so the bench keeps its own order of appearance.
-
-## 2026-12-13: rated series (critics' recommendation 3)
-
-The owner asked for the critics' recommendations to be acted on. Code in `src/harness/rate.ts`, command `arena rate`, README "Rated series".
-
-- **Chosen: the competitor in a series is a prep file's base program and blueprints, with nobody woken.** A one-shot match still wakes each agent once at tick 0; a series game does not. **Why:** the critics found each agent made three trivial tool calls in that wake-up, and leaving it out is what makes a game free and repeatable. **Revisit if** agents turn out to need an opening queued by hand: then save an opening in the prep file and replay it.
-- **Chosen: 8 seeds a map, each from both sites, so 32 games a pair on two maps.** Inside the 20 to 40 the critics asked for, and a 32-0 sweep gives an interval of 89% to 100%. Seeds are not shared between maps.
-- **Chosen: win rate counts a draw as half, with a 95% Wilson interval; margin is the mean difference in base hit points at the end.** A verdict names a winner only when the interval is clear of 50%. With draws the Wilson interval is a little too wide, which errs towards "not separated". **Revisit if** damage dealt becomes the cap tiebreak: then margin should follow the same measure.
-- **Chosen: a pair needs 20 games over two maps, both sites, to count towards a rating** (`SERIES.minGames`, `minMaps`).
-- **Chosen: on a four-site map the two setups take sites 0 and 1** (adjacent corners on `highlands` and `ridge-four`). **Revisit if** a two-site map list grows: prefer maps made for two.
-- **Not done here:** games run one after another on one core (a few minutes a pair); no replay is saved per game (a game can be re-run from its map, seed and site).
 
 ## 2026-12-13: model ratings
 
@@ -145,6 +139,68 @@ Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per
 - **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
 - **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
 - **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
+## 2026-12-13 (practice that shows the stall; second one-shot match)
+
+_Since changed: the report lines this entry added (idle factory, fuel store, designs out of power or standing still, deposits that ran out) were removed when the practice report became the agent's own turn updates; see "a one-shot agent sees the whole practice game". The practice length following the config's tickCap, the faultline practice map and the prep transcript remain._
+
+Asked for by the owner after the first one-shot match, where both prepared setups stalled on fuel in a way their practice matches had not shown.
+
+### Practice matches run the match's length and say what went wrong
+- **Chosen:** `simulate_match` defaults to the config's `tickCap` (6,000 when it sets none; at most 9,000; it was 3,000 and 6,000). Its report gained: FACTORY IDLE (the longest stretch with nothing queued while the store held ore for the cheapest blueprint, and the total); FUEL STORE NEARLY EMPTY (ticks under 20, and the first); for the agent's own side, per design, the share of time with no power and how many bots stood in one cell 300 ticks or more with power, and where; and every deposit that ran out, with the tick. Prep files keep the session's transcript.
+- **Why:** the old report gave stores at twelve moments and nothing about what bots were doing. Replayed on the first match's setups, the new one says "idle with ore to spend for 4,765 of the match's 6,000 ticks".
+- **Not done:** why a bot stood still (blocked or waiting) is not reported; that needs the simulator to record refused moves.
+
+### The live one-shot example practises on the match map
+- **Chosen:** `examples/live-one-shot.json` sets `practiceMap` to `faultline`. The default practice map is unchanged.
+- **Why:** the built-in practice map is smaller and easier on fuel; setups tuned on it did not travel (the first match's blue setup loses to the examples on `faultline`).
+- **Revisit if:** prep is meant to be blind to the match map. Then the practice map should be made as large and as short of fuel as the real ones.
+
+### Second one-shot match
+- **Result:** blue destroyed red's base at tick 4,941; blue's base was never hit. 58 bots built and 43 destroyed (15 attackers and 10 strikers, against 5 and 1 in the first match). $6.32 in all, the match $0.32. The replay verifies.
+- **Prep:** both agents used all 12 practice matches, and both lowered the fuel they keep before building a fighter (600 and 700 down to 150 and 250), made fighters solar, and gave waiting groups a time limit.
+- **Open:** red ran short of nearby ore from tick 750 and fielded half as many bots. One match; check more seeds and swapped sites before reading it as a lean in the map.
+
+## 2026-12-13 (one-shot live match)
+
+One one-shot match on master with solar in watts, base-run factories and practice matches in prep: two Claude Opus 5.5 factions (effort medium) on `faultline`, seed 7, 6,000 ticks, `examples/live-one-shot.json`. Findings only; nothing in the rules was changed.
+
+### What happened
+- **Result:** blue won at the cap, 400 base hit points to 300. No base fell. The replay verifies.
+- **Cost:** $5.80: prep $1.90 (blue) and $3.58 (red, two tries), the match $0.32. Another match on the same prep files costs about $0.32, against $2.99 for the woken match.
+- **Prep:** both agents wrote a base program that runs the factory from blueprints, used the practice matches and changed their setups after them. At tick 0 each did nothing but set the base program.
+- **Attack:** blue's first three attackers went together to the mirror of their own base, took 100 hit points off red's base at tick 870 and died to its guards. That decided the match. Red built one fighter all game: its factory waited for a group and for 600 fuel in store, and never had both.
+- **Wells and centre:** used. Blue mined all 4,000 centre ore and both pass wells nearly dry; red's miners worked the south pass well beside blue's from tick 3,000. No fight over a well until the last ticks.
+- **Solar:** nobody fed a base from panels. Both used a panel to cover a guard's or miner's own running costs.
+- **Stalls:** no movement deadlock and no step-budget overruns. Red's base store was empty from tick 1,500 to 3,000.
+
+### Fuel is scarce next to ore
+- **Found:** both factories stalled on fuel with ore piling up (blue ended with 4,855 ore unspent, red sat on 1,440 for 3,500 ticks), so few fighters were built: blue 5, red 1. Both agents wrote "fuel is the bottleneck, ore piles up" in their notes.
+- **Not changed.** Options: raise well rates on `faultline`, lower `startFuel`'s share taken by each build (a build fills the new bot's tank from the store), or let a base turn ore into fuel at a poor rate.
+
+### Prep ends on one empty reply
+- **Found:** red's first prep stopped at its second model call: the reply hit `maxTokensPerCall` (6,000) while the model was still thinking, and the session ended with the example designs only. The rerun used 16,000 (set in the example config).
+- **Not changed.** Options: retry such a call once with a larger limit, and raise the default for prep.
+
+## 2026-12-13 (first live evaluation)
+
+One live match, run as the entry below asked: two Claude Opus 5.5 factions (effort medium, vision on) on `faultline`, seed 7, 3,000 ticks, `examples/live-duel.json`. Nothing in the rules was changed; these are findings, and the choices they point to are the owner's.
+
+### What happened
+- **Result:** a draw at the cap, both bases on 400 of 400. No shot hit a base. The replay verifies.
+- **Cost:** $4.31 in all ($1.32 prep, $2.99 the match; 86 model calls and about 40,000 output tokens in the match). From tick 1,900 both agents mostly just ended their turn.
+- **Attacks:** one-sided. Blue raided red's pocket three times (ticks 350, 1,150 and 1,550 to 1,800) with six raiders, killed seven bots and lost five to red's guards. Red never left its pocket. Neither agent ever saw the other's base; blue's notes at tick 1,900 read "Attack futile -> TURTLE for 400hp draw/win".
+- **Wells:** barely contested. Red held the north pass well with a relay and haulers from tick 600 until blue killed them (the well dipped once, 750 to 487). Blue never used a pass well, nobody used the south one, and only 480 of the centre's 4,000 ore was mined.
+- **Deadlocks:** no movement deadlock. The stalls were fuel: red's base tank was empty from tick 1,000 to the end with a full home well 4 cells away, and three blue miners sat dry by their base for 1,000 ticks. The 6,582 step-budget overruns in the replay are all five dry miners thinking at the 25% dry rate; with fuel no bot came near its cap.
+- **Worked as designed:** red towed a blue wreck home, read its radio key and recall code, and built jammers that sent blue's own recall order. Both sides used per-bot data and reflash with data throughout.
+
+### Solar makes the wells optional (since changed: see "solar as a per-bot power budget" below)
+- **Found:** blue built nine 65-ore bots with a solar panel that park by the base and transfer their fuel into it. A panel gives about 33 fuel per 100 ticks, more than a home well (30) and with nothing to defend. Blue ended with 1,456 fuel in store and never needed a well; red ended up building solar guards too.
+- **Not changed.** Options: raise the panel's cost (40 ore) or `solarInterval` (3), or stop a bot giving fuel to a base unless it mined it.
+
+### A draw is free and the enemy base is hard to find
+- **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
+- **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
 
 ## 2026-12-13: a one-shot agent sees the whole practice game
 
