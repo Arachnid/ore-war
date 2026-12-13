@@ -3,7 +3,8 @@
 import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
 
-export const REPLAY_VERSION = 1;
+/** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command). */
+export const REPLAY_VERSION = 2;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;

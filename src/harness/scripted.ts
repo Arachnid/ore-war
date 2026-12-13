@@ -23,7 +23,7 @@ export const defaultPolicy: Policy = async (obs, tools, wake) => {
     await tools.call('queue_build', { design: 'miner', count: 2 });
     if (d.base && d.map) {
       const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-      await tools.call('queue_build', { design: 'relay', data: [step(d.base.x, d.map.width >> 1), step(d.base.y, d.map.height >> 1)] });
+      await tools.call('queue_build', { design: 'relay', message: [step(d.base.x, d.map.width >> 1), step(d.base.y, d.map.height >> 1)] });
     }
     await tools.call('write_notes', { text: 'Opening: two miners, a relay, then raiders.' });
     return;

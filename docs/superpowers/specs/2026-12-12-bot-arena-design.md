@@ -150,7 +150,7 @@ Tools, in outline; exact names and schemas are the builder's:
 
 - **Save a design:** a name, a parts list and program source. Returns compile errors or the ore cost. Designs persist in a library outside the conversation.
 - **Run tests:** see 6.4.
-- **Queue or cancel builds:** design name, count, and a small per-bot data blob (for example a per-bot key) that the program can read **[call]**.
+- **Queue or cancel builds:** design name, count, and a small per-bot data blob (for example a per-bot key) that the program can read **[call]**. *Changed 2026-12-13: there is no per-bot data blob. The base sends the new bot a touch packet instead (section 5.3), as it can to any docked bot; see `docs/decisions.md`.*
 - **Replace the base program.**
 - **Reflash a docked bot** with a different saved design's program, taking some ticks **[call]**.
 - **Read:** the base's radio log with filters, a docked bot's memory, a delivered wreck's source and memory, the base program's memory.
@@ -166,7 +166,7 @@ The agent writes tests as AssemblyScript programs run in the same sandbox as bot
 
 - Written in AssemblyScript, compiled to WASM by the harness when a design is saved.
 - One instance per bot. Memory is capped at one 64 KB page and persists for the bot's life. Compiled program size is capped (default 64 KB **[call]**).
-- The program exports one entry point called once per tick. Through host functions it can: read its own status, position and the current tick; read the terrain; see units (with faction and identifier), deposits and wrecks within its sensor radius; read this tick's radio and touch inboxes; read its per-bot data blob; get seeded random numbers; and issue at most one action of each kind per tick (move, fire, mine or transfer, tow or release, radio, touch send) **[call on the API shape]**.
+- The program exports one entry point called once per tick. Through host functions it can: read its own status, position and the current tick; read the terrain; see units (with faction and identifier), deposits and wrecks within its sensor radius; read this tick's radio and touch inboxes; read its per-bot data blob (*removed 2026-12-13: orders come by touch*); get seeded random numbers; and issue at most one action of each kind per tick (move, fire, mine or transfer, tow or release, radio, touch send) **[call on the API shape]**.
 - Bots know their own coordinates **[call]**.
 - A step counter is injected at compile time. When a tick's budget runs out, or the program traps, that tick ends for the bot; actions already issued stand and memory changes persist **[call]**. The bot runs again next tick.
 - No clock, no randomness and no I/O other than the host functions.

@@ -9,7 +9,7 @@ import { parseReplay } from '../src/replay/reader';
 import { Resim } from '../src/replay/resim';
 import { stateHash } from '../src/sim/hash';
 import type { Match } from '../src/sim/sim';
-import { addDesign, open, world } from './helpers';
+import { addDesign, open, tell, world } from './helpers';
 
 describe('match snapshots', () => {
   // Busy programs: random walks, scans, radio, touch, shooting, flashing, start-up code that calls the host,
@@ -17,6 +17,7 @@ describe('match snapshots', () => {
   const WANDER = `let r: i32 = random(); listen(3); let count: i32 = 0; const buf = new StaticArray<u8>(64);
     export function tick(): void {
       count++; buf[count & 63] = <u8>(count + r);
+      if (touchCount() > 0) r += touchByte(0, 0) + touchFrom(0);
       const n = scan();
       for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { fire(seenId(i)); touchSendBytes(seenId(i), buf); }
       if (radioCount() > 0) logi(9, radioWord(0));
@@ -32,7 +33,7 @@ describe('match snapshots', () => {
     const m = world(open(16, 12), { seed: 5 });
     const wander = await addDesign(m, 0, WANDER, { weapon: 1 }), stale = await addDesign(m, 0, STALE);
     const virus = await addDesign(m, 1, VIRUS), idle = await addDesign(m, 1, STALE, { armour: 2 });
-    for (let i = 0; i < 4; i++) m.spawn(0, wander, 4 + i, 5, [i]);
+    for (let i = 0; i < 4; i++) tell(m, m.spawn(0, wander, 4 + i, 5), [i]);
     m.spawn(0, stale, 2, 3);
     m.spawn(1, virus, 8, 6); m.spawn(1, idle, 9, 6); m.spawn(1, idle, 7, 7);
     return m;
@@ -49,7 +50,7 @@ describe('match snapshots', () => {
       if (x.state.tick !== 50) return;
       // a command between ticks, as the harness gives them
       const bot = x.state.units.find((u) => u.kind === 'bot' && u.faction === 1);
-      if (bot) x.apply([{ t: 'build', faction: 1, designId: 2, initData: [1, 2] }]);
+      if (bot) x.apply([{ t: 'build', faction: 1, designId: 2, message: [1, 2] }]);
     };
     const snaps = new Map<number, ReturnType<Match['snapshot']>>();
     const truth: string[] = [];
@@ -140,7 +141,7 @@ describe('re-simulation', () => {
     expect(ins.program!.name).toBe(replay.designs[bot[12]].name);
     expect(ins.program!.source).toBe(replay.designs[bot[12]].source);
     expect(ins.built!.id).toBe(bot[13]);
-    expect(ins.firmware!.design!.id).toBe(bot[14]);
+    expect(ins.firmware!.id).toBe(bot[14]);
     expect(ins.memory!.length).toBe(RULES.programBytes);
     expect(ins.globals.length).toBeGreaterThan(0);
     // the changes are exactly the bytes that differ from the frame before

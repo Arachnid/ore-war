@@ -27,7 +27,7 @@ interface SnapshotData {
   units: Unit[]; wrecks: Wreck[]; deposits: Deposit[]; factions: FactionState[];
   occ: [number, number][];
   instances: { id: number; wasm: Uint8Array; save: Omit<InstanceSave, 'memory'> & { memory: Packed }; seen: Seen[] }[];
-  radioIn: [number, Rx[]][]; touchIn: [number, TouchPacket[]][]; injected: Tx[]; pendingEv: SimEvent[];
+  radioIn: [number, Rx[]][]; touchIn: [number, TouchPacket[]][]; orders: [number, TouchPacket[]][]; injected: Tx[]; pendingEv: SimEvent[];
   maps: [number, Uint8Array][]; fresh: [number, number[]][]; factionMaps: Uint8Array[]; factionMapVersion: number[];
   taken: [number, number][]; sighted: number[][];
 }
@@ -47,11 +47,11 @@ function unpack(p: Packed): Uint8Array {
   for (const [at, c] of p.chunks) out.set(c, at);
   return out;
 }
-const cloneUnit = (u: Unit): Unit => ({ ...u, initData: [...u.initData], firmwareData: [...u.firmwareData], lastLinked: u.lastLinked && { ...u.lastLinked } });
+const cloneUnit = (u: Unit): Unit => ({ ...u, lastLinked: u.lastLinked && { ...u.lastLinked } });
 // Memories, captures, heard signals and events are never changed once made, so copies share them.
-const cloneWreck = (w: Wreck): Wreck => ({ ...w, globals: w.globals.map((g) => [g[0], g[1]]), initData: [...w.initData], firmwareData: [...w.firmwareData] });
+const cloneWreck = (w: Wreck): Wreck => ({ ...w, globals: w.globals.map((g) => [g[0], g[1]]) });
 const cloneFaction = (f: FactionState): FactionState => ({
-  ...f, queue: f.queue.map((q) => ({ ...q, initData: [...q.initData], firmwareData: q.firmwareData && [...q.firmwareData] })),
+  ...f, queue: f.queue.map((q) => ({ ...q, message: q.message && [...q.message] })),
   captures: [...f.captures], heard: [...f.heard], events: [...f.events],
 });
 
@@ -74,6 +74,9 @@ export class Match {
   private occ = new Map<number, number>(); // cell -> unit id
   private radioIn = new Map<number, Rx[]>();
   private touchIn = new Map<number, TouchPacket[]>();
+  /** Packets sent on an agent's order (a touch command, or the message of a build or a reflash), each kept until
+   *  the bot's program next runs and put in its touch inbox for that tick, after anything programs sent it. */
+  private orders = new Map<number, TouchPacket[]>();
   private acts = new Map<number, Acts>();
   private logs: [number, string][] = [];
   private injected: Tx[] = [];
@@ -118,8 +121,8 @@ export class Match {
     const base: Unit = {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
       fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
-      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: [],
-      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, firmwareData: [], flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0,
+      partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
     fs.baseId = base.id;
     this.addUnit(base);
@@ -129,6 +132,16 @@ export class Match {
 
   /** A transmission from no unit, heard next tick. Only the test bench uses this. */
   injectTx(tx: Tx): void { this.injected.push(tx); }
+  /** Hand a unit a touch packet as if unit `from` had sent it, wherever that stands: read the next time the
+   *  receiver's program runs. False if either is not there. Outside the simulator only the test bench uses this. */
+  handTouch(to: number, from: number, bytes: ArrayLike<number>): boolean {
+    const v = this.byId.get(to), u = this.byId.get(from);
+    if (!v || !u) return false;
+    let box = this.orders.get(to);
+    if (!box) this.orders.set(to, (box = []));
+    box.push({ from: u.id, faction: u.faction, bytes: Uint8Array.from(bytes) });
+    return true;
+  }
 
   // ---------- setup ----------
 
@@ -151,7 +164,7 @@ export class Match {
   statsOf(u: Unit): Stats { return this.stats.get(u.partsDesign)!; }
 
   /** Put a bot on the map directly. Used by the factory, the test bench and tests. */
-  spawn(faction: number, designId: number, x: number, y: number, initData: number[] = [], fuel?: number, firmware?: { designId: number; data: number[] }): Unit {
+  spawn(faction: number, designId: number, x: number, y: number, fuel?: number, firmware?: number): Unit {
     const d = this.designs[designId];
     if (!d || d.kind !== 'bot' || !d.parts) throw new Error(`design ${designId} is not a bot design`);
     if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
@@ -159,10 +172,9 @@ export class Match {
     const st = this.stats.get(designId)!;
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
-      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0, initData: initData.map((b) => b & 255),
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, stepAcc: 0,
       partsDesign: designId, programDesign: designId, believed: designId, flashTarget: 0, flashCount: 0,
-      firmware: firmware?.designId ?? designId, firmwareData: (firmware?.data ?? initData).map((b) => b & 255),
-      cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
+      firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
     this.maps.set(u.id, new Uint8Array(this.map.width * this.map.height)); this.fresh.set(u.id, []);
@@ -178,27 +190,26 @@ export class Match {
       if (!f || !f.alive) return { ok: false, error: 'faction is not in the match' };
       const base = this.byId.get(f.baseId);
       if (!base) return { ok: false, error: 'faction has no base' };
+      const tooLong = `a touch packet is limited to ${this.rules.touchBytes} bytes`;
       const own = (id: number, kind: 'bot' | 'base'): Design | string => {
         const d = this.designs[id];
         if (!d || d.faction !== c.faction) return `no such design`;
         if (d.kind !== kind) return `design "${d.name}" is a ${d.kind} design, not a ${kind} design`;
         return d;
       };
-      // The firmware a build or a reflash asks for: a bot design of one's own, with its data. Nothing asked, nothing set.
-      const firmwareOf = (x: { firmware?: number; firmwareData?: number[] }): { firmware?: number; firmwareData?: number[] } | string => {
-        if (x.firmware === undefined) return {};
-        const fd = own(x.firmware, 'bot');
-        if (typeof fd === 'string') return fd;
-        if ((x.firmwareData?.length ?? 0) > 256) return 'firmware data is limited to 256 bytes';
-        return { firmware: x.firmware, firmwareData: (x.firmwareData ?? []).map((b) => b & 255) };
+      // What a build or a reflash asks for besides its design: a message from the base, and the firmware the bot
+      // will carry, a bot design of one's own. Nothing asked, nothing set.
+      const extras = (x: { message?: number[]; firmware?: number }): { message?: number[]; firmware?: number } | string => {
+        if ((x.message?.length ?? 0) > this.rules.touchBytes) return tooLong;
+        if (x.firmware !== undefined) { const fd = own(x.firmware, 'bot'); if (typeof fd === 'string') return fd; }
+        return { ...(x.message ? { message: x.message.map((b) => b & 255) } : {}), ...(x.firmware === undefined ? {} : { firmware: x.firmware }) };
       };
       if (c.t === 'build') {
         const d = own(c.designId, 'bot');
         if (typeof d === 'string') return { ok: false, error: d };
-        if (c.initData.length > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
-        const fw = firmwareOf(c);
-        if (typeof fw === 'string') return { ok: false, error: fw };
-        f.queue.push({ designId: c.designId, initData: c.initData.map((b) => b & 255), progress: 0, cost: designCost(d.parts!), started: false, ...fw });
+        const x = extras(c);
+        if (typeof x === 'string') return { ok: false, error: x };
+        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), started: false, ...x });
         return { ok: true };
       }
       if (c.t === 'cancel') {
@@ -230,24 +241,22 @@ export class Match {
         this.removeUnit(u);
         return { ok: true };
       }
-      if (c.t === 'setData') {
-        if (c.initData.length > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
-        u.initData = c.initData.map((b) => b & 255);
+      if (c.t === 'touch') {
+        if (c.message.length > this.rules.touchBytes) return { ok: false, error: tooLong };
+        this.handTouch(u.id, base.id, c.message);
         return { ok: true };
       }
       const d = own(c.designId, 'bot');
       if (typeof d === 'string') return { ok: false, error: d };
-      const fw = firmwareOf(c);
-      if (typeof fw === 'string') return { ok: false, error: fw };
-      if ((c.initData?.length ?? 0) > 256) return { ok: false, error: 'per-bot data is limited to 256 bytes' };
-      const before = u.initData;
-      if (c.initData) u.initData = c.initData.map((b) => b & 255);
+      const x = extras(c);
+      if (typeof x === 'string') return { ok: false, error: x };
       const inst = this.start(d, u);
-      if (inst.dead) { u.initData = before; return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` }; }
+      if (inst.dead) return { ok: false, error: `the bot was not reflashed: the program's ${inst.dead}` };
       u.programDesign = u.believed = c.designId;
-      u.firmware = fw.firmware ?? c.designId; u.firmwareData = fw.firmwareData ?? [...u.initData];
+      u.firmware = x.firmware ?? c.designId;
       u.reflashUntil = this.state.tick + this.rules.reflashTicks;
       this.instances.set(u.id, inst);
+      if (x.message) this.handTouch(u.id, base.id, x.message);
       return { ok: true };
     });
   }
@@ -267,6 +276,13 @@ export class Match {
     for (const u of [...s.units]) {
       const inst = this.instances.get(u.id);
       if (!inst || u.reflashUntil > t) continue;
+      const ordered = this.orders.get(u.id);
+      if (ordered) {
+        const box = this.touchIn.get(u.id);
+        if (box) box.push(...ordered); else this.touchIn.set(u.id, ordered);
+        for (const p of ordered) rec.touch.push([p.from, u.id, p.bytes.length]);
+        this.orders.delete(u.id);
+      }
       const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
       const budget = u.kind === 'bot' && u.fuel <= 0 ? Math.floor((full * R.dryStepsPct) / 100) : full;
       const r = inst.runTick(budget);
@@ -425,8 +441,7 @@ export class Match {
         s.wrecks.push({
           id: u.id, faction: u.faction, designId: u.programDesign, x: held ? held.x : u.x, y: held ? held.y : u.y, ore: u.ore, cargoFuel: u.cargoFuel,
           cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: held ? held.id : 0,
-          partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], initData: [...u.initData],
-          firmware: u.firmware, firmwareData: [...u.firmwareData],
+          partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], firmware: u.firmware,
         });
         rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
         if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
@@ -436,9 +451,9 @@ export class Match {
       }
       this.removeUnit(u);
     }
-    // Flashing. A bot that has kept at it beside the same bot for long enough overwrites that bot's program and
-    // build data with the firmware it carries, and a bot of another faction changes sides with it. Parts, fuel and cargo stay.
-    const flashed: { target: Unit; by: Unit; byLinked: boolean; faction: number; believed: number; designId: number; data: number[] }[] = [];
+    // Flashing. A bot that has kept at it beside the same bot for long enough overwrites that bot's program with
+    // the firmware it carries, and a bot of another faction changes sides with it. Parts, fuel and cargo stay.
+    const flashed: { target: Unit; by: Unit; byLinked: boolean; faction: number; designId: number }[] = [];
     for (const u of s.units) {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
@@ -449,7 +464,7 @@ export class Match {
       u.flashTarget = v.id;
       if (u.flashCount < R.flashTicks) continue;
       // Taken as they stand now, so that two bots finishing on each other in the same tick change places.
-      flashed.push({ target: v, by: u, byLinked: u.linked, faction: u.faction, believed: u.firmware, designId: u.firmware, data: [...u.firmwareData] });
+      flashed.push({ target: v, by: u, byLinked: u.linked, faction: u.faction, designId: u.firmware });
       u.flashTarget = 0; u.flashCount = 0;
     }
     for (const x of flashed) {
@@ -460,13 +475,13 @@ export class Match {
         const was = s.factions[from], now = s.factions[x.faction];
         if (v.linked && was.alive) was.events.push({ tick: t, type: 'lost', id: v.id, x: v.x, y: v.y });
         if (x.byLinked && now.alive) now.events.push({ tick: t, type: 'seized', id: v.id, x: v.x, y: v.y, fromFaction: from, by: x.by.id });
-        v.faction = x.faction; v.believed = x.believed; v.linked = false; v.lastLinked = null;
+        v.faction = x.faction; v.believed = x.designId; v.linked = false; v.lastLinked = null;
         const known = this.maps.get(v.id)!, news: number[] = [];
         for (let i = 0; i < known.length; i++) if (known[i]) news.push(i);
         this.fresh.set(v.id, news); this.taken.delete(v.id);
       }
       // What was written is also what the bot will write in its turn.
-      v.programDesign = v.firmware = x.designId; v.initData = x.data; v.firmwareData = [...x.data]; v.reflashUntil = t + 1 + R.reflashTicks;
+      v.programDesign = v.firmware = x.designId; v.reflashUntil = t + 1 + R.reflashTicks;
       v.flashTarget = 0; v.flashCount = 0;
       this.instances.set(v.id, this.start(this.designs[x.designId], v));
       rec.ev.push({ type: 'flashed', id: v.id, faction: x.faction, from, designId: x.designId, x: v.x, y: v.y });
@@ -561,9 +576,9 @@ export class Match {
       s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
       [...this.maps].sort((a, b) => a[0] - b[0]).map(([id, m]) => [id, sum(m), this.fresh.get(id)!.length]), this.factionMaps.map((m) => sum(m)),
-      // what each unit will hear and be handed next tick
+      // what each unit will hear and be handed next tick, or when its program next runs
       [...this.radioIn].sort((a, b) => a[0] - b[0]),
-      [...this.touchIn].sort((a, b) => a[0] - b[0]).map(([id, ps]) => [id, ps.map((p) => [p.from, p.faction, sum(p.bytes)])]),
+      ...[this.touchIn, this.orders].map((x) => [...x].sort((a, b) => a[0] - b[0]).map(([id, ps]) => [id, ps.map((p) => [p.from, p.faction, sum(p.bytes)])])),
     ];
   }
 
@@ -584,7 +599,7 @@ export class Match {
       units: s.units.map(cloneUnit), wrecks: s.wrecks.map(cloneWreck), deposits: s.deposits.map((d) => ({ ...d })), factions: s.factions.map(cloneFaction),
       occ: [...this.occ], instances,
       radioIn: [...this.radioIn].map(([id, l]) => [id, l.map((r) => ({ ...r }))]),
-      touchIn: [...this.touchIn].map(([id, l]) => [id, [...l]]),
+      touchIn: [...this.touchIn].map(([id, l]) => [id, [...l]]), orders: [...this.orders].map(([id, l]) => [id, [...l]]),
       injected: this.injected.map((t) => ({ ...t })), pendingEv: this.pendingEv.map((e) => ({ ...e })),
       maps, fresh: [...this.fresh].map(([id, l]) => [id, [...l]]),
       factionMaps: this.factionMaps.map((m) => m.slice()), factionMapVersion: [...this.factionMapVersion],
@@ -605,7 +620,7 @@ export class Match {
     for (const u of s.units) if (u.kind === 'bot' && !this.stats.has(u.partsDesign)) this.stats.set(u.partsDesign, designStats(this.designs[u.partsDesign].parts!));
     this.occ = new Map(d.occ);
     this.radioIn = new Map(d.radioIn.map(([id, l]) => [id, l.map((r) => ({ ...r }))]));
-    this.touchIn = new Map(d.touchIn.map(([id, l]) => [id, [...l]]));
+    this.touchIn = new Map(d.touchIn.map(([id, l]) => [id, [...l]])); this.orders = new Map(d.orders.map(([id, l]) => [id, [...l]]));
     this.injected = d.injected.map((t) => ({ ...t })); this.pendingEv = d.pendingEv.map((e) => ({ ...e }));
     this.maps = new Map(d.maps.map(([id, m]) => [id, m.slice()]));
     this.fresh = new Map(d.fresh.map(([id, l]) => [id, [...l]]));
@@ -648,7 +663,8 @@ export class Match {
       const tank = designStats(this.designs[item.designId].parts!).tank;
       const fuel = Math.min(tank, base.fuel);
       base.fuel -= fuel;
-      const u = this.spawn(fi, item.designId, spot[0], spot[1], item.initData, fuel, item.firmware === undefined ? undefined : { designId: item.firmware, data: item.firmwareData ?? [] });
+      const u = this.spawn(fi, item.designId, spot[0], spot[1], fuel, item.firmware);
+      if (item.message) this.handTouch(u.id, base.id, item.message);
       f.queue.shift();
       f.events.push({ tick: s.tick, type: 'built', id: u.id, designId: item.designId });
       rec.ev.push({ type: 'built', id: u.id, faction: fi, designId: item.designId });
@@ -729,7 +745,7 @@ export class Match {
     const f = s.factions[base.faction];
     base.ore += Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore;
     base.fuel += w.cargoFuel;
-    f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, firmwareData: w.firmwareData, memory: w.memory, globals: w.globals, initData: w.initData, tick: s.tick });
+    f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, memory: w.memory, globals: w.globals, tick: s.tick });
     // Only the receiving side hears about this. The wreck's original owner is told nothing.
     f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
     rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
@@ -744,8 +760,8 @@ export class Match {
     base.ore += Math.floor((v.cost * this.rules.scrapPct) / 100) + v.ore;
     base.fuel += v.fuel + v.cargoFuel;
     f.captures.push({
-      id: v.id, fromFaction: v.faction, designId: v.programDesign, partsDesign: v.partsDesign, firmware: v.firmware, firmwareData: [...v.firmwareData],
-      memory: inst?.memory().slice() ?? new Uint8Array(MEM), globals: inst?.globals() ?? [], initData: [...v.initData], tick: s.tick,
+      id: v.id, fromFaction: v.faction, designId: v.programDesign, partsDesign: v.partsDesign, firmware: v.firmware,
+      memory: inst?.memory().slice() ?? new Uint8Array(MEM), globals: inst?.globals() ?? [], tick: s.tick,
     });
     f.events.push({ tick: s.tick, type: 'captured', id: v.id, designId: v.programDesign, fromFaction: v.faction });
     if (v.linked && owner.alive) owner.events.push({ tick: s.tick, type: 'lost', id: v.id, x: v.x, y: v.y });
@@ -770,7 +786,7 @@ export class Match {
   private removeUnit(u: Unit): void {
     this.state.units.splice(this.state.units.indexOf(u), 1);
     this.byId.delete(u.id);
-    this.instances.delete(u.id);
+    this.instances.delete(u.id); this.orders.delete(u.id);
     this.maps.delete(u.id); this.fresh.delete(u.id); this.taken.delete(u.id);
     if (this.occ.get(this.cell(u.x, u.y)) === u.id) this.occ.delete(this.cell(u.x, u.y));
     // A tug whose bot is gone without leaving a wreck (taken in, scrapped) is towing nothing.
@@ -857,7 +873,6 @@ export class Match {
       cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
       now: () => s.tick, stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
-      initLen: () => u.initData.length, initByte: (i) => u.initData[i] ?? 0,
       mapW: () => this.map.width, mapH: () => this.map.height,
       terrain: (x, y) => (!this.inside(x, y) ? 2 : !knows(this.cell(x, y)) ? 4 : this.map.walls[this.cell(x, y)] ? 1 : this.map.water[this.cell(x, y)] ? 3 : 0),
       baseX: () => this.byId.get(s.factions[u.faction].baseId)?.x ?? -1,

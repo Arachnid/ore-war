@@ -26,8 +26,6 @@ export const BOT_API: ApiFn[] = [
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
   f('towing(): i32', 'Id of the wreck or dry bot this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),
-  f('initLen(): i32', 'Length of the per-bot data given at build time.'),
-  f('initByte(i: i32): i32', 'Byte i of the per-bot data.'),
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
@@ -52,12 +50,12 @@ export const BOT_API: ApiFn[] = [
   f('radioStrength(i: i32): i32', 'Strength of the loudest sender.'),
   f('transmit(channel: i32, word: i32, power: i32): i32', 'Send one word; power is the range in cells, up to the antenna\'s. One per tick. Returns 1 if sent.'),
   // touch
-  f('touchCount(): i32', 'Touch packets received this tick.'),
-  f('touchFrom(i: i32): i32', 'Sender id of packet i.'),
-  f('touchFaction(i: i32): i32', 'Sender faction of packet i.'),
+  f('touchCount(): i32', 'Touch packets received this tick. A packet can be read only on the tick it arrives: copy what you need into your own variables.'),
+  f('touchFrom(i: i32): i32', 'Sender id of packet i: the true id, of whoever it was. Any unit beside you can send you one.'),
+  f('touchFaction(i: i32): i32', 'Sender faction of packet i, truthfully. Check it before obeying a packet.'),
   f('touchLen(i: i32): i32', 'Length of packet i.'),
   f('touchByte(i: i32, j: i32): i32', 'Byte j of packet i.'),
-  f('touchSend(target: i32, ptr: i32, len: i32): i32', 'Send up to 256 bytes privately to an adjacent unit. One per tick. Use touchSendBytes().'),
+  f('touchSend(target: i32, ptr: i32, len: i32): i32', `Send up to ${RULES.touchBytes} bytes privately to a unit in one of the 8 surrounding cells; it arrives next tick. One per tick. Use touchSendBytes().`),
   // actions
   f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive.'),
   f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line.'),
@@ -66,7 +64,7 @@ export const BOT_API: ApiFn[] = [
   f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
   f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
-  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with the firmware you carry (your own program and data unless your base loaded something else). It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
   f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];

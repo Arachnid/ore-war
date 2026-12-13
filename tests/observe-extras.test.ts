@@ -29,7 +29,7 @@ describe('observation report: events, radio and wrecks', () => {
     f.events.push({ tick: t, type: 'captured', id: 77, fromFaction: 1 });
     f.events.push({ tick: t, type: 'base_hit', amount: 5 }, { tick: t, type: 'base_hit', amount: 7 });
     f.heard.push({ tick: t, ch: 3, word: 1, bearing: 0, strength: 1 }, { tick: t, ch: 1, word: 2, bearing: 0, strength: 1 }, { tick: t, ch: 3, word: 3, bearing: 0, strength: 1 });
-    f.captures.push({ id: 77, fromFaction: 1, designId: 0, partsDesign: 0, firmware: 0, firmwareData: [], memory: new Uint8Array(4), globals: [], initData: [], tick: t });
+    f.captures.push({ id: 77, fromFaction: 1, designId: 0, partsDesign: 0, firmware: 0, memory: new Uint8Array(4), globals: [], tick: t });
     const text = see().text;
     expect(text).toContain(`tick ${t}: wreck or dry bot 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
     expect(text).toContain('your base took 12 damage');

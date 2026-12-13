@@ -1,6 +1,6 @@
 // Towing bots that are out of fuel ("dry"), as well as wrecks. Design 4.2.
 import { describe, it, expect } from 'vitest';
-import { world, open, addDesign, run, logsOf, wasmOf, IDLE, BASIC } from './helpers';
+import { world, open, addDesign, run, logsOf, tell, wasmOf, IDLE, BASIC } from './helpers';
 import { designCost, RULES } from '../src/config';
 import { loadMap } from '../src/sim/map';
 import { Match } from '../src/sim/sim';
@@ -24,7 +24,7 @@ describe('hitching a dry bot', () => {
     const tug = m.spawn(0, await addDesign(m, 0, TUG(THEIRS), { hitch: 1 }), 5, 4);
     const noHitch = m.spawn(0, await addDesign(m, 0, TUG(THEIRS) + ' ', { hitch: 0 }), 9, 4);
     const v = m.spawn(1, await addDesign(m, 1, IDLE), 6, 4);   // beside both tugs' sight, beside the first one
-    m.spawn(1, await addDesign(m, 1, IDLE), 7, 6, [], 0); // dry, but two cells from the tug
+    m.spawn(1, await addDesign(m, 1, IDLE), 7, 6, 0); // dry, but two cells from the tug
     run(m, 2);
     expect(tug.towing).toBe(0);                 // v still has fuel
     v.fuel = 0;
@@ -39,7 +39,7 @@ describe('hitching a dry bot', () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     const READ = `export function tick(): void { logi(1, towing()); if (towing() != 0) return; const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == BOT && seenFaction(i) != faction()) { tow(seenId(i)); return; } } }`;
     const a = m.spawn(0, await addDesign(m, 0, READ, { hitch: 1 }), 5, 4);
-    const b = m.spawn(1, await addDesign(m, 1, TUG(THEIRS), { hitch: 1 }), 6, 4, [], 0); // dry, and has a hitch of its own
+    const b = m.spawn(1, await addDesign(m, 1, TUG(THEIRS), { hitch: 1 }), 6, 4, 0); // dry, and has a hitch of its own
     run(m, 1);
     const tower = a, towed = b;
     expect(tower.towing).toBe(towed.id);
@@ -60,7 +60,7 @@ describe('a dry bot under tow', () => {
   it('follows into the cell its tug left, at tow speed; keeps thinking at the dry budget; ignores its own moves even once fuelled', async () => {
     const m = world(open(20, 9), { sites: [{ x: 1, y: 1 }, { x: 18, y: 7 }] });
     const tug = m.spawn(0, await addDesign(m, 0, TUG(THEIRS, 'move(E);'), { hitch: 1, drive: 3 }), 5, 4);
-    const v = m.spawn(1, await addDesign(m, 1, `export function tick(): void { logi(1, stepsLeft()); move(W); }`), 4, 3, [], 0); // diagonal to it
+    const v = m.spawn(1, await addDesign(m, 1, `export function tick(): void { logi(1, stepsLeft()); move(W); }`), 4, 3, 0); // diagonal to it
     const IDLE_ID = await addDesign(m, 1, IDLE);
     run(m, 1);
     expect(tug.towing).toBe(v.id);
@@ -85,7 +85,7 @@ describe('a dry bot under tow', () => {
   it('released in the open, it stays where it is and is nobody\'s', async () => {
     const m = world(open(20, 9), { sites: [{ x: 1, y: 1 }, { x: 18, y: 7 }] });
     const tug = m.spawn(0, await addDesign(m, 0, TUG(THEIRS, 'release();'), { hitch: 1 }), 8, 4);
-    const v = m.spawn(1, await addDesign(m, 1, IDLE), 9, 4, [], 0);
+    const v = m.spawn(1, await addDesign(m, 1, IDLE), 9, 4, 0);
     run(m, 1);
     expect(tug.towing).toBe(v.id);
     run(m, 1);
@@ -102,7 +102,7 @@ describe('a dry bot released beside another faction\'s base', () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     const base1 = m.unit(m.state.factions[1].baseId)!;
     const victimDesign = await addDesign(m, 0, SECRET, { antenna });
-    const v = m.spawn(0, victimDesign, 12, 7, [9, 8, 7]);
+    const v = m.spawn(0, victimDesign, 12, 7);
     run(m, 1);                               // it runs once, sets its secret, and is linked (or not)
     v.fuel = 0; v.ore = 6; v.cargoFuel = 4;
     const tug = m.spawn(1, await addDesign(m, 1, TUG(THEIRS, 'release();'), { hitch: 1 }), 13, 7); // beside the base; v is not
@@ -119,7 +119,7 @@ describe('a dry bot released beside another faction\'s base', () => {
     expect(base1.ore).toBe(ore1 + SCRAP() + 6);
     expect(base1.fuel).toBe(fuel1 + 4);
     const cap = m.state.factions[1].captures[0];
-    expect(cap).toMatchObject({ id: v.id, fromFaction: 0, designId: victimDesign, partsDesign: victimDesign, firmware: victimDesign, initData: [9, 8, 7] });
+    expect(cap).toMatchObject({ id: v.id, fromFaction: 0, designId: victimDesign, partsDesign: victimDesign, firmware: victimDesign });
     expect(cap.globals).toContainEqual(['secret', String(0x5EC2E7)]);
     expect(cap.memory.length).toBe(65536);
     expect(m.state.factions[1].events.some((e) => e.type === 'captured' && e.id === v.id && e.fromFaction === 0)).toBe(true);
@@ -150,7 +150,7 @@ describe('a dry bot released beside another faction\'s base', () => {
   it('goes to the tug\'s own base when it is beside more than one', async () => {
     // Base 0 at (1,1); base 1 at (3,3); base 2 at (14,7). The tug (faction 1) stands beside both bases 0 and 1.
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 3, y: 3 }, { x: 14, y: 7 }] });
-    const v = m.spawn(2, await addDesign(m, 2, IDLE), 2, 3, [], 0);  // beside base 1 only... and the tug
+    const v = m.spawn(2, await addDesign(m, 2, IDLE), 2, 3, 0);  // beside base 1 only... and the tug
     m.spawn(1, await addDesign(m, 1, TUG(THEIRS, 'release();'), { hitch: 1 }), 2, 2);
     run(m, 2);
     expect(m.unit(v.id)).toBeUndefined();
@@ -160,7 +160,7 @@ describe('a dry bot released beside another faction\'s base', () => {
 
   it('left beside only its own faction\'s base, it is just let go there', async () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
-    const v = m.spawn(0, await addDesign(m, 0, IDLE), 2, 1, [], 0); // beside its own base
+    const v = m.spawn(0, await addDesign(m, 0, IDLE), 2, 1, 0); // beside its own base
     const tug = m.spawn(1, await addDesign(m, 1, TUG(THEIRS, 'release();'), { hitch: 1 }), 3, 2);
     run(m, 2);
     expect(tug.towing).toBe(0);
@@ -175,7 +175,7 @@ describe('a dry bot brought home to its own base', () => {
   it('is let go there, docked: it can refuel and drive off; while hitched its moves did nothing', async () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     const base0 = m.unit(m.state.factions[0].baseId)!;
-    const v = m.spawn(0, await addDesign(m, 0, `export function tick(): void { if (now() >= 3) refuel(10); if (fuel() > 0) move(S); }`), 2, 1, [], 0);
+    const v = m.spawn(0, await addDesign(m, 0, `export function tick(): void { if (now() >= 3) refuel(10); if (fuel() > 0) move(S); }`), 2, 1, 0);
     m.spawn(0, await addDesign(m, 0, `export function tick(): void {
       if (towing() != 0) { if (now() == 5) release(); return; }
       if (now() < 5) { const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == BOT && seenFaction(i) == faction()) { tow(seenId(i)); return; } } } }`, { hitch: 1 }), 3, 2);
@@ -198,7 +198,7 @@ describe('when something happens to one end of the tow', () => {
   it('a towed dry bot shot to pieces becomes a wreck that stays hitched and can be delivered', async () => {
     const m = world(open(20, 9), { sites: [{ x: 1, y: 1 }, { x: 18, y: 7 }] });
     const tug = m.spawn(1, await addDesign(m, 1, TUG(THEIRS, 'move(E);'), { hitch: 1, drive: 3 }), 5, 4);
-    const v = m.spawn(0, await addDesign(m, 0, IDLE), 4, 4, [], 0);
+    const v = m.spawn(0, await addDesign(m, 0, IDLE), 4, 4, 0);
     run(m, 3);
     expect(tug.towing).toBe(v.id);
     v.hp = 0;
@@ -217,7 +217,7 @@ describe('when something happens to one end of the tow', () => {
   it('a tug destroyed leaves the dry bot free for another to hitch', async () => {
     const m = world(open(20, 9), { sites: [{ x: 1, y: 1 }, { x: 18, y: 7 }] });
     const tug = m.spawn(1, await addDesign(m, 1, TUG(THEIRS), { hitch: 1 }), 5, 4);
-    const v = m.spawn(0, await addDesign(m, 0, IDLE), 6, 4, [], 0);
+    const v = m.spawn(0, await addDesign(m, 0, IDLE), 6, 4, 0);
     run(m, 1);
     expect(tug.towing).toBe(v.id);
     tug.hp = 0;
@@ -231,7 +231,7 @@ describe('when something happens to one end of the tow', () => {
   it('a towed bot scrapped by its own base frees the tug', async () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     const tug = m.spawn(1, await addDesign(m, 1, TUG(THEIRS), { hitch: 1 }), 3, 2);
-    const v = m.spawn(0, await addDesign(m, 0, IDLE), 2, 2, [], 0);
+    const v = m.spawn(0, await addDesign(m, 0, IDLE), 2, 2, 0);
     run(m, 1);
     expect(tug.towing).toBe(v.id);
     expect(m.apply([{ t: 'scrap', faction: 0, unitId: v.id }])[0]).toEqual({ ok: true });
@@ -243,7 +243,7 @@ describe('when something happens to one end of the tow', () => {
   it('a tug scrapped while towing a dry bot leaves it where it is', async () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     const tug = m.spawn(0, await addDesign(m, 0, TUG(THEIRS), { hitch: 1 }), 2, 2);
-    const v = m.spawn(1, await addDesign(m, 1, IDLE), 3, 3, [], 0);
+    const v = m.spawn(1, await addDesign(m, 1, IDLE), 3, 3, 0);
     run(m, 1);
     expect(tug.towing).toBe(v.id);
     m.apply([{ t: 'scrap', faction: 0, unitId: tug.id }]);
@@ -255,7 +255,9 @@ describe('when something happens to one end of the tow', () => {
 
 describe('dry-bot towing is fair and replayable', () => {
   // The tug finds a bot of another faction, waits beside it until it runs dry, tows it home and lets it go at its base.
-  const HAULER = `export function tick(): void {
+  const HAULER = `let gx: i32 = -1; let gy: i32 = -1;
+export function tick(): void {
+  if (touchCount() > 0) { gx = touchByte(0, 0); gy = touchByte(0, 1); }
   if (towing() != 0) {
     if (abs(posX() - baseX()) <= 1 && abs(posY() - baseY()) <= 1) { release(); return; }
     const d = pathDir(baseX(), baseY()); if (d >= 0) move(d); return;
@@ -266,7 +268,7 @@ describe('dry-bot towing is fair and replayable', () => {
     if (abs(seenX(i) - posX()) <= 1 && abs(seenY(i) - posY()) <= 1) { tow(seenId(i)); return; }
     const d = pathDir(seenX(i), seenY(i)); if (d >= 0) move(d); return;
   }
-  const d = pathDir(initByte(0), initByte(1)); if (d >= 0) move(d);
+  const d = pathDir(gx, gy); if (d >= 0) move(d);
 }`;
   // Walks out a few steps, then burns its tank on the radio until it is dry.
   const RUNNER = `export function tick(): void { if (now() < 12) { move(E); return; } if (fuel() >= 34) transmit(0, 1, 40); else transmit(0, 1, 1); }`;
@@ -278,10 +280,10 @@ describe('dry-bot towing is fair and replayable', () => {
       const sites = [{ x: 2, y: 7 }, { x: 12, y: 7 }].map((p) => turn(p, k));
       const m = world(open(size, size), { sites, rules: { stepsPerFuel: 1e12 } });
       const r0 = turn({ x: 5, y: 6 }, k);
-      const runner = m.spawn(0, await addDesign(m, 0, IDLE, { antenna: 3 }), r0.x, r0.y, [], 0);
+      const runner = m.spawn(0, await addDesign(m, 0, IDLE, { antenna: 3 }), r0.x, r0.y, 0);
       const t0 = turn({ x: 9, y: 9 }, k);
       const target = turn({ x: 4, y: 7 }, k);
-      const tug = m.spawn(1, await addDesign(m, 1, HAULER, { hitch: 1, drive: 2, sensor: 2 }), t0.x, t0.y, [target.x, target.y]);
+      const tug = tell(m, m.spawn(1, await addDesign(m, 1, HAULER, { hitch: 1, drive: 2, sensor: 2 }), t0.x, t0.y), [target.x, target.y]);
       return { m, runner, tug };
     };
     const a = await play(0), b = await play(1);
@@ -306,7 +308,7 @@ describe('dry-bot towing is fair and replayable', () => {
     r.header(MAP, 7, [{ name: 'a', site: 0, model: 'scripted' }, { name: 'b', site: 1, model: 'scripted' }]);
     r.design(m.registerDesign({ faction: 0, name: 'runner', kind: 'bot', parts: { ...BASIC, antenna: 3 }, source: RUNNER, wasm: await wasmOf(RUNNER) }));
     r.design(m.registerDesign({ faction: 1, name: 'hauler', kind: 'bot', parts: { ...BASIC, hitch: 1, drive: 2, sensor: 2 }, source: HAULER, wasm: await wasmOf(HAULER) }));
-    const cmds: Command[] = [{ t: 'build', faction: 0, designId: 0, initData: [] }, { t: 'build', faction: 1, designId: 1, initData: [4, 5] }];
+    const cmds: Command[] = [{ t: 'build', faction: 0, designId: 0 }, { t: 'build', faction: 1, designId: 1, message: [4, 5] }];
     r.commands(cmds);
     m.apply(cmds);
     for (let i = 0; i < 400; i++) r.tick(m.tick());
@@ -326,7 +328,7 @@ describe('towing with simultaneous moves', () => {
     const m = world(open(16, 9), { sites: [{ x: 1, y: 1 }, { x: 14, y: 7 }] });
     // Tug at (6,4) hitches the dry bot at (5,4), then heads east. A bystander at (6,5) tries to step north into (6,4).
     const tug = m.spawn(0, await addDesign(m, 0, TUG(THEIRS, 'move(E);'), { hitch: 1 }), 6, 4);
-    const v = m.spawn(1, await addDesign(m, 1, IDLE), 5, 4, [], 0);
+    const v = m.spawn(1, await addDesign(m, 1, IDLE), 5, 4, 0);
     const by = m.spawn(0, await addDesign(m, 0, `export function tick(): void { if (towing() == 0) move(N); }`), 6, 5);
     run(m, 1);
     expect(tug.towing).toBe(v.id);

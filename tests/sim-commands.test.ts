@@ -21,14 +21,13 @@ describe('simulator commands: what the game refuses', () => {
     const mine = await addDesign(m, 0, IDLE);
     const theirs = await addDesign(m, 1, IDLE + ' ');
     const base = await addDesign(m, 0, IDLE + '  ', {}, 'base');
-    expect(m.apply([{ t: 'build', faction: 0, designId: theirs, initData: [] }])[0]).toEqual({ ok: false, error: 'no such design' });
-    expect(m.apply([{ t: 'build', faction: 0, designId: 999, initData: [] }])[0]).toEqual({ ok: false, error: 'no such design' });
-    expect(m.apply([{ t: 'build', faction: 0, designId: base, initData: [] }])[0].error).toMatch(/is a base design, not a bot design/);
-    expect(m.apply([{ t: 'build', faction: 0, designId: mine, initData: bytes(257) }])[0].error).toMatch(/256 bytes/);
-    expect(m.apply([{ t: 'build', faction: 0, designId: mine, initData: [], firmware: theirs }])[0]).toEqual({ ok: false, error: 'no such design' });
-    expect(m.apply([{ t: 'build', faction: 0, designId: mine, initData: [], firmware: mine, firmwareData: bytes(257) }])[0].error).toMatch(/firmware data is limited/);
+    expect(m.apply([{ t: 'build', faction: 0, designId: theirs }])[0]).toEqual({ ok: false, error: 'no such design' });
+    expect(m.apply([{ t: 'build', faction: 0, designId: 999 }])[0]).toEqual({ ok: false, error: 'no such design' });
+    expect(m.apply([{ t: 'build', faction: 0, designId: base }])[0].error).toMatch(/is a base design, not a bot design/);
+    expect(m.apply([{ t: 'build', faction: 0, designId: mine, message: bytes(257) }])[0].error).toMatch(/256 bytes/);
+    expect(m.apply([{ t: 'build', faction: 0, designId: mine, firmware: theirs }])[0]).toEqual({ ok: false, error: 'no such design' });
     expect(m.state.factions[0].queue).toEqual([]);
-    expect(m.apply([{ t: 'build', faction: 0, designId: mine, initData: bytes(256) }])[0].ok).toBe(true);
+    expect(m.apply([{ t: 'build', faction: 0, designId: mine, message: bytes(256), firmware: mine }])[0].ok).toBe(true);
     expect(m.state.factions[0].queue).toHaveLength(1);
   });
 
@@ -43,7 +42,7 @@ describe('simulator commands: what the game refuses', () => {
     const d = await addDesign(m, 0, IDLE);
     const base = m.unit(m.state.factions[0].baseId)!;
     const ore = base.ore;
-    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }, { t: 'build', faction: 0, designId: d, initData: [] }]);
+    m.apply([{ t: 'build', faction: 0, designId: d }, { t: 'build', faction: 0, designId: d }]);
     m.tick();
     expect(base.ore).toBe(ore - COST);
     expect(m.state.factions[0].queue[0].started).toBe(true);
@@ -61,7 +60,7 @@ describe('simulator commands: what the game refuses', () => {
     const d = await addDesign(m, 0, IDLE);
     const base = m.unit(m.state.factions[0].baseId)!;
     base.ore = COST - 1;
-    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    m.apply([{ t: 'build', faction: 0, designId: d }]);
     for (let i = 0; i < 5; i++) m.tick();
     expect(base.ore).toBe(COST - 1);
     expect(m.state.factions[0].queue[0].started).toBe(false);
@@ -78,7 +77,7 @@ describe('simulator commands: what the game refuses', () => {
     const m = world(rows, { sites: [{ x: 1, y: 1 }, { x: 7, y: 7 }] });
     const d = await addDesign(m, 0, IDLE);
     const blocker = m.spawn(0, d, 2, 2);
-    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    m.apply([{ t: 'build', faction: 0, designId: d }]);
     const ticks = Math.ceil(COST / RULES.buildRate) + 3;
     for (let i = 0; i < ticks; i++) m.tick();
     expect(m.state.factions[0].queue).toHaveLength(1);
@@ -86,25 +85,25 @@ describe('simulator commands: what the game refuses', () => {
     expect(m.state.units.filter((u) => u.faction === 0 && u.kind === 'bot').map((u) => u.id)).toEqual([blocker.id]);
   });
 
-  it('reflash, set_data and scrap need a docked bot of one\'s own; data is limited to 256 bytes', async () => {
+  it('reflash, touch and scrap need a docked bot of one\'s own; a message is limited to 256 bytes', async () => {
     const m = world(open(14, 14), { sites: [{ x: 2, y: 2 }, { x: 11, y: 11 }] });
     const d = await addDesign(m, 0, IDLE);
     const base1 = await addDesign(m, 0, IDLE + ' ', {}, 'base');
     const theirs = await addDesign(m, 1, IDLE + '  ');
     const docked = m.spawn(0, d, 3, 3), far = m.spawn(0, d, 8, 8), foreign = m.spawn(1, theirs, 3, 2);
-    for (const t of ['scrap', 'setData', 'reflash'] as const) {
-      const extra = t === 'scrap' ? {} : t === 'setData' ? { initData: [] } : { designId: d };
+    for (const t of ['scrap', 'touch', 'reflash'] as const) {
+      const extra = t === 'scrap' ? {} : t === 'touch' ? { message: [] } : { designId: d };
       expect(m.apply([{ t, faction: 0, unitId: far.id, ...extra } as never])[0].error).toBe('the bot is not docked at your base');
       expect(m.apply([{ t, faction: 0, unitId: foreign.id, ...extra } as never])[0].error).toBe('no such bot of yours');
       expect(m.apply([{ t, faction: 0, unitId: m.state.factions[0].baseId, ...extra } as never])[0].error).toBe('no such bot of yours');
     }
-    expect(m.apply([{ t: 'setData', faction: 0, unitId: docked.id, initData: bytes(257) }])[0].error).toMatch(/256 bytes/);
+    expect(m.apply([{ t: 'touch', faction: 0, unitId: docked.id, message: bytes(257) }])[0].error).toMatch(/256 bytes/);
     expect(m.apply([{ t: 'reflash', faction: 0, unitId: docked.id, designId: base1 }])[0].error).toMatch(/base design/);
-    expect(m.apply([{ t: 'reflash', faction: 0, unitId: docked.id, designId: d, initData: bytes(257) }])[0].error).toMatch(/256 bytes/);
+    expect(m.apply([{ t: 'reflash', faction: 0, unitId: docked.id, designId: d, message: bytes(257) }])[0].error).toMatch(/256 bytes/);
     expect(m.apply([{ t: 'reflash', faction: 0, unitId: docked.id, designId: d, firmware: theirs }])[0].error).toBe('no such design');
     expect(m.unit(docked.id)!.reflashUntil).toBe(0);
-    expect(m.apply([{ t: 'setData', faction: 0, unitId: docked.id, initData: [300, 1] }])[0].ok).toBe(true);
-    expect(m.unit(docked.id)!.initData).toEqual([300 & 255, 1]);
+    expect(m.apply([{ t: 'touch', faction: 0, unitId: docked.id, message: [] }])[0].ok).toBe(true);
+    expect(m.unit(docked.id)!.reflashUntil).toBe(0);
   });
 
   it('scrapping a bot that tows a wreck lets the wreck go', async () => {

@@ -65,9 +65,8 @@ export interface Inspection {
   kind: 'bot' | 'base'; faction: number;
   /** The program it runs (or ran), and the design it was built as. */
   program: ProgramRef | null; built: ProgramRef | null;
-  /** The program, and its data, that it would write to a bot it flashed. Null for a base. */
-  firmware: { design: ProgramRef | null; data: number[] } | null;
-  initData: number[];
+  /** The program it would write to a bot it flashed. Null for a base. */
+  firmware: ProgramRef | null;
   /** Why its program will never run again; null if it runs (always null for a wreck or a unit without a program). */
   stopped: string | null;
   globals: Variable[];
@@ -181,12 +180,12 @@ export class Resim {
     if (this.cache.has(key)) return this.cache.get(key)!;
     const m = this.seekTick(t), u = m.unit(id);
     let out: Look | null = null;
-    if (u) out = { state: 'unit', unit: { ...u, initData: [...u.initData], firmwareData: [...u.firmwareData] }, memory: m.memoryOf(id) ?? null, globals: m.globalsOf(id), stopped: m.programStopped(id) ?? null };
+    if (u) out = { state: 'unit', unit: { ...u }, memory: m.memoryOf(id) ?? null, globals: m.globalsOf(id), stopped: m.programStopped(id) ?? null };
     else {
       const w = m.state.wrecks.find((x) => x.id === id);
       if (w) out = {
         state: 'wreck', memory: w.memory, globals: w.globals, stopped: null,
-        unit: { id, faction: w.faction, kind: 'bot', programDesign: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, firmwareData: w.firmwareData, initData: w.initData } as Unit,
+        unit: { id, faction: w.faction, kind: 'bot', programDesign: w.designId, partsDesign: w.partsDesign, firmware: w.firmware } as Unit,
       };
     }
     this.cache.set(key, out);
@@ -217,8 +216,7 @@ export class Resim {
     return {
       frame: f, tick: f + 1, id, state: cur.state, kind: u.kind, faction: u.faction,
       program: this.ref(u.programDesign), built: u.kind === 'base' ? null : this.ref(u.partsDesign),
-      firmware: u.kind === 'base' ? null : { design: this.ref(u.firmware), data: [...u.firmwareData] },
-      initData: [...u.initData], stopped: cur.stopped,
+      firmware: u.kind === 'base' ? null : this.ref(u.firmware), stopped: cur.stopped,
       globals: cur.globals.map(([name, value]) => ({ name, value, changed: !prev || before.get(name) !== value })),
       memory: cur.memory && cur.memory.slice(), changed, changedCount,
     };

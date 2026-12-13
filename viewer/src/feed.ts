@@ -144,15 +144,14 @@ export function transcriptItems(transcript: readonly unknown[], observation = ''
 
 /** A command in words. `design` names a design id. */
 export function commandText(c: Command, design: (id: number) => string): string {
-  const fw = (x: { firmware?: number; firmwareData?: number[] }) =>
-    x.firmware === undefined ? '' : `, carrying ${design(x.firmware)}${x.firmwareData?.length ? ` [${x.firmwareData.join(', ')}]` : ''}`;
-  const data = (d: number[] | undefined) => (d?.length ? ` [${d.join(', ')}]` : '');
+  const fw = (x: { firmware?: number }) => (x.firmware === undefined ? '' : `, carrying ${design(x.firmware)}`);
+  const message = (d: number[] | undefined) => (d ? `, telling it [${d.join(', ')}]` : '');
   switch (c.t) {
-    case 'build': return `build ${design(c.designId)}${data(c.initData)}${fw(c)}`;
+    case 'build': return `build ${design(c.designId)}${message(c.message)}${fw(c)}`;
     case 'cancel': return `cancel build queue item ${c.index}`;
     case 'baseProgram': return `run ${design(c.designId)} on the base`;
-    case 'reflash': return `reflash #${c.unitId} with ${design(c.designId)}${data(c.initData)}${fw(c)}`;
-    case 'setData': return `set the data of #${c.unitId} to${data(c.initData) || ' nothing'}`;
+    case 'reflash': return `reflash #${c.unitId} with ${design(c.designId)}${message(c.message)}${fw(c)}`;
+    case 'touch': return `touch-send [${c.message.join(', ')}] to #${c.unitId}`;
     case 'scrap': return `scrap #${c.unitId}`;
     default: return JSON.stringify(c);
   }

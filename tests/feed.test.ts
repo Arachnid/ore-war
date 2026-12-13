@@ -87,13 +87,13 @@ describe('transcript items', () => {
 describe('commands and notes', () => {
   const name = (id: number) => ['miner', 'relay', 'virus'][id];
   it('puts each command in words', () => {
-    expect(commandText({ t: 'build', faction: 0, designId: 0, initData: [] }, name)).toBe('build miner');
-    expect(commandText({ t: 'build', faction: 0, designId: 1, initData: [3, 4], firmware: 2, firmwareData: [9] }, name)).toBe('build relay [3, 4], carrying virus [9]');
+    expect(commandText({ t: 'build', faction: 0, designId: 0 }, name)).toBe('build miner');
+    expect(commandText({ t: 'build', faction: 0, designId: 1, message: [3, 4], firmware: 2 }, name)).toBe('build relay, telling it [3, 4], carrying virus');
     expect(commandText({ t: 'cancel', faction: 0, index: 2 }, name)).toBe('cancel build queue item 2');
     expect(commandText({ t: 'baseProgram', faction: 0, designId: 1 }, name)).toBe('run relay on the base');
     expect(commandText({ t: 'reflash', faction: 0, unitId: 12, designId: 2, firmware: 0 }, name)).toBe('reflash #12 with virus, carrying miner');
-    expect(commandText({ t: 'setData', faction: 0, unitId: 5, initData: [] }, name)).toBe('set the data of #5 to nothing');
-    expect(commandText({ t: 'setData', faction: 0, unitId: 5, initData: [1] }, name)).toBe('set the data of #5 to [1]');
+    expect(commandText({ t: 'reflash', faction: 0, unitId: 12, designId: 2, message: [] }, name)).toBe('reflash #12 with virus, telling it []');
+    expect(commandText({ t: 'touch', faction: 0, unitId: 5, message: [1, 2] }, name)).toBe('touch-send [1, 2] to #5');
     expect(commandText({ t: 'scrap', faction: 0, unitId: 7 }, name)).toBe('scrap #7');
     expect(commandText({ t: 'later' } as never, name)).toBe('{"t":"later"}');
   });

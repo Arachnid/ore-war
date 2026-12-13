@@ -2,6 +2,21 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13
+
+### A base tells its bots things by touch; per-bot data is gone
+The owner asked: "can we remove the init data mechanism in favor of the base being able to use the existing 'message touching bots' mechanism?" This replaces the "Per-bot data at the dock" decision of 2026-12-12.
+
+- **Removed:** `initLen()`/`initByte()`, the `data` and `firmware_data` arguments of `queue_build` and `reflash`, the `set_data` tool, the data a flash carried, build data in wrecks, captures and the viewer, and `spawnWith` in the test bench. A bot now has its program and nothing else of its own. Firmware is just a design.
+- **Chosen:** an agent has three ways to have its base send a bot a touch packet (up to `RULES.touchBytes` bytes, from the base's true id and faction). `queue_build` with `message`: in the new bot's touch inbox on the first tick its program runs. `reflash` with `message`: the same, on the first tick the reflashed program runs. `touch_send {unit, data}`: to a docked bot, read the next time its program runs (the next tick; for a bot still idle after a reflash, its first tick). All three are recorded commands (`build`/`reflash` with `message`, and `touch`), so replays re-run exactly; the waiting packets are part of the state fingerprint and of snapshots.
+- **A packet is read on the tick it arrives and is gone after it**, as touch always was. Programs copy what they need into variables; the prompt, the API reference and the example relay say so.
+- **Security, told to the agents:** unlike build data, a touch packet can come from anyone standing next to the bot, an enemy included. `touchFrom()` and `touchFaction()` are truthful, so a program must check them. The example relay takes its post only from its own faction (its base, or a bot of its own side); it does not insist on the base, because a program can learn its base's id only by seeing it with `scan()`, and a relay built onto a corner cell with a level-1 sensor would not.
+- **The base's one touch per tick** is a limit on its program. Packets the agent orders are in addition, with no limit of their own beyond the agent's tool calls: a bot handed several in one tick gets them all, the base program's first, then the agent's in the order sent. Nothing is dropped.
+- **A flashed bot is told nothing.** The flasher's program can `touchSend` to it once it runs.
+- **Test bench:** `sendTouch(from, to, data)` hands a unit a packet as if another unit had sent it (adjacent or not), so a test can give orders from its base and try a stranger's.
+- **Replays:** `REPLAY_VERSION` is 2 and the reader refuses any other version. Old replays cannot be re-run under the new rules.
+- **Revisit if:** agents never check the sender and it is too easy to redirect bots (add a `baseId()` call to make the check cheap; today a program finds its base's id with `scan()` while docked); agents flood a bot with packets (cap packets per bot per wake-up); a packet ordered for a bot that an enemy flashes during its reflash idle should be dropped (today it waits and reaches the new program, marked as from the old base); or a touch packet should last more than one tick.
+
 ## 2026-12-12 (overnight session after the proof of concept)
 
 The owner asked for: a two-player map, slowly regenerating fuel with contested fuel nodes, init data for bots at the dock, a Cloudflare milestone before the commentator, and progress on the first full milestone, without waiting for answers.
@@ -12,8 +27,7 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **Revisit if:** live games starve again (raise home well rates on the map), or nobody contests the middle (lower home rates).
 
 ### Per-bot data at the dock
-- **Chosen:** `reflash` takes `data` (new initByte() bytes for the bot itself; left out, it keeps its data). New tool `set_data` swaps a docked bot's data without restarting its program or wiping memory.
-- **Why:** one design can be sent out again with new orders. `set_data` is for programs that re-read their data; `reflash` with the same design is a clean restart.
+- Replaced on 2026-12-13: see "A base tells its bots things by touch" above. (It was: `reflash` takes `data`, and `set_data` swaps a docked bot's data.)
 
 ### Tick-cap ranking (open question from the proof of concept)
 - **Chosen:** at the cap, survivors are ranked by base hit points only; equal hit points is a draw. Stockpiles count for nothing. Series points: one per faction placed strictly below you.

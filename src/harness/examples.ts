@@ -127,18 +127,27 @@ export function tick(): void {
   go(roamX, roamY);
 }`;
 
-const RELAY = `// Relay: drives to the post in its per-bot data (two bytes: x, y), stays there, and repeats
+const RELAY = `// Relay: drives to the post its base gives it by touch (two bytes: x, y), stays there, and repeats
 // our signed words so they carry further. It also extends the linked view from the base.
 ${SIGNING}
 ${MOVING}
 let lastPayload: i32 = -1; let lastAt: i32 = -1000;
+let postX: i32 = -1; let postY: i32 = -1;
+
+// A touch packet can be read only on the tick it arrives, so the post is copied into variables. Any unit standing
+// next to this one can send it a packet, an enemy included, so only one from our own side counts: the game answers
+// touchFaction() truthfully (and touchFrom(), the sender's id, to tell the base from a bot of ours). Docked again,
+// it takes a new post the same way (touch_send).
+function orders(): void {
+  for (let i = 0; i < touchCount(); i++) {
+    if (touchFaction(i) == faction() && touchLen(i) >= 2) { postX = touchByte(i, 0); postY = touchByte(i, 1); }
+  }
+}
 
 export function tick(): void {
   listen(CH);
-  if (initLen() >= 2) {
-    const px = initByte(0), py = initByte(1);
-    if (posX() != px | posY() != py) go(px, py);
-  }
+  orders();
+  if (postX >= 0 && (posX() != postX | posY() != postY)) go(postX, postY);
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
     if (p < 0) continue;                                      // not ours, mixed, or stale
@@ -218,7 +227,7 @@ export function tick(): void {
 export const EXAMPLES: Example[] = [
   { name: 'miner', kind: 'bot', about: 'Gathers ore and fuel and brings them home.',
     parts: { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
-  { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Per-bot data: [x, y].',
+  { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Give it the post as a message: [x, y].',
     parts: { drive: 1, tank: 1, solar: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns for fuel or on a signed alert.',
     parts: { drive: 2, tank: 2, solar: 0, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },

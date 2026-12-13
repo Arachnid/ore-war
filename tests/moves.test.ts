@@ -1,19 +1,19 @@
 import { describe, it, expect } from 'vitest';
-import { world, open, addDesign, run, IDLE } from './helpers';
+import { world, open, addDesign, run, IDLE, tell } from './helpers';
 import { RULES } from '../src/config';
 import type { Match } from '../src/sim/sim';
 import type { Unit } from '../src/sim/types';
 
 const N = 0, E = 1, S = 2, W = 3;
-// Steps the way its per-bot data says, every tick it can. Drive 3: one step a tick.
-const STEP = `export function tick(): void { if (initLen() > 0) move(initByte(0)); }`;
+// Steps the way it was told by touch, every tick it can. Drive 3: one step a tick.
+const STEP = `let d: i32 = -1; export function tick(): void { if (touchCount() > 0) d = touchByte(0, 0); if (d >= 0) move(d); }`;
 
 async function walkers(m: Match, list: [faction: number, x: number, y: number, dir: number][]): Promise<Unit[]> {
   const designs = new Map<number, number>();
   const out: Unit[] = [];
   for (const [f, x, y, dir] of list) {
     if (!designs.has(f)) designs.set(f, await addDesign(m, f, STEP, { drive: 3, hitch: 1 }));
-    out.push(m.spawn(f, designs.get(f)!, x, y, [dir]));
+    out.push(tell(m, m.spawn(f, designs.get(f)!, x, y), [dir]));
   }
   return out;
 }
@@ -156,13 +156,13 @@ describe('pathDir and the bots next to it', () => {
     expect(await dirOf(m2, 5, 2, 12, 2, true)).toBe(E);
   });
 
-  const GOTO = `export function tick(): void { const d = pathDir(initByte(0), initByte(1)); if (d >= 0) move(d); }`;
+  const GOTO = `let gx: i32 = -1; let gy: i32 = -1; export function tick(): void { if (touchCount() > 0) { gx = touchByte(0, 0); gy = touchByte(0, 1); } const d = pathDir(gx, gy); if (d >= 0) move(d); }`;
   it('two friendly bots following pathDir head-on through a passage pass each other and both arrive', async () => {
     const rows = open(20, 8);
     rows[1] = '####################'; rows[3] = '####################';
     const m = world(rows, { sites: [{ x: 0, y: 6 }, { x: 19, y: 7 }] });
     const d = await addDesign(m, 0, GOTO, { drive: 3 });
-    const a = m.spawn(0, d, 3, 2, [16, 2]), b = m.spawn(0, d, 16, 2, [3, 2]);
+    const a = tell(m, m.spawn(0, d, 3, 2), [16, 2]), b = tell(m, m.spawn(0, d, 16, 2), [3, 2]);
     run(m, 30);
     expect(at([a, b])).toEqual(['16,2', '3,2']);
   });
@@ -170,7 +170,7 @@ describe('pathDir and the bots next to it', () => {
   it('two friendly bots following pathDir head-on in the open step round each other', async () => {
     const m = world(open(20, 12));
     const d = await addDesign(m, 0, GOTO, { drive: 3 });
-    const a = m.spawn(0, d, 3, 5, [16, 5]), b = m.spawn(0, d, 16, 5, [3, 5]);
+    const a = tell(m, m.spawn(0, d, 3, 5), [16, 5]), b = tell(m, m.spawn(0, d, 16, 5), [3, 5]);
     run(m, 30);
     expect(at([a, b])).toEqual(['16,5', '3,5']);
   });

@@ -118,12 +118,10 @@ export class Inspector {
     const name = d.kind === 'base' ? 'base' : d.built?.name ?? 'bot';
     el.title.textContent = `${d.state === 'wreck' ? 'Wreck of ' : ''}${faction} ${name} #${d.id}`;
     el.note.textContent = d.state === 'wreck' ? `Destroyed. The memory and variables it died with.` : `At the end of tick ${d.frame}.`;
-    const data = (b: number[]) => (b.length ? `${b.length} bytes: ${b.slice(0, 24).map((x) => hex(x, 2)).join(' ')}${b.length > 24 ? ' …' : ''}` : 'none');
     el.program.replaceChildren(...[
       h('dt', {}, d.state === 'wreck' ? 'Ran' : 'Runs'), h('dd', {}, d.program ? `“${d.program.name}”` : 'no program'),
       d.built && d.built.id !== d.program?.id ? h('dt', {}, 'Built as') : null, d.built && d.built.id !== d.program?.id ? h('dd', {}, `“${d.built.name}”`) : null,
-      d.firmware ? h('dt', {}, 'Firmware') : null, d.firmware ? h('dd', {}, `carries “${d.firmware.design?.name ?? '?'}” to flash, with data ${data(d.firmware.data)}`) : null,
-      d.kind === 'bot' ? h('dt', {}, 'Build data') : null, d.kind === 'bot' ? h('dd', { class: 'mono' }, data(d.initData)) : null,
+      d.firmware ? h('dt', {}, 'Firmware') : null, d.firmware ? h('dd', {}, `carries “${d.firmware.name}” to flash`) : null,
       d.stopped ? h('dt', {}, 'Stopped') : null, d.stopped ? h('dd', { class: 'trap' }, d.stopped) : null].filter((x): x is HTMLElement => !!x));
     el.sourceBox.hidden = !d.program;
     if (d.program && d.program.id !== this.sourceOf) { el.source.textContent = d.program.source; this.sourceOf = d.program.id; }
