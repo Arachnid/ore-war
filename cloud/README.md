@@ -64,7 +64,7 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
-| `ADMIN_TOKEN` | (secret) | The access code for matches that spend AI credits. See step 8. |
+| `ADMIN_TOKEN` | (secret) | The access code: for matches that spend AI credits (step 8), and for adding or removing a rated series. |
 
 The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
