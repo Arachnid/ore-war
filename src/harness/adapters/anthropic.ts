@@ -67,7 +67,10 @@ function toWire(m: Msg): Anthropic.MessageParam {
     if (b.type === 'text') content.push({ type: 'text', text: b.text });
     else if (b.type === 'image') content.push({ type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.pngBase64 } });
     else if (b.type === 'tool_use') content.push({ type: 'tool_use', id: b.id, name: b.name, input: b.input ?? {} });
-    else if (b.type === 'tool_result') content.push({ type: 'tool_result', tool_use_id: b.id, content: b.text, ...(b.isError ? { is_error: true } : {}) });
+    else if (b.type === 'tool_result') content.push({
+      type: 'tool_result', tool_use_id: b.id, ...(b.isError ? { is_error: true } : {}),
+      content: b.pngBase64 ? [{ type: 'text', text: b.text }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: b.pngBase64 } }] : b.text,
+    });
     else if (b.provider === PROVIDER) content.push(b.data as Anthropic.ContentBlockParam);
   }
   return { role: m.role, content };

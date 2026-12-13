@@ -14,6 +14,15 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **My calls, to revise:** when a unit has too few team-colour blocks, its accent blocks become team colour; looks are not shown to other agents; no camera rotation.
 - **Revisit if:** agent designs read as noise at map size, or designing looks visibly eats prep attention.
 
+### Looks in the agent's tools (step 3)
+- **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).
+- **A look never fails a call.** What does not fit is repaired, and the result lists the repairs. Input that is no look at all leaves the design with its default look and says so.
+- **Saving a design again without a look keeps its look**, so fixing a program neither costs nor wipes one; `look: null` clears it. If the new parts gain or lose a weapon, the kept look gains the standard turret or loses its own.
+- **The picture.** A call that sets a look returns a picture of the result (a close-up, then map size facing two ways) to a model that takes images (`vision: true` in the faction's config). Prep sessions now pass that setting too; they had no pictures before. In prep there is no team colour yet, so the picture uses blue as a stand-in and says so. Pictures are not stored in replays. `HARNESS.look.preview` turns them off, for measuring a model's first attempt.
+- **The OpenAI-compatible adapter** cannot put an image in a tool message, so the picture follows in the user message after the tool results, labelled with the call it belongs to.
+- **Told to the agents:** a "Looks" section in the rules, close to the wording of the trial brief, in prep, match and one-shot play. It says looks are optional, cosmetic and worth only a little attention.
+- **Revisit if:** agents spend many calls polishing looks (cap picture-returning calls per session, or say more firmly to move on).
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.

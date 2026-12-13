@@ -69,7 +69,11 @@ function toWire(m: Msg): unknown[] {
   const out: unknown[] = [];
   const parts: unknown[] = [];
   for (const b of m.content) {
-    if (b.type === 'tool_result') out.push({ role: 'tool', tool_call_id: b.id, content: (b.isError ? 'ERROR: ' : '') + b.text });
+    if (b.type === 'tool_result') {
+      out.push({ role: 'tool', tool_call_id: b.id, content: (b.isError ? 'ERROR: ' : '') + b.text });
+      // A tool message carries text only here, so the picture follows in the user message after the results.
+      if (b.pngBase64) parts.push({ type: 'text', text: `Picture returned by tool call ${b.id}:` }, { type: 'image_url', image_url: { url: `data:image/png;base64,${b.pngBase64}` } });
+    }
     else if (b.type === 'text') parts.push({ type: 'text', text: b.text });
     else if (b.type === 'image') parts.push({ type: 'image_url', image_url: { url: `data:image/png;base64,${b.pngBase64}` } });
   }
