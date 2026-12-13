@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { RULES, designCost, designCrystal } from '../src/config';
+import { RULES, collapseOf, designCost, designCrystal } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
@@ -85,10 +85,14 @@ describe('the mirror-rush example', () => {
     expect(wins).toBeGreaterThanOrEqual(1);
   }, 240_000);
 
-  it('a base has the hit points tuned against this rush: 600, more than three unopposed fighters can take off', () => {
-    // Tuned while there was fuel: at 400, three fighters ended the game by about tick 400, each with fuel for 32 shots of 5.
-    expect(RULES.base.hp).toBe(600);
-    expect(RULES.base.hp).toBeGreaterThan(3 * 32 * 5);
+  it('a base has 1,000 hit points: with power and crystal attackers never run dry, so only hit points slow a rush', () => {
+    // At 600 an unanswered rush ended games at a median of tick 751 (earliest 596); at 1,000, 915 (earliest 689).
+    expect(RULES.base.hp).toBe(1000);
+  });
+
+  it('the collapse can still take 80% of a base: one hit point at a time from tick 2,400 fits 800 into the 1,600 ticks left', () => {
+    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 2, total: 800 });
+    expect(collapseOf(RULES)!.total).toBe(RULES.base.hp * RULES.collapse.lossPct / 100);
   });
 
   it('outcomes knows the three scripted policies by name and refuses another', async () => {

@@ -11,8 +11,8 @@ const hps = (m: ReturnType<typeof world>) => m.state.factions.map((f) => m.unit(
 
 describe('the timetable', () => {
   it('spreads the loss evenly from the start to the cap and never passes its share', () => {
-    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 4, total: 400 });
-    expect(collapseOf({ ...RULES, tickCap: 6000 })).toEqual({ start: 2400, every: 8, total: 450 });
+    expect(collapseOf(RULES)).toEqual({ start: 2400, every: 2, total: 800 });
+    expect(collapseOf({ ...RULES, tickCap: 6000 })).toEqual({ start: 2400, every: 5, total: 720 });
     expect(collapseOf({ ...RULES, tickCap: 2500 })).toEqual({ start: 2400, every: 1, total: 100 });
   });
   it('is off when the match ends by the start, or the loss is nothing', () => {
@@ -101,7 +101,7 @@ describe('bases wear away late in a match', () => {
 describe('what players are told', () => {
   it('gives the start, the interval, the total and where to stand', () => {
     const text = outcomeRules(RULES);
-    expect(text).toContain('from tick 2400 every base loses 1 hit point every 4 ticks (400 of its 600 by the end)');
+    expect(text).toContain('from tick 2400 every base loses 1 hit point every 2 ticks (800 of its 1000 by the end)');
     expect(text).toContain('within 4 cells');
     expect(outcomeRules({ ...RULES, tickCap: 2500 })).toContain('every 1 tick (');
   });
