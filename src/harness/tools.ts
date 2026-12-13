@@ -1,34 +1,45 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designStats, RULES } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designStats, RULES, type Rules } from '../config';
+import { practiceMap } from './practice';
+import { describeSimulation, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
-import type { Command } from '../sim/types';
+import type { Command, MapFile, Unit } from '../sim/types';
 import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
-import type { Library, SavedDesign } from './library';
+import { Library, type SavedDesign } from './library';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
   /** Every command sent to the game this wake-up, by any faction, in the order it was applied. Shared between factions. */
   applied?: Command[];
+  /** A one-shot match: there is no later wake-up, so nothing that waits for one (direct messages) is offered. */
+  oneShot?: boolean;
 }
+/** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
+export interface Practice { map?: MapFile; rules?: Partial<Rules> }
 export interface ToolResult { text: string; isError?: boolean }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
+/** Tools with no use when no agent is ever woken again. */
+const ONE_SHOT_HIDES = new Set(['send_dm']);
+const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string): ToolResult => ({ text });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const STR = { type: 'string' }, INT = { type: 'integer' };
 const BYTES = { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } };
-/** An optional byte-array argument: undefined if left out, an error message if malformed. */
-function bytesArg(v: unknown): number[] | undefined | string {
+/** An optional byte-array argument, by name: undefined if left out, an error message if malformed. */
+function bytesArg(a: Args, name: string): number[] | undefined | string {
+  const v = a[name];
   if (v === undefined) return undefined;
-  if (!Array.isArray(v) || v.length > 256 || v.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return 'data must be an array of at most 256 bytes (integers 0..255)';
+  if (!Array.isArray(v) || v.length > RULES.touchBytes || v.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return `${name} must be an array of at most ${RULES.touchBytes} bytes (integers 0..255)`;
   return v as number[];
 }
+const MESSAGE = `message: optional bytes (0..255, at most ${RULES.touchBytes}) your base touch-sends the bot, in its touch inbox (touchCount() and the rest, from your base's id) on the first tick its program runs and on that tick only`;
 
 /** A program's module-level variables as lines of text. */
 function variables(globals: [string, string][]): string {
@@ -62,20 +73,26 @@ export class ToolExecutor {
   private registered = new Map<string, { id: number; design: SavedDesign }>();
   private tools: Tool[];
 
-  constructor(readonly lib: Library, private link?: MatchLink) { this.tools = this.build(); }
+  /** simulate_match runs so far this session. */
+  private simulations = 0;
+  private examples?: Promise<Library>;
 
-  /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  /** The firmware arguments of queue_build and reflash, checked and turned into command fields. */
-  private firmware(a: Record<string, unknown>): { cmd: { firmware?: number; firmwareData?: number[] }; name?: string } | ToolResult {
-    if (a.firmware === undefined) return a.firmware_data === undefined ? { cmd: {} } : err('firmware_data needs firmware: the design it belongs to');
-    const d = this.design(a.firmware, 'bot');
+  constructor(readonly lib: Library, private link?: MatchLink, private practice: Practice = {}) { this.tools = this.build(); }
+
+  /** The message and firmware arguments of queue_build and reflash, checked and turned into command fields. */
+  private extras(a: Args): { cmd: { message?: number[]; firmware?: number }; said: string } | ToolResult {
+    const message = bytesArg(a, 'message');
+    if (typeof message === 'string') return err(message);
+    const d = a.firmware === undefined ? undefined : this.design(a.firmware, 'bot');
     if (typeof d === 'string') return err(d);
-    const data = a.firmware_data === undefined ? [] : a.firmware_data;
-    if (!Array.isArray(data) || data.length > 256 || data.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return err('firmware_data must be an array of at most 256 bytes (integers 0..255)');
-    return { cmd: { firmware: this.idOf(d), firmwareData: data as number[] }, name: d.name };
+    return {
+      cmd: { ...(message ? { message } : {}), ...(d ? { firmware: this.idOf(d) } : {}) },
+      said: (message ? `, with a message of ${message.length} bytes for the first tick it runs` : '') + (d ? `, carrying "${d.name}" as firmware` : ''),
+    };
   }
 
-  defs(): ToolDef[] { return this.tools.filter((t) => this.link || !t.matchOnly).map((t) => t.def); }
+  /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? !t.prepOnly : !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
 
   beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
 
@@ -90,6 +107,8 @@ export class ToolExecutor {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
+    if (tool.prepOnly && this.link) return err(`"${name}" is only available during prep`);
+    if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
     const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
     for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
@@ -152,14 +171,15 @@ export class ToolExecutor {
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.`);
           const s = designStats(d.parts);
+          const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
           return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.');
+            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale);
         },
       },
       {
         def: { name: 'list_designs', description: 'List your saved designs and tests.', schema: obj({}) },
         run: () => ok([...this.lib.designs.values()].map((d) => `${d.name} (${d.kind}${d.parts ? `, ${d.cost} ore, parts ${JSON.stringify(d.parts)}` : ''})`).join('\n') +
-          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
+          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
       },
       {
         def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test. A long source comes a page at a time: pass from_line for the next page.', schema: obj({ name: STR, from_line: INT }, ['name']) },
@@ -186,6 +206,57 @@ export class ToolExecutor {
         },
       },
       {
+        prepOnly: true,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+          schema: obj({
+            base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
+            opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 },
+          }) },
+        run: async (a) => {
+          if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this session are used`);
+          for (const k of ['ticks', 'seed', 'site']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
+          const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
+          const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
+          if (typeof mine === 'string') return err(mine);
+          if (a.base !== undefined && typeof a.base !== 'string') return err('base must be the name of a saved base design');
+          const opening: SimSide['opening'] = [];
+          if (a.opening !== undefined) {
+            if (!Array.isArray(a.opening) || a.opening.length > HARNESS.buildCountMax) return err(`opening must be a list of at most ${HARNESS.buildCountMax} builds`);
+            for (const o of a.opening as Args[]) {
+              if (!o || typeof o.design !== 'string') return err('opening: every build needs a design');
+              const count = o.count === undefined ? 1 : o.count;
+              if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return err(`opening: count must be 1..${HARNESS.buildCountMax}`);
+              const message = bytesArg(o, 'message');
+              if (typeof message === 'string') return err(`opening: ${message}`);
+              opening.push({ design: o.design, count: count as number, ...(message ? { message } : {}) });
+            }
+          }
+          const me: SimSide = { name: 'you', designs: this.lib.designs, base: (a.base as string | undefined) ?? this.lib.baseProgram, blueprints: mine, opening };
+          const map = this.practice.map ?? practiceMap();
+          const site = (a.site as number | undefined) ?? 0;
+          let them: SimSide;
+          if (a.opponent_base !== undefined || a.opponent_blueprints !== undefined) {
+            if (typeof a.opponent_base !== 'string') return err('opponent_base must be the name of a saved base design (opponent_blueprints goes with it)');
+            const theirs = names(a.opponent_blueprints, 'opponent_blueprints');
+            if (typeof theirs === 'string') return err(theirs);
+            them = { name: `your "${a.opponent_base}"`, designs: this.lib.designs, base: a.opponent_base, blueprints: theirs };
+          } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
+          else if (a.opponent === undefined || a.opponent === 'examples') {
+            const ex = await (this.examples ??= Library.withExamples());
+            const home = map.sites[1 - site] ?? map.sites[0];
+            const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
+            them = { name: 'examples', designs: ex.designs, base: 'foreman', blueprints: ex.blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
+          } else return err('opponent must be "examples" or "mirror"');
+          const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
+          if ('error' in r) return err(`not played. ${r.error}`);
+          this.simulations++;
+          const left = HARNESS.simulate.runs - this.simulations;
+          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r)}`);
+        },
+      },
+      {
         def: { name: 'write_notes', description: `Replace your notes (at most ${HARNESS.notesChars} characters). Notes are shown to you in full at every wake-up and survive when old turns are dropped.`, schema: obj({ text: STR }, ['text']) },
         run: (a) => {
           if (typeof a.text !== 'string') return err('text must be a string');
@@ -194,32 +265,42 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: 'Run a saved base design on your base, from the next tick. Its memory starts empty. During prep this only chooses the program your base starts each match with.', schema: obj({ design: STR }, ['design']) },
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. The base holds each design as it is saved now: after saving a new version, call this again. During prep this only chooses the program and blueprints your base starts each match with.`,
+          schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'base');
           if (typeof d === 'string') return err(d);
-          if (this.link) { const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d) }); if (bad) return bad; }
+          let prints: SavedDesign[] | undefined;
+          if (a.blueprints !== undefined) {
+            if (!Array.isArray(a.blueprints) || a.blueprints.length > RULES.blueprintMax) return err(`blueprints must be a list of at most ${RULES.blueprintMax} saved bot designs`);
+            prints = [];
+            for (const name of a.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
+          }
+          if (this.link) {
+            const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d), ...(prints ? { blueprints: prints.map((b) => this.idOf(b)) } : {}) });
+            if (bad) return bad;
+          }
           this.lib.baseProgram = d.name;
-          return ok(`base program is now "${d.name}"`);
+          if (prints) this.lib.blueprints = prints.map((b) => b.name);
+          const held = this.lib.blueprints;
+          return ok(`base program is now "${d.name}". Blueprints: ${held.length ? held.map((n, i) => `${i} ${n}`).join(', ') : 'none (its program cannot build or reflash)'}`);
         },
       },
       {
         matchOnly: true,
-        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. data: optional per-bot bytes (0..255, at most 256) the program reads with initByte(); every bot in this call gets the same data. firmware: optional, a saved bot design whose program these bots will write when they flash another bot, with firmware_data as that program's per-bot data; left out, a bot writes its own program and data.`,
-          schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, data: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } }, firmware: STR, firmware_data: { type: 'array', items: { type: 'integer', minimum: 0, maximum: 255 } } }, ['design']) },
+        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
+          schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES, firmware: STR }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'bot');
           if (typeof d === 'string') return err(d);
           const count = a.count === undefined ? 1 : a.count;
           if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return err(`count must be 1..${HARNESS.buildCountMax}`);
-          const data = a.data === undefined ? [] : a.data;
-          if (!Array.isArray(data) || data.length > 256 || data.some((b) => !Number.isInteger(b) || b < 0 || b > 255)) return err('data must be an array of at most 256 bytes (integers 0..255)');
-          const fw = this.firmware(a);
-          if ('text' in fw) return fw;
+          const x = this.extras(a);
+          if ('text' in x) return x;
           const id = this.idOf(d);
-          for (let i = 0; i < (count as number); i++) { const bad = this.send({ t: 'build', faction: this.link!.faction, designId: id, initData: data as number[], ...fw.cmd }); if (bad) return bad; }
+          for (let i = 0; i < (count as number); i++) { const bad = this.send({ t: 'build', faction: this.link!.faction, designId: id, ...x.cmd }); if (bad) return bad; }
           const f = this.link!.match.state.factions[this.link!.faction];
-          return ok(`queued ${count} × "${d.name}"${fw.name ? ` carrying "${fw.name}" as firmware` : ''} (${d.cost} ore each). Queue length is now ${f.queue.length}.`);
+          return ok(`queued ${count} × "${d.name}"${x.said} (${d.cost} ore each). Queue length is now ${f.queue.length}.`);
         },
       },
       {
@@ -232,30 +313,28 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'reflash', description: 'Load a saved bot design\'s program into one of your bots that is next to your base. Its parts stay; its memory is wiped; it is idle for a few ticks. data: optional new per-bot bytes (0..255, at most 256) for initByte(); left out, the bot keeps the data it has. Reflashing a bot with the design it already runs and new data restarts it with new instructions. firmware: optional, a saved bot design whose program the bot will write when it flashes another, with firmware_data as its per-bot data; left out, the bot writes the program it now runs, with its own data.', schema: obj({ unit: INT, design: STR, data: BYTES, firmware: STR, firmware_data: BYTES }, ['unit', 'design']) },
+        def: { name: 'reflash', description: `Load a saved bot design's program into one of your bots that is next to your base. Its parts stay; its memory is wiped; it is idle for ${RULES.reflashTicks} ticks. ${MESSAGE}. Reflashing a bot with the design it already runs and a new message restarts it with new instructions. firmware: optional, a saved bot design whose program the bot will write when it flashes another; left out, the bot writes the program it now runs.`, schema: obj({ unit: INT, design: STR, message: BYTES, firmware: STR }, ['unit', 'design']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const d = this.design(a.design, 'bot');
           if (typeof d === 'string') return err(d);
-          const u = this.link!.match.unit(a.unit as number);
-          if (!u || u.faction !== this.link!.faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
-          const data = bytesArg(a.data);
-          if (typeof data === 'string') return err(data);
-          const fw = this.firmware(a);
-          if ('text' in fw) return fw;
-          return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d), ...(data ? { initData: data } : {}), ...fw.cmd }) ?? ok(`unit ${u.id} now runs "${d.name}"${data ? ` with ${data.length} bytes of new data` : ''}${fw.name ? ` and carries "${fw.name}" as firmware` : ''}`);
+          const u = this.dockedBot(a.unit);
+          if (!u) return err(NOT_DOCKED);
+          const x = this.extras(a);
+          if ('text' in x) return x;
+          return this.send({ t: 'reflash', faction: this.link!.faction, unitId: u.id, designId: this.idOf(d), ...x.cmd }) ?? ok(`unit ${u.id} now runs "${d.name}"${x.said}`);
         },
       },
       {
         matchOnly: true,
-        def: { name: 'set_data', description: 'Replace the per-bot data (what initByte() and initLen() return) of one of your bots that is next to your base. Its program keeps running with its memory as it is, and sees the new data from its next tick; a program that wants to notice new orders reads initByte() again rather than only at start-up. data: bytes 0..255, at most 256.', schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
+        def: { name: 'touch_send', description: `Have your base send a touch packet to one of your bots that is next to your base. data: bytes 0..255, at most ${RULES.touchBytes}. The bot's program finds it in its touch inbox the next time it runs (the next tick, or the first tick after a reflash), with your base's id and your faction as the sender, and can read it on that tick only. The bot's program and memory are untouched: this gives new orders to a program written to take them. It is in addition to anything your base program sends, and each call is its own packet.`, schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
-          const u = this.link!.match.unit(a.unit as number);
-          if (!u || u.faction !== this.link!.faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
-          const data = bytesArg(a.data);
+          const u = this.dockedBot(a.unit);
+          if (!u) return err(NOT_DOCKED);
+          const data = bytesArg(a, 'data');
           if (typeof data === 'string') return err(data);
-          return this.send({ t: 'setData', faction: this.link!.faction, unitId: u.id, initData: data ?? [] }) ?? ok(`unit ${u.id} has ${data?.length ?? 0} bytes of new data`);
+          return this.send({ t: 'touch', faction: this.link!.faction, unitId: u.id, message: data! }) ?? ok(`your base will hand unit ${u.id} these ${data!.length} bytes the next time its program runs`);
         },
       },
       {
@@ -264,8 +343,8 @@ export class ToolExecutor {
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const { match, faction } = this.link!;
-          const u = match.unit(a.unit as number), base = match.unit(match.state.factions[faction].baseId);
-          if (!u || !base || u.faction !== faction || u.kind !== 'bot' || !this.docked(u.id)) return err('that is not one of your bots docked at your base');
+          const u = this.dockedBot(a.unit), base = match.unit(match.state.factions[faction].baseId);
+          if (!u || !base) return err(NOT_DOCKED);
           const ore = base.ore, fuel = base.fuel;
           return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.fuel - fuel} fuel back to the base`);
         },
@@ -321,7 +400,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck, or a dry bot, delivered to your base: its parts, the data it was built with, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck, or a dry bot, delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);
@@ -331,8 +410,7 @@ export class ToolExecutor {
           if (mem.isError) return mem;
           const head = `wreck ${c.id}, built by faction ${c.fromFaction} (${match.state.factions[c.fromFaction].name}), delivered at tick ${c.tick}\n` +
             `running "${d.name}"${built !== d ? ` (built as "${built.name}", reflashed since)` : ''}, parts ${JSON.stringify(built.parts)}\n` +
-            `built with data: ${c.initData.length ? c.initData.join(', ') : 'none'}\n` +
-            (fwd && fwd !== d ? `carried "${fwd.name}" as firmware to write to other bots, with data: ${c.firmwareData.length ? c.firmwareData.join(', ') : 'none'}. read_capture with firmware: true shows that source.\n` : '') +
+            (fwd && fwd !== d ? `carried "${fwd.name}" as firmware to write to other bots. read_capture with firmware: true shows that source.\n` : '') +
             `${variables(c.globals)}\n--- memory ---\n${mem.text}\n--- ${a.firmware === true && fwd ? `source of the firmware "${fwd.name}"` : 'source'} ---\n`;
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
           return typeof src === 'string' ? ok(head + src) : src;
@@ -360,6 +438,12 @@ export class ToolExecutor {
         run: () => { this.ended = true; return ok('turn ended'); },
       },
     ];
+  }
+
+  /** One of this faction's bots, by id, if it is next to the base. */
+  private dockedBot(id: unknown): Unit | undefined {
+    const u = this.link!.match.unit(id as number);
+    return u && u.faction === this.link!.faction && u.kind === 'bot' && this.docked(u.id) ? u : undefined;
   }
 
   private docked(unitId: number): boolean {

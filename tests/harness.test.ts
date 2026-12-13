@@ -159,23 +159,23 @@ describe('tools', () => {
     const { tools } = await linked();
     expect((await tools.call('queue_build', { design: 5 })).isError).toBe(true);
     expect((await tools.call('queue_build', { design: 'miner', count: 99 })).text).toMatch(/count must be/);
-    expect((await tools.call('queue_build', { design: 'miner', data: [300] })).text).toMatch(/bytes/);
+    expect((await tools.call('queue_build', { design: 'miner', message: [300] })).text).toMatch(/bytes/);
     expect((await tools.call('queue_build', {})).text).toMatch(/missing argument "design"/);
     expect((await tools.call('queue_build', { design: 'miner', extra: 1 })).text).toMatch(/unknown argument/);
     expect((await tools.call('queue_build', 'miner')).text).toMatch(/JSON object/);
     expect(tools.commands).toEqual([]);
   });
 
-  it('queue_build rejects unknown designs and queues known ones with their data', async () => {
+  it('queue_build rejects unknown designs and queues known ones with their message', async () => {
     const { m, tools } = await linked();
     const no = await tools.call('queue_build', { design: 'ghost' });
     expect(no).toMatchObject({ isError: true, text: expect.stringContaining('no design named "ghost"') });
     expect((await tools.call('queue_build', { design: 'base' })).text).toMatch(/base design/);
-    const yes = await tools.call('queue_build', { design: 'relay', count: 2, data: [9, 4] });
+    const yes = await tools.call('queue_build', { design: 'relay', count: 2, message: [9, 4] });
     expect(yes.isError).toBeUndefined();
     const q = m.state.factions[0].queue;
     expect(q.length).toBe(2);
-    expect(q[0].initData).toEqual([9, 4]);
+    expect(q[0].message).toEqual([9, 4]);
     expect(m.designs[q[0].designId].name).toBe('relay');
     expect(tools.commands.length).toBe(2);
   });
@@ -217,12 +217,11 @@ describe('tools', () => {
     const src = `// secret plan\nexport function tick(): void {}`;
     const theirs = await addDesign(m, 1, src);
     const memory = new Uint8Array(65536); memory[0] = 0xEE; memory[1] = 0xFF;
-    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, firmwareData: [4, 5], memory, globals: [['nonce', '12345']], initData: [4, 5], tick: 5 });
+    m.state.factions[0].captures.push({ id: 77, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, memory, globals: [['nonce', '12345']], tick: 5 });
     const r = await tools.call('read_capture', { id: 77, length: 32 });
     expect(r.text).toContain('// secret plan');
     expect(r.text).toContain('0000: eeff00');
     expect(r.text).toContain('nonce = 12345');
-    expect(r.text).toMatch(/built with data: 4, 5/);
     expect((await tools.call('read_capture', { id: 78 })).isError).toBe(true);
   });
 
@@ -233,7 +232,7 @@ describe('tools', () => {
     expect(src.length).toBeGreaterThan(2 * HARNESS.toolResultChars);
     const theirs = await addDesign(m, 1, src);
     const memory = new Uint8Array(65536); memory[0] = 0xAB;
-    m.state.factions[0].captures.push({ id: 80, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, firmwareData: [], memory, globals: [], initData: [], tick: 5 });
+    m.state.factions[0].captures.push({ id: 80, fromFaction: 1, designId: theirs, partsDesign: theirs, firmware: theirs, memory, globals: [], tick: 5 });
     const first = await tools.call('read_capture', { id: 80, length: 32 });
     expect(first.text).toContain('0000: ab00');
     expect(first.text).toContain('// line 1 of');
@@ -270,25 +269,25 @@ describe('tools', () => {
     const { m, tools } = await linked();
     expect((await tools.call('queue_build', { design: 'raider', firmware: 'nosuch' })).isError).toBe(true);
     expect((await tools.call('queue_build', { design: 'raider', firmware: 'base' })).text).toMatch(/base design/);
-    const r = await tools.call('queue_build', { design: 'raider', data: [1], firmware: 'miner', firmware_data: [5, 6] });
-    expect(r.text).toMatch(/carrying "miner" as firmware/);
-    expect(m.state.factions[0].queue[0]).toMatchObject({ initData: [1], firmwareData: [5, 6] });
+    const r = await tools.call('queue_build', { design: 'raider', message: [1], firmware: 'miner' });
+    expect(r.text).toMatch(/with a message of 1 bytes for the first tick it runs, carrying "miner" as firmware/);
+    expect(m.state.factions[0].queue[0]).toMatchObject({ message: [1] });
     expect(m.designs[m.state.factions[0].queue[0].firmware!].name).toBe('miner');
     const plain = m.spawn(0, await addDesign(m, 0, IDLE), 3, 2);
-    const ok = await tools.call('reflash', { unit: plain.id, design: 'raider', firmware: 'relay', firmware_data: [9, 9] });
-    expect(ok.text).toMatch(/now runs "raider" and carries "relay" as firmware/);
-    expect([m.designs[plain.programDesign].name, m.designs[plain.firmware].name, plain.firmwareData]).toEqual(['raider', 'relay', [9, 9]]);
+    const ok = await tools.call('reflash', { unit: plain.id, design: 'raider', firmware: 'relay' });
+    expect(ok.text).toMatch(/now runs "raider", carrying "relay" as firmware/);
+    expect([m.designs[plain.programDesign].name, m.designs[plain.firmware].name]).toEqual(['raider', 'relay']);
   });
 
   it('read_capture says what firmware a wreck carried, and shows that source on request', async () => {
     const { m, tools } = await linked();
     const runs = await addDesign(m, 1, `// the boarder\nexport function tick(): void {}`);
     const carried = m.registerDesign({ ...m.designs[await addDesign(m, 1, `// the cargo of code\nexport function tick(): void { move(N); }`)], name: 'sleeper' });
-    m.state.factions[0].captures.push({ id: 81, fromFaction: 1, designId: runs, partsDesign: runs, firmware: carried, firmwareData: [7], memory: new Uint8Array(65536), globals: [], initData: [], tick: 5 });
+    m.state.factions[0].captures.push({ id: 81, fromFaction: 1, designId: runs, partsDesign: runs, firmware: carried, memory: new Uint8Array(65536), globals: [], tick: 5 });
     const r = await tools.call('read_capture', { id: 81, length: 16 });
     expect(r.text).toContain('// the boarder');
     expect(r.text).not.toContain('// the cargo of code');
-    expect(r.text).toMatch(/carried "sleeper" as firmware to write to other bots, with data: 7\. read_capture with firmware: true shows that source/);
+    expect(r.text).toMatch(/carried "sleeper" as firmware to write to other bots\. read_capture with firmware: true shows that source/);
     const f = await tools.call('read_capture', { id: 81, firmware: true });
     expect(f.text).toContain('// the cargo of code');
     expect(f.text).not.toContain('// the boarder');
@@ -301,33 +300,6 @@ describe('tools', () => {
     expect((await tools.call('reflash', { unit: far.id, design: 'miner' })).isError).toBe(true);
     expect((await tools.call('reflash', { unit: near.id, design: 'miner' })).isError).toBeUndefined();
     expect(m.designs[m.unit(near.id)!.programDesign].name).toBe('miner');
-  });
-
-  it('reflash with data restarts a docked bot on new per-bot data; without, it keeps its data', async () => {
-    const { m, tools } = await linked();
-    const prog = await addDesign(m, 0, `export function tick(): void { logi(initLen(), initByte(0)); }`);
-    const near = m.spawn(0, prog, 3, 2, [4]);
-    const r = await tools.call('reflash', { unit: near.id, design: 'miner', data: [7, 8] });
-    expect(r.text).toMatch(/2 bytes of new data/);
-    expect(near.initData).toEqual([7, 8]);
-    expect(near.firmwareData).toEqual([7, 8]);
-    await tools.call('reflash', { unit: near.id, design: 'miner' });
-    expect(near.initData).toEqual([7, 8]);
-    expect((await tools.call('reflash', { unit: near.id, design: 'miner', data: [300] })).isError).toBe(true);
-    expect(near.initData).toEqual([7, 8]);
-  });
-
-  it('set_data swaps a docked bot\'s data and leaves its program and memory running', async () => {
-    const { m, tools } = await linked();
-    const prog = await addDesign(m, 0, `let n: i32 = 0; export function tick(): void { n++; logi(n, initByte(0)); }`);
-    const near = m.spawn(0, prog, 3, 2, [4]), far = m.spawn(0, prog, 9, 2, [4]);
-    run(m, 3);
-    expect((await tools.call('set_data', { unit: far.id, data: [1] })).isError).toBe(true);
-    expect((await tools.call('set_data', { unit: near.id, data: 'x' })).isError).toBe(true);
-    expect((await tools.call('set_data', { unit: near.id, data: [9] })).text).toMatch(/1 bytes of new data/);
-    const logs = run(m, 1).flatMap((t) => t.logs.filter((l) => l[0] === near.id).map((l) => l[1]));
-    expect(logs).toEqual(['4: 9']);
-    expect(near.reflashUntil).toBeLessThanOrEqual(m.state.tick);
   });
 
   it('send_dm queues a message and refuses self and strangers', async () => {
@@ -626,7 +598,7 @@ describe('observation', () => {
 describe('system prompt', () => {
   it('carries the rules, the bot API, the test API and the examples', () => {
     const p = systemPrompt({ mode: 'prep', budgets: BUDGETS });
-    for (const s of ['pathDir(', 'transmit(', 'spawnWith', 'export function tick(): void', 'XOR', 'queue_build']) expect(p).toContain(s);
+    for (const s of ['pathDir(', 'transmit(', 'sendTouch', 'touch_send', 'can be given a false post', 'export function tick(): void', 'XOR', 'queue_build']) expect(p).toContain(s);
     const m = systemPrompt({ mode: 'match', budgets: BUDGETS, map: SMALL, faction: 1, names: ['red', 'blue'], site: 1 });
     expect(m).toContain('You are faction 1 (blue)');
   });

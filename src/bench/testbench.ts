@@ -1,4 +1,4 @@
-import { HARNESS } from '../config';
+import { HARNESS, RULES } from '../config';
 import { compileProgram, type CompileTarget } from '../bot/compile';
 import { BotInstance, type HostCalls } from '../bot/runtime';
 import { declarations, type ApiFn } from '../bot/prelude';
@@ -21,10 +21,12 @@ export const TEST_API: ApiFn[] = [
   f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or FUEL deposit in a cell.'),
   f('base(faction: i32, x: i32, y: i32): i32', 'Give a faction a base. Returns its unit id.'),
   f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
+  f('setBlueprint(faction: i32, slot: i32, design: string): void', `Give that faction's base one of your saved bot designs as the blueprint in a slot (0..${RULES.blueprintMax - 1}), for its program to build() and reflash() from. Fill slots in order from 0.`),
+  f('queueLength(faction: i32): i32', 'Builds in that faction\'s factory queue.'),
   f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, tank full. Returns its unit id, or 0.'),
-  f('spawnInit(design: string, faction: i32, x: i32, y: i32, ptr: i32, len: i32): i32', 'As spawn, with per-bot data. Use spawnWith().'),
+  f('touchPacket(from: i32, to: i32, ptr: i32, len: i32): void', `Hand unit "to" a touch packet (at most ${RULES.touchBytes} bytes) as if unit "from" had sent it, with from's true id and faction: a base giving a bot its orders, or an enemy trying to. They need not be side by side. Read on the next step. Use sendTouch().`),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
-  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another (with no per-bot data). A bot placed by spawn carries its own program.'),
+  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another A bot placed by spawn carries its own program.'),
   f('setFuel(unit: i32, amount: i32): void', 'Set a unit\'s fuel.'),
   f('setHp(unit: i32, amount: i32): void', 'Set a unit\'s hit points. 0 kills it on the next tick.'),
   f('setCargo(unit: i32, ore: i32, fuel: i32): void', 'Set a bot\'s cargo.'),
@@ -52,7 +54,7 @@ export const TEST_API: ApiFn[] = [
 const TEST_PRELUDE =
   declarations(TEST_API) +
   ' const ORE: i32 = 4; const FUEL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
-  ' function spawnWith(design: string, faction: i32, x: i32, y: i32, data: StaticArray<u8>): i32 { return spawnInit(design, faction, x, y, changetype<i32>(data), data.length); }';
+  ' function sendTouch(from: i32, to: i32, data: StaticArray<u8>): void { touchPacket(from, to, changetype<i32>(data), data.length); }';
 
 export const TEST_TARGET: CompileTarget = {
   prelude: TEST_PRELUDE,
@@ -98,13 +100,13 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   const host = (inst: BotInstance): HostCalls => {
     const str = (p: number) => inst.readString(p);
     const unit = (id: number) => match?.unit(id);
-    const place = (namePtr: number, faction: number, x: number, y: number, init: number[]): number => {
+    const place = (namePtr: number, faction: number, x: number, y: number): number => {
       const m = need(); if (!m) return 0;
       if (faction < 0 || faction > 3) { fail(`faction must be 0..3, got ${faction}`); return 0; }
       const id = designId(m, str(namePtr), faction, 'bot');
       if (id < 0) return 0;
       if (++placed > TEST_UNITS) { fail(`a test may place at most ${TEST_UNITS} units`); return 0; }
-      try { return m.spawn(faction, id, x, y, init).id; } catch (e) { fail((e as Error).message); return 0; }
+      try { return m.spawn(faction, id, x, y).id; } catch (e) { fail((e as Error).message); return 0; }
     };
     return {
       world: (w, h) => {
@@ -130,13 +132,28 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         const r = m.apply([{ t: 'baseProgram', faction, designId: id }])[0];
         if (!r.ok) fail(r.error ?? 'could not set base program');
       },
-      spawn: (namePtr, faction, x, y) => place(namePtr, faction, x, y, []),
-      spawnInit: (namePtr, faction, x, y, ptr, len) => place(namePtr, faction, x, y, [...inst.readBytes(ptr, Math.min(len, 256))]),
+      setBlueprint: (faction, slot, namePtr) => {
+        const m = need(); if (!m) return;
+        if (!m.state.factions[faction]) { fail(`faction must be 0..3, got ${faction}`); return; }
+        const id = designId(m, str(namePtr), faction, 'bot');
+        if (id < 0) return;
+        const prints = m.state.factions[faction].blueprints;
+        if (!(slot >= 0 && slot <= prints.length && slot < m.rules.blueprintMax)) { fail(`setBlueprint: slot must be 0..${Math.min(prints.length, m.rules.blueprintMax - 1)} (fill slots in order)`); return; }
+        prints[slot] = id;
+      },
+      queueLength: (faction) => need()?.state.factions[faction]?.queue.length ?? 0,
+      spawn: place,
+      touchPacket: (from, to, ptr, len) => {
+        const m = need(); if (!m) return;
+        if (len < 0 || len > m.rules.touchBytes) { fail(`sendTouch: a touch packet is limited to ${m.rules.touchBytes} bytes`); return; }
+        for (const id of [from, to]) if (!unit(id)) { fail(`sendTouch: there is no unit ${id}`); return; }
+        m.handTouch(to, from, inst.readBytes(ptr, len));
+      },
       teach: (id) => { need()?.teach(id); },
       setFirmware: (id, namePtr) => {
         const m = need(), u = unit(id); if (!m || !u || u.kind !== 'bot') return;
         const d = designId(m, str(namePtr), u.faction, 'bot');
-        if (d >= 0) { u.firmware = d; u.firmwareData = []; }
+        if (d >= 0) u.firmware = d;
       },
       setFuel: (id, n) => { const u = unit(id); if (u) u.fuel = Math.max(0, n); },
       setHp: (id, n) => { const u = unit(id); if (u) u.hp = n; },

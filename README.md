@@ -22,18 +22,51 @@ npm run arena -- view out/scripted/match-1.replay.gz
 
 | Command | What it does |
 |---|---|
-| `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
+| `arena run <config> [--out dir] [--ticks n] [--seed n] [--one-shot true\|false]` | Plays one match, or a series if the config has `"series": true`. One-shot (`"oneShot": true` in the config, or the flag) wakes each agent once, at tick 0. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
 | `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 
 ### The viewer
 
-`arena view` shows the true state of the match: every unit, whoever could see it. Play, pause, scrub and change speed along the bottom; drag to move the view, scroll to zoom, and use the minimap to jump. Click a unit to see its hull, fuel, cargo, parts, what it lately sent and heard on the radio, and what it logged; **Program source** shows the program it is running. Click an event or a faction to go there. Space plays and pauses; the arrow keys step one tick (fifty with Shift); `f` fits the map.
+`arena view` shows the true state of the match: every unit, whoever could see it (or, with the view switch described below, the match as one faction knew it). Play, pause, scrub and change speed along the bottom; drag to move the view, scroll to zoom, and use the minimap to jump. Click a unit to see its hull, fuel, cargo, parts, what it lately sent and heard on the radio, and what it logged; **Program source** shows the program it is running. Click an event or a faction to go there. Space plays and pauses; the arrow keys step one tick (fifty with Shift); `f` fits the map; `v` steps through the views.
 
-A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
+**Inspect** (or `i`) opens the inspector on the selected robot, base or wreck. The viewer runs the match again in the browser, in a Web Worker, from what the replay recorded (map, seed, rules, every design's compiled program and every command; no compiler is needed), so it can show the exact state at any tick: the program's design name and source, the firmware the robot carries, its module-level variables by name, and a hex view of its 64 KB memory a 1 KB page at a time, with the bytes and variables changed since the tick before marked. The strip of 64 pages shows which hold anything (grey) and which changed (gold); **Auto** follows the changes. A wreck shows the memory and variables it died with. While it runs, the re-simulation checks the replay's state hashes; the note at the bottom left of the map says whether it matches the recording, and from which tick it does not. It keeps a snapshot every 100 ticks, so a jump backwards replays at most that many ticks (a 6,000-tick two-faction match runs in about 3 seconds, each faction's view kept in step as it goes; a seek anywhere takes about 20 ms, 85 ms at worst). The engine is `src/replay/resim.ts` (its API is documented at the top of the file); scripts reach it through the controller: `controller.inspect(unitId?, frame?)` resolves to the program, firmware, variables and memory, and `openInspector()` and `setMemoryPage()` drive the panel.
+
+The timeline above the scrub bar marks what the simulator recorded, one row each: agent wake-ups; the first contact between each pair of factions (the first tick a unit of one stood within sight of a unit of the other: inside its sensor radius, or a base's sight, with no mountain between, whether or not its faction was told); bots reflashed by their own side or seized by another; wrecks and dry bots hauled in; shots at a base, gathered into one mark per burst (shots no more than 100 ticks apart) with the shot count, damage and who fired; and bots destroyed, with the factions that shot them. A destroyed base is a bar across every row. Marks take the colour of the faction it happened to (a contact shows both), and there is one per pixel per row, so a 6,000-tick match stays readable; hover a mark for what happened, click it to go there (the view centres on the unit and selects it), or click between marks to go to that tick. **Events** filters by kind and by faction. The marks are facts only: nothing on the timeline says what a move meant. Scripts reach the same through the controller: `controller.events(filter?)` lists the events (each with `kind`, `frame`, `faction`, `text` and a stable `index`), `controller.setTimelineFilter({ hideKinds, hideFactions })` changes what is shown, and `controller.jumpToEvent(eventOrIndex)` goes to one; `viewer/src/timeline.ts` finds them.
+
+**Truth / faction** (the buttons by **Fit**, or `v` to step through them) chooses whose eyes the map is drawn through. The truth is everything. A faction's view is the match as that faction knew it at the tick shown, worked out by the re-simulation from the same code that writes its agent's report (`FactionView` in `src/harness/observe.ts`, tracked tick by tick), so the map shows what the agent was told and no more:
+
+- cells not on the faction's map are black; cells on it but out of sight now are dimmed, and a line in the faction's colour runs round what its base and linked robots see at this tick;
+- only the units and wrecks inside that line are drawn, with its own base and linked robots. Another faction's unit outside it is not drawn, and neither is anything that only a robot out of contact can see;
+- its own robots out of contact are grey ghosts with a `?` after the number, where the faction last heard from or saw them, not where they are. A ghost stays after the robot has been destroyed or seized, because the faction is not told;
+- deposits are the ones it has seen, at the amount it last saw (paler when it is not looking at them now);
+- radio: only the rings of its own units in contact. What its base heard is a short white tick beside the base on the side the signal came from, since a receiver gets a direction and no sender. A shot from a unit it cannot see is drawn as the hit alone, and a robot blown up out of its sight shows no blast.
+
+The minimap follows the view. The side panels, the event list, the timeline and the inspector stay the truth, and so does the agent panel's tab: the view and the tab are chosen separately. During playback the viewer asks the worker for the next 0.4 seconds of views at a time, so the view drawn is the one for the tick shown (measured on a 6,000-tick `examples/duel.json` replay: 0.05 ms to work out one view, 0.5 ms a frame with the ticks run to get there, no lag at 16× once the hash check is done; a jump elsewhere takes the 20 ms of a seek). If the worker falls behind, the last view is held for up to 20 ticks and after that the map waits under fog rather than show another moment's view; while a faction's view is asking, the background hash check stands aside. A script uses `controller.setView('truth' | factionNumber)` and `controller.cycleView()` (`controller.state.view` says which), `controller.factionView(faction?, frame?)` for the view as data (cells known and in sight, units and wrecks in sight, ghosts, deposits; `src/replay/faction.ts`), and `scene.drawn()` for what is on the map. `?view=0` opens in faction 0's view.
+
+A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
+
+**Agents** (or `a`) opens the agent feed beside the map, kept in step with playback. Each faction has a tab listing its wake-ups up to the current tick, newest first (the newest open): the report the agent was given (and the map image, when the match recorded images), its reasoning and replies, each tool call with its arguments and its result (long results are cut until you ask for the rest), the commands it issued, direct messages sent and received, how its notes changed since the previous wake-up, why a wake-up was lost, and the tokens it used with their cost and the running total (cost only for models with a built-in price: a config's own `price` is not in the replay). The **Messages** tab lists every direct message so far and whether it has been read yet; click its tick to see the wake-up that sent it. `?agent=0` (or `?agent=dms`) opens the viewer with the feed showing. A script drives it as the buttons do: `controller.showAgent(faction, tick)` (or `'dms'`), `controller.hideAgent()`; the feed's contents, as data, are in `viewer/src/feed.ts` (`AgentFeed`).
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
+
+### The app pages (M3)
+
+Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
+
+- `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the spec says the server checks it (`viewer/src/app/request.ts`), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+
+An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+
+The watch address is `ROUTES.watch` in `viewer/src/app/api.ts`. The API types there mirror the spec; they are to be replaced by the ones in `src/server/protocol.ts`.
+
+To work on the pages without a Worker, `tests/fake-api.ts` serves the built pages and the spec's API with canned data:
+
+```sh
+npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
+```
 
 ### Series
 
@@ -83,6 +116,10 @@ Every model call's token counts are added up per faction. `arena run` prints a `
 
 A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 model turns per faction, each with several tool calls. Set `tickCap` and the budgets with that cost in mind.
 
+**One-shot matches** are the cheap way to evaluate. With `"oneShot": true` each agent gets a single, larger wake-up at tick 0 (40 tool calls, 60,000 output tokens) and the match then runs to the end with no model calls: the base program builds, reflashes and scraps from the blueprints the agent gave it (`set_base_program` with `blueprints`), so a faction keeps playing with nobody awake. Run `arena prep` with the same config and the model is told its matches will be one-shot. `examples/one-shot.json` plays two scripted factions this way.
+
+**Practice matches in prep.** During `arena prep` a model can call `simulate_match`: its starting setup plays a whole match with nobody awake against the example setup, a mirror of itself, or another setup from its own library, and it reads the result (winner, builds and losses, program faults, a timeline) and tries again, up to 12 times a session. These run on a built-in practice map, so prep still learns nothing of the match map; `"practiceMap": "path.json"` in the config names another.
+
 ## How a match works
 
 - The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.
@@ -92,16 +129,58 @@ A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 m
 - A robot with a hitch can tow a wreck home. The base scraps it for ore, and the agent can read the program, its module-level variables and the memory it died with. Its former owner is told nothing. So anything a robot carries (a base position, a list of targets, a radio key) should be treated as known to the enemy once one robot is lost; the agents are told this.
 - A hitch also tows a robot that has run out of fuel, of any faction. It follows its tug at tow speed, keeps thinking at the reduced dry rate and cannot move itself, even if it gets fuel, until it is let go. Let go beside another faction's base, it is taken in exactly like a wreck (scrap ore, its cargo and fuel, and its program, variables and memory to read), and its owner is told only what a death would tell it: "lost" if it was in contact. Let go anywhere else, its own base included, it is simply left there, so a stalled robot towed home is docked and can refuel. Shot while under tow, it stays hitched as a wreck. There are no chains: a robot under tow cannot hitch anything and one that is towing cannot be towed.
 - A base can scrap one of its own docked robots: half its build cost comes back as ore, with its cargo and fuel, and no wreck is left.
-- A base can reprogram a robot only while it is docked. In the field, a robot can flash another: 20 ticks beside it overwrite its program and build data with the firmware the flasher carries. The firmware sits in a slot loaded by the base (the robot's own program unless the agent chooses another), and the flashed robot carries it on in its own slot; a robot cannot be given new code to spread once it has left. Done to another faction's robot, this takes it over: it changes sides, with its fuel and cargo. Its old owner is told what a death would have told them ("lost" if it was in contact, nothing otherwise), and the new owner is told only if the robot that did it was in contact. Robots cannot be reprogrammed by radio, so a program that listens for a signed "return to base" word is the only way to call a fleet home for new code; the agents are told this too.
+- A base can reprogram a robot only while it is docked. In the field, a robot can flash another: 20 ticks beside it overwrite its program with the firmware the flasher carries. The firmware sits in a slot loaded by the base (the robot's own program unless the agent chooses another), and the flashed robot carries it on in its own slot; a robot cannot be given new code to spread once it has left. Done to another faction's robot, this takes it over: it changes sides, with its fuel and cargo. Its old owner is told what a death would have told them ("lost" if it was in contact, nothing otherwise), and the new owner is told only if the robot that did it was in contact. Robots cannot be reprogrammed by radio, so a program that listens for a signed "return to base" word is the only way to call a fleet home for new code; the agents are told this too.
 - Moves in a tick happen all at once. A bot gets the cell it steps into if that cell is open land with no deposit and is empty or being left by a bot that itself moves, so a queue moves up as one and a ring of bots can turn round. Two bots of one faction stepping into each other's cells pass; bots of different factions block each other. When several bots step into one cell, the seeded random source picks which gets it, so no compass side and no unit id is favoured. A move that does not happen costs nothing. A towed wreck goes with its tower. `pathDir` goes round a unit in one of the four cells beside the bot if that adds at most `pathDetour` steps, and otherwise keeps to the plain route; units further off it ignores.
 - Ore deposits run out. Fuel deposits are wells: mined dry they stay, and refill slowly (`regen` fuel per 100 ticks up to `cap`, set per well in the map file; default `RULES.fuelRegen` and the starting amount).
-- A docked robot can be given new per-robot data: `set_data` swaps it under the running program, and `reflash` with `data` restarts the robot on it.
+- A robot has no data of its own beyond its program. What differs between two robots of one design (a post, a role, a key) the base sends by the touch link: a `message` with `queue_build` or `reflash` is in the robot's touch inbox on the first tick its program runs, and `touch_send` hands a packet to a docked robot whose program keeps running. A packet can be read only on the tick it arrives, so programs copy what they need. Any unit next to a robot can touch it, an enemy included, so programs check the sender, which the game reports truthfully; the agents are told this.
 - Terrain: `.` is open ground, `#` is mountain (stops movement, sight and shots), `~` is water (stops movement only). Radio ignores terrain.
 - The map starts unexplored. A faction's map holds what its base has seen, what its robots saw while linked, and what robots that explored out of contact bring back when they are linked again or reach the base; the agent reads it with `read_map`. Each robot carries a map of its own (the faction's as of its last visit to the base, plus what it has seen since), answers `terrain()` from it, and plans routes over it, taking unseen ground for open. Nothing comes back down the radio link.
 - Radio ranges, in cells: a base 40; antenna levels 1 to 3 reach 12, 24 and 40. A robot with no antenna hears but cannot transmit and is never linked.
 - Each model gets one prep session, with no map and no opponent, to build a library of tested designs and notes. That file is loaded at the start of every match it plays.
 
 The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
+
+## The runner service
+
+`npm run serve` runs matches over HTTP: the same harness and simulator as the command line, for a hosted app to drive (see `docs/superpowers/specs/2026-12-13-m3-hosted.md`). One process runs one match in its lifetime; start another process, or container, for the next. It listens on `PORT` (default 8080).
+
+```sh
+npm run serve
+curl -X POST localhost:8080/match -d '{"map":"faultline","factions":[{"name":"red","adapter":"scripted"},{"name":"blue","adapter":"scripted"}]}'
+curl -N localhost:8080/events            # the match as it happens
+curl localhost:8080/replay -o match.replay.gz && npm run arena -- verify match.replay.gz
+```
+
+| | |
+|---|---|
+| `POST /match` | Body: a `MatchRequest`. Answers `202 {"id"}`; `400 {"error"}` says what is wrong with the request; `409` if the runner already has a match. |
+| `GET /events?from=<n>` | Server-Sent Events. Each has a sequence number, counted from 1, as its `id` and in its data. `from` is the first one wanted, so a watcher that got as far as 41 asks for `from=42` (a `Last-Event-ID` header does the same). The stream ends after the last event of a finished match. |
+| `GET /replay` | The replay so far, gzipped; the whole replay once the match is done. `404` until the match itself has begun. |
+| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. |
+| `GET /health` | `{"ok", "phase", "id", "tick"}`. |
+
+The types are in `src/server/protocol.ts`, which imports nothing from Node. Three kinds of event:
+
+- `status`: the phase (`prep`, `running`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase and after every wake-up. The last one carries the result (`done`) or a message (`failed`).
+- `lines`: a batch of replay lines as JSON objects, in file order. All the batches in order are the replay file, line for line. A batch holds at most 10 ticks and about 256 KB.
+- `error`: a message that is safe to show. `fatal: false` is a warning and the match goes on.
+
+A faction with a model runs its prep session first, all of them side by side, with the usual prep budget; scripted factions need none.
+
+What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
+
+Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+
+Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
+
+```sh
+docker build -t ore-war-runner .           # Node 22, the service as an unprivileged user, no viewer or test tools
+docker run --rm -p 8080:8080 --memory 2g ore-war-runner
+```
+
+## Hosted on Cloudflare
+
+`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
 
 ## Layout
 
@@ -110,10 +189,13 @@ src/config.ts        every tunable number: rules, parts, harness budgets
 src/sim/             the simulator
 src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
-src/replay/          replay format, writer, reader, verify
+src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
 src/cli.ts           the arena command
+src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS)
+viewer/src/app/      the hosted app's gallery and setup form
+cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files
 examples/            example configs
 scripts/             screenshot helper
@@ -126,9 +208,11 @@ tests/               npm test (the viewer tests drive a real browser through Pla
 npm test               # the vitest suite, viewer tests included (they need Playwright's Chromium)
 npx tsc --noEmit       # type check (also: npm run typecheck)
 npm run coverage       # the suite with v8 coverage of src/; fails below the thresholds
+npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (a separate Vitest project under cloud/)
+npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`, then the two `cloud` commands.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 

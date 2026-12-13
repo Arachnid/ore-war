@@ -2,6 +2,27 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13 (one-shot live match)
+
+One one-shot match on master with solar in watts, base-run factories and practice matches in prep: two Claude Opus 5.5 factions (effort medium) on `faultline`, seed 7, 6,000 ticks, `examples/live-one-shot.json`. Findings only; nothing in the rules was changed.
+
+### What happened
+- **Result:** blue won at the cap, 400 base hit points to 300. No base fell. The replay verifies.
+- **Cost:** $5.80: prep $1.90 (blue) and $3.58 (red, two tries), the match $0.32. Another match on the same prep files costs about $0.32, against $2.99 for the woken match.
+- **Prep:** both agents wrote a base program that runs the factory from blueprints, used the practice matches and changed their setups after them. At tick 0 each did nothing but set the base program.
+- **Attack:** blue's first three attackers went together to the mirror of their own base, took 100 hit points off red's base at tick 870 and died to its guards. That decided the match. Red built one fighter all game: its factory waited for a group and for 600 fuel in store, and never had both.
+- **Wells and centre:** used. Blue mined all 4,000 centre ore and both pass wells nearly dry; red's miners worked the south pass well beside blue's from tick 3,000. No fight over a well until the last ticks.
+- **Solar:** nobody fed a base from panels. Both used a panel to cover a guard's or miner's own running costs.
+- **Stalls:** no movement deadlock and no step-budget overruns. Red's base store was empty from tick 1,500 to 3,000.
+
+### Fuel is scarce next to ore
+- **Found:** both factories stalled on fuel with ore piling up (blue ended with 4,855 ore unspent, red sat on 1,440 for 3,500 ticks), so few fighters were built: blue 5, red 1. Both agents wrote "fuel is the bottleneck, ore piles up" in their notes.
+- **Not changed.** Options: raise well rates on `faultline`, lower `startFuel`'s share taken by each build (a build fills the new bot's tank from the store), or let a base turn ore into fuel at a poor rate.
+
+### Prep ends on one empty reply
+- **Found:** red's first prep stopped at its second model call: the reply hit `maxTokensPerCall` (6,000) while the model was still thinking, and the session ended with the example designs only. The rerun used 16,000 (set in the example config).
+- **Not changed.** Options: retry such a call once with a larger limit, and raise the default for prep.
+
 ## 2026-12-13 (first live evaluation)
 
 One live match, run as the entry below asked: two Claude Opus 5.5 factions (effort medium, vision on) on `faultline`, seed 7, 3,000 ticks, `examples/live-duel.json`. Nothing in the rules was changed; these are findings, and the choices they point to are the owner's.
@@ -14,13 +35,79 @@ One live match, run as the entry below asked: two Claude Opus 5.5 factions (effo
 - **Deadlocks:** no movement deadlock. The stalls were fuel: red's base tank was empty from tick 1,000 to the end with a full home well 4 cells away, and three blue miners sat dry by their base for 1,000 ticks. The 6,582 step-budget overruns in the replay are all five dry miners thinking at the 25% dry rate; with fuel no bot came near its cap.
 - **Worked as designed:** red towed a blue wreck home, read its radio key and recall code, and built jammers that sent blue's own recall order. Both sides used per-bot data and reflash with data throughout.
 
-### Solar makes the wells optional
+### Solar makes the wells optional (since changed: see "solar as a per-bot power budget" below)
 - **Found:** blue built nine 65-ore bots with a solar panel that park by the base and transfer their fuel into it. A panel gives about 33 fuel per 100 ticks, more than a home well (30) and with nothing to defend. Blue ended with 1,456 fuel in store and never needed a well; red ended up building solar guards too.
 - **Not changed.** Options: raise the panel's cost (40 ore) or `solarInterval` (3), or stop a bot giving fuel to a base unless it mined it.
 
 ### A draw is free and the enemy base is hard to find
 - **Found:** with base hit points alone deciding and a draw costing nothing, both agents chose to defend, and said so in their notes. Neither found the other's base in 3,000 ticks, though on `faultline` it is the mirror of one's own (blue guessed that for one bot at tick 1,700).
 - **Not changed.** Options: tell agents the other base's position on two-faction maps, make fighting worth more than a draw (for example break ties at the cap on damage dealt to the other base), or a longer cap. A longer cap alone would not have changed this match: both sides had stopped by tick 1,900.
+## 2026-12-13: one-shot play
+
+The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
+
+### A base program can run the factory and the dock
+- **Chosen:** `set_base_program` takes `blueprints`, up to `RULES.blueprintMax` (16) saved bot designs, and the base program refers to them by position. New base-only calls: `build(slot, firmware, ptr, len)` (helpers `buildBot`, `buildBotWith`), `cancelBuild(index)`, `reflash(target, slot, firmware, ptr, len)` (helpers `reflashBot`, `reflashBotWith`), `scrap(target)`, and to decide with: `blueprints()`, `blueprintCost(slot)`, `queueLen()`, `seenSlot(i)`. They follow the rules of the agent's tools of the same names, including the touch message for a bot's first tick.
+- **Slots, not names:** a program names a design by a small integer, which costs nothing at run time; strings are expensive in a bot program. The list travels with the base program in one command, so a replay re-runs exactly and nothing new is recorded per build: a base's orders follow from the simulation.
+- **They are actions:** one of each kind per tick, carried out after every program has run and before anything else acts, in the order scrap, reflash, cancel, build. A bot scrapped or reflashed by its base does nothing more that tick.
+- **A base holds a design as it was saved when given.** Saving a new version does not change what the base builds until `set_base_program` is called again; `save_design` says so. This matches bots, which keep their program until reflashed.
+- **A base's `build()` is refused while the queue holds `RULES.baseQueueMax` (8)**, so a program that asks every tick cannot grow the queue without limit. The agent's `queue_build` is not limited by it.
+- **Prep:** the blueprints chosen in prep are saved in the prep file and given to the base with its program at the start of each match. The example library starts with blueprints miner, relay, raider and gains `foreman`, a base program that builds miners and then raiders by itself. The default base program is still `base`, so scripted baselines play as before.
+- **Revisit if:** agents want the base to know more about its fleet than `seenSlot` on docked bots gives (a count of living bots per blueprint would be the next call), or the queue limit gets in the way.
+
+### One-shot matches
+- **Chosen:** `oneShot: true` in a match config (or `--one-shot true|false` on `arena run`) wakes every agent once, at tick 0, and then runs the match to its end with no model calls. It is the same tick-0 wake-up as an ordinary match, so the agent sees the map size, its base and what the base can see, has its prep library, and can still queue an opening by hand. After that the base program and the bots are the faction.
+- **Budgets:** the one wake-up gets `HARNESS.oneShot` (40 tool calls, 60,000 output tokens, the same as prep) unless the config's `budgets` says otherwise. An ordinary match gives 12 calls and 12,000 tokens at each of its wake-ups, so a 3,000-tick one-shot match costs roughly what three or four ordinary wake-ups do instead of thirty.
+- **Told to the agents:** the rules text describes the single wake-up; a "One-shot play" section says the base program has to run the faction; the report says it is the only one. `send_dm` is not offered, since no agent is woken to read a message. With `oneShot` in the config, `arena prep` tells the model its matches will be one-shot, so it prepares a base program that plays alone.
+- **Scripted baseline:** in a one-shot match a scripted faction sets the `foreman` base program and queues its relay, then nothing. `examples/one-shot.json` is two of them on faultline.
+- **Replays:** the header carries `oneShot: true`; nothing else changes, and they verify as before. Progress callbacks and the in-progress replay file still come every wake interval.
+- **Not done:** the hosted app does not offer one-shot yet (its request format and budget limits would need the setting); no wake-up at the end to show the agent the result (it would cost a call and change nothing in the match), and no "few-shot" middle ground. A larger `rules.wakeInterval` already gives that.
+- **Revisit if:** one-shot results rank models differently from ordinary matches in ways that look like prompt artefacts, or agents spend the whole turn rewriting instead of adapting (shrink the budget).
+
+### Practice matches in prep
+The owner asked that prep use the same mechanism: "the agents are encouraged to run full game simulations ... and evaluate the results, and repeat until they're happy with their starting setup".
+
+- **Chosen:** a prep-only tool, `simulate_match`. It plays the agent's starting setup (the base program and blueprints chosen with `set_base_program`, or others named in the call, plus an optional opening queue) through a whole match with nobody awake, and returns a report: who won and how, what each side built and lost, its own programs' traps, step overruns and first log lines, and a twelve-row timeline of stores, bots, queue and base hit points for both sides. A 3,000-tick match takes under a second and no model tokens.
+- **Opponents:** `examples` (the foreman base with the example bots, the scripted one-shot baseline), `mirror` (a copy of the agent's own setup), or any other base program and blueprints from its own library, so it can play a new version against the one before.
+- **Practice map, not the match map.** Prep is told nothing of the map it will play on, and that stays true: by default the match is played on a built-in practice map (`src/harness/practice.ts`: 48 by 30, half-turn symmetric, ridges, a pond, home and contested ore and wells). A config can name another with `practiceMap`. **Revisit:** point `practiceMap` at the real map if you would rather agents tune to it; then they can also learn its layout.
+- **Limits:** `HARNESS.simulate`: 12 runs per prep session, 3,000 ticks by default and 6,000 at most. Each run is also one of the session's tool calls.
+- **The prep prompt** has a "Practice matches" section telling the agent to work in rounds (run, read, change, run again), to try other seeds and both sites, and not to write the practice map into its programs.
+- **Prep budget unchanged** (40 tool calls, 60,000 output tokens). Rounds of simulation compete with writing and unit tests for those calls; raise `prep.toolCalls` in a config for a longer session. **Revisit** the default once a live prep shows how many rounds a model wants.
+- **Not in matches:** in a one-shot wake-up the agent has the real map only as far as its base sees, so a simulation there would either leak the map or play on the wrong one.
+- **Not kept:** practice matches write no replay. Saving them next to the prep file for the viewer would be a small follow-up.
+
+## 2026-12-13: M3 hosted app
+
+- **Runner in a Cloudflare Container, not an interpreter.** The Node harness and simulator run unchanged in a Container, one per match, behind a Durable Object. Workers cannot compile WebAssembly at run time; a Container avoids that with no simulator change, so hosted matches verify like local ones. **Revisit:** a WebAssembly interpreter would remove the Container (cheaper, exact step counts everywhere).
+- **No accounts in M3.** A match's creator gets a stop token; keys are per match, in memory only. **Revisit** when spend or abuse needs identities.
+- **One match per Container, single matches only, prep run per match.** A prep cache per model is the obvious follow-up.
+- **PRs are merged to master when CI is green**, since the owner asked for everything on main and to keep going milestone by milestone. Say if you want them held for review.
+
+## 2026-12-13
+
+### A base tells its bots things by touch; per-bot data is gone
+The owner asked: "can we remove the init data mechanism in favor of the base being able to use the existing 'message touching bots' mechanism?" This replaces the "Per-bot data at the dock" decision of 2026-12-12.
+
+- **Removed:** `initLen()`/`initByte()`, the `data` and `firmware_data` arguments of `queue_build` and `reflash`, the `set_data` tool, the data a flash carried, build data in wrecks, captures and the viewer, and `spawnWith` in the test bench. A bot now has its program and nothing else of its own. Firmware is just a design.
+- **Chosen:** an agent has three ways to have its base send a bot a touch packet (up to `RULES.touchBytes` bytes, from the base's true id and faction). `queue_build` with `message`: in the new bot's touch inbox on the first tick its program runs. `reflash` with `message`: the same, on the first tick the reflashed program runs. `touch_send {unit, data}`: to a docked bot, read the next time its program runs (the next tick; for a bot still idle after a reflash, its first tick). All three are recorded commands (`build`/`reflash` with `message`, and `touch`), so replays re-run exactly; the waiting packets are part of the state fingerprint and of snapshots.
+- **A packet is read on the tick it arrives and is gone after it**, as touch always was. Programs copy what they need into variables; the prompt, the API reference and the example relay say so.
+- **Security, told to the agents:** unlike build data, a touch packet can come from anyone standing next to the bot, an enemy included. `touchFrom()` and `touchFaction()` are truthful, so a program must check them. The example relay takes its post only from its own faction (its base, or a bot of its own side); it does not insist on the base, because a program can learn its base's id only by seeing it with `scan()`, and a relay built onto a corner cell with a level-1 sensor would not.
+- **The base's one touch per tick** is a limit on its program. Packets the agent orders are in addition, with no limit of their own beyond the agent's tool calls: a bot handed several in one tick gets them all, the base program's first, then the agent's in the order sent. Nothing is dropped.
+- **A flashed bot is told nothing.** The flasher's program can `touchSend` to it once it runs.
+- **Test bench:** `sendTouch(from, to, data)` hands a unit a packet as if another unit had sent it (adjacent or not), so a test can give orders from its base and try a stranger's.
+- **Replays:** `REPLAY_VERSION` is 2 and the reader refuses any other version. Old replays cannot be re-run under the new rules.
+- **Revisit if:** agents never check the sender and it is too easy to redirect bots (add a `baseId()` call to make the check cheap; today a program finds its base's id with `scan()` while docked); agents flood a bot with packets (cap packets per bot per wake-up); a packet ordered for a bot that an enemy flashes during its reflash idle should be dropped (today it waits and reaches the new program, marked as from the old base); or a touch packet should last more than one tick.
+
+## 2026-12-13 (solar as a per-bot power budget)
+
+The owner asked for: solar gives limited power to the bot it is on and never fuel for other bots; a solar bot cannot max out movement, compute and other modules together; energy in watts; solar supplies a fixed amount and fuel makes up the difference. (In the first live match one side fed its base from nine parked solar bots and never needed a well.)
+
+### Energy in watts; solar charges a capacitor
+- **Chosen:** one fuel is 100 watt-ticks (`RULES.fuelEnergy`). Existing prices are unchanged and are now stated in watts: a step moved 100 Wt (a drive at full speed draws 33/50/100 W), thinking 1 Wt per 160 steps (a cpu flat out 12.5/37.5/125 W), a shot 200/300 Wt, a transmission 100 Wt times ceil(p*p/48), flashing 100 W. A solar panel gives a fixed 20 W (`PARTS.solar.watts`) into a capacitor on its own bot that holds 600 Wt (`RULES.capacitor`). The capacitor is spent before fuel; fuel is burnt only for the shortfall. Solar never enters a tank, so it cannot be transferred. Programs read the capacitor with `charge()`.
+- **Why 20 W:** less than the slowest drive at full speed (33 W), so a bot on solar alone always trades: a step every 5 ticks if it barely thinks, a level 1 shot every 10 ticks, a power 5 transmission every 5. The program is paid first each tick, so steps burnt are watts the drive does not get. With fuel, a panel just stretches the tank (a drive 3 bot at full speed burns 80 fuel per 100 ticks, not 100).
+- **Why a capacitor:** single actions cost more than one tick of sunlight, so solar has to be saved up somewhere that is not the tank. Its size is a second limit: nothing dearer than 600 Wt (a transmission above power 16, a full flash) can be done on solar alone.
+- **Chosen without asking:** a bot with a panel and an empty tank is not "dry": it cannot be hitched and towed, and it thinks as fast as its capacitor pays for (never below the 25% dry rate). Fuel costs stay whole-number fuel in config; watts are derived, to keep this change small.
+- **Revisit:** the 20 W and 600 Wt numbers after a live match; whether solar should have levels (more watts for more ore); whether a solar bot should be towable when its capacitor is empty; whether the 40 ore price still fits a much weaker panel.
 
 ## 2026-12-12 (overnight session after the proof of concept)
 
@@ -32,8 +119,7 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **Revisit if:** live games starve again (raise home well rates on the map), or nobody contests the middle (lower home rates).
 
 ### Per-bot data at the dock
-- **Chosen:** `reflash` takes `data` (new initByte() bytes for the bot itself; left out, it keeps its data). New tool `set_data` swaps a docked bot's data without restarting its program or wiping memory.
-- **Why:** one design can be sent out again with new orders. `set_data` is for programs that re-read their data; `reflash` with the same design is a clean restart.
+- Replaced on 2026-12-13: see "A base tells its bots things by touch" above. (It was: `reflash` takes `data`, and `set_data` swaps a docked bot's data.)
 
 ### Tick-cap ranking (open question from the proof of concept)
 - **Chosen:** at the cap, survivors are ranked by base hit points only; equal hit points is a draw. Stockpiles count for nothing. Series points: one per faction placed strictly below you.
@@ -75,3 +161,17 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 
 ### Live evaluation not run (run on 2026-12-13, see above)
 - This environment has no `ANTHROPIC_API_KEY` or other model key, so no live match was played and none of the $25 budget was spent. All balance numbers come from the scripted baseline. The first thing to do with a key: one two-player match on `faultline` (for example two Opus factions, `examples/duel.json` with `anthropic` adapters, 3,000 to 6,000 ticks) to see whether agents now attack and contest the wells.
+
+### M2 timeline
+- **[call]** Shots at a base are one mark per burst: shots at the same base no more than 100 ticks apart (`BURST_GAP` in `viewer/src/timeline.ts`). The mark spans the burst and says how many shots, the damage and who fired.
+- **[call]** First contact between two factions is the first tick a unit of one stood within sight of a unit of the other at the positions the tick record holds: inside its sensor radius (a base's sight for a base) with no mountain between, the simulator's own test. Whether the seeing unit was linked, so whether its faction was told, does not count; it is the fact, not what the agents knew.
+- **[call]** Marks are coloured by the faction the event happened to (the loser of a bot, the owner of a base hit, the faction that seized or hauled in); the faction filter tests that faction, except a contact, shown while either side is. Six rows (agents, contact, flashing, hauling, bases hit, bots destroyed) with a destroyed base drawn across all of them; one mark per pixel per row. Bots built and scrapped are not marked.
+- **Revisit:** the filter lives in the controller's state (`state.timeline`) so a commentary script can set it; it is not in the page's link.
+
+### M2 per-faction view
+- **[call]** The view is built by the harness's own `FactionView`, not a copy of its logic: the re-simulation keeps one per faction and calls `track` after every tick, as a match does, and snapshots them beside the match snapshots. A test compares the result with all 48 recorded wake-up reports of a four-faction match (linked units, out-of-contact rows, units and wrecks in sight, deposits, cells known). Cost: the full run of a 6,000-tick duel goes from 2.5 to 2.9 seconds. Two things follow. `FactionView` keeps its place in the faction's event list in a private field, which `src/replay/faction.ts` reads and sets through a cast rather than change the harness while it was being reworked; a `snapshot()`/`restore()` pair on `FactionView` would be cleaner. And `observe.ts` imports `pngjs` (Node only), so the viewer's bundle swaps in a stand-in (`viewer/vite.config.ts`); moving `FactionView` into a file of its own would remove the need.
+- **[call]** An own bot out of contact is drawn where `FactionView` has it: the later of its last radio contact and its last sighting by the base or a linked bot, which is what the report says. That is not always `lastLinked`. A bot in sight but out of contact is drawn live. Ghosts of bots since destroyed or seized stay, as they do in the report.
+- **[call]** Radio in a faction's view: rings only for its own units in contact; what the base heard is a tick beside the base towards the bearing, because that is all a receiver learns. Other factions' rings are never drawn, even from a unit in sight. Signals heard by its bots (not the base) are not shown.
+- **[call]** Only the map and the minimap change. The unit panel, event list, timeline, inspector and agent panel stay the truth; a hidden unit cannot be clicked, but one selected before the switch (or by a script) still shows its true details in the panel.
+- **[call]** A view more than 20 frames from the tick shown is not drawn (fog only, "re-simulating…"). During playback the viewer asks ahead in runs of up to 64 frames, and the worker puts requests before its background hash check (which waits until 250 ms have passed without one).
+- **Revisit:** shots, blasts and radio in the last few frames are filtered by the current frame's view, not the view at the frame they happened; the faction view's `frame`/`tick` in ghosts and deposits are simulator tick counts (as in the report), one more than the viewer's frame number.

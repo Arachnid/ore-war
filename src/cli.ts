@@ -10,11 +10,11 @@ import { OpenAiAdapter } from './harness/adapters/openai';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { readPrep, writePrep, type PrepFile } from './harness/library';
-import { DEFAULT_BUDGETS, runMatch, runSeries, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
+import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
-import { ScriptedAgent } from './harness/scripted';
+import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
 import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
@@ -39,10 +39,16 @@ export interface ArenaConfig {
   recordImages?: boolean; factions: FactionConfig[];
   /** False: models get no example designs and write every bot themselves. Default true. */
   examples?: boolean;
+  /** True: one-shot play. Each agent is woken once, at tick 0, and the match then runs with no model calls. Prep is told so. */
+  oneShot?: boolean;
+  /** A map file for simulate_match in prep, relative to the config. Default: the built-in practice map, so that prep learns nothing of the match map. */
+  practiceMap?: string;
 }
 
 const USAGE = `Usage:
-  arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>]   play a match, or a series if the config says so
+  arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>] [--one-shot true|false]
+                                                                     play a match, or a series if the config says so;
+                                                                     one-shot wakes each agent once, at tick 0
   arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay`;
@@ -91,10 +97,11 @@ const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resol
 
 async function run(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, dir, map, rules, out, seed } = loaded(args[0], flags);
-  const budgets = { ...DEFAULT_BUDGETS, ...cfg.budgets };
+  const oneShot = flags['one-shot'] !== undefined ? flags['one-shot'] !== 'false' : !!cfg.oneShot;
+  const budgets = { ...(oneShot ? ONE_SHOT_BUDGETS : DEFAULT_BUDGETS), ...cfg.budgets };
   const secrets: string[] = [];
   const factions: FactionSetup[] = cfg.factions.map((f) => {
-    if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
+    if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent(oneShot ? oneShotPolicy : undefined) };
     const key = keyOf(f);
     secrets.push(key);
     const p = prepPath(f, dir, out);
@@ -132,7 +139,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     log(`spend: $${total.toFixed(2)} for ${cfg.series ? 'the series' : 'the match'}` + (prep.length ? `, plus $${prep.reduce((a, p) => a + (p.usd ?? 0), 0).toFixed(2)} spent once on prep` : '') + (unpriced.length ? ` (no price known for ${unpriced.join(', ')})` : ''));
     return { factions: rows, usd: total, prep, unpriced };
   };
-  const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages, examples: cfg.examples };
+  const common = { map, seed, factions, rules, budgets, secrets, recordImages: !!cfg.recordImages, examples: cfg.examples, oneShot };
   // A long match against live models is expensive to lose: keep the replay so far on disk.
   const partial = join(out, 'in-progress.replay.gz');
   const progress = (tick: number, snapshot: () => Uint8Array) => {
@@ -145,11 +152,11 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     const s = await runSeries({ ...common, onProgress: progress, onMatch: (k, r, sites) => matches.push(save(k, r, sites)) });
     const standings = names.map((name, i) => ({ name, points: s.points[i] })).sort((a, b) => b.points - a.points);
     log(`series: ${standings.map((x) => `${x.name} ${x.points}`).join(', ')}  ->  ${join(out, 'summary.json')}`);
-    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, matches, standings, spend: spend() }, null, 1));
+    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches, standings, spend: spend() }, null, 1));
   } else {
     const sites = factions.map((_f, i) => i);
     const one = save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
-    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, matches: [one], spend: spend() }, null, 1));
+    writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches: [one], spend: spend() }, null, 1));
   }
   rmSync(partial, { force: true });
   return 0;
@@ -161,13 +168,19 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
   const todo = cfg.factions.filter((f) => f.adapter !== 'scripted' && (!args[1] || f.name === args[1]));
   if (!todo.length) throw new UserError(args[1] ? `no model faction called "${args[1]}" in the config` : 'the config has no model factions to prepare (scripted factions need no prep)');
+  let practice: MapFile | undefined;
+  if (cfg.practiceMap !== undefined) {
+    const path = resolve(dir, String(cfg.practiceMap));
+    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
+    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+  }
   mkdirSync(out, { recursive: true });
   let failed = 0;
   for (const f of todo) {
     const key = keyOf(f);
-    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples }), model: f.model!, vision: false, budgets });
+    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: false, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!, { examples: cfg.examples });
+    const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
     if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });

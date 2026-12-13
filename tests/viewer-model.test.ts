@@ -8,6 +8,8 @@ import { parseReplay } from '../src/replay/reader';
 import type { Replay } from '../src/replay/format';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
 import { ReplayModel } from '../viewer/src/model';
+import { LocalResim } from '../viewer/src/resim-client';
+import { PAGE, autoPage, pageSummary, showValue } from '../viewer/src/inspector';
 
 let replay: Replay;
 beforeAll(async () => {
@@ -203,5 +205,51 @@ describe('controller', () => {
     const off = c.onChange(() => n++);
     c.goTo(5); off(); c.goTo(6);
     expect(n).toBe(1);
+  });
+});
+
+describe('controller inspection', () => {
+  it('inspects through the re-simulation it is given, the selected unit at the current frame by default', async () => {
+    const c = new Controller(400, { x: 0, y: 0, zoom: 1 });
+    await expect(c.inspect(1)).rejects.toThrow(/not available/);
+    const resim = new LocalResim(replay);
+    const seen: number[] = [];
+    resim.onStatus((s) => seen.push(s.tick));
+    c.attachResim(resim);
+    expect(c.resimSource).toBe(resim);
+    expect(await c.inspect()).toBeNull(); // nothing selected
+    const id = replay.ticks[200].units.find((r) => r[1] === 0)![0];
+    c.goTo(200); c.select(id);
+    const v = (await c.inspect())!;
+    expect([v.id, v.frame, v.memory!.length]).toEqual([id, 200, 65536]);
+    expect((await c.inspect(id, 9999))!.frame).toBe(399);
+    expect(seen.length).toBe(2);
+    expect(resim.status()!.mismatches).toEqual([]);
+    await expect(c.inspect(id, Number.NaN)).rejects.toThrow();
+  });
+
+  it('opens and closes the inspector and picks a memory page', () => {
+    const c = new Controller(400, { x: 0, y: 0, zoom: 1 });
+    expect([c.state.inspector, c.state.memoryPage]).toEqual([false, null]);
+    c.openInspector(); c.setMemoryPage(70);
+    expect([c.state.inspector, c.state.memoryPage]).toEqual([true, 63]);
+    c.openInspector(false); c.setMemoryPage(null);
+    expect([c.state.inspector, c.state.memoryPage]).toEqual([false, null]);
+  });
+
+  it('summarises memory pages and shows variables in hex', () => {
+    const mem = new Uint8Array(65536), changed = new Uint8Array(65536);
+    expect(autoPage(pageSummary(mem, null))).toBe(0);
+    mem[PAGE * 3 + 5] = 1;
+    expect(autoPage(pageSummary(mem, null))).toBe(3);
+    changed[PAGE * 9] = 1;
+    const pages = pageSummary(mem, changed);
+    expect(pages[3]).toEqual({ used: true, changed: false });
+    expect(pages[9]).toEqual({ used: false, changed: true });
+    expect(autoPage(pages)).toBe(9);
+    expect(showValue('26')).toBe('26  (0x1A)');
+    expect(showValue('-1')).toBe('-1  (0xFFFFFFFF)');
+    expect(showValue('-4294967296')).toBe('-4294967296  (0xFFFFFFFF00000000)');
+    expect(showValue('1.5')).toBe('1.5');
   });
 });

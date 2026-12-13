@@ -1,0 +1,230 @@
+// One match, from request to replay: prep for the model factions, then the match, with everything that happens
+// kept as a numbered list of events that watchers read from wherever they left off.
+import { randomUUID } from 'node:crypto';
+import { HARNESS, type Budgets } from '../config';
+import { AnthropicAdapter } from '../harness/adapters/anthropic';
+import { OpenAiAdapter } from '../harness/adapters/openai';
+import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
+import { LlmAgent } from '../harness/agent';
+import type { PrepFile } from '../harness/library';
+import { runMatch, type FactionSetup } from '../harness/match';
+import { runPrep } from '../harness/prep';
+import { systemPrompt } from '../harness/prompt';
+import { ScriptedAgent } from '../harness/scripted';
+import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
+import type { ReplayLine } from '../replay/format';
+import { packLines } from '../replay/writer';
+import { guardedFetch } from './net';
+import { LIMITS, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
+import type { ValidMatch } from './validate';
+
+export interface RunnerOptions {
+  /** Let model endpoints be plain http and on private addresses. For tests against a local stand-in server. */
+  allowPrivate?: boolean;
+  log?: (line: string) => void;
+  /** The prep session's budget. Default: the command line's. */
+  prep?: Partial<typeof HARNESS.prep>;
+  /** List prices by model name, dollars per million tokens. Default: the built-in table. */
+  prices?: Record<string, Price>;
+  batchTicks?: number; batchBytes?: number;
+  /** Stands in for the model endpoints. For tests. */
+  adapterFor?: (faction: FactionRequest) => ModelAdapter;
+}
+
+/** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
+class Failure extends Error {}
+
+/** Counts what a faction's model calls cost, and refuses calls the runner no longer wants made. */
+class Metered implements ModelAdapter {
+  readonly usage = noUsage();
+  constructor(private inner: ModelAdapter | null, private refuse: () => string | null) {}
+  /** Let go of the adapter, and the key inside it. */
+  close(): void { this.inner = null; }
+  async complete(req: CompleteRequest): Promise<Completion> {
+    const why = this.inner ? this.refuse() : 'the match is over';
+    if (why) throw new Error(why);
+    const res = await this.inner!.complete(req);
+    addUsage(this.usage, { calls: 1, input: res.usage.input, cacheRead: res.usage.cacheRead ?? 0, cacheWrite: res.usage.cacheWrite ?? 0, output: res.usage.output });
+    return res;
+  }
+}
+
+// A rough size, cheap to work out: only the lines that carry a program or a memory image are big.
+function sizeOf(l: ReplayLine): number {
+  if (l.k === 'mem') return l.data.length + 200;
+  if (l.k === 'design') return l.wasm.length + l.source.length + 200;
+  if (l.k === 'wake' || l.k === 'header') return JSON.stringify(l).length;
+  return 1500;
+}
+
+export class Runner {
+  phase: Phase = 'idle';
+  id: string | null = null;
+  tick = 0;
+  /** Every event so far; an event's `seq` is its place in this list, counted from 1. The `lines` events share their
+   *  line objects with the replay being written, so the list costs little beyond the replay itself. */
+  readonly events: RunnerEvent[] = [];
+  private lines: ReplayLine[] | null = null;
+  private pending: ReplayLine[] = [];
+  private pendingTicks = 0;
+  private pendingBytes = 0;
+  private finalReplay: Uint8Array | null = null;
+  private watchers = new Set<() => void>();
+  private stopRequested = false;
+  private secrets: string[] = [];
+  private match: ValidMatch | null = null;
+  private meters: (Metered | null)[] = [];
+  private log: (line: string) => void;
+
+  constructor(private o: RunnerOptions = {}) { this.log = o.log ?? (() => {}); }
+
+  get busy(): boolean { return this.phase !== 'idle'; }
+  get finished(): boolean { return this.phase === 'done' || this.phase === 'failed'; }
+
+  /** Begin a checked match. Returns at once; the match runs on, and `finishedPromise` settles when it is over. */
+  start(match: ValidMatch): string {
+    if (this.busy) throw new Error('the runner already has a match');
+    this.match = match;
+    this.id = randomUUID();
+    this.secrets = match.factions.flatMap((f) => (f.apiKey ? [f.apiKey] : []));
+    const fetcher = guardedFetch({ allowPrivate: !!this.o.allowPrivate });
+    this.meters = match.factions.map((f) => (f.adapter === 'scripted' ? null : new Metered(
+      this.o.adapterFor?.(f) ?? (f.adapter === 'anthropic'
+        ? new AnthropicAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.anthropic.com', effort: f.effort, fetch: fetcher })
+        : new OpenAiAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', fetch: fetcher })),
+      // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
+      () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
+    const model = this.meters.some((m) => m);
+    this.setPhase(model ? 'prep' : 'running');
+    this.done = this.run(match, model).catch((e) => this.fail(e));
+    return this.id;
+  }
+  /** Settles when the match is over, however it ended. Never rejects. */
+  done: Promise<void> = Promise.resolve();
+
+  /** Ask the match to end at its next wake-up. False if there is nothing to stop. */
+  stop(): boolean {
+    if (!this.busy || this.finished) return false;
+    if (!this.stopRequested) this.log(`match ${this.id}: stop requested`);
+    this.stopRequested = true;
+    return true;
+  }
+
+  /** The replay so far as a gzip file; null before the match itself has begun. */
+  replay(): Uint8Array | null {
+    if (this.finalReplay) return this.finalReplay;
+    return this.lines ? packLines(this.lines) : null;
+  }
+
+  /** Call `fn` whenever there are new events. Returns the way to stop being called. */
+  watch(fn: () => void): () => void { this.watchers.add(fn); return () => { this.watchers.delete(fn); }; }
+
+  spend(): FactionSpend[] {
+    const prices = this.o.prices ?? PRICES;
+    return (this.match?.factions ?? []).map((f, i) => {
+      const usage: Usage = { ...(this.meters[i]?.usage ?? noUsage()) };
+      return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]) };
+    });
+  }
+  private total(): number { return this.spend().reduce((a, s) => a + (s.usd ?? 0), 0); }
+  private overCap(): boolean { const cap = this.match?.spendCapUsd; return cap !== undefined && this.total() > cap; }
+
+  /** Take every key out of a text that is about to leave the process. */
+  private scrub(text: string): string {
+    for (const s of this.secrets) text = text.split(s).join('[key]');
+    return text;
+  }
+
+  private emit(e: Omit<StatusEvent, 'seq'> | { type: 'lines'; lines: ReplayLine[] } | { type: 'error'; message: string; fatal: boolean }): void {
+    this.events.push({ ...e, seq: this.events.length + 1 } as RunnerEvent);
+    for (const w of [...this.watchers]) w();
+  }
+  private status(extra: Pick<StatusEvent, 'result' | 'message'> = {}): void {
+    const spend = this.spend();
+    this.emit({ type: 'status', phase: this.phase as StatusEvent['phase'], tick: this.tick, tickCap: this.match!.tickCap, spend, spendUsd: spend.reduce((a, s) => a + (s.usd ?? 0), 0), ...extra });
+  }
+  private setPhase(phase: Phase, extra: Pick<StatusEvent, 'result' | 'message'> = {}): void {
+    this.phase = phase;
+    this.log(`match ${this.id}: ${phase}${extra.message ? `: ${extra.message}` : ''}`);
+    this.status(extra);
+  }
+  private flush(): void {
+    if (!this.pending.length) return;
+    this.emit({ type: 'lines', lines: this.pending });
+    this.pending = []; this.pendingTicks = 0; this.pendingBytes = 0;
+  }
+  private onLine(line: ReplayLine): void {
+    this.lines!.push(line);
+    this.pending.push(line);
+    this.pendingBytes += sizeOf(line);
+    if (line.k === 'tick') this.pendingTicks++;
+    // The header goes out at once, so a watcher can draw the map while the first wake-up is still being thought about.
+    if (line.k === 'header' || this.pendingBytes >= (this.o.batchBytes ?? LIMITS.batchBytes)) this.flush();
+  }
+
+  private async run(match: ValidMatch, model: boolean): Promise<void> {
+    const preps: (PrepFile | null)[] = match.factions.map(() => null);
+    if (model) {
+      const P = { ...HARNESS.prep, ...this.o.prep };
+      const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: match.budgets.maxTokensPerCall, contextTokens: P.contextTokens };
+      await Promise.all(match.factions.map(async (f, i) => {
+        const meter = this.meters[i];
+        if (!meter) return;
+        const agent = new LlmAgent(meter, { system: systemPrompt({ mode: 'prep', budgets, rules: match.rules }), model: f.model!, vision: false, budgets });
+        const { skipped, ...file } = await runPrep(agent, f.model!);
+        preps[i] = file;
+        this.log(`match ${this.id}: ${f.name}: prep made ${meter.usage.calls} model call(s)${skipped ? ', and was cut short' : ''}`);
+        if (!skipped) return;
+        // A model that never answered once will not answer in the match either: better to say so now.
+        if (!meter.usage.calls && !this.stopRequested) throw new Failure(`faction "${f.name}": its model could not be used: ${this.scrub(skipped).slice(0, 300)}`);
+        if (!this.stopRequested && !this.overCap()) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": prep was cut short: ${this.scrub(skipped).slice(0, 300)}` });
+      }));
+      if (this.stopRequested) throw new Failure('the match was stopped before it began');
+      if (this.overCap()) throw new Failure('the spend cap was reached during prep, before the match began');
+      this.setPhase('running');
+    }
+
+    this.lines = [];
+    const batch = this.o.batchTicks ?? LIMITS.batchTicks;
+    let why: StopReason | undefined;
+    const factions: FactionSetup[] = match.factions.map((f, i) => {
+      const meter = this.meters[i];
+      if (!meter) return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
+      return { name: f.name, model: f.model!, prep: preps[i], vision: !!f.vision, makeAgent: (system) => new LlmAgent(meter, { system, model: f.model!, vision: !!f.vision, budgets: match.budgets }) };
+    });
+    const r = await runMatch({
+      map: match.map, seed: match.seed, factions, sites: factions.map((_f, i) => i), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
+      onLine: (line) => this.onLine(line),
+      shouldStop: () => (why = this.stopRequested ? 'stop-requested' : this.overCap() ? 'spend-cap' : undefined),
+      onProgress: (tick) => { this.tick = tick; this.flush(); this.status(); },
+      // Between batches the event loop gets a turn: watchers are sent what they are owed and a stop request is heard.
+      onTick: (tick) => {
+        this.tick = tick;
+        if (this.pendingTicks < batch) return;
+        this.flush();
+        return new Promise<void>((ok) => setImmediate(ok));
+      },
+    });
+    this.flush();
+    this.tick = r.ticks;
+    this.finalReplay = r.replay;
+    const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(why && r.stopped ? { stopped: why } : {}) };
+    this.forget();
+    this.setPhase('done', { result });
+  }
+
+  private fail(e: unknown): void {
+    const message = e instanceof Failure ? e.message : 'the match could not be run (an internal error)';
+    if (!(e instanceof Failure)) this.log(`match ${this.id}: internal error: ${this.scrub(String((e as Error)?.stack ?? e))}`);
+    this.flush();
+    this.emit({ type: 'error', fatal: true, message });
+    this.forget();
+    this.setPhase('failed', { message });
+  }
+  /** The keys are needed no longer. */
+  private forget(): void {
+    for (const f of this.match!.factions) delete f.apiKey;
+    for (const m of this.meters) m?.close();
+    this.secrets = [];
+  }
+}

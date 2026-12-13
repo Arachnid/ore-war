@@ -2,7 +2,7 @@ import { loadMap } from '../src/sim/map';
 import { Match } from '../src/sim/sim';
 import { compileProgram } from '../src/bot/compile';
 import type { Parts, Rules } from '../src/config';
-import type { TickRecord } from '../src/sim/types';
+import type { TickRecord, Unit } from '../src/sim/types';
 
 export const BASIC: Parts = { drive: 1, tank: 1, solar: 0, armour: 1, weapon: 0, cargo: 1, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
 export const IDLE = `export function tick(): void {}`;
@@ -33,6 +33,12 @@ export async function addDesign(m: Match, faction: number, source: string, parts
   return m.registerDesign({ faction, name: 'd' + Math.abs(hash(source)), kind, parts: kind === 'bot' ? { ...BASIC, ...parts } : null, source, wasm: await wasmOf(source) });
 }
 function hash(s: string): number { let h = 0; for (let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0; return h; }
+
+/** Hand a unit a touch packet from its own base, read the next time its program runs: how tests give a bot its orders. */
+export function tell(m: Match, u: Unit, bytes: number[]): Unit {
+  if (!m.handTouch(u.id, m.state.factions[u.faction].baseId, bytes)) throw new Error('no base to tell it from');
+  return u;
+}
 
 export function run(m: Match, n: number): TickRecord[] {
   const out: TickRecord[] = [];

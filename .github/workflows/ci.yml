@@ -16,3 +16,6 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx tsc --noEmit
       - run: npm run coverage
+      # The hosted app's Worker and Durable Object, in the Workers runtime with local D1 and R2 (no account needed).
+      - run: npm run typecheck:cloud
+      - run: npm run test:cloud

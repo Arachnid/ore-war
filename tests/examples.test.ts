@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { EXAMPLES } from '../src/harness/examples';
 import { validateParts } from '../src/config';
-import { addDesign, open, run, world } from './helpers';
+import { addDesign, open, run, world, tell } from './helpers';
 
 const ex = (name: string) => EXAMPLES.find((e) => e.name === name)!;
 
@@ -61,8 +61,9 @@ describe('example designs', () => {
     const base = await addDesign(m, 0, ex('base').source, {}, 'base');
     m.apply([{ t: 'baseProgram', faction: 0, designId: base }]);
     const id = await addDesign(m, 0, ex('relay').source, ex('relay').parts!);
-    const relay = m.spawn(0, id, 6, 2, [6, 2]);
+    const relay = tell(m, m.spawn(0, id, 3, 2), [6, 2]);   // docked, told its post by the base
     const recs = run(m, 60);
+    expect([relay.x, relay.y]).toEqual([6, 2]);
     const baseId = m.state.factions[0].baseId;
     const beacon = recs.flatMap((r) => r.tx).find((t) => t[0] === baseId)!;
     expect(beacon).toBeDefined();
@@ -72,5 +73,21 @@ describe('example designs', () => {
     m.injectTx({ from: 0, x: 7, y: 2, ch: 1, word: (0xBE01 << 16) | 0x1234, power: 5 });
     const after = run(m, 5);
     expect(after.flatMap((r) => r.tx).filter((t) => t[0] === relay.id)).toEqual([]);
+  });
+});
+
+describe('the relay\'s post', () => {
+  it('comes from its own side by touch: a stranger next to it cannot move it', async () => {
+    const m = world(open(24, 12), { sites: [{ x: 2, y: 2 }, { x: 21, y: 9 }] });
+    const relay = EXAMPLES.find((e) => e.name === 'relay')!;
+    const id = await addDesign(m, 0, relay.source, relay.parts!);
+    const r = m.spawn(0, id, 3, 2);
+    const liar = m.spawn(1, await addDesign(m, 1, `const post: StaticArray<u8> = [20, 9]; export function tick(): void { touchSendBytes(${r.id}, post); }`), 4, 2);
+    run(m, 10);
+    expect([r.x, r.y]).toEqual([3, 2]);                       // told nothing it believes, it stays
+    expect(m.apply([{ t: 'touch', faction: 0, unitId: r.id, message: [3, 6] }])[0].ok).toBe(true);
+    run(m, 30);
+    expect([r.x, r.y]).toEqual([3, 6]);
+    expect(m.state.units).toContain(liar);
   });
 });

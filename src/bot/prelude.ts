@@ -19,6 +19,7 @@ export const BOT_API: ApiFn[] = [
   f('posY(): i32', 'Own y.'),
   f('hp(): i32', 'Own hit points.'),
   f('fuel(): i32', 'Fuel in the tank (for a base: fuel in store).'),
+  f('charge(): i32', 'Watt-ticks in the solar capacitor (0 with no panel). Used before any fuel is burnt.'),
   f('cargoOre(): i32', 'Ore in the cargo hold (for a base: ore in store).'),
   f('cargoFuel(): i32', 'Fuel in the cargo hold.'),
   f('cargoFree(): i32', 'Free cargo space.'),
@@ -26,8 +27,6 @@ export const BOT_API: ApiFn[] = [
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
   f('towing(): i32', 'Id of the wreck or dry bot this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),
-  f('initLen(): i32', 'Length of the per-bot data given at build time.'),
-  f('initByte(i: i32): i32', 'Byte i of the per-bot data.'),
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
@@ -52,12 +51,12 @@ export const BOT_API: ApiFn[] = [
   f('radioStrength(i: i32): i32', 'Strength of the loudest sender.'),
   f('transmit(channel: i32, word: i32, power: i32): i32', 'Send one word; power is the range in cells, up to the antenna\'s. One per tick. Returns 1 if sent.'),
   // touch
-  f('touchCount(): i32', 'Touch packets received this tick.'),
-  f('touchFrom(i: i32): i32', 'Sender id of packet i.'),
-  f('touchFaction(i: i32): i32', 'Sender faction of packet i.'),
+  f('touchCount(): i32', 'Touch packets received this tick. A packet can be read only on the tick it arrives: copy what you need into your own variables.'),
+  f('touchFrom(i: i32): i32', 'Sender id of packet i: the true id, of whoever it was. Any unit beside you can send you one.'),
+  f('touchFaction(i: i32): i32', 'Sender faction of packet i, truthfully. Check it before obeying a packet.'),
   f('touchLen(i: i32): i32', 'Length of packet i.'),
   f('touchByte(i: i32, j: i32): i32', 'Byte j of packet i.'),
-  f('touchSend(target: i32, ptr: i32, len: i32): i32', 'Send up to 256 bytes privately to an adjacent unit. One per tick. Use touchSendBytes().'),
+  f('touchSend(target: i32, ptr: i32, len: i32): i32', `Send up to ${RULES.touchBytes} bytes privately to a unit in one of the 8 surrounding cells; it arrives next tick. One per tick. Use touchSendBytes().`),
   // actions
   f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive.'),
   f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line.'),
@@ -66,7 +65,16 @@ export const BOT_API: ApiFn[] = [
   f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
   f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
-  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with the firmware you carry (your own program and data unless your base loaded something else). It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel * RULES.fuelEnergy} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  // base only: the factory and the dock
+  f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
+  f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),
+  f('queueLen(): i32', 'Base only. Builds in the factory queue, counting the one under way.'),
+  f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore is taken when the build starts. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
+  f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore already taken comes back. One per tick.'),
+  f('reflash(target: i32, slot: i32, firmware: i32, ptr: i32, len: i32): i32', 'Base only. Load a blueprint\'s program into one of your bots in the 8 cells around the base, as the reflash tool does: its memory is wiped and it is idle for a few ticks. firmware and the message are as for build. One per tick. Use reflashBot() or reflashBotWith().'),
+  f('scrap(target: i32): i32', `Base only. Break up one of your bots in the 8 cells around the base for ${RULES.scrapPct}% of its build cost in ore, plus its cargo and tank fuel. One per tick.`),
+  f('seenSlot(i: i32): i32', 'Base only. For a bot of yours in the last scan: the blueprint slot of the program your base believes it runs, or -1 if that is not one of the blueprints.'),
   f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];
@@ -91,7 +99,11 @@ export function declarations(api: ApiFn[]): string {
 /** One line, so the agent's source keeps its own line numbers (shifted by exactly one). */
 export const BOT_PRELUDE =
   declarations(BOT_API) + ' ' + BOT_CONSTANTS +
-  'function touchSendBytes(target: i32, data: StaticArray<u8>): i32 { return touchSend(target, changetype<i32>(data), data.length); }';
+  'function touchSendBytes(target: i32, data: StaticArray<u8>): i32 { return touchSend(target, changetype<i32>(data), data.length); } ' +
+  'function buildBot(slot: i32): i32 { return build(slot, -1, 0, 0); } ' +
+  'function buildBotWith(slot: i32, data: StaticArray<u8>): i32 { return build(slot, -1, changetype<i32>(data), data.length); } ' +
+  'function reflashBot(target: i32, slot: i32): i32 { return reflash(target, slot, -1, 0, 0); } ' +
+  'function reflashBotWith(target: i32, slot: i32, data: StaticArray<u8>): i32 { return reflash(target, slot, -1, changetype<i32>(data), data.length); }';
 
 export function apiReference(api: ApiFn[] = BOT_API): string {
   return api.map((a) => `${a.name}(${a.params.join(', ')}): ${a.ret}  // ${a.doc}`).join('\n');

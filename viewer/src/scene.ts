@@ -1,15 +1,30 @@
-// The map: terrain, deposits, wrecks, units and what they are doing. Draws the true
-// state of the match at the controller's playback position.
+// The map: terrain, deposits, wrecks, units and what they are doing, at the controller's playback position.
+// Draws the true state of the match, or (controller.state.view) the match as one faction knew it: fog over the
+// cells off its map, the ground out of its sight dimmed, only what its base and linked bots can see drawn live,
+// its own bots out of contact as grey ghosts where it last knew them, and deposits with the amounts it last saw.
 import { Application, Container, Graphics, Sprite, Text } from 'pixi.js';
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel, UnitView } from './model';
+import type { FactionSight } from './resim-client';
+import { SightFeed, type SightNow } from './sight';
 import { CELL, Sprites, classOf } from './sprites';
 
 const GROUND = 0x2b3038, GRID = 0x242930, ROCK = 0x59616b, ROCK_TOP = 0x78828e, ROCK_SHADE = 0x16191d;
 const WATER = 0x1f4f7a, WATER_LIGHT = 0x3a78ad, SHORE = 0x4a6f8c;
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
+const FOG = 0x06080a, FOG_UNKNOWN = 0.94, FOG_UNSEEN = 0.55, GHOST = 0x9aa5b4;
 
+interface GhostSprite { box: Container; label: Text; x: number; y: number }
+/** What the map is drawing, as data: for tests and scripts. */
+export interface Drawn {
+  view: 'truth' | number; fog: boolean; waiting: boolean; lag: number;
+  units: number[]; hiddenUnits: number[]; wrecks: number[];
+  ghosts: { id: number; x: number; y: number }[];
+  deposits: { x: number; y: number; amount: number; remembered: boolean }[];
+  /** Radio rings drawn at the last frame drawn, by sender; and bearings heard by the viewing faction's base. */
+  pulses: number[]; heard: number;
+}
 interface UnitSprite { box: Container; turn: Container; hull: Sprite; label: Text | null; view: UnitView }
 
 function hash(x: number, y: number): number {
@@ -26,7 +41,15 @@ function healthColour(frac: number): number { return frac > 0.6 ? 0x4ade80 : fra
 export class Scene {
   readonly app = new Application();
   private world = new Container();
+  private fog = new Graphics();   // over the ground, under everything else; only in a faction's view
   private depositLayer = new Container();
+  private ghostLayer = new Container();
+  private ghosts = new Map<number, GhostSprite>();
+  private applied: { faction: number | null; sight: FactionSight | null } = { faction: null, sight: null };
+  private seen: SightNow = { faction: null, sight: null, lag: 0, waiting: false, error: null };
+  private depositAmounts: { amount: number; remembered: boolean }[] = [];
+  private pulsesDrawn: number[] = [];
+  private heardDrawn = 0;
   private under = new Graphics(); // rings and pulses, under the units
   private wreckLayer = new Container();
   private unitLayer = new Container();
@@ -39,7 +62,7 @@ export class Scene {
   private next = new Map<number, number[]>();
   private canvas!: HTMLCanvasElement;
 
-  constructor(private model: ReplayModel, private ctl: Controller) {}
+  constructor(private model: ReplayModel, private ctl: Controller, readonly sight: SightFeed = new SightFeed(ctl)) {}
 
   async init(canvas: HTMLCanvasElement, host: HTMLElement): Promise<void> {
     this.canvas = canvas;
@@ -48,7 +71,9 @@ export class Scene {
       resolution: Math.min(2, window.devicePixelRatio || 1), autoDensity: true,
     });
     this.sprites = new Sprites(this.app.renderer);
-    this.world.addChild(this.terrain(), this.depositLayer, this.under, this.wreckLayer, this.unitLayer, this.over);
+    this.fog.label = 'fog';
+    this.fog.visible = false;
+    this.world.addChild(this.terrain(), this.fog, this.depositLayer, this.under, this.ghostLayer, this.wreckLayer, this.unitLayer, this.over);
     this.app.stage.addChild(this.world);
     for (const d of this.model.map.deposits) {
       const s = new Sprite(d.kind === 'ore' ? this.sprites.ore() : this.sprites.fuel());
@@ -147,11 +172,13 @@ export class Scene {
     const at = this.cellAt(px, py), tick = this.ctl.state.tick;
     let best: number | null = null, bestD = 0.8;
     for (const u of this.model.units(tick)) {
+      if (this.units.get(u.id)?.box.visible === false) continue; // not in the view shown
       const d = Math.hypot(u.x + 0.5 - at.x, u.y + 0.5 - at.y);
       if (d < bestD) { bestD = d; best = u.id; }
     }
     if (best !== null) return best;
     for (const w of this.model.wrecks(tick)) {
+      if (this.wrecks.get(w.id)?.visible === false) continue;
       const d = Math.hypot(w.x + 0.5 - at.x, w.y + 0.5 - at.y);
       if (d < bestD) { bestD = d; best = w.id; }
     }
@@ -212,12 +239,90 @@ export class Scene {
     }
     for (const [id, s] of this.wrecks) if (!wrecks.has(id)) { s.destroy(); this.wrecks.delete(id); }
 
+  }
+
+  /** Show what the view calls for: everything (the truth), or what one faction knew. Call after sync. */
+  private apply(now: SightNow): void {
+    const tick = this.shown, v = now.sight;
+    this.applied = { faction: now.faction, sight: v };
+    const truth = now.faction === null;
+    const units = v && new Set(v.units), wrecks = v && new Set(v.wrecks);
+    for (const [id, s] of this.units) s.box.visible = truth || !!units?.has(id);
+    for (const [id, s] of this.wrecks) s.visible = truth || !!wrecks?.has(id);
+
+    const known = new Map((v?.deposits ?? []).map((d) => [`${d.x},${d.y}`, d]));
     this.model.deposits(tick).forEach((d, i) => {
-      const s = this.deposits[i], left = d.initial ? d.amount / d.initial : 0;
-      s.visible = d.amount > 0;
+      // In a faction's view: only deposits it has seen, at the amount it last saw; paler when not in sight now.
+      const mem = truth ? undefined : known.get(`${d.x},${d.y}`);
+      const amount = truth ? d.amount : mem?.amount ?? 0;
+      const s = this.deposits[i], left = d.initial ? Math.min(1, amount / d.initial) : 0;
+      s.visible = truth ? amount > 0 : !!mem;
       s.scale.set(0.6 + 0.4 * left);
-      s.alpha = 0.65 + 0.35 * left;
+      s.alpha = (0.65 + 0.35 * left) * (mem && !mem.inSight ? 0.6 : 1);
+      this.depositAmounts[i] = { amount, remembered: !!mem && !mem.inSight };
     });
+
+    const ghosts = new Set<number>();
+    for (const g of v?.ghosts ?? []) {
+      ghosts.add(g.id);
+      let s = this.ghosts.get(g.id);
+      if (!s) {
+        const box = new Container(), parts = this.model.known(g.id)?.parts;
+        const hull = new Sprite(parts ? this.sprites.hull(classOf(parts)) : this.sprites.wreck());
+        hull.anchor.set(0.5);
+        hull.tint = GHOST;
+        hull.alpha = 0.45;
+        const label = new Text({ text: `${g.id}?`, style: { fontFamily: 'ui-monospace, Menlo, Consolas, monospace', fontSize: 22, fontWeight: '700', fill: GHOST, stroke: { color: 0x000000, width: 5 } } });
+        label.anchor.set(0.5, 0);
+        label.scale.set(0.3);
+        label.position.set(0, 10);
+        box.addChild(hull, label);
+        this.ghostLayer.addChild(box);
+        s = { box, label, x: g.x, y: g.y };
+        this.ghosts.set(g.id, s);
+      }
+      s.x = g.x; s.y = g.y;
+      s.box.position.set((g.x + 0.5) * CELL, (g.y + 0.5) * CELL);
+    }
+    for (const [id, s] of this.ghosts) if (!ghosts.has(id)) { s.box.destroy({ children: true }); this.ghosts.delete(id); }
+
+    const fog = this.fog.clear(), m = this.model.map;
+    fog.visible = !truth;
+    if (truth) return;
+    if (!v) { fog.rect(0, 0, m.width * CELL, m.height * CELL).fill({ color: FOG, alpha: FOG_UNKNOWN }); return; }
+    // One rectangle per run of like cells in a row: 2 unknown, 1 known but out of sight, 0 in sight.
+    const kind = (c: number) => (v.visible[c] ? 0 : v.known[c] ? 1 : 2);
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width;) {
+      const k = kind(y * m.width + x);
+      let end = x + 1;
+      while (end < m.width && kind(y * m.width + end) === k) end++;
+      if (k) fog.rect(x * CELL, y * CELL, (end - x) * CELL, CELL).fill({ color: FOG, alpha: k === 2 ? FOG_UNKNOWN : FOG_UNSEEN });
+      x = end;
+    }
+    // The edge of what is in sight, in the faction's colour: the dimming alone is hard to make out on dark ground.
+    const colour = this.model.factions[v.faction]?.colour ?? 0xffffff, edge = { color: colour, alpha: 0.55 };
+    const lit = (x: number, y: number) => x >= 0 && y >= 0 && x < m.width && y < m.height && v.visible[y * m.width + x] === 1;
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+      if (!lit(x, y)) continue;
+      const px = x * CELL, py = y * CELL;
+      if (!lit(x, y - 1)) fog.rect(px, py - 1, CELL, 2).fill(edge);
+      if (!lit(x, y + 1)) fog.rect(px, py + CELL - 1, CELL, 2).fill(edge);
+      if (!lit(x - 1, y)) fog.rect(px - 1, py, 2, CELL).fill(edge);
+      if (!lit(x + 1, y)) fog.rect(px + CELL - 1, py, 2, CELL).fill(edge);
+    }
+  }
+
+  /** What is on the map now, as data. */
+  drawn(): Drawn {
+    const ids = (visible: boolean) => [...this.units].filter(([, s]) => s.box.visible === visible).map(([id]) => id).sort((a, b) => a - b);
+    return {
+      view: this.ctl.state.view, fog: this.fog.visible, waiting: this.seen.waiting, lag: this.seen.lag,
+      units: ids(true), hiddenUnits: ids(false),
+      wrecks: [...this.wrecks].filter(([, s]) => s.visible).map(([id]) => id).sort((a, b) => a - b),
+      ghosts: [...this.ghosts].map(([id, s]) => ({ id, x: s.x, y: s.y })).sort((a, b) => a.id - b.id),
+      deposits: this.model.map.deposits.map((d, i) => ({ x: d.x, y: d.y, ...this.depositAmounts[i] })).filter((_d, i) => this.deposits[i].visible),
+      pulses: [...this.pulsesDrawn], heard: this.heardDrawn,
+    };
   }
 
   /** Where a unit was at a frame, in map pixels; looks one frame back for a unit that has just died. */
@@ -235,7 +340,13 @@ export class Scene {
     const { width, height } = this.app.screen;
     this.world.scale.set(camera.zoom);
     this.world.position.set(width / 2 - camera.x * CELL * camera.zoom, height / 2 - camera.y * CELL * camera.zoom);
-    if (tick !== this.shown) this.sync(tick);
+    const now = this.seen = this.sight.now();
+    const moved = tick !== this.shown;
+    if (moved) this.sync(tick);
+    if (moved || now.faction !== this.applied.faction || now.sight !== this.applied.sight) this.apply(now);
+    const mine = now.faction, inView = now.sight && new Set(now.sight.units);
+    /** Is this unit drawn in the view shown? (In the truth, every unit is.) */
+    const shows = (id: number) => mine === null || !!inView?.has(id);
 
     const time = playing ? this.ctl.time : tick, frac = Math.max(0, Math.min(1, time - tick));
     const px = 1 / camera.zoom; // one screen pixel, in map pixels
@@ -249,6 +360,7 @@ export class Scene {
       if (u.kind === 'bot') s.turn.rotation = ((to && frac > 0 ? to[9] : u.facing) * Math.PI) / 2;
       if (s.label) s.label.visible = showLabels;
     }
+    for (const g of this.ghosts.values()) { g.box.scale.set(big); g.label.visible = showLabels; }
     // a towed wreck trails behind the bot that tows it
     for (const w of this.model.wrecks(tick)) {
       const tow = w.carriedBy ? this.units.get(w.carriedBy) : undefined, s = this.wrecks.get(w.id);
@@ -258,12 +370,26 @@ export class Scene {
     const under = this.under.clear(), over = this.over.clear();
     const colourOf = (faction: number) => this.model.factions[faction]?.colour ?? 0xffffff;
 
+    this.pulsesDrawn.length = 0;
+    this.heardDrawn = 0;
+    const home = mine === null ? undefined : [...this.units.values()].find((s) => s.view.kind === 'base' && s.view.faction === mine && s.box.visible);
     for (let f = Math.max(0, tick - PULSE_TICKS + 1); f <= tick; f++) {
       const age = time - f;
       const frame = this.model.frame(f);
+      // What the viewing faction's base heard: no sender, only the direction it came from, drawn as a tick on that side.
+      if (home) for (const [who, , , bearing] of frame.rx) {
+        if (who !== home.view.id) continue;
+        const a = (bearing * Math.PI) / 8, dx = Math.sin(a), dy = -Math.cos(a), fade = Math.max(0, 1 - age / PULSE_TICKS);
+        under.moveTo(home.box.x + dx * CELL * 1.6, home.box.y + dy * CELL * 1.6).lineTo(home.box.x + dx * CELL * 3.2, home.box.y + dy * CELL * 3.2)
+          .stroke({ width: 2 * px + 2, color: 0xe6eaf0, alpha: 0.2 + 0.7 * fade });
+        if (f === tick) this.heardDrawn++;
+      }
       for (const [from] of frame.tx) {
         const at = this.where(from, f), u = this.model.unit(f, from) ?? this.model.unit(Math.max(0, f - 1), from);
         if (!at || !u) continue;
+        // A faction knows what its own units in contact sent. What others sent it knows only as its base heard it.
+        if (mine !== null && (u.faction !== mine || !shows(from))) continue;
+        if (f === tick) this.pulsesDrawn.push(from);
         const p = Math.min(1, (age + 1) / PULSE_TICKS);
         under.circle(at.x, at.y, this.model.radioRange(u) * CELL * p).stroke({ width: 2 * px + 1.5 * (1 - p), color: colourOf(u.faction), alpha: 0.75 * (1 - p) + 0.08 });
       }
@@ -272,6 +398,7 @@ export class Scene {
       const age = time - f, p = Math.min(1, (age + 0.5) / BLAST_TICKS);
       for (const e of this.model.eventsAt(f)) {
         if (e.type !== 'died' || e.x === undefined || e.y === undefined) continue;
+        if (mine !== null && !now.sight?.visible[e.y * this.model.map.width + e.x]) continue; // out of its sight
         const x = (e.x + 0.5) * CELL, y = (e.y + 0.5) * CELL;
         over.circle(x, y, 6 + 22 * p).fill({ color: 0xff9a3d, alpha: 0.5 * (1 - p) }).circle(x, y, 8 + 26 * p).stroke({ width: 2, color: 0xffe08a, alpha: 0.9 * (1 - p) });
       }
@@ -282,7 +409,9 @@ export class Scene {
       const fade = 1 - age / SHOT_TICKS;
       for (const [from, to] of this.model.frame(f).shots) {
         const a = this.where(from, f), b = this.where(to, f);
-        if (!a || !b) continue;
+        if (!a || !b || !shows(to)) continue;
+        // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
+        if (!shows(from)) { over.circle(b.x, b.y, 4 + 3 * (1 - fade)).fill({ color: 0xfff1a8, alpha: 0.8 * fade }); continue; }
         over.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: 3.5, color: colourOf(this.model.unit(f, from)?.faction ?? -1), alpha: 0.55 * fade });
         over.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ width: 1.2, color: 0xfff7d6, alpha: fade });
         over.circle(b.x, b.y, 4 + 3 * (1 - fade)).fill({ color: 0xfff1a8, alpha: 0.8 * fade });
@@ -290,10 +419,11 @@ export class Scene {
     }
     for (const [from, to] of this.model.frame(tick).touch) {
       const a = this.units.get(from), b = this.units.get(to);
-      if (a && b) over.moveTo(a.box.x, a.box.y).lineTo(b.box.x, b.box.y).stroke({ width: 1.5, color: 0xffffff, alpha: 0.6 });
+      if (a && b && a.box.visible && b.box.visible) over.moveTo(a.box.x, a.box.y).lineTo(b.box.x, b.box.y).stroke({ width: 1.5, color: 0xffffff, alpha: 0.6 });
     }
 
     for (const s of this.units.values()) {
+      if (!s.box.visible) continue;
       const u = s.view, x = s.box.x, y = s.box.y, isBase = u.kind === 'base';
       const k = s.box.scale.x, w = (isBase ? 40 : 22) * k, top = y - (isBase ? 31 : 17) * k;
       if (isBase || u.hp < u.maxHp || u.id === selected) {
@@ -308,8 +438,11 @@ export class Scene {
       }
     }
 
+    for (const g of this.ghosts.values()) // a dashed-looking ring: its owner does not know it is still there
+      for (let k = 0, r = 13 * big; k < 8; k++) over.moveTo(g.box.x + r * Math.cos((k * Math.PI) / 4), g.box.y + r * Math.sin((k * Math.PI) / 4)).arc(g.box.x, g.box.y, r, (k * Math.PI) / 4, (k * Math.PI) / 4 + 0.45).stroke({ width: Math.max(1.5, 1.5 * px), color: GHOST, alpha: 0.8 });
+
     const sel = selected === null ? undefined : this.units.get(selected);
-    if (sel) {
+    if (sel?.box.visible) {
       const u = sel.view, x = sel.box.x, y = sel.box.y, r = (u.kind === 'base' ? 27 : 17) * sel.box.scale.x;
       under.circle(x, y, (this.model.sight(u) + 0.5) * CELL).fill({ color: 0xffffff, alpha: 0.04 }).stroke({ width: 1 * px + 0.5, color: 0xffffff, alpha: 0.35 });
       under.circle(x, y, this.model.radioRange(u) * CELL).stroke({ width: 1 * px + 0.5, color: colourOf(u.faction), alpha: 0.5 });
@@ -319,7 +452,7 @@ export class Scene {
       }
     } else if (selected !== null) {
       const w = this.wrecks.get(selected);
-      if (w) over.circle(w.x, w.y, 15).stroke({ width: Math.max(2, 2 * px), color: 0xffffff });
+      if (w?.visible) over.circle(w.x, w.y, 15).stroke({ width: Math.max(2, 2 * px), color: 0xffffff });
     }
   }
 }

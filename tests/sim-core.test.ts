@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { world, open, addDesign, run, logsOf, IDLE, BASIC } from './helpers';
+import { world, open, addDesign, run, logsOf, tell, IDLE, BASIC } from './helpers';
 import { designCost, designStats, PARTS, RULES, txFuelCost } from '../src/config';
 
 const FIND = (kind: string, cond: string, act: string) =>
@@ -13,7 +13,7 @@ describe('factory', () => {
     const cost = designCost(BASIC);
     const base = m.unit(m.state.factions[0].baseId)!;
     const ore0 = base.ore, fuel0 = base.fuel;
-    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].ok).toBe(true);
+    expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].ok).toBe(true);
     run(m, 1);
     expect(base.ore).toBe(ore0 - cost);
     const ticks = Math.ceil(cost / RULES.buildRate);
@@ -29,7 +29,7 @@ describe('factory', () => {
   it('delivers the bot on the same side of the base, relative to the middle of the map, whichever way the map is turned', async () => {
     const sites = [{ x: 3, y: 3 }, { x: 9, y: 3 }, { x: 9, y: 9 }, { x: 3, y: 9 }]; // each a quarter turn on from the last
     const m = world(open(13, 13), { sites });
-    for (let f = 0; f < 4; f++) m.apply([{ t: 'build', faction: f, designId: await addDesign(m, f, IDLE), initData: [] }]);
+    for (let f = 0; f < 4; f++) m.apply([{ t: 'build', faction: f, designId: await addDesign(m, f, IDLE) }]);
     run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 2);
     const offsets = sites.map((site, f) => {
       const bot = m.state.units.find((u) => u.kind === 'bot' && u.faction === f)!;
@@ -42,14 +42,14 @@ describe('factory', () => {
   it('rejects building an unknown design or another faction\'s design', async () => {
     const m = world(open(12, 12));
     const d = await addDesign(m, 1, IDLE);
-    expect(m.apply([{ t: 'build', faction: 0, designId: 99, initData: [] }])[0].ok).toBe(false);
-    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].error).toMatch(/design/);
+    expect(m.apply([{ t: 'build', faction: 0, designId: 99 }])[0].ok).toBe(false);
+    expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].error).toMatch(/design/);
   });
   it('waits when the base cannot afford the next build', async () => {
     const m = world(open(12, 12));
     const d = await addDesign(m, 0, IDLE);
     m.unit(m.state.factions[0].baseId)!.ore = 3;
-    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    m.apply([{ t: 'build', faction: 0, designId: d }]);
     run(m, 60);
     expect(m.state.units.filter((u) => u.kind === 'bot').length).toBe(0);
     expect(m.state.factions[0].queue.length).toBe(1);
@@ -78,22 +78,24 @@ describe('movement', () => {
     run(m, 4);
     expect([a.x, b.x, c.x, blocker.x, e.x]).toEqual([3, 3, 2, 3, 9]);
   });
-  it('a bot with no fuel cannot move, and a solar panel trickles fuel back', async () => {
+  it('a bot with no fuel cannot move, and a solar panel puts nothing in a tank', async () => {
     const m = world(open(20, 12));
     const dry = m.spawn(0, await addDesign(m, 0, EAST), 3, 6);
     const sun = m.spawn(0, await addDesign(m, 0, IDLE, { solar: 1 }), 3, 8);
     dry.fuel = 0; sun.fuel = 0;
-    run(m, RULES.solarInterval * 3);
+    run(m, 30);
     expect(dry.x).toBe(3);
     expect(dry.fuel).toBe(0);
-    expect(sun.fuel).toBe(3);
+    expect(sun.fuel).toBe(0);
   });
-  it('a solar bot with an empty tank keeps walking at the slowest drive\'s full speed', async () => {
+  it('a solar bot with an empty tank keeps walking, slower than the slowest drive', async () => {
     const m = world(open(120, 8));
     const b = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1 }), 2, 4);
     b.fuel = 0;
     run(m, 300);
-    expect(b.x - 2).toBeGreaterThanOrEqual(90);        // drive 1 moves every 3 ticks: 100 cells at most
+    // 20 W against 100 Wt a step: a step every 5 ticks, where the drive alone would manage one every 3.
+    expect(b.x - 2).toBeGreaterThanOrEqual(55);
+    expect(b.x - 2).toBeLessThanOrEqual(60);
   });
   it('a base with no fuel at all can dig itself out with one solar fuel miner', async () => {
     // Fuel 8 cells from the base. The miner starts empty, like anything a dry base builds.
@@ -112,10 +114,10 @@ describe('movement', () => {
       else { const d = pathDir(11, 5); if (d >= 0) move(d); }
     }`;
     const d = await addDesign(m, 0, src, { solar: 1, cargo: 2, sensor: 2 });
-    expect(m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }])[0].ok).toBe(true);
+    expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].ok).toBe(true);
     run(m, 500);
-    // 480 at one unit of sunlight per 5 ticks; the panel now gives one per 3.
-    expect(base.fuel).toBeGreaterThanOrEqual(600);
+    // The panel moves the miner (a step every 5 ticks); everything it brings home came out of the well.
+    expect(base.fuel).toBeGreaterThanOrEqual(400);
   });
   it('thinking burns fuel', async () => {
     const m = world(open(20, 12));
@@ -262,11 +264,11 @@ describe('combat and wrecks', () => {
     // The replay still records the truth.
     expect(recs.some((r) => r.ev.some((e) => e.type === 'delivered' && e.id === v.id && e.faction === 1))).toBe(true);
   });
-  it('a capture carries the program\'s variables and the data the bot was built with', async () => {
+  it('a capture carries the program\'s variables, so what a bot copied from a message is read with them', async () => {
     const m = world(open(14, 10));
-    const victimDesign = await addDesign(m, 0, `let secret: i32 = 0; export function tick(): void { if (secret == 0) secret = 0x5EC2E7; listen(secret & 7); }`);
+    const victimDesign = await addDesign(m, 0, `let secret: i32 = 0; let post: i32 = 0; export function tick(): void { if (secret == 0) secret = 0x5EC2E7; if (touchCount() > 0) post = touchByte(0, 0); listen((secret + post) & 7); }`);
     const base1 = m.unit(m.state.factions[1].baseId)!;
-    const v = m.spawn(0, victimDesign, base1.x - 2, base1.y, [9, 8, 7]);
+    const v = tell(m, m.spawn(0, victimDesign, base1.x - 2, base1.y), [9, 8, 7]);
     run(m, 1);
     v.hp = 0;
     const TOW = `export function tick(): void { if (towing() != 0) { release(); return; } const n = scan(); for (let i = 0; i < n; i++) { if (seenKind(i) == WRECK) { tow(seenId(i)); return; } } }`;
@@ -274,7 +276,7 @@ describe('combat and wrecks', () => {
     run(m, 3);
     const cap = m.state.factions[1].captures[0];
     expect(cap.globals).toContainEqual(['secret', String(0x5EC2E7)]);
-    expect(cap.initData).toEqual([9, 8, 7]);
+    expect(cap.globals).toContainEqual(['post', '9']);
     expect(cap.partsDesign).toBe(victimDesign);
   });
   it('towing needs a hitch and slows the bot', async () => {
@@ -330,18 +332,18 @@ describe('touch link', () => {
 });
 
 describe('flashing', () => {
-  // Flashes the nearest bot of another faction, logs what flash() answered, and logs the data it was built with.
-  const VIRUS = `export function tick(): void { logi(1, initByte(0)); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { logi(2, flash(seenId(i))); return; } }`;
+  // Flashes the nearest bot of another faction and logs what flash() answered; its first log line shows who runs it.
+  const VIRUS = `export function tick(): void { logi(1, 7); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { logi(2, flash(seenId(i))); return; } }`;
   const said = (recs: ReturnType<typeof run>, id: number) => logsOf(recs, id).filter((l) => l.startsWith('2:'));
-  it('a bot that stays beside another faction\'s bot long enough takes it over: program, build data and side, and nothing else', async () => {
+  it('a bot that stays beside another faction\'s bot long enough takes it over: program and side, and nothing else', async () => {
     const m = world(open(12, 8));
     const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE, { armour: 3 });
-    const a = m.spawn(0, virus, 5, 4, [7]), b = m.spawn(1, idle, 6, 5, [9]); // diagonal neighbours
+    const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 5); // diagonal neighbours
     const fuel = a.fuel, hp = b.hp;
     const recs = run(m, RULES.flashTicks - 1);
     expect(b.programDesign).toBe(idle);
     recs.push(...run(m, 1));
-    expect([b.programDesign, b.believed, b.initData, b.faction, b.partsDesign, b.hp]).toEqual([virus, virus, [7], 0, idle, hp]);
+    expect([b.programDesign, b.believed, b.faction, b.partsDesign, b.hp]).toEqual([virus, virus, 0, idle, hp]);
     expect(fuel - a.fuel).toBeGreaterThanOrEqual(RULES.flashTicks * RULES.flashFuel);
     expect(said(recs, a.id).slice(0, 2)).toEqual([`2: ${RULES.flashTicks - 1}`, `2: ${RULES.flashTicks - 2}`]);
     expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 1, designId: virus, x: b.x, y: b.y });
@@ -350,37 +352,36 @@ describe('flashing', () => {
   });
   it('a bot writes the firmware it carries, which need not be the program it runs, and the flashed bot carries it on', async () => {
     const m = world(open(12, 8));
-    const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, `export function tick(): void { logi(5, initByte(0)); }`);
+    const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, `export function tick(): void { logi(5, 3); }`);
     const idle = await addDesign(m, 1, IDLE);
-    const a = m.spawn(0, boarder, 5, 4, [7], undefined, { designId: worker, data: [3] });
-    const b = m.spawn(1, idle, 6, 4, [9]);
-    expect([b.firmware, b.firmwareData]).toEqual([idle, [9]]);   // unless told otherwise, a bot carries its own program
+    const a = m.spawn(0, boarder, 5, 4, undefined, worker);
+    const b = m.spawn(1, idle, 6, 4);
+    expect(b.firmware).toBe(idle);   // unless told otherwise, a bot carries its own program
     const recs = run(m, RULES.flashTicks);
-    expect([b.faction, b.programDesign, b.believed, b.initData, b.firmware, b.firmwareData]).toEqual([0, worker, worker, [3], worker, [3]]);
-    expect([a.programDesign, a.initData, a.firmware, a.firmwareData]).toEqual([boarder, [7], worker, [3]]);
+    expect([b.faction, b.programDesign, b.believed, b.firmware]).toEqual([0, worker, worker, worker]);
+    expect([a.programDesign, a.firmware]).toEqual([boarder, worker]);
     expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 1, designId: worker, x: b.x, y: b.y });
     expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('5: 3');
     // What it carries goes into the replay and into its wreck.
     expect(recs[0].units.find((u) => u[0] === a.id)![14]).toBe(worker);
     a.hp = 0; run(m, 1);
-    expect(m.state.wrecks.find((w) => w.id === a.id)).toMatchObject({ designId: boarder, firmware: worker, firmwareData: [3] });
+    expect(m.state.wrecks.find((w) => w.id === a.id)).toMatchObject({ designId: boarder, firmware: worker });
   });
   it('the base loads the firmware: at the factory, and again whenever it reflashes a docked bot', async () => {
     const m = world(open(12, 8));
     const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, IDLE), other = await addDesign(m, 0, `export function tick(): void { move(N); move(S); }`);
     const theirs = await addDesign(m, 1, IDLE);
-    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: theirs }])[0]).toMatchObject({ ok: false, error: 'no such design' });
-    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: worker, firmwareData: Array(257).fill(0) }])[0].ok).toBe(false);
-    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, initData: [1], firmware: worker, firmwareData: [2, 300] }])[0].ok).toBe(true);
+    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, firmware: theirs }])[0]).toMatchObject({ ok: false, error: 'no such design' });
+    expect(m.apply([{ t: 'build', faction: 0, designId: boarder, firmware: worker }])[0].ok).toBe(true);
     run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 2);
     const bot = m.state.units.find((u) => u.kind === 'bot')!;
-    expect([bot.programDesign, bot.initData, bot.firmware, bot.firmwareData]).toEqual([boarder, [1], worker, [2, 44]]);
-    // Reflashing without naming firmware puts the new program in the slot, with the bot's own data.
+    expect([bot.programDesign, bot.firmware]).toEqual([boarder, worker]);
+    // Reflashing without naming firmware puts the new program in the slot.
     expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: other }])[0].ok).toBe(true);
-    expect([bot.programDesign, bot.firmware, bot.firmwareData]).toEqual([other, other, [1]]);
+    expect([bot.programDesign, bot.firmware]).toEqual([other, other]);
     expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: other, firmware: theirs }])[0].ok).toBe(false);
-    expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: boarder, firmware: worker, firmwareData: [8] }])[0].ok).toBe(true);
-    expect([bot.programDesign, bot.firmware, bot.firmwareData]).toEqual([boarder, worker, [8]]);
+    expect(m.apply([{ t: 'reflash', faction: 0, unitId: bot.id, designId: boarder, firmware: worker }])[0].ok).toBe(true);
+    expect([bot.programDesign, bot.firmware]).toEqual([boarder, worker]);
   });
   it('a target that moves off before the count is up keeps its program, and the count starts again', async () => {
     const m = world(open(12, 8));
@@ -400,7 +401,7 @@ describe('flashing', () => {
     const b = m.spawn(0, atBase, 2, 1);
     const virus = await addDesign(m, 0, VIRUS, { sensor: 2 }), idle = await addDesign(m, 1, IDLE);
     const far = m.spawn(0, virus, 5, 5), target = m.spawn(1, idle, 8, 5);
-    const dry = m.spawn(0, virus, 5, 1, [], 0), beside = m.spawn(1, idle, 6, 1);
+    const dry = m.spawn(0, virus, 5, 1, 0), beside = m.spawn(1, idle, 6, 1);
     const recs = run(m, RULES.flashTicks * 5);
     expect(said(recs, b.id)[0]).toBe('2: -1');
     expect(said(recs, far.id)[0]).toBe('2: -1');
@@ -561,22 +562,18 @@ describe('match rules', () => {
     expect(good.x).toBe(8);
     expect(recs.every((r) => r.traps.some((t) => t[0] === bad.id))).toBe(true);
   });
-  it('gives each bot its build-time data', async () => {
-    const m = world(open(12, 8));
-    const d = await addDesign(m, 0, `export function tick(): void { log(initLen().toString() + ":" + initByte(1).toString()); }`);
-    const b = m.spawn(0, d, 5, 4, [9, 8, 7]);
-    expect(logsOf(run(m, 1), b.id)).toEqual(['3:8']);
-  });
 });
 
 describe('fairness', () => {
   // Miners and raiders with no random choices of their own, so that any difference is the game's doing.
   const CREW = `
+let role: i32 = 0;   // told by the base, by touch, as it leaves the factory
 function step(x: i32, y: i32): void { const d = pathDir(x, y); if (d >= 0) move(d); }
 export function tick(): void {
   const n = scan();
   const farX = mapW() - 1 - baseX(), farY = mapH() - 1 - baseY();
-  if (initByte(0) == 1) {
+  if (touchCount() > 0) role = touchByte(0, 0);
+  if (role == 1) {
     for (let i = 0; i < n; i++) {
       if ((seenKind(i) == BOT || seenKind(i) == BASE) && seenFaction(i) != faction()) { fire(seenId(i)); break; }
     }
@@ -606,7 +603,7 @@ export function tick(): void {
       const m = world(file.rows, { deposits: file.deposits, sites: file.sites.map((_s: unknown, i: number) => file.sites[(i + k) % 4]), rules: { stepsPerFuel: 1e12 } });
       for (let f = 0; f < 4; f++) {
         const d = await addDesign(m, f, CREW, { weapon: 1, sensor: 2 });
-        for (const role of [0, 1, 1]) m.apply([{ t: 'build', faction: f, designId: d, initData: [role] }]);
+        for (const role of [0, 1, 1]) m.apply([{ t: 'build', faction: f, designId: d, message: [role] }]);
       }
       return m;
     };
@@ -689,7 +686,7 @@ describe('what is known of the ground', () => {
   it('a bot from the factory starts with what its faction knows', async () => {
     const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
     const d = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(0, 0)); logi(2, terrain(20, 4)); }`);
-    m.apply([{ t: 'build', faction: 0, designId: d, initData: [] }]);
+    m.apply([{ t: 'build', faction: 0, designId: d }]);
     const recs = run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 3);
     const bot = m.state.units.find((u) => u.kind === 'bot')!;
     expect(Math.hypot(bot.x, bot.y)).toBeGreaterThan(3);    // too far to see the corner for itself

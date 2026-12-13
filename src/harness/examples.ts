@@ -127,18 +127,27 @@ export function tick(): void {
   go(roamX, roamY);
 }`;
 
-const RELAY = `// Relay: drives to the post in its per-bot data (two bytes: x, y), stays there, and repeats
+const RELAY = `// Relay: drives to the post its base gives it by touch (two bytes: x, y), stays there, and repeats
 // our signed words so they carry further. It also extends the linked view from the base.
 ${SIGNING}
 ${MOVING}
 let lastPayload: i32 = -1; let lastAt: i32 = -1000;
+let postX: i32 = -1; let postY: i32 = -1;
+
+// A touch packet can be read only on the tick it arrives, so the post is copied into variables. Any unit standing
+// next to this one can send it a packet, an enemy included, so only one from our own side counts: the game answers
+// touchFaction() truthfully (and touchFrom(), the sender's id, to tell the base from a bot of ours). Docked again,
+// it takes a new post the same way (touch_send).
+function orders(): void {
+  for (let i = 0; i < touchCount(); i++) {
+    if (touchFaction(i) == faction() && touchLen(i) >= 2) { postX = touchByte(i, 0); postY = touchByte(i, 1); }
+  }
+}
 
 export function tick(): void {
   listen(CH);
-  if (initLen() >= 2) {
-    const px = initByte(0), py = initByte(1);
-    if (posX() != px | posY() != py) go(px, py);
-  }
+  orders();
+  if (postX >= 0 && (posX() != postX | posY() != postY)) go(postX, postY);
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
     if (p < 0) continue;                                      // not ours, mixed, or stale
@@ -215,12 +224,47 @@ export function tick(): void {
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
+const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
+// It expects the blueprints miner, relay, raider in that order (slots 0, 1, 2): two miners to start, two more
+// as ore comes in, then raiders while ore and fuel allow, and another miner now and then to make up losses.
+// It also does everything the plain base program does on the radio.
+${SIGNING}
+const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_FUEL: u32 = 0xF0;
+const MINER: i32 = 0; const RAIDER: i32 = 2;
+let seq: u32 = 0;
+let miners: i32 = 0; let raiders: i32 = 0; let lastMiner: i32 = 0;
+function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
+
+function factory(): void {
+  if (queueLen() > 0 || blueprints() <= RAIDER) return;       // one build at a time; no blueprints, no factory
+  const ore = cargoOre();
+  if (miners < 4 || now() - lastMiner > 1500) {
+    if (ore >= blueprintCost(MINER) && buildBot(MINER) == 1) { miners++; lastMiner = now(); }
+    return;
+  }
+  if (ore >= blueprintCost(RAIDER) && fuel() >= 400 && buildBot(RAIDER) == 1) raiders++;
+}
+
+export function tick(): void {
+  const t = now();
+  if (t % 5 == 0) factory();
+  if (t % 10 == 3) {
+    const n = scan();
+    for (let i = 0; i < n; i++) {
+      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
+    }
+  }
+  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
+  if (t % 100 == 50) say(BEACON, 8);
+}`;
+
 export const EXAMPLES: Example[] = [
   { name: 'miner', kind: 'bot', about: 'Gathers ore and fuel and brings them home.',
     parts: { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
-  { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Per-bot data: [x, y].',
+  { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Give it the post as a message: [x, y].',
     parts: { drive: 1, tank: 1, solar: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns for fuel or on a signed alert.',
     parts: { drive: 2, tank: 2, solar: 0, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon and enemy alert.', parts: null, source: BASE },
+  { name: 'foreman', kind: 'base', about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
 ];

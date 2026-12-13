@@ -3,11 +3,14 @@
 import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
 
-export const REPLAY_VERSION = 1;
+/** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command). */
+export const REPLAY_VERSION = 2;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
   factions: { name: string; site: number; model: string; instructions?: string }[];
+  /** True for a one-shot match: agents were woken at tick 0 only. */
+  oneShot?: boolean;
 }
 export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string }
 /** Commands applied to the simulator at the start of this tick, in order. These are the match's only inputs. */
@@ -24,8 +27,9 @@ export type TickLine = { k: 'tick' } & TickRecord;
 export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
 export interface HashLine { k: 'hash'; t: number; h: string }
 /** `ranking`: faction numbers, best first (drawn factions in faction order). `places`: each faction's place, 0 best,
- *  shared by factions that drew; replays written before draws existed lack it. */
-export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[] }
+ *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
+ *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
+export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
 export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
 
 export interface Replay {

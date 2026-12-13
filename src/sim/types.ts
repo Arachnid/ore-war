@@ -30,10 +30,11 @@ export interface Unit {
   ore: number;        // cargo ore for a bot, ore store for a base
   cargoFuel: number;  // bots only
   facing: number; cooldown: number; tuned: number; towing: number;
-  stepAcc: number;    // steps not yet paid for in fuel
-  initData: number[];
-  /** The program, and its build data, that this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
-  firmware: number; firmwareData: number[];
+  /** Energy in hand, counted in program steps' worth (one fuel is `stepsPerFuel` of them). Above zero it is charge in a
+   *  solar bot's capacitor; below zero it is use not yet paid for, settled in whole units of fuel. */
+  energy: number;
+  /** The design whose program this bot writes when it flashes another. Loaded by its base; its own unless told otherwise. */
+  firmware: number;
   partsDesign: number;   // design whose parts this bot was built from (-1 for a base)
   programDesign: number; // design whose program it runs (-1 for none)
   believed: number;      // the program its own base last gave it; all that its owner is told
@@ -46,15 +47,16 @@ export interface Unit {
 export interface Wreck {
   id: number; faction: number; designId: number; x: number; y: number;
   ore: number; cargoFuel: number; cost: number; memory: Uint8Array; carriedBy: number;
-  /** The design it was built as, its program's module-level variables when it died, and the data it was built with. */
-  partsDesign: number; globals: [string, string][]; initData: number[];
+  /** The design it was built as, and its program's module-level variables when it died. */
+  partsDesign: number; globals: [string, string][];
   /** The firmware it carried to write to others. */
-  firmware: number; firmwareData: number[];
+  firmware: number;
 }
 /** `regen` and `cap` are set on fuel wells only. */
 export interface Deposit { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }
-export interface QueueItem { designId: number; initData: number[]; progress: number; cost: number; started: boolean; firmware?: number; firmwareData?: number[] }
-export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; firmwareData: number[]; memory: Uint8Array; globals: [string, string][]; initData: number[]; tick: number }
+/** `message`: bytes the base touch-sends the new bot, there on the first tick its program runs. */
+export interface QueueItem { designId: number; message?: number[]; progress: number; cost: number; started: boolean; firmware?: number }
+export interface Capture { id: number; fromFaction: number; designId: number; partsDesign: number; firmware: number; memory: Uint8Array; globals: [string, string][]; tick: number }
 export interface Heard { tick: number; ch: number; word: number; bearing: number; strength: number }
 /** Something a faction's own side knows happened. Shown to its agent. */
 export interface FactionEvent {
@@ -66,6 +68,8 @@ export interface FactionEvent {
 }
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
+  /** Bot designs the base holds for its own program to build and reflash from, by slot. Loaded with the base program. */
+  blueprints: number[];
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
@@ -79,7 +83,7 @@ export interface TickRecord {
   deposits: number[][]; // [x, y, amount] for deposits that changed this tick
   tx: number[][];      // [fromId, channel, word, power]
   rx: number[][];      // [toId, channel, wordReceived, bearing, strength] (arrives next tick)
-  touch: number[][];   // [fromId, toId, length]
+  touch: number[][];   // [fromId, toId, length]: sent by a program this tick (it arrives next tick), or by a base on its agent's order (read this tick)
   shots: number[][];   // [fromId, toId, damage]
   ev: SimEvent[];
   logs: [number, string][];
@@ -87,13 +91,15 @@ export interface TickRecord {
   steps: number[][];   // [id, steps]
 }
 
+/** `message` (build, reflash): bytes the base touch-sends the bot, in its touch inbox on the first tick its
+ *  program runs. `firmware`: the design the bot will write when it flashes another; left out, its own. */
 export type Command =
-  | { t: 'build'; faction: number; designId: number; initData: number[]; firmware?: number; firmwareData?: number[] }
+  | { t: 'build'; faction: number; designId: number; message?: number[]; firmware?: number }
   | { t: 'cancel'; faction: number; index: number }
-  | { t: 'baseProgram'; faction: number; designId: number }
-  /** initData: new per-bot data; left out, the bot keeps the data it has. */
-  | { t: 'reflash'; faction: number; unitId: number; designId: number; initData?: number[]; firmware?: number; firmwareData?: number[] }
-  /** New per-bot data for a docked bot, without touching its program or memory. */
-  | { t: 'setData'; faction: number; unitId: number; initData: number[] }
+  /** `blueprints`: the bot designs the base's program can build and reflash, by slot. Left out, the base keeps those it has. */
+  | { t: 'baseProgram'; faction: number; designId: number; blueprints?: number[] }
+  | { t: 'reflash'; faction: number; unitId: number; designId: number; message?: number[]; firmware?: number }
+  /** The base touch-sends a docked bot these bytes: read the next time the bot's program runs. */
+  | { t: 'touch'; faction: number; unitId: number; message: number[] }
   | { t: 'scrap'; faction: number; unitId: number };
 export interface CommandResult { ok: boolean; error?: string }

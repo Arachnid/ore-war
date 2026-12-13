@@ -1,0 +1,35 @@
+{
+  "map": "../maps/faultline.json",
+  "seed": 7,
+  "out": "../out/live-one-shot",
+  "oneShot": true,
+  "rules": {
+    "tickCap": 6000
+  },
+  "prep": {
+    "toolCalls": 80,
+    "outputTokens": 120000,
+    "contextTokens": 400000
+  },
+  "factions": [
+    {
+      "name": "red",
+      "adapter": "anthropic",
+      "model": "claude-opus-5-5",
+      "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY",
+      "vision": true,
+      "effort": "medium"
+    },
+    {
+      "name": "blue",
+      "adapter": "anthropic",
+      "model": "claude-opus-5-5",
+      "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY",
+      "vision": true,
+      "effort": "medium"
+    }
+  ],
+  "budgets": {
+    "maxTokensPerCall": 16000
+  }
+}
