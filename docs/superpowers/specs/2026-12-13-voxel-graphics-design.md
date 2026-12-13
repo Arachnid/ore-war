@@ -35,11 +35,11 @@ Four formats were mocked up, and two were trialled blind with Sonnet 5.5, Opus 5
 - **Blueprint:** mirrored vector shapes tagged by role, with the game drawing working parts at agent-chosen mounts. In the trial all three models followed the format exactly and the result was the crispest at map size, but fleets converged (two models independently drew teal arrowheads with orange chevrons).
 - **Voxel height map (chosen):** a colour grid and a height grid; the game stacks, lights and animates. In the trial all three fleets rendered well and had the most character. Two models followed the format exactly; one wrote a stray trailing comma and one cell where colour and height disagreed, both repairable. Weakness: murkier at map size than blueprint, answered here by a closer default zoom.
 
-The owner chose voxels ("Definitely voxels"). Trial sheets, briefs and raw outputs are in the project files under `ore-war/graphics-brainstorm/`.
+The owner chose voxels ("Definitely voxels"). The trial brief and the rendered voxel sheet are in [`docs/graphics-trial/`](../../graphics-trial/).
 
 ## 4. The look format
 
-A look is optional data on a saved design (bot or base).
+A look is optional data on a saved bot design. A faction has one base look, set with its livery (section 7).
 
 ```
 look: {
@@ -56,7 +56,7 @@ look: {
 
 Row 0 is the front (north). Character 0 is the far left edge; the last character is next to the centre line. Each cell is a solid column from the ground to its height.
 
-A base uses the same format at 24 by 24 (strings of 12), heights 0..8, no turret.
+The base look uses the same format at 24 by 24 (strings of 12), heights 0..8, no turret. It belongs to the faction, not to a base program: a library can hold several base programs and swap them mid-match, and the base should not change appearance when it does.
 
 Colour letters are roles, not colours:
 
@@ -75,7 +75,7 @@ Colour letters are roles, not colours:
 
 The agent models everything itself, including working parts (a cargo bin, a dish, solar panels, a hook). The one exception is the gun: it is the separate `turret` part so the game can aim it.
 
-Livery is set once per faction: `{ primary: "#rrggbb", accent: "#rrggbb" }`.
+Livery is set once per faction: `{ primary: "#rrggbb", accent: "#rrggbb", base: <look> }`, each part optional.
 
 ## 5. Team colour
 
@@ -102,8 +102,12 @@ The look arrives as a tool argument, so the model's API enforces JSON syntax; th
 
 ## 7. Where it fits in the harness
 
-- `save_design` gains an optional `look`. A new tool, `set_livery`, sets the faction's two colours. Both are available in prep and in matches, and both are saved in the prep file with the library.
-- The result of `save_design` lists any repairs and, where the model adapter supports images (as the map image already does), includes a small rendered picture of the unit: a close-up and its map-size appearance. Prep and one-shot wake-ups both get this, since both are ordinary tool turns. An agent that never looks still gets a valid unit.
+- `save_design` (bot designs) gains an optional `look`. Left out, the design keeps the look it has, so fixing a program never costs or wipes a look; `look: null` returns it to the default.
+- A new tool, `set_look({ design, look })`, changes a saved bot design's look alone, without resending its source. This is the cheap way to fix a look after seeing its preview.
+- A new tool, `set_livery({ primary, accent, base })`, sets the faction's colours and base look; any part left out is kept.
+- All three are available in prep and in matches and are saved in the prep file with the library.
+- Timing in a match: livery and the base look are read once, when the match starts. `set_livery` during a match takes effect from the next match, and its result says so. A bot design given a new look mid-match is registered as a new design line, as a re-saved design is today, so bots built afterwards wear it and living bots do not change.
+- The result of `save_design`, `set_look` and `set_livery` lists any repairs and, where the model adapter supports images (as the map image already does), includes a small rendered picture of the unit: a close-up and its map-size appearance. Prep and one-shot wake-ups both get this, since both are ordinary tool turns. An agent that never looks still gets a valid unit.
 - The rulebook (`src/harness/prompt.ts`) gains a short section, about the length of the trial brief, describing the format, the roles and the team-colour rule, and saying that looks are optional and cosmetic.
 - A bot keeps the look of the design it was built from for its whole life. A reflash changes its program, not its look, as it does not change its parts.
 - The example library's designs (miner, relay, raider, base) get looks, so the scripted baseline is not drawn with defaults. The prompt's syntax example is a deliberately dull shape, as in the trial, to avoid every fleet imitating it.
@@ -115,7 +119,7 @@ Accepted consequence: an agent can make a hauler look like a tank. Only spectato
 ## 8. What the game supplies
 
 - **Lighting and finish:** one light direction, shaded sides, a ground shadow. The agent supplies no shading.
-- **Motion:** smooth turning; turrets aim at what they shoot and recoil; `G` cells brighten while moving; a new bot rises out of the factory; a destroyed unit breaks into its own blocks and leaves a darkened heap as its wreck. Agents never write motion.
+- **Motion:** smooth turning; turrets aim at what they shoot and recoil; `G` cells brighten while moving; a new bot rises out of the factory; a destroyed unit breaks into blocks and leaves a heap as its wreck. The wreck is a generic heap tinted with the dead unit's faction primary, which needs no new replay data; a heap made of the unit's own blocks is a nice-to-have if the viewer can link wreck to unit cheaply. Agents never write motion.
 - **The map:** rock as raised blocks, water set below ground level, ground with slight variation, ore as crystals, fuel wells, all designed by us in the same block scale as units (a cell is 16 blocks wide).
 - **Carried over from the current viewer:** fog and remembered ground in a faction's view, ghosts of out-of-contact bots, health bars, radio pulses, shots, selection, labels, the inspector, the timeline, live following.
 - **Zoom:** the default zoom is closer than today's so the smallest units read; fit-to-map stays available.
@@ -138,6 +142,8 @@ Engine-independent, can start on approval:
 4. Replay carriage: looks on design lines, livery and team colour in the header; old replays still load and verify.
 5. Looks for the example library.
 6. A repeatable trial script: ask a model for a fleet through the real tool and render a sheet, to compare models and to catch a prompt change that hurts reliability.
+
+Gate before step 7: the owner looks at the sheet from step 6 and the example-library looks, drawn by the rasteriser at the reference map size of 48 pixels per cell (my call; today's cell is 32), and agrees they are not crude.
 
 After the engine decision:
 7. Units and bases drawn from looks, with team rings and turret aiming.

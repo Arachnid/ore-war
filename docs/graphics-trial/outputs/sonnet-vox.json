@@ -1,0 +1,49 @@
+{
+  "faction": "Iron Hornets",
+  "theme": "Amber and crimson hornet-striped armour with wedge noses and wasp-waisted hulls",
+  "livery": { "primary": "#e0a31c", "accent": "#c2301f" },
+  "units": {
+    "skirmisher": {
+      "name": "Stinger",
+      "colour": ["......AP","....DPPP","...DSPPP","...DSPPP","..DDSPPP","..DDSPPP","..DDSPPP","..DDSPPP","..DDSPPP","..DDSPPP","..DDSPPP","...DSPPP","...DAAAA","...DSPGG","....DSPP","....DDDD"],
+      "height": ["00000012","00001223","00012223","00012223","00112223","00112223","00112223","00112223","00112223","00112223","00112223","00012223","00012222","00012211","00001222","00001111"],
+      "turret": {
+        "colour": ["...L","...L","..PL",".PPP","SPPP","SPPP","SPPA",".SPP"],
+        "height": ["0001","0001","0112","0222","1222","1222","1223","0122"],
+        "pivot_row": 5,
+        "mount_row": 7
+      }
+    },
+    "heavy": {
+      "name": "Queen Mauler",
+      "colour": ["DDAAAAAA","DDPPPPPP","DDSPPPPP","DDSPPPPP","DDSPPPWW","DDSPPPPP","DDSPPPPP","DDSPAAAA","DDSPAAAA","DDSPPPPP","DDSPPPPP","DDSPPPPP","DDSSSSSS","DDSDGGDD","DDSSSSSS","DDDDDDDD"],
+      "height": ["11222222","22333333","22333444","22333444","22333444","22333444","22333444","22333444","22333444","22333444","22333444","22333444","22333333","22223322","22222222","11111111"],
+      "turret": {
+        "colour": [".L..",".L..",".L..","PLPP","PPPP","SPPP","SPPA","SPPP",".SPP"],
+        "height": ["0200","0200","0200","2233","2333","2333","2333","2233","0223"],
+        "pivot_row": 5,
+        "mount_row": 8
+      }
+    },
+    "hauler": {
+      "name": "Drone Carrier",
+      "colour": ["...DPPPP","..DPWWWW","..DPWWWW","..DPPPPP","..DAAAAA","..DPDDDD","..DPDOOO","..DPDOOO","..DPDOOO","..DPDDOO","..DPDDDD","..DAAAAA","..DSSSSS","..DSSSSS","..DSSSSS","..DDDDDD"],
+      "height": ["00012222","00122333","00122333","00122222","00133333","00133111","00133222","00133222","00133222","00133122","00133111","00133333","00122222","00122222","00122222","00111111"],
+    },
+    "scout": {
+      "name": "Gnat",
+      "colour": ["........","........","........","......AA","....DPPP","....DPWW","....DPWW","....DPPL","....DSPP","....DSPP","....DSGG","....DDDD","........","........","........","........"],
+      "height": ["00000000","00000000","00000000","00000011","00001222","00001223","00001223","00001224","00001222","00001222","00001211","00001111","00000000","00000000","00000000","00000000"]
+    },
+    "relay": {
+      "name": "Hive Beacon",
+      "colour": ["........","....LLLL","...LAAAA","...LAAAG","...LAAAA","....LLLL","...SPPPP","BBBSPPPP","BBBSPAAA","BBBSPAAA","BBBSPPPP","..DSPPPP","..DDSPPP","...DDDDD","........","........"],
+      "height": ["00000000","00005555","00054444","00054445","00054444","00005555","00022222","22233333","22233333","22233333","22233333","00123333","00112222","00011111","00000000","00000000"]
+    },
+    "tug": {
+      "name": "Drag Wasp",
+      "colour": ["..DDPPPP","..DPPPPP","..DPWWWW","..DPWWWW","..DPPPPP","..DSPPPP","..DSSSSS","..DSLLLL","..DSSSSS","..DSAAAA","..DSSSSS","..DSAAAA","..DSSSSS","....DSSS","....LLLL","....LL.."],
+      "height": ["00112222","00122333","00124444","00124444","00124444","00123333","00122222","00122333","00122222","00122222","00122222","00122222","00122222","00001222","00002222","00001100"]
+    }
+  }
+}
