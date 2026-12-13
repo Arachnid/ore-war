@@ -1,0 +1,10 @@
+{
+  "maps": ["../maps/faultline.json", "../maps/highlands.json"],
+  "seeds": 8,
+  "ticks": 6000,
+  "out": "../out/rate",
+  "entries": [
+    { "model": "examples", "preps": ["examples"] },
+    { "model": "your-model", "preps": ["../out/one-shot/prep-red.json", "../out/one-shot/prep-blue.json"] }
+  ]
+}

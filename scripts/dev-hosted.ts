@@ -4,11 +4,13 @@
 //
 // It serves the built pages on the Worker's routes (`/`, `/new`, `/m/<id>`) and the Worker's API (src/server/api.ts),
 // and runs real matches: one runner process per match (`src/server/main.ts` on a free port), whose event stream it
-// relays to watchers over WebSocket in the shapes MatchRoom uses. Finished replays are kept under out/hosted/; the
-// index of matches is in memory and gone when this stops.
+// relays to watchers over WebSocket in the shapes MatchRoom uses. Finished replays are kept under out/hosted/, and
+// beside each the notes and shots of its commentary, if it asked for one; the index of matches is in memory and
+// gone when this stops.
 //
 // What it is not: it has no rate limit, no accounts and no protection beyond listening on 127.0.0.1 only; nothing
-// here is meant to face the internet. RUNNER_ALLOW_PRIVATE=1 lets model endpoints be plain http on this machine.
+// here is meant to face the internet. Model factions need an AI Gateway in the environment (CLOUDFLARE_ACCOUNT_ID
+// and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -21,8 +23,9 @@ import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
-import type { RunnerEvent, StatusEvent } from '../src/server/protocol';
+import { notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
+import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
+import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage } from '../src/server/ratings';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -35,8 +38,8 @@ export interface HostedOptions {
   dist?: string;
   /** Where finished replays go. Default: out/hosted. */
   outDir?: string;
-  /** Let model endpoints be http and on private addresses (the runners get RUNNER_ALLOW_PRIVATE=1). */
-  allowPrivate?: boolean;
+  /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
+  runnerEnv?: Record<string, string>;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -50,13 +53,13 @@ export interface Hosted { url: string; port: number; outDir: string; close(): Pr
 class ChildRunner implements RunnerTarget {
   private child: ChildProcess | null = null;
   private base = '';
-  constructor(private allowPrivate: boolean, private log: (line: string) => void) {}
+  constructor(private runnerEnv: Record<string, string>, private log: (line: string) => void) {}
 
   boot(): Promise<void> {
     return new Promise((ok, fail) => {
       const child = spawn(process.execPath, ['--import', 'tsx', 'src/server/main.ts'], {
         cwd: ROOT, stdio: ['ignore', 'pipe', 'pipe'],
-        env: { ...process.env, PORT: '0', HOST: '127.0.0.1', RUNNER_ALLOW_PRIVATE: this.allowPrivate ? '1' : '' },
+        env: { ...process.env, ...this.runnerEnv, PORT: '0', HOST: '127.0.0.1' },
       });
       this.child = child;
       let text = '';
@@ -91,6 +94,11 @@ interface Match {
   /** The events have been dropped: `/live` answers 410. */
   purged: boolean;
   replayFile: string | null;
+  /** For the ratings: whether the match may count, and why the runner ended it early. */
+  rateable: boolean; stopped: string | null;
+  /** The runner's latest word on the commentary, and its files once saved. */
+  told: CommentaryStatus | null;
+  files: { notes: string | null; shots: string | null };
 }
 
 const isOver = (m: Match): boolean => m.info.status === 'done' || m.info.status === 'failed';
@@ -98,7 +106,7 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), allowPrivate = !!o.allowPrivate;
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
   const matches = new Map<string, Match>();
   mkdirSync(outDir, { recursive: true });
 
@@ -134,11 +142,20 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
         if (line.k === 'header') line.factions.forEach((f, i) => { if (info.factions[i] && f.model) info.factions[i].model = f.model; });
       }
     } else if (event.type === 'status') {
-      if (event.phase === 'prep' || event.phase === 'running') info.status = event.phase;
+      if (event.phase === 'prep' || event.phase === 'running' || event.phase === 'commentary') info.status = event.phase;
+      if (info.commentary && event.commentary) {
+        m.told = event.commentary;
+        info.commentary.usd = event.commentary.usd;
+        if (event.commentary.message) info.commentary.error = event.commentary.message.slice(0, 300);
+        if (event.commentary.state === 'failed') info.commentary.state = 'failed';
+      }
       info.ticks = Math.max(info.ticks, event.tick, event.result?.ticks ?? 0);
       info.tickCap = event.tickCap;
       info.spend = event.spend;
-      if (event.result) info.factions.forEach((f, i) => { f.place = event.result!.places[i] ?? null; });
+      if (event.result) {
+        info.factions.forEach((f, i) => { f.place = event.result!.places[i] ?? null; });
+        m.stopped = event.result.stopped ?? null;
+      }
       m.events = m.events.filter((e) => e.type !== 'status'); // only the latest is worth keeping
     } else {
       info.error = event.message.slice(0, 300);
@@ -163,6 +180,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
         for await (const event of m.client.events(m.lastSeq + 1)) {
           failures = 0;
           handle(m, event);
+          // The match is over and its commentary begins: the replay is final, so it is kept now, whatever follows.
+          if (event.type === 'status' && event.phase === 'commentary' && !m.replayFile) await saveReplay(m).catch(() => {});
           if (event.type === 'status' && (event.phase === 'done' || event.phase === 'failed')) return finish(m, event.phase, event.message ?? null);
         }
       } catch { /* counted below */ }
@@ -171,28 +190,70 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
   }
 
+  async function saveReplay(m: Match): Promise<void> {
+    const response = await m.client.replay();
+    if (!response.ok) throw new Error(`the runner answered ${response.status}`);
+    const file = join(outDir, `${m.info.id}.replay.gz`);
+    writeFileSync(file, Buffer.from(await response.arrayBuffer()));
+    m.replayFile = file;
+    m.info.replayUrl = replayPath(m.info.id);
+  }
+
   async function finish(m: Match, outcome: 'done' | 'failed', why: string | null): Promise<void> {
     if (isOver(m)) return;
-    const info = m.info;
+    const info = m.info, c = info.commentary;
+    if (outcome === 'failed' && info.status === 'commentary' && c) {
+      // The match was over; only its commentary is lost.
+      outcome = 'done';
+      c.state = 'failed';
+      c.error = `the commentary was lost: ${why ?? 'the runner failed'}`;
+      why = null;
+    }
     // The replay: complete when the match is done; whatever the runner still has when it failed.
-    try {
-      const response = await m.client.replay();
-      if (!response.ok) throw new Error(`the runner answered ${response.status}`);
-      const file = join(outDir, `${info.id}.replay.gz`);
-      writeFileSync(file, Buffer.from(await response.arrayBuffer()));
-      m.replayFile = file;
-    } catch (e) {
-      if (outcome === 'done') { outcome = 'failed'; why = `the replay could not be saved: ${(e as Error).message}`; }
+    if (!m.replayFile) {
+      try { await saveReplay(m); }
+      catch (e) { if (outcome === 'done') { outcome = 'failed'; why = `the replay could not be saved: ${(e as Error).message}`; } }
+    }
+    // The commentary's files, beside the replay, when the runner says it has them.
+    if (c && c.state === 'running') {
+      if (outcome === 'done' && m.told?.state === 'done') {
+        try {
+          for (const what of ['notes', 'shots'] as const) {
+            if (!(what === 'notes' ? m.told.hasNotes : m.told.hasShots)) continue;
+            const response = await m.client.file(what);
+            if (!response.ok) throw new Error(`the runner answered ${response.status} for the ${what}`);
+            const text = await response.text();
+            JSON.parse(text);
+            const file = join(outDir, `${info.id}.${what}.json`);
+            writeFileSync(file, text);
+            m.files[what] = file;
+          }
+          c.state = 'done';
+        } catch (e) {
+          c.state = m.files.notes || m.files.shots ? 'done' : 'failed';
+          c.error = `the commentary could not be saved: ${(e as Error).message}`;
+        }
+        c.notesUrl = m.files.notes ? notesPath(info.id) : null;
+        c.shotsUrl = m.files.shots ? shotsPath(info.id) : null;
+      } else {
+        c.state = 'failed';
+        c.error ??= outcome === 'failed' ? 'the match failed, so no commentary was written' : 'the runner said nothing of the commentary';
+      }
     }
     // Tell the watchers, unless the runner's own last word already did.
-    const said = m.events.some((e) => e.type === 'status' && (JSON.parse(e.data) as StatusEvent).phase === 'failed');
-    if (outcome === 'failed' && !said) {
-      handle(m, { seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: info.ticks, tickCap: info.tickCap ?? 0, spend: info.spend ?? [], spendUsd: 0, message: why ?? 'the match failed' });
+    const said = m.events.some((e) => e.type === 'status' && (JSON.parse(e.data) as StatusEvent).phase === outcome);
+    if (!said && (outcome === 'failed' || c)) {
+      handle(m, {
+        seq: m.lastSeq + 1, type: 'status', phase: outcome, tick: info.ticks, tickCap: info.tickCap ?? 0, spend: info.spend ?? [], spendUsd: 0,
+        ...(outcome === 'failed' ? { message: why ?? 'the match failed' }
+          : { commentary: { model: c!.model, round: 0, toolCalls: 0, outputTokens: 0, notes: 0, shots: 0, usd: null, ...m.told, state: 'failed' as const, message: c!.error ?? 'the commentary failed' } }),
+      });
     }
     info.error = outcome === 'failed' ? (why ?? info.error ?? 'the match failed') : null;
     info.replayUrl = m.replayFile ? replayPath(info.id) : null;
     info.finished = Date.now();
     info.status = outcome;
+    info.rated = counts({ rateable: m.rateable, done: outcome === 'done', stopped: m.stopped, places: info.factions.map((f) => f.place) });
     log(`match ${info.id}: ${outcome}${info.error ? `: ${info.error}` : ''}`);
     for (const ws of m.sockets) ws.close('match over');
     await m.target.halt();
@@ -202,21 +263,24 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The API ----
 
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
-    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits, allowPrivate);
+    const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
-    const target = new ChildRunner(allowPrivate, log);
+    const target = new ChildRunner(runnerEnv, log);
     const m: Match = {
       info: {
         id, status: 'starting', created: Date.now(), finished: null, map: request.map, seed: request.seed, ticks: 0, tickCap: request.rules?.tickCap ?? null,
         factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })),
-        spend: null, public: isPublic, replayUrl: replayPath(id), error: null,
+        spend: null, public: isPublic, rated: rateable(request.factions, isPublic), replayUrl: replayPath(id), error: null,
+        // Of the commentator only its model's name is kept, as of a faction.
+        commentary: request.commentary ? { state: 'running', model: request.commentary.model, usd: null, error: null, notesUrl: null, shotsUrl: null } : null,
       },
-      stopToken, target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null,
+      stopToken, target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null, rateable: rateable(request.factions, isPublic), stopped: null,
+      told: null, files: { notes: null, shots: null },
     };
     matches.set(id, m);
     try {
-      await m.client.start(request); // the request, keys and all, goes to the runner and is kept nowhere here
+      await m.client.start(request);
     } catch (e) {
       await target.halt();
       matches.delete(id);
@@ -252,6 +316,14 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     res.end(bytes);
   }
 
+  /** `GET /api/matches/:id/notes` and `/shots`: the commentary's files, as JSON. */
+  function commentaryFile(m: Match, what: 'notes' | 'shots', res: http.ServerResponse): void {
+    const file = m.files[what], c = m.info.commentary;
+    if (!file) return fail(res, 404, !c ? 'this match has no commentary' : c.state === 'running' ? `there are no ${what} yet` : `this match has no ${what}`);
+    res.writeHead(200, { 'content-type': 'application/json', 'x-content-type-options': 'nosniff', 'cache-control': 'no-store' });
+    res.end(readFileSync(file));
+  }
+
   async function stop(m: Match, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     req.resume();
     const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(m.stopToken);
@@ -261,8 +333,16 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     json(res, 202, { ok: true } satisfies StopReply);
   }
 
-  async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+  /** The ratings from the matches in memory, as the Worker works them out from D1. */
+  const ratings = () => rateAll([...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })));
+
+  async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
+    if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
+    if (path === '/api/ratings/model' && method === 'GET') {
+      const found = modelRatingPage(ratings(), query.get('name') ?? '');
+      return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
+    }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res);
       if (method === 'GET') return gallery(res);
@@ -274,9 +354,11 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (!m) return fail(res, 404, 'no such match');
     if (action === undefined && method === 'GET') return json(res, 200, m.info);
     if (action === '/replay' && method === 'GET') return replay(m, res);
+    if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(m, action === '/notes' ? 'notes' : 'shots', res);
     if (action === '/stop' && method === 'POST') return stop(m, req, res);
+    if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings(), m.info.id));
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
-    fail(res, action === undefined || ['/live', '/replay', '/stop'].includes(action) ? 405 : 404, 'not found');
+    fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop'].includes(action) ? 405 : 404, 'not found');
   }
 
   /** `GET /api/matches/:id/live?from=`: what the match has from `from` on, then live events; as MatchRoom's catchUp. */
@@ -306,8 +388,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The pages ----
 
   function page(res: http.ServerResponse, url: URL): void {
-    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/gallery.html');
-    // As the Worker's assets do: `/new` is new.html.
+    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/home.html');
+    // As the Worker's assets do: `/new` is new.html, `/matches` is matches.html.
     const file = [resolve(dist, `.${to}`), resolve(dist, `.${to}.html`)].find((f) => f.startsWith(dist + sep) && existsSync(f) && statSync(f).isFile());
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
@@ -317,7 +399,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://local');
     if (!url.pathname.startsWith('/api/')) return page(res, url);
-    api(req, res, url.pathname).catch((e) => {
+    api(req, res, url.pathname, url.searchParams).catch((e) => {
       if (e instanceof BadRequest) return fail(res, e.status, e.message);
       log(`${req.method} ${url.pathname}: ${(e as Error).message}`); // never the request: it may carry keys
       if (!res.headersSent) fail(res, 500, 'something went wrong'); else res.end();
@@ -336,11 +418,10 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  if (!existsSync(join(ROOT, 'viewer', 'dist', 'gallery.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
-  const allowPrivate = process.env.RUNNER_ALLOW_PRIVATE === '1';
-  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, allowPrivate, log: console.log }).then((h) => {
+  if (!existsSync(join(ROOT, 'viewer', 'dist', 'home.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
+  void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, log: console.log }).then((h) => {
     console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);
-    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.${allowPrivate ? ' Model endpoints may be private addresses (RUNNER_ALLOW_PRIVATE=1).' : ''}`);
+    console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.`);
     const stop = () => { void h.close().then(() => process.exit(0)); };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);
   });

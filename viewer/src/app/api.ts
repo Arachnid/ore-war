@@ -1,13 +1,16 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { cutPath, matchPath, watchPath, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import type { NotesFile } from '../../../src/commentary/notes';
+import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
-export type { AdapterName as Adapter, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo };
+export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
+export type { CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 export const API = '/api';
 
-/** The app's own addresses, in one place. `watch` is the viewer's live and explorer page. */
-export const ROUTES = { gallery: '/', newMatch: '/new', watch: watchPath };
+/** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
+ *  playing the commentator's cut of the match. */
+export const ROUTES = { home: '/', gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -39,6 +42,40 @@ export async function listMatches(cursor?: string | null, doFetch: Fetch = theFe
   const list = await json<GalleryPage>(doFetch, `${API}/matches${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: { accept: 'application/json' } });
   if (!list || !Array.isArray(list.matches)) throw new ApiError('The server sent an answer this page could not read.', 200);
   return list;
+}
+
+/** The standings: every rated model, best first. */
+export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPage> {
+  const page = await json<RatingsPage>(doFetch, ratingsPath, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.models)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
+}
+
+/** One model's rating, its position and its rated matches, newest first. A model with none is a 404. */
+export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
+  const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
+  if (!page || !page.model || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
+}
+
+/** One match as the API has it. A match that does not exist is a 404. */
+export async function getMatch(id: string, doFetch: Fetch = theFetch): Promise<MatchInfo> {
+  const info = await json<MatchInfo>(doFetch, matchPath(encodeURIComponent(id)), { headers: { accept: 'application/json' } });
+  if (!info || typeof info.id !== 'string' || !Array.isArray(info.factions)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return info;
+}
+
+/** What a match did to its models' ratings; nothing for a match that is not rated. */
+export async function getMatchRatings(id: string, doFetch: Fetch = theFetch): Promise<MatchRatingsPage> {
+  const page = await json<MatchRatingsPage>(doFetch, matchRatingsPath(encodeURIComponent(id)), { headers: { accept: 'application/json' } });
+  return { changes: page && Array.isArray(page.changes) ? page.changes : [] };
+}
+
+/** A match's commentary notes, from the address the match gives for them. They are a model's words: show them as text. */
+export async function getNotes(url: string, doFetch: Fetch = theFetch): Promise<NotesFile> {
+  const file = await json<NotesFile>(doFetch, url, { headers: { accept: 'application/json' } });
+  if (!file || !Array.isArray(file.notes)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return file;
 }
 
 /** Starts a match. The request, key included, goes in the body only. */

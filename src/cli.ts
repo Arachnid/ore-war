@@ -1,5 +1,6 @@
-// arena prep | run | view | verify | commentate | render
+// arena prep | run | rate | view | verify | commentate | render
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
@@ -7,13 +8,13 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
 import { HARNESS, type Budgets, type CommentaryBudgets, type Rules } from './config';
-import { AnthropicAdapter } from './harness/adapters/anthropic';
-import { OpenAiAdapter } from './harness/adapters/openai';
+import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
-import { readPrep, writePrep, type PrepFile } from './harness/library';
+import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
+import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
@@ -54,11 +55,32 @@ export interface CommentatorConfig {
   instructions?: string;
 }
 
+/** What `arena rate` reads: setups to play against each other over a schedule of games, with no model called. */
+export interface RateConfig {
+  /** Map files, relative to the config. Two or more for a series whose verdicts can count towards ratings. */
+  maps: string[];
+  /** Seeds per map (default 8); each is played from both sites. */
+  seeds?: number;
+  /** The first seed (default 1). */
+  seed?: number;
+  /** Length of every game. Default: the rules' tick cap. */
+  ticks?: number;
+  rules?: Partial<Rules>; out?: string;
+  /** True: a model's own preps also play each other. Such pairs show how much one model's preps differ; they never count towards a rating. */
+  sameModel?: boolean;
+  /** Each model with its prep files, relative to the config. The prep `"examples"` is the built-in example setup. */
+  entries: { model: string; preps: string[] }[];
+}
+
 const USAGE = `Usage:
   arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>] [--one-shot true|false]
                                                                      play a match, or a series if the config says so;
                                                                      one-shot wakes each agent once, at tick 0
   arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
+  arena rate <series.json> [--out <dir>] [--seeds <n>] [--ticks <n>] [--same-model true|false]
+                                                                     play prepared setups against each other over many
+                                                                     seeds, both sites and every map, with no model
+                                                                     calls; writes series.json and series.md
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -86,8 +108,7 @@ function loaded(path: string, flags: Record<string, string>) {
     if (!f || typeof f.name !== 'string' || !f.name) throw new UserError('config: every faction needs a name');
     if (names.has(f.name)) throw new UserError(`config: two factions are called "${f.name}"`);
     names.add(f.name);
-    if (!['scripted', 'openai', 'anthropic'].includes(f.adapter)) throw new UserError(`config: faction "${f.name}": adapter must be "scripted", "openai" or "anthropic"`);
-    if (f.adapter !== 'scripted' && !f.model) throw new UserError(`config: faction "${f.name}" needs a model`);
+    checkEndpoint(f, `faction "${f.name}"`, true);
   }
   try { loadMap(map, cfg.factions.length); } catch (e) { throw new UserError(`map ${mapPath}: ${(e as Error).message}`); }
   const rules: Partial<Rules> = { ...cfg.rules, ...(flags.ticks ? { tickCap: int(flags.ticks, '--ticks') } : {}) };
@@ -96,17 +117,41 @@ function loaded(path: string, flags: Record<string, string>) {
 }
 const int = (s: string, what: string): number => { const n = Number(s); if (!Number.isInteger(n) || n < 0) throw new UserError(`${what} must be a whole number`); return n; };
 
-/** The key is read from the environment here and goes nowhere but the adapter and the scrub list. */
-function keyOf(f: EndpointConfig, who: string): string {
-  const env = f.apiKeyEnv ?? (f.adapter === 'anthropic' ? 'ANTHROPIC_API_KEY' : 'OPENAI_API_KEY');
-  const key = process.env[env];
-  if (!key) throw new UserError(`${who}: environment variable ${env} is not set. It should hold the API key for ${f.model}.`);
-  return key;
+/** What is wrong with a model named in a config, said so that the old adapter names explain themselves. */
+function checkEndpoint(f: EndpointConfig, who: string, scriptedToo: boolean): void {
+  const old = (f.adapter as string) === 'anthropic' || (f.adapter as string) === 'openai';
+  if (f.adapter !== 'gateway' && !(scriptedToo && f.adapter === 'scripted')) {
+    throw new UserError(`config: ${who}: adapter must be ${scriptedToo ? '"scripted" or ' : ''}"gateway"`
+      + (old ? ` ("${f.adapter}" is gone: every model is now called through Cloudflare AI Gateway, by its catalogue name, such as "anthropic/claude-opus-5.5")` : ''));
+  }
+  if (f.adapter === 'scripted') return;
+  if (!f.model || typeof f.model !== 'string') throw new UserError(`config: ${who} needs a model`);
+  if (!f.baseUrl && !MODEL_ID.test(f.model)) throw new UserError(`config: ${who}: "${f.model}" is not a model name the gateway takes. Use the name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5", or "custom-{slug}/{model}" for a custom provider.`);
 }
-function adapterFor(f: EndpointConfig, key: string): ModelAdapter {
-  return f.adapter === 'anthropic'
-    ? new AnthropicAdapter({ model: f.model!, apiKey: key, baseUrl: f.baseUrl, effort: f.effort, thinking: f.thinking, refusalFallback: f.refusalFallback, timeoutMs: f.timeoutMs })
-    : new OpenAiAdapter({ model: f.model!, apiKey: key, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', maxTokensParam: f.maxTokensParam, timeoutMs: f.timeoutMs });
+/** The gateway the environment names, if any. Read only when a model needs it: a scripted match must not fail
+ *  because a Cloudflare token for something else is half-set in the environment. */
+type GatewaySource = () => GatewayConfig | null;
+function gatewayOf(): GatewaySource {
+  let found: GatewayConfig | null | undefined;
+  return () => {
+    if (found === undefined) { try { found = gatewayFromEnv(process.env); } catch (e) { throw new UserError((e as Error).message); } }
+    return found;
+  };
+}
+/** One model's adapter. Anything secret is read from the environment here and goes nowhere but the adapter and
+ *  `secrets`, the list of what must not be written or logged. */
+function adapterFor(f: EndpointConfig, who: string, source: GatewaySource, secrets: string[]): ModelAdapter {
+  let apiKey: string | undefined, gateway: GatewayConfig | null = null;
+  if (f.baseUrl) {
+    apiKey = f.apiKeyEnv ? process.env[f.apiKeyEnv] : undefined;
+    if (f.apiKeyEnv && !apiKey) throw new UserError(`${who}: environment variable ${f.apiKeyEnv} is not set. It should hold the API key for ${f.model}.`);
+    if (apiKey) secrets.push(apiKey);
+  } else {
+    gateway = source();
+    if (!gateway) throw new UserError(`${who}: no AI Gateway is set to call ${f.model} through. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN (a token with Workers AI Read), and AI_GATEWAY_ID if the gateway is not "default".`);
+    if (gateway.token && !secrets.includes(gateway.token)) secrets.push(gateway.token);
+  }
+  return makeAdapter({ model: f.model!, baseUrl: f.baseUrl, apiKey, effort: f.effort, maxTokensParam: f.maxTokensParam, timeoutMs: f.timeoutMs, metadata: { app: 'ore-war-cli', who } }, gateway);
 }
 const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resolve(dir, f.prep) : join(out, `prep-${f.name}.json`));
 
@@ -114,18 +159,18 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
   const { cfg, dir, map, rules, out, seed } = loaded(args[0], flags);
   const oneShot = flags['one-shot'] !== undefined ? flags['one-shot'] !== 'false' : !!cfg.oneShot;
   const budgets = { ...(oneShot ? ONE_SHOT_BUDGETS : DEFAULT_BUDGETS), ...cfg.budgets };
+  const gateway = gatewayOf();
   const secrets: string[] = [];
   const factions: FactionSetup[] = cfg.factions.map((f) => {
     if (f.adapter === 'scripted') return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent(oneShot ? oneShotPolicy : undefined) };
-    const key = keyOf(f, `faction "${f.name}"`);
-    secrets.push(key);
+    const adapter = adapterFor(f, `faction "${f.name}"`, gateway, secrets);
     const p = prepPath(f, dir, out);
     let prep: PrepFile | null = null;
     if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
       name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
-      makeAgent: (system) => new LlmAgent(adapterFor(f, key), { system, model: f.model!, vision: !!f.vision, budgets }),
+      makeAgent: (system) => new LlmAgent(adapter, { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });
   mkdirSync(out, { recursive: true });
@@ -191,12 +236,14 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   }
   mkdirSync(out, { recursive: true });
   let failed = 0;
+  const gateway = gatewayOf();
   for (const f of todo) {
-    const key = keyOf(f, `faction "${f.name}"`);
-    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
+    const secrets: string[] = [];
+    const agent = new LlmAgent(adapterFor(f, `faction "${f.name}" prep`, gateway, secrets), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
-    const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
-    if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
+    let file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
+    // An endpoint may echo the token or key in its error, and the transcript holds whatever the model and its tools said.
+    if (secrets.length) file = JSON.parse(scrubber(secrets)(JSON.stringify(file))) as typeof file;
     const path = prepPath(f, dir, out);
     mkdirSync(dirname(path), { recursive: true });
     writePrep(path, file);
@@ -205,6 +252,71 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
     if (file.usage) log(`${f.name}: prep used ${describeUsage(file.usage, usd(file.usage, f.price ?? PRICES[f.model ?? '']))}`);
   }
   return failed ? 1 : 0;
+}
+
+/** A rated series (src/harness/rate.ts): every pair of setups from different models, over the whole schedule. */
+async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const path = args[0];
+  if (!path) throw new UserError(USAGE);
+  if (!existsSync(path)) throw new UserError(`no such config file: ${path}`);
+  let cfg: RateConfig;
+  try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
+  const dir = dirname(resolve(path));
+  if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
+  const maps = cfg.maps.map((m) => {
+    const file = resolve(dir, m);
+    if (!existsSync(file)) throw new UserError(`no such map file: ${file}`);
+    try { const map = JSON.parse(readFileSync(file, 'utf8')) as MapFile; loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
+  });
+  if (new Set(maps.map((m) => m.name)).size !== maps.length) throw new UserError('config: two maps have the same name');
+  const whole = (v: unknown, what: string, min: number): number | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min) throw new UserError(`config: ${what} must be a whole number, ${min} or more`);
+    return v;
+  };
+  const seeds = flags.seeds ? int(flags.seeds, '--seeds') : whole(cfg.seeds, '"seeds"', 1) ?? SERIES.seeds;
+  if (seeds < 1) throw new UserError('--seeds must be 1 or more');
+  const ticks = flags.ticks ? int(flags.ticks, '--ticks') : whole(cfg.ticks, '"ticks"', 1);
+  const firstSeed = whole(cfg.seed, '"seed"', 0) ?? 1;
+  const sameModel = flags['same-model'] !== undefined ? flags['same-model'] !== 'false' : !!cfg.sameModel;
+  if (!Array.isArray(cfg.entries) || !cfg.entries.length) throw new UserError('config: "entries" must list each model with its prep files: [{ "model": "...", "preps": ["prep-a.json"] }]');
+  const entries: SeriesEntry[] = [];
+  const models = new Set<string>();
+  for (const e of cfg.entries) {
+    if (!e || typeof e.model !== 'string' || !e.model) throw new UserError('config: every entry needs a model');
+    if (models.has(e.model)) throw new UserError(`config: two entries are for the model "${e.model}"; list all its preps in one`);
+    models.add(e.model);
+    if (!Array.isArray(e.preps) || !e.preps.length || e.preps.some((p) => typeof p !== 'string' || !p)) throw new UserError(`config: entry "${e.model}" needs "preps", a list of prep files`);
+    for (const [k, p] of e.preps.entries()) {
+      const id = `${e.model}#${k + 1}`;
+      if (p === 'examples') { entries.push({ ...exampleEntry(await Library.withExamples(), id), model: e.model }); continue; }
+      const file = resolve(dir, p);
+      if (!existsSync(file)) throw new UserError(`no such prep file: ${file}`);
+      const bytes = readFileSync(file);
+      let lib: Library;
+      try { lib = await Library.fromFile(JSON.parse(bytes.toString('utf8')) as PrepFile); } catch (err) { throw new UserError(`${file}: ${(err as Error).message}`); }
+      if (!lib.baseProgram) log(`${id} (${basename(file)}) has no base program: its base will build nothing`);
+      entries.push(prepEntry(lib, { id, model: e.model, prep: basename(file), hash: createHash('sha256').update(bytes).digest('hex') }));
+    }
+  }
+  if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
+  const out = resolve(flags.out ?? (cfg.out ? resolve(dir, cfg.out) : join(dir, 'out')));
+  const options = { maps, seeds, firstSeed, rules: cfg.rules, ...(ticks === undefined ? {} : { ticks }), sameModel };
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  let series;
+  try {
+    series = playSeries(entries, options, {
+      onPair: (p, k, of) => log(`pair ${k + 1} of ${of}: ${p.a} v ${p.b}: ${p.wins}-${p.draws}-${p.losses}, win rate ${pct(p.score)} (${pct(p.interval.lo)} to ${pct(p.interval.hi)}), margin ${p.margin.mean} hp: ${p.verdict === 'ahead' ? `${p.a} ahead` : p.verdict === 'behind' ? `${p.b} ahead` : 'not separated'}`),
+    });
+  } catch (e) { throw new UserError((e as Error).message); }
+  if (!series.pairs.length) throw new UserError('nothing to play: every setup is from the same model. Add another model, or set "sameModel": true to compare one model\'s preps.');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'series.json'), JSON.stringify(series, null, 1));
+  writeFileSync(join(out, 'series.md'), describeSeries(series));
+  for (const m of series.models) log(`${m.a} v ${m.b}: ${m.wins}-${m.draws}-${m.losses} over ${m.n} games, win rate ${pct(m.score)} (${pct(m.interval.lo)} to ${pct(m.interval.hi)}); prep pairs ${m.series.ahead}-${m.series.even}-${m.series.behind}`);
+  if (series.pairs.some((p) => !qualifies(p))) log(`note: too few games or maps for a rating: a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites`);
+  log(`series: ${series.pairs.length} pair(s), ${series.games} games each  ->  ${join(out, 'series.json')}, ${join(out, 'series.md')}`);
+  return 0;
 }
 
 async function verify(args: string[], log: Log): Promise<number> {
@@ -226,9 +338,8 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   let cfg: CommentatorConfig;
   try { cfg = JSON.parse(readFileSync(flags.config, 'utf8')); } catch (e) { throw new UserError(`${flags.config} is not valid JSON: ${(e as Error).message}`); }
   const c = cfg?.commentator;
-  if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "anthropic", "model": "...", "apiKeyEnv": "..." }');
-  if (c.adapter !== 'openai' && c.adapter !== 'anthropic') throw new UserError('config: commentator: adapter must be "openai" or "anthropic"');
-  if (!c.model || typeof c.model !== 'string') throw new UserError('config: the commentator needs a model');
+  if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "gateway", "model": "anthropic/claude-opus-5.5" }');
+  checkEndpoint(c, 'the commentator', false);
   if (c.vision) throw new UserError('config: commentator: vision must be false (the commentator works from text alone)');
   const budgets: Partial<CommentaryBudgets> = {};
   for (const [k, v] of Object.entries(cfg.budgets ?? {})) {
@@ -238,15 +349,16 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   }
   const bytes = new Uint8Array(readFileSync(path));
   try { parseReplay(bytes); } catch (e) { throw new UserError(`${path} is not a replay: ${(e as Error).message}`); }
-  const key = keyOf(c, 'commentator');
-  // The key goes to the adapter and to the scrubber. Everything written or logged from here on passes the scrubber.
-  const scrub = scrubber([key]);
+  // Anything secret goes to the adapter and to the scrubber. Everything written or logged from here on passes the scrubber.
+  const secrets: string[] = [];
+  const adapter = adapterFor(c, 'commentator', gatewayOf(), secrets);
+  const scrub = scrubber(secrets);
   const say: Log = (line) => log(scrub(line));
-  const B = { ...COMMENTARY_BUDGETS, ...budgets }, price = c.price ?? PRICES[c.model];
+  const B = { ...COMMENTARY_BUDGETS, ...budgets }, price = c.price ?? PRICES[c.model!];
   const instructions = [cfg.instructions, flags.instructions].filter((t) => typeof t === 'string' && t.trim()).join('\n\n');
   say(`commentary by ${c.model}: up to ${B.toolCalls} tool calls, ${B.outputTokens} output tokens` + (price ? `, $${B.maxUsd}` : ' (no price is known for this model, so there is no spending limit)') + '…');
   const r = await runCommentary({
-    replay: bytes, adapter: adapterFor(c, key), model: c.model, price, budgets, instructions, secrets: [key],
+    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets,
     onProgress: (p) => say(`  round ${p.round}: ${p.toolCalls} tool calls, ${p.notes} note(s), ${p.shots} shot(s)` + (p.usd === null ? '' : `, $${p.usd.toFixed(2)}`)),
   });
   const out = resolve(flags.out ?? dirname(path));
@@ -315,6 +427,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
   try {
     if (cmd === 'run') return await run(rest, flags, log);
     if (cmd === 'prep') return await prep(rest, flags, log);
+    if (cmd === 'rate') return await rate(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);

@@ -2,17 +2,19 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchPath, replayPath } from '../src/server/api';
-import { ROUTES, createMatch, listMatches, stopMatch, type MatchRequest } from '../viewer/src/app/api';
-import { matchDate, ordinal, placeLabel, placeLabels, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
+import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
+import { ratingChart } from '../viewer/src/app/chart';
+import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
-import { LIMITS, baseUrlProblem, buildRequest, estimate, estimateNote, redacted, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
+import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex } from '../viewer/vite.config';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
-const faction = (over: Partial<FactionForm> = {}): FactionForm => ({ name: 'red', adapter: 'scripted', model: '', baseUrl: '', apiKey: '', vision: false, ...over });
+const faction = (over: Partial<FactionForm> = {}): FactionForm => ({ name: 'red', adapter: 'scripted', model: '', vision: false, ...over });
 const form = (over: Partial<MatchForm> = {}): MatchForm => ({ map: 'faultline', seed: '', tickCap: '3000', spendCapUsd: '5', factions: [faction(), faction({ name: 'blue' })], ...over });
 const fields = (f: MatchForm) => validate(f, maps).map((e) => e.field);
 
@@ -90,7 +92,7 @@ describe('map picker data', () => {
 describe('setup form validation', () => {
   it('passes a scripted match and a model match', () => {
     expect(validate(form(), maps)).toEqual([]);
-    expect(validate(form({ seed: '42', factions: [faction({ adapter: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-x' }), faction({ name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-other-1' })] }), maps)).toEqual([]);
+    expect(validate(form({ seed: '42', factions: [faction({ adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }), faction({ name: 'blue', adapter: 'gateway', model: 'custom-my-lab/gpt-x' })] }), maps)).toEqual([]);
   });
   it('wants a known map', () => {
     expect(fields(form({ map: '' }))).toEqual(['map']);
@@ -110,24 +112,17 @@ describe('setup form validation', () => {
     expect(fields(form({ factions: [faction({ name: 'Équipe 1' }), faction({ name: 'team.2' })] }))).toEqual(['factions.0.name', 'factions.1.name']);
     expect(fields(form({ factions: [faction({ name: 'Team 1' }), faction({ name: 'team_2-b' })] }))).toEqual([]);
   });
-  it('wants a model and a key for a model faction', () => {
-    expect(fields(form({ factions: [faction({ adapter: 'anthropic' }), faction({ name: 'blue', adapter: 'openai' })] }))).toEqual(['factions.0.model', 'factions.0.apiKey', 'factions.1.model', 'factions.1.apiKey']);
-    expect(fields(form({ factions: [faction({ adapter: 'anthropic', model: 'two words', apiKey: 'a b' }), faction({ name: 'blue' })] }))).toEqual(['factions.0.model', 'factions.0.apiKey']);
-    // an Anthropic faction needs a key even if a base URL was typed before the adapter was changed
-    expect(fields(form({ factions: [faction({ adapter: 'anthropic', model: 'm', baseUrl: 'https://x.example.com' }), faction({ name: 'blue' })] }))).toEqual(['factions.0.apiKey']);
-  });
-  it('restricts the base URL to https and public hosts', () => {
-    for (const ok of ['https://api.openai.com/v1', 'https://openrouter.ai/api/v1', 'https://8.8.8.8/v1', 'https://[2606:4700::1111]/v1', 'https://api.example.com:8443/v1']) expect(baseUrlProblem(ok), ok).toBeNull();
-    for (const bad of ['http://api.example.com/v1', 'ftp://example.com', 'api.example.com', 'https://localhost:11434/v1', 'https://127.0.0.1/v1', 'https://2130706433/', 'https://10.1.2.3/', 'https://172.20.0.1/', 'https://192.168.1.5/', 'https://169.254.169.254/latest', 'https://100.64.0.1/', 'https://0.0.0.0/', 'https://[::1]/', 'https://[fd00::1]/', 'https://[fe80::1]/', 'https://[::ffff:10.0.0.1]/', 'https://printer.local/', 'https://db.internal/v1', 'https://intranet/', 'https://user:pw@api.example.com/', 'https://api.example.com/v1?key=1', 'https://api.example.com/#x']) {
-      expect(baseUrlProblem(bad), bad).not.toBeNull();
-    }
-    const f = form({ factions: [faction({ adapter: 'openai', model: 'm', baseUrl: 'http://10.0.0.1/v1', apiKey: 'sk-12345' }), faction({ name: 'blue' })] });
-    expect(validate(f, maps)).toEqual([{ field: 'factions.0.baseUrl', message: 'Faction 1: the base URL must start with https://.' }]);
+  it('wants a model, by its catalogue name, for a model faction', () => {
+    expect(fields(form({ factions: [faction({ adapter: 'gateway' }), faction({ name: 'blue', adapter: 'gateway', model: ' ' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
+    expect(fields(form({ factions: [faction({ adapter: 'gateway', model: 'two words/x' }), faction({ name: 'blue', adapter: 'gateway', model: 'claude-opus-5-5' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
+    expect(validate(form({ factions: [faction({ adapter: 'gateway', model: 'gpt-x' }), faction({ name: 'blue' })] }), maps)[0].message).toContain(KNOWN_MODELS[0]);
+    expect(KNOWN_MODELS).toContain('anthropic/claude-opus-5.5');
+    expect(KNOWN_MODELS.every((m) => m.includes('/'))).toBe(true); // the names kept for old replays are not offered
   });
   it('checks the limits', () => {
     for (const bad of ['', 'many', '99', '9001', '3000.5', '-5', '1e3']) expect(fields(form({ tickCap: bad })), bad).toEqual(['tickCap']);
     for (const ok of ['100', '9000', ' 6000 ']) expect(fields(form({ tickCap: ok })), ok).toEqual([]);
-    const model = [faction({ adapter: 'anthropic', model: 'm', apiKey: 'sk-12345' }), faction({ name: 'blue' })];
+    const model = [faction({ adapter: 'gateway', model: 'lab/m' }), faction({ name: 'blue' })];
     for (const bad of ['', '0', '-1', '50.01', '5.555', 'five', '1e2']) expect(fields(form({ factions: model, spendCapUsd: bad })), bad).toEqual(['spendCapUsd']);
     for (const ok of ['0.5', '5', '50', '12.25']) expect(fields(form({ factions: model, spendCapUsd: ok })), ok).toEqual([]);
     expect(fields(form({ spendCapUsd: 'nonsense' }))).toEqual([]); // no model plays, so nothing is spent
@@ -137,47 +132,71 @@ describe('setup form validation', () => {
   });
 });
 
+describe('the addresses of a commentary', () => {
+  it('the cut is the watch page with the shots, and the notes when there are some', () => {
+    expect([notesPath('abc'), shotsPath('abc')]).toEqual(['/api/matches/abc/notes', '/api/matches/abc/shots']);
+    expect(ROUTES.cut('abc', true)).toBe('/m/abc?shots=%2Fapi%2Fmatches%2Fabc%2Fshots&notes=%2Fapi%2Fmatches%2Fabc%2Fnotes&play=1');
+    expect(cutPath('abc', false)).toBe('/m/abc?shots=%2Fapi%2Fmatches%2Fabc%2Fshots&play=1');
+  });
+});
+
+describe('a commentary on the setup form', () => {
+  const commentary = (over: object = {}) => ({ on: true, model: 'anthropic/claude-opus-5.5', maxUsd: '5', ...over });
+  it('is not looked at while it is off, and passes when it is filled in', () => {
+    expect(validate(form({ commentary: commentary({ on: false, model: '', maxUsd: 'lots' }) }), maps)).toEqual([]);
+    expect(validate(form({ commentary: commentary() }), maps)).toEqual([]);
+    expect(validate(form({ commentary: commentary({ model: 'openai/gpt-x', maxUsd: '15' }) }), maps)).toEqual([]);
+  });
+  it('wants a model by its catalogue name and a spending limit within the server\'s', () => {
+    expect(fields(form({ commentary: commentary({ model: ' ', maxUsd: '' }) }))).toEqual(['commentary.model', 'commentary.maxUsd']);
+    expect(fields(form({ commentary: commentary({ model: 'two words', maxUsd: '15.01' }) }))).toEqual(['commentary.model', 'commentary.maxUsd']);
+    expect(fields(form({ commentary: commentary({ model: 'claude-opus-5-5' }) }))).toEqual(['commentary.model']);
+    expect(fields(form({ commentary: commentary({ maxUsd: '0' }) }))).toEqual(['commentary.maxUsd']);
+    expect(validate(form({ commentary: commentary({ maxUsd: '99' }) }), maps)[0].message).toMatch(/Commentary: the spending limit .* no more than 15, for example 5\./);
+  });
+  it('is sent only when it is on, with its model and its limit and nothing else', () => {
+    expect('commentary' in buildRequest(form({ commentary: commentary({ on: false }) }))).toBe(false);
+    const req = buildRequest(form({ commentary: commentary({ model: ' anthropic/claude-opus-5.5 ', maxUsd: ' 2.50 ' }) }));
+    expect(req.commentary).toEqual({ model: 'anthropic/claude-opus-5.5', budgets: { maxUsd: 2.5 } });
+  });
+});
+
 describe('building the request', () => {
   it('sends only what applies', () => {
     expect(buildRequest(form())).toEqual({ map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }] });
     const req = buildRequest(form({
       map: 'ridge-four', seed: ' 42 ', tickCap: ' 6000 ', spendCapUsd: '7.5',
       factions: [
-        faction({ name: ' red ', adapter: 'anthropic', model: ' claude-opus-5-5 ', baseUrl: 'https://ignored.example.com', apiKey: ' sk-ant-1 ', vision: true }),
-        faction({ name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: ' https://api.example.com/v1 ', apiKey: 'sk-2' }),
-        faction({ name: 'amber', adapter: 'openai', model: 'local', baseUrl: 'https://llm.example.org/v1' }),
-        faction({ name: 'green', adapter: 'scripted', model: 'left over', apiKey: 'left over', vision: true }),
+        faction({ name: ' red ', adapter: 'gateway', model: ' anthropic/claude-opus-5.5 ', vision: true }),
+        faction({ name: 'blue', adapter: 'gateway', model: 'openai/gpt-x' }),
+        faction({ name: 'green', adapter: 'scripted', model: 'left over', vision: true }),
       ],
     }));
     expect(req).toEqual({
       map: 'ridge-four', seed: 42, rules: { tickCap: 6000 }, spendCapUsd: 7.5,
       factions: [
-        { name: 'red', adapter: 'anthropic', model: 'claude-opus-5-5', apiKey: 'sk-ant-1', vision: true },
-        { name: 'blue', adapter: 'openai', model: 'gpt-x', baseUrl: 'https://api.example.com/v1', apiKey: 'sk-2', vision: false },
-        { name: 'amber', adapter: 'openai', model: 'local', baseUrl: 'https://llm.example.org/v1', vision: false },
+        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: true },
+        { name: 'blue', adapter: 'gateway', model: 'openai/gpt-x', vision: false },
         { name: 'green', adapter: 'scripted' },
       ],
     });
     expect(JSON.stringify(req)).not.toContain('left over');
-    expect(JSON.stringify(redacted(req))).not.toMatch(/sk-ant-1|sk-2/);
-    expect(redacted(req).factions.map((f) => f.apiKey)).toEqual(['[key]', '[key]', undefined, undefined]);
-    expect(req.factions[0].apiKey).toBe('sk-ant-1');
   });
 });
 
 describe('the cost estimate', () => {
   it('counts wake-ups and prices known models', () => {
-    const e = estimate(3000, ['claude-opus-5-5', 'gpt-x', 'gpt-x']);
+    const e = estimate(3000, ['anthropic/claude-opus-5.5', 'gpt-x', 'gpt-x']);
     expect(e.wakes).toBe(30);
-    expect(e.output).toEqual([{ model: 'claude-opus-5-5', usd: ((30 * 12000 + 60000) * 20) / 1e6 }]);
+    expect(e.output).toEqual([{ model: 'anthropic/claude-opus-5.5', usd: ((30 * 12000 + 60000) * 20) / 1e6 }]);
     expect(e.unpriced).toEqual(['gpt-x']);
     expect(estimate(250, []).wakes).toBe(3);
   });
   it('says it in plain words', () => {
     expect(estimateNote(3000, [])).toEqual(['Scripted factions call no model, so this match costs nothing.']);
-    const note = estimateNote(9000, ['claude-sonnet-5-5', 'gpt-x']).join('\n');
+    const note = estimateNote(9000, ['anthropic/claude-sonnet-5.5', 'gpt-x']).join('\n');
     expect(note).toContain('90 wake-ups');
-    expect(note).toContain('claude-sonnet-5-5: at most about $11.40 of output');
+    expect(note).toContain('anthropic/claude-sonnet-5.5: at most about $11.40 of output');
     expect(note).toContain('No list price is built in for gpt-x');
     expect(note).toContain('stops at the next wake-up');
   });
@@ -198,14 +217,13 @@ describe('the API client', () => {
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });
   it('posts the request as the body and nowhere else', async () => {
-    const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'anthropic', model: 'm', apiKey: 'sk-secret' }, { name: 'blue', adapter: 'scripted' }] };
+    const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, { name: 'blue', adapter: 'scripted' }] };
     let url = '', init: RequestInit = {};
     const res = await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); });
     expect(res).toEqual({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' });
     expect(url).toBe('/api/matches');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual(req);
-    expect(JSON.stringify(init.headers)).not.toContain('sk-secret');
     await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
   });
   it('turns failures into messages that can be shown', async () => {
@@ -240,5 +258,114 @@ describe('the stop token store', () => {
     const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
     expect(() => { saveStopToken('m1', 't', broken); forgetStopToken('m1', broken); }).not.toThrow();
     expect(stopTokenFor('m1', broken)).toBeNull();
+  });
+});
+
+describe('a result in words', () => {
+  const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'gateway' : 'scripted', model, place }) as MatchInfo['factions'][number];
+  it('names models, or factions when the models are the same', () => {
+    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'a and scripted drew', winners: [] });
+    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'a beat b, c and scripted', winners: ['a'] });
+  });
+  it('is empty without a result', () => {
+    expect(resultWords([f('red', 'a', null), f('blue', 'b', 0)])).toEqual({ text: '', winners: [] });
+    expect(resultWords([])).toEqual({ text: '', winners: [] });
+    expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
+  });
+  it('adds the map, the length and a shared model', () => {
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all a');
+    expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
+    expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
+  });
+});
+
+describe('the standings request', () => {
+  it('reads the table and refuses an answer that is not one', async () => {
+    const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
+  });
+});
+
+describe('the match of the day', () => {
+  const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
+  it('is the newest finished match with a cut, or else the newest finished one', () => {
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s')])?.id).toBe('c');
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
+    expect(matchOfTheDay([])).toBeNull();
+  });
+});
+
+describe('the rating graph', () => {
+  it('draws a line inside a band, with rules on round numbers', () => {
+    const c = ratingChart([{ rating: 1000, spread: 300 }, { rating: 1040, spread: 250 }, { rating: 1100, spread: 200 }]);
+    expect(c.points).toHaveLength(3);
+    expect(c.points[0].x).toBeLessThan(c.points[2].x);
+    expect(c.points[0].y).toBeGreaterThan(c.points[2].y); // a higher rating is drawn higher
+    expect(c.line.split(' ')).toHaveLength(3);
+    expect(c.band.split(' ')).toHaveLength(6);
+    expect(c.rules.map((r) => r.rating)).toEqual([600, 800, 1000, 1200, 1400]);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(c.height);
+  });
+  it('puts a single point in the middle and draws nothing for none', () => {
+    const one = ratingChart([{ rating: 1000, spread: 0 }], 760, 230, 48, 12);
+    expect(one.points).toEqual([{ x: 398, y: expect.any(Number) }]);
+    expect(one.rules.length).toBeGreaterThanOrEqual(2);
+    expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
+    expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
+  });
+});
+
+describe('the box score', () => {
+  const frame = (t: number, hp: [number, number], bots: number[]) => ({
+    t, deposits: [], wrecks: [], ev: [] as { type: string; faction?: number; id?: number }[],
+    units: [[1, 1, 0, 1, 1, hp[0], 5, 30], [2, 1, 1, 8, 8, hp[1], 5, 12], ...bots.map((f, i) => [10 + i, 0, f, 3 + i, 3, 10, 1, 0])].filter((u) => u[1] === 0 || u[5] > 0),
+  });
+  function model(frames: ReturnType<typeof frame>[]): Parameters<typeof boxScore>[0] {
+    const standing = (i: number) => [0, 1].map((f) => {
+      const base = frames[i].units.find((u) => u[1] === 1 && u[2] === f);
+      return { name: f ? 'blue' : 'red', model: 'm', colour: f ? 0x0000ff : 0xff0000, alive: !!base, baseHp: base ? base[5] : 0, bots: frames[i].units.filter((u) => u[1] === 0 && u[2] === f).length, ore: base ? base[7] : 0, fuel: 0 };
+    });
+    return {
+      length: frames.length, standing, tickOf: (i: number) => frames[i].t, replay: { header: { rules: { base: { hp: 400 } } } },
+      events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))), known: (id: number) => ({ kind: id < 10 ? 'base' : 'bot' }),
+    } as unknown as Parameters<typeof boxScore>[0];
+  }
+  const frames = Array.from({ length: 10 }, (_, i) => frame(i * 10, [400, Math.max(0, 400 - i * 50)], i < 5 ? [0, 0, 1] : [0, 0]));
+  frames[1].ev.push({ type: 'built', faction: 0, id: 10 }, { type: 'built', faction: 0, id: 11 }, { type: 'built', faction: 1, id: 12 }, { type: 'sighted', faction: 0, id: 12 });
+  frames[5].ev.push({ type: 'died', faction: 1, id: 12 });
+  frames[8].ev.push({ type: 'died', faction: 1, id: 2 }, { type: 'eliminated', faction: 1 }, { type: 'built', faction: 7, id: 99 });
+  let box: Box;
+  it('reads the last frame and counts bots built and lost, not bases', () => {
+    box = boxScore(model(frames));
+    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
+      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 1, ore: 0 },
+    ]);
+    expect(box.baseMax).toBe(400);
+    expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
+    expect(box.hp[1]).toEqual([400, 350, 300, 250, 200, 150, 100, 50, 0, 0]);
+  });
+  it('samples a long match and always keeps its last frame', () => {
+    const few = boxScore(model(frames), 4);
+    expect(few.ticks).toEqual([0, 40, 80, 90]);
+    expect(few.hp[1]).toEqual([400, 200, 0, 0]);
+    expect(boxScore(model([]))).toEqual({ rows: [], baseMax: 400, ticks: [], hp: [] });
+  });
+  it('lays the lines out inside the box, full hit points at the top and none at the bottom', () => {
+    const chart = hpChart(box);
+    expect(chart.lines).toHaveLength(2);
+    expect(chart.lines[0].split(' ')[0]).toBe('60,12');
+    expect(chart.lines[1].split(' ').pop()).toBe('748,184');
+    expect(chart.rules).toEqual([{ y: 184, hp: 0 }, { y: 98, hp: 200 }, { y: 12, hp: 400 }]);
+    expect(chart.marks).toEqual([{ x: 60, tick: 0 }, { x: 404, tick: 45 }, { x: 748, tick: 90 }]);
+    expect(chart.ends).toEqual([{ x: 748, y: 12 }, { x: 748, y: 184 }]);
+    expect(hpChart({ rows: [], baseMax: 400, ticks: [], hp: [] })).toMatchObject({ lines: [], marks: [], ends: [] });
+    expect(hpChart({ ...box, ticks: [5], hp: [[400], [300]] }).marks).toEqual([{ x: 60, tick: 5 }]);
   });
 });

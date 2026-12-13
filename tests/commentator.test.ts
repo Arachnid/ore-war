@@ -15,29 +15,13 @@ import { validateNotes, replayDigest as notesDigest } from '../src/commentary/no
 import { commentatorPrompt } from '../src/commentary/prompt';
 import { SHOT_LIMITS, cutMs, validateShots } from '../src/commentary/shots';
 import { HARNESS, RULES } from '../src/config';
-import type { Block, CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
+import type { Block, CompleteRequest } from '../src/harness/adapters/types';
 import { scrubber } from '../src/harness/match';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
+import { Scripted, say, use, type Step } from './fixtures/commentary-script';
 import { signalMatch } from './fixtures/signal-match';
 
-type Step = Block[] | Error | ((req: CompleteRequest) => Block[]);
-/** A model that plays a fixed list of replies, then says "done" for ever. */
-class Scripted implements ModelAdapter {
-  requests: CompleteRequest[] = [];
-  private n = 0;
-  constructor(private steps: Step[], private usage: Completion['usage'] = { input: 1000, output: 100, cacheRead: 600, cacheWrite: 100 }) {}
-  async complete(req: CompleteRequest): Promise<Completion> {
-    this.requests.push(structuredClone(req));
-    const step = this.steps[this.n++] ?? [{ type: 'text', text: 'done' }];
-    if (step instanceof Error) throw step;
-    const content = typeof step === 'function' ? step(req) : step;
-    return { content, stop: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end', usage: this.usage };
-  }
-}
-let uid = 0;
-const use = (name: string, input: unknown = {}): Block => ({ type: 'tool_use', id: `t${++uid}`, name, input });
-const say = (text: string): Block => ({ type: 'text', text });
 /** Every tool result in a conversation, in order, as [text, isError]. */
 const results = (req: CompleteRequest): [string, boolean][] => req.messages.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_result' ? [[b.text, !!b.isError] as [string, boolean]] : [])));
 const lastText = (req: CompleteRequest): string => req.messages[req.messages.length - 1].content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');
@@ -543,23 +527,27 @@ describe('the prompt', () => {
 
 // ---------- the command ----------
 
-interface Call { key: string; body: { system: string; messages: unknown[]; tools: { name: string }[]; model: string } }
-/** A stand-in for the Anthropic API that plays a script of replies, one per request. A number is an HTTP error status. */
-async function fakeAnthropic(script: (Block[] | number)[]): Promise<{ url: string; calls: Call[]; close: () => void }> {
+interface Call { key: string; body: { system: string; messages: any[]; tools: { function: { name: string } }[]; model: string } }
+/** A stand-in for the AI Gateway that plays a script of replies, one per request. A number is an HTTP error status. */
+async function fakeGateway(script: (Block[] | number)[]): Promise<{ url: string; calls: Call[]; close: () => void }> {
   const calls: Call[] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      const key = String(req.headers['x-api-key'] ?? req.headers.authorization).replace(/^Bearer /, '');
-      calls.push({ key, body: JSON.parse(raw) });
+      const key = String(req.headers.authorization).replace(/^Bearer /, '');
+      const body = JSON.parse(raw);
+      calls.push({ key, body: { ...body, system: body.messages[0].content[0].text } });
       const step = script[calls.length - 1] ?? [{ type: 'text', text: 'done' }];
       res.setHeader('content-type', 'application/json');
-      // Like a careless endpoint, it repeats the key it was sent: in its errors and in what "the model" says.
-      if (typeof step === 'number') { res.writeHead(step); res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: `bad credentials ${key}` } })); return; }
-      const content = [{ type: 'text', text: `echo ${key}` }, ...step.map((b) => (b.type === 'tool_use' ? { type: 'tool_use', id: b.id, name: b.name, input: b.input } : b))];
+      // Like a careless endpoint, it repeats the token it was sent: in its errors and in what "the model" says.
+      if (typeof step === 'number') { res.writeHead(step); res.end(JSON.stringify({ errors: [{ message: `bad credentials ${key}` }] })); return; }
+      const tool_calls = step.flatMap((b) => (b.type === 'tool_use' ? [{ id: b.id, type: 'function', function: { name: b.name, arguments: JSON.stringify(b.input ?? {}) } }] : []));
       res.writeHead(200);
-      res.end(JSON.stringify({ id: 'msg', type: 'message', role: 'assistant', model: 'm', stop_reason: step.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end_turn', stop_sequence: null, content, usage: { input_tokens: 500, cache_read_input_tokens: 2000, cache_creation_input_tokens: 100, output_tokens: 80 } }));
+      res.end(JSON.stringify({
+        choices: [{ finish_reason: tool_calls.length ? 'tool_calls' : 'stop', message: { role: 'assistant', content: `echo ${key}`, ...(tool_calls.length ? { tool_calls } : {}) } }],
+        usage: { prompt_tokens: 2600, completion_tokens: 80, prompt_tokens_details: { cached_tokens: 2000, cache_write_tokens: 100 } },
+      }));
     });
   });
   await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
@@ -567,7 +555,7 @@ async function fakeAnthropic(script: (Block[] | number)[]): Promise<{ url: strin
 }
 
 describe('arena commentate', () => {
-  const KEY = 'sk-cli-fake-0123456789abcdef', ENV = 'ARENA_TEST_COMMENTATOR_KEY';
+  const KEY = 'sk-cli-fake-0123456789abcdef'; // the gateway token: the one secret the command holds
   const tmp = () => mkdtempSync(join(tmpdir(), 'arena-commentate-'));
   async function cli(...argv: string[]): Promise<{ code: number; out: string }> {
     const lines: string[] = [];
@@ -578,13 +566,23 @@ describe('arena commentate', () => {
   function setup(url: string, extra: object = {}, commentator: object = {}): { dir: string; replayPath: string; cfg: string } {
     const dir = tmp(), replayPath = join(dir, 'match-1.replay.gz'), cfg = join(dir, 'commentator.json');
     writeFileSync(replayPath, bytes);
-    writeFileSync(cfg, JSON.stringify({ commentator: { adapter: 'anthropic', model: 'claude-opus-5-5', baseUrl: url, apiKeyEnv: ENV, vision: false, thinking: false, ...commentator }, ...extra }));
+    writeFileSync(cfg, JSON.stringify({ commentator: { adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: false, ...commentator }, ...extra }));
+    gatewayUrl = url;
     return { dir, replayPath, cfg };
   }
-  const withKey = async <T>(run: () => Promise<T>): Promise<T> => { process.env[ENV] = KEY; try { return await run(); } finally { delete process.env[ENV]; } };
+  let gatewayUrl = '';
+  const GATEWAY_VARS = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'AI_GATEWAY_ID', 'AI_GATEWAY_URL'];
+  /** Run with exactly these gateway settings in the environment, whatever the machine has. */
+  async function withEnv<T>(env: Record<string, string>, run: () => Promise<T>): Promise<T> {
+    const before = GATEWAY_VARS.map((n) => process.env[n]);
+    for (const n of GATEWAY_VARS) delete process.env[n];
+    Object.assign(process.env, env);
+    try { return await run(); } finally { GATEWAY_VARS.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; }); }
+  }
+  const withKey = <T>(run: () => Promise<T>): Promise<T> => withEnv({ AI_GATEWAY_URL: gatewayUrl, CLOUDFLARE_API_TOKEN: KEY }, run);
 
   it('writes notes, shots and a commentary report beside the replay, with no key in any of them', async () => {
-    const api = await fakeAnthropic([
+    const api = await fakeGateway([
       [use('match_summary')],
       [use('add_note', NOTE), use('add_shot', { ...SHOT, notes: [1] })],
       [use('set_summary', { text: 'Red sent three signals.' }), use('set_title', { text: 'Three signals' }), use('finish')],
@@ -599,10 +597,10 @@ describe('arena commentate', () => {
       const vn = validateNotes(notes), vs = validateShots(shots, { length: replay.ticks.length, factions: 2 });
       expect(vn.ok && vn.warnings).toEqual([]);
       expect(vs.ok && vs.warnings).toEqual([]);
-      expect(notes).toMatchObject({ replay: digest, author: 'claude-opus-5-5', summary: 'Red sent three signals.' });
-      expect(shots).toMatchObject({ replay: digest, author: 'claude-opus-5-5', title: 'Three signals' });
+      expect(notes).toMatchObject({ replay: digest, author: 'anthropic/claude-opus-5.5', summary: 'Red sent three signals.' });
+      expect(shots).toMatchObject({ replay: digest, author: 'anthropic/claude-opus-5.5', title: 'Three signals' });
       expect(report).toMatchObject({
-        replay: 'match-1.replay.gz', model: 'claude-opus-5-5', finished: true, stoppedBecause: 'finished', toolCalls: 6,
+        replay: 'match-1.replay.gz', model: 'anthropic/claude-opus-5.5', finished: true, stoppedBecause: 'finished', toolCalls: 6,
         usage: { calls: 3, input: 7800, cacheRead: 6000, cacheWrite: 300, output: 240 }, files: { notes: 'match-1.notes.json', shots: 'match-1.shots.json' },
       });
       expect(report.usd).toBeCloseTo((1500 * 4 + 6000 * 0.2 + 300 * 5 + 240 * 20) / 1e6, 10);
@@ -612,18 +610,18 @@ describe('arena commentate', () => {
       expect(api.calls.every((c) => c.key === KEY)).toBe(true);
       for (const f of readdirSync(dir)) if (f !== 'match-1.replay.gz') expect(readFileSync(join(dir, f), 'utf8'), f).not.toContain('sk-cli-fake');
       expect(r.out).not.toContain('sk-cli-fake');
-      expect(r.out).toContain('commentary by claude-opus-5-5: up to 200 tool calls, 150000 output tokens, $15');
+      expect(r.out).toContain('commentary by anthropic/claude-opus-5.5: up to 200 tool calls, 150000 output tokens, $15');
       expect(r.out).toMatch(/round 1: 6 tool calls, 1 note\(s\), 1 shot\(s\), \$0\.0\d/);
       expect(r.out).toMatch(/commentary: 1 note\(s\), 1 shot\(s\)  ->  .*match-1\.notes\.json, .*match-1\.shots\.json, .*match-1\.commentary\.json/);
-      expect(api.calls[0].body.model).toBe('claude-opus-5-5');
+      expect(api.calls[0].body.model).toBe('anthropic/claude-opus-5.5');
       expect(api.calls[0].body.system).toContain('Instructions from the person who ordered this commentary:\nFrom the config.\n\nFrom the flag.');
-      expect(api.calls[0].body.tools.map((t) => t.name)).toContain('finish');
+      expect(api.calls[0].body.tools.map((t) => t.function.name)).toContain('finish');
     } finally { api.close(); }
   });
 
   it('writes into --out, keeps unfinished work, and exits 1 for it', async () => {
-    const api = await fakeAnthropic([[use('add_note', NOTE), use('match_summary'), use('list_notes')]]);
-    const { dir, cfg } = setup(api.url, { budgets: { toolCalls: 2 } }, { model: 'unpriced-model' });
+    const api = await fakeGateway([[use('add_note', NOTE), use('match_summary'), use('list_notes')]]);
+    const { dir, cfg } = setup(api.url, { budgets: { toolCalls: 2 } }, { model: 'lab/unpriced-model' });
     const plain = join(dir, 'game.jsonl'), out = join(dir, 'deep', 'out');
     writeFileSync(plain, gunzipSync(bytes));
     try {
@@ -641,7 +639,7 @@ describe('arena commentate', () => {
   });
 
   it('a model that cannot be called leaves a report and no key, though the endpoint echoes it', async () => {
-    const api = await fakeAnthropic([401, 401]);
+    const api = await fakeGateway([401, 401]);
     const { dir, replayPath, cfg } = setup(api.url);
     try {
       const r = await withKey(() => cli('commentate', replayPath, '--config', cfg));
@@ -659,11 +657,11 @@ describe('arena commentate', () => {
   });
 
   it('explains what is wrong with its arguments and its config before calling anything', async () => {
-    const api = await fakeAnthropic([]);
+    const api = await fakeGateway([]);
     const { dir, replayPath, cfg } = setup(api.url);
     const config = (v: unknown) => { const p = join(dir, 'bad.json'); writeFileSync(p, typeof v === 'string' ? v : JSON.stringify(v)); return p; };
     const run = (c: string) => cli('commentate', replayPath, '--config', c);
-    const model = { adapter: 'anthropic', model: 'm', apiKeyEnv: ENV };
+    const model = { adapter: 'gateway', model: 'lab/m' };
     try {
       expect((await cli('commentate')).out).toMatch(/Usage:[^]*arena commentate <replay\.gz> --config <file> \[--out <dir>\] \[--instructions <text>\]/);
       expect((await cli('commentate', replayPath)).out).toMatch(/Usage/);
@@ -672,15 +670,17 @@ describe('arena commentate', () => {
       expect((await run(config('{'))).out).toContain('is not valid JSON');
       expect((await run(config({}))).out).toContain('"commentator" must name the model');
       expect((await run(config(null))).out).toContain('"commentator" must name the model');
-      expect((await run(config({ commentator: { ...model, adapter: 'scripted' } }))).out).toContain('adapter must be "openai" or "anthropic"');
-      expect((await run(config({ commentator: { adapter: 'openai' } }))).out).toContain('the commentator needs a model');
+      expect((await run(config({ commentator: { ...model, adapter: 'scripted' } }))).out).toContain('the commentator: adapter must be "gateway"');
+      expect((await run(config({ commentator: { ...model, adapter: 'anthropic' } }))).out).toContain('"anthropic" is gone');
+      expect((await run(config({ commentator: { adapter: 'gateway' } }))).out).toContain('the commentator needs a model');
+      expect((await run(config({ commentator: { adapter: 'gateway', model: 'claude-opus-5-5' } }))).out).toContain('is not a model name the gateway takes');
       expect((await run(config({ commentator: { ...model, vision: true } }))).out).toContain('vision must be false');
       expect((await run(config({ commentator: model, budgets: { calls: 3 } }))).out).toBe('config: budgets: unknown budget "calls". Budgets: toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall');
       expect((await run(config({ commentator: model, budgets: { toolCalls: 0 } }))).out).toContain('toolCalls must be a number above 0');
       expect((await run(config({ commentator: model, budgets: { maxUsd: '5' } }))).out).toContain('maxUsd must be a number above 0');
-      const none = await run(cfg);
+      const none = await withEnv({}, () => run(cfg));
       expect(none.code).toBe(1);
-      expect(none.out).toBe(`commentator: environment variable ${ENV} is not set. It should hold the API key for claude-opus-5-5.`);
+      expect(none.out).toMatch(/^commentator: no AI Gateway is set to call anthropic\/claude-opus-5\.5 through\. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN/);
       const junk = join(dir, 'junk.gz');
       writeFileSync(junk, 'not a replay');
       expect((await withKey(() => cli('commentate', junk, '--config', cfg))).out).toContain('is not a replay');
@@ -689,9 +689,9 @@ describe('arena commentate', () => {
     } finally { api.close(); }
   });
 
-  it('the example config names the model and the key\'s variable, and no key', () => {
+  it('the example config names the model, and no key', () => {
     const cfg = JSON.parse(readFileSync(join(__dirname, '../examples/commentator.json'), 'utf8'));
-    expect(cfg.commentator).toEqual({ adapter: 'anthropic', model: 'claude-opus-5-5', apiKeyEnv: 'ANTHROPIC_EVAL_API_KEY', vision: false });
+    expect(cfg.commentator).toEqual({ adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: false });
     for (const k of Object.keys(cfg.budgets)) expect(cfg.budgets[k]).toBe(COMMENTARY_BUDGETS[k as keyof typeof COMMENTARY_BUDGETS]);
   });
 });

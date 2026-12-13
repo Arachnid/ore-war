@@ -23,7 +23,8 @@ npm run arena -- view out/scripted/match-1.replay.gz
 | Command | What it does |
 |---|---|
 | `arena run <config> [--out dir] [--ticks n] [--seed n] [--one-shot true\|false]` | Plays one match, or a series if the config has `"series": true`. One-shot (`"oneShot": true` in the config, or the flag) wakes each agent once, at tick 0. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
-| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
+| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. The file also holds the session's `transcript` (what the model said, its reasoning summaries, every tool call and result, practice matches included) for people to read; matches ignore it. |
+| `arena rate <series.json> [--out dir] [--seeds n] [--ticks n] [--same-model true\|false]` | Plays prepared setups against each other over many seeds, both starting sites and every map listed, with no model calls. Writes `series.json` and `series.md`: a win rate with an interval, a margin and a verdict for every pair, and model against model. See [Rated series](#rated-series). |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 | `arena render <replay> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist dir]` | Records a cut of a match (a shots file) as a video, with its narration as WebVTT beside it. See "Video" below. |
@@ -51,7 +52,7 @@ A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&
 
 **Agents** (or `a`) opens the agent feed beside the map, kept in step with playback. Each faction has a tab listing its wake-ups up to the current tick, newest first (the newest open): the report the agent was given (and the map image, when the match recorded images), its reasoning and replies, each tool call with its arguments and its result (long results are cut until you ask for the rest), the commands it issued, direct messages sent and received, how its notes changed since the previous wake-up, why a wake-up was lost, and the tokens it used with their cost and the running total (cost only for models with a built-in price: a config's own `price` is not in the replay). The **Messages** tab lists every direct message so far and whether it has been read yet; click its tick to see the wake-up that sent it. `?agent=0` (or `?agent=dms`) opens the viewer with the feed showing. A script drives it as the buttons do: `controller.showAgent(faction, tick)` (or `'dms'`), `controller.hideAgent()`; the feed's contents, as data, are in `viewer/src/feed.ts` (`AgentFeed`).
 
-**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. A page at `/m/<id>` (or `?match=<id>`) is a hosted match on the same origin. The viewer first asks `GET /api/matches/<id>`: a match that is over opens on its replay; one in progress is followed over `GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON (`RunnerEvent` in `src/server/protocol.ts`: `status`, `lines` with replay lines in file order, `error`), numbered from 1. If the connection drops it is made again with `?from=<the next number wanted>` and anything numbered at or below the last one seen is ignored, so each line is taken once. A `gap` message (the server no longer holds the first part) is filled from the replay so far. If the stream cannot be had at all, the replay is fetched from `/api/matches/<id>/replay` instead. The tab that created the match has a **Stop match** button while it is live. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
+**Live.** The viewer can follow a match while it runs, and is the same explorer afterwards. A page at `/m/<id>` (or `?match=<id>`) is a hosted match on the same origin. The viewer first asks `GET /api/matches/<id>`: a match that is over opens on its replay; one in progress is followed over `GET /api/matches/<id>/live`, a WebSocket whose messages are the runner's events as JSON (`RunnerEvent` in `src/server/protocol.ts`: `status`, `lines` with replay lines in file order, `error`), numbered from 1. If the connection drops it is made again with `?from=<the next number wanted>` and anything numbered at or below the last one seen is ignored, so each line is taken once. A `gap` message (the server no longer holds the first part) is filled from the replay so far. If the stream cannot be had at all, the replay is fetched from `/api/matches/<id>/replay` instead. The tab that created the match has a **Stop match** button while it is live. A match that asked for a commentary goes on after its last tick: the page says `COMMENTARY` while the commentator works (Stop ends that too, keeping what it has written), and when it is over loads the notes by itself and shows **Watch the cut**, which opens the same page with `?shots=/api/matches/<id>/shots&notes=/api/matches/<id>/notes&play=1`; the page of a finished match does the same from `GET /api/matches/<id>`. `?live=<replay-url>&rate=50` needs no server: it plays a recorded replay as if it were live, `rate` ticks a second (`batch`: ticks per message; `prep`: milliseconds of prep first; `hold`: stop feeding at that tick until `__arena.live.source.resume()`), which is how live mode is developed and tested.
 
 Until the first tick arrives the page says how the match stands (connecting, prep with spend so far, or why it failed). From then on a **LIVE** mark beside the map name shows the phase, the tick the runner has reached out of its cap and the list-price spend (per faction in its tooltip), and the scrub bar, the timeline, the event list, the agent feed and the standings grow as lines arrive. The viewer starts out following: playback keeps to the newest tick, playing through each batch (at normal speed or faster, enough to make up what it is behind in about two seconds) instead of jumping to its end. Scrubbing back, stepping, pausing or jumping to an event stops following; **Live** (or `End`) starts it again, and ordinary playback that reaches the newest tick turns into following. The inspector and the per-faction view work during the match: the re-simulation worker is sent what each batch adds (designs, commands, hashes and the tick count) and checks hashes as they come. When the runner says `done`, playback runs to the last tick and the page is the plain explorer, with the result in the banner; `failed` shows the runner's message in place of **LIVE**.
 
@@ -124,10 +125,15 @@ A dropped file that is plainly a shots file (JSON with `shots` and no `notes`) i
 
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
 
-- `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
-- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, keys, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+- `viewer/home.html`, served at `/`: the standings from `GET /api/ratings` (rating with its uncertainty, won-drawn-lost, matches), a bar for the match on air, the five latest results and the rules in four lines.
+- `viewer/models.html`, served at `/models?name=<model>`: one model from `GET /api/ratings/model`: its rating, uncertainty and record, a graph of the rating over its rated matches inside a band for the uncertainty (`viewer/src/app/chart.ts`), and those matches with what each did to the rating.
+- `viewer/match.html`, served at `/match?id=<id>`: one match's report from `GET /api/matches/:id`: the result as a headline, each side with its place, its model and what the match did to that model's rating (`GET /api/matches/:id/ratings`), links to play it, watch the cut and download the replay, and the commentary's summary and notes, each note's tick a link into the viewer at that tick. For a finished match it also reads the replay for a box score (base hit points, bots at the end, built and lost, ore) and a chart of the bases' hit points by tick (`viewer/src/app/box.ts`). The homepage's results link here.
+- `viewer/matches.html`, served at `/matches`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (its name in the AI Gateway catalogue, such as `anthropic/claude-opus-5.5`, and vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the runner checks it (`viewer/src/app/request.ts`; names, model names, the tick cap and the spend cap follow `src/server/validate.ts` and the Worker's limits), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
 
-An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+The form's **Commentary** section is off by default. Switched on, it asks for the commentator's model (its catalogue name) and a spending limit of its own (5 dollars unless changed, at most 15), and the request carries them as `commentary`. The gallery marks a finished match that has a cut and links straight to it.
+
+The form takes no API key: models are called through the server's AI Gateway and paid for from its credits. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
 
 The watch address is `/m/<id>` (`watchPath` in `src/server/api.ts`). The API's shapes are declared once, in `src/server/api.ts` beside the runner's `src/server/protocol.ts`; the pages, the viewer, the Worker and the test servers all import them.
 
@@ -160,7 +166,7 @@ A counterfactual re-runs up to 300 ticks from a chosen tick with some transmissi
 `arena commentate` gives a model one finished match to study and has it write the two commentary files: notes, and a cut for the director to play.
 
 ```sh
-export ANTHROPIC_EVAL_API_KEY=...
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...   # see "Playing with models"
 npm run arena -- commentate out/duel/match-1.replay.gz --config examples/commentator.json
 npm run arena -- view out/duel/match-1.replay.gz      # then drop match-1.notes.json on the page
 ```
@@ -169,13 +175,13 @@ The config names the model the way a match config names a faction's, and may cha
 
 ```json
 {
-  "commentator": { "adapter": "anthropic", "model": "claude-opus-5-5", "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY", "vision": false },
+  "commentator": { "adapter": "gateway", "model": "anthropic/claude-opus-5.5", "vision": false },
   "budgets": { "toolCalls": 200, "outputTokens": 150000, "maxUsd": 15, "contextTokens": 150000 },
   "instructions": "optional extra text for the prompt"
 }
 ```
 
-`adapter` is `anthropic` or `openai` (with `baseUrl` for any server that speaks that protocol); `effort`, `thinking`, `timeoutMs` and `price` work as they do for a faction. The commentator works from text alone, so `vision` must be false or left out. `--instructions` adds text to the prompt for one run.
+`adapter` is `gateway`; `model`, `baseUrl`, `apiKeyEnv`, `effort`, `timeoutMs` and `price` work as they do for a faction. The commentator works from text alone, so `vision` must be false or left out. `--instructions` adds text to the prompt for one run.
 
 It writes three files, named after the replay (`match-1.replay.gz` gives `match-1.…`):
 
@@ -191,21 +197,46 @@ Its prompt (`src/commentary/prompt.ts`) includes the rules text the players were
 
 Budgets, with their defaults (in `src/config.ts`, under `HARNESS.commentary`): 200 tool calls, 150,000 output tokens, $15 of spend (applied only when the model's price is known), and a conversation of 150,000 tokens, past which the oldest part is dropped while the notes and shots written so far are kept. The command exits 0 when the model called `finish`. If a budget runs out first, or the model cannot be reached twice in a row, whatever valid notes and shots exist are still written, the report says `"finished": false` with the reason, and the command exits 1. If there is nothing to keep, only the report is written.
 
-The API key is read from the environment variable the config names. It is never written to any of the three files or printed: everything written and logged passes the same scrubber that keeps keys out of replays.
+The gateway token (or the key of an endpoint of your own) is read from the environment. It is never written to any of the three files or printed: everything written and logged passes the same scrubber that keeps keys out of replays.
 
 From code: `runCommentary({ replay, adapter, model, budgets?, instructions?, secrets?, onProgress? })` in `src/commentary/commentator.ts` returns `{ notes, shots, finished, stoppedBecause, usage, usd, transcript, … }`.
 
 ### Series
 
-A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
+A match ends when one base is left, or at the tick cap (`tickCap`, 4000 by default; a config or a request may ask for up to 9000). Late in a match the bases wear away (the collapse): from tick 2,400 (`collapse.start`) every base loses a hit point at even intervals, 80% of a full base by the cap (`collapse.lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells of the centre of the map. A match that ends by tick 2,400 has no collapse. On `faultline` at 4,000 ticks the scripted baseline, which never goes to the centre, ended 11 of 12 games with a base destroyed (3 of 12 with the collapse off) and none in a draw. At the cap the surviving factions are placed by base hit points, and those with equal hit points by the damage their shots did to other factions' bases (a tiebreak that can only separate them with three or more factions, since in a duel it is the same number). Ore and fuel in store, bots and everything else they own count for nothing, and survivors equal on both draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
 
 A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: one for each faction placed below you. Without draws that is last place 0 and each place above it one more; a two-faction draw gives both 0. `summary.json` lists each match's `results` (place from 1, shared in a draw, and points) as well as the `ranking`, best first, with drawn factions in config order.
+
+### Rated series
+
+One match is a poor measure of a model: with the same two setups, the seed and the starting corner alone move a game from a base kill before tick 1,000 to a draw. But a setup that plays with nobody awake, the base program and blueprints a model leaves behind in prep, can be played against another as often as wanted for nothing. `arena rate` makes that the unit of comparison.
+
+```json
+{
+  "maps": ["../maps/faultline.json", "../maps/highlands.json"],
+  "seeds": 8,
+  "ticks": 6000,
+  "entries": [
+    { "model": "model-a", "preps": ["a/prep-1.json", "a/prep-2.json", "a/prep-3.json"] },
+    { "model": "model-b", "preps": ["b/prep-1.json", "b/prep-2.json"] },
+    { "model": "examples", "preps": ["examples"] }
+  ]
+}
+```
+
+- **The schedule.** Every pair of setups from different models plays every map, `seeds` seeds on each (default 8), each seed from both starting sites: 32 games a pair with two maps. Maps do not share seeds. `"seed"` is the first seed (default 1); `"ticks"` the length of every game (default: the tick cap); `"rules"` overrides rules as in a match config. On a four-site map the two setups take the first two sites.
+- **What a setup is.** A prep file's base program and that program's blueprints, as `arena prep` saved them. Nobody is woken, so nobody queues an opening by hand: a prep with no base program fields a base that builds nothing. The prep `"examples"` is the built-in example setup, a fixed opponent to measure every model against.
+- **Several preps per model.** One prep is one sample of what a model can do, so list two or three per model. Each is a setup of its own (`model-a#1`, `model-a#2`, …) and plays every setup of every other model. `"sameModel": true` also plays a model's own preps against each other, which shows how much they differ.
+- **The result.** For each pair: wins, draws and losses, the win rate with a draw counted as half and its 95% interval (Wilson), the mean margin in base hit points at the end with its interval, and a verdict. A pair names a setup as ahead only when the whole interval is on one side of 50%; otherwise it is "not separated". The same figures are pooled per setup and model against model. `series.json` also holds every game (map, seed, site, result, hit points, the tick a base fell), so any game can be played again: a series is deterministic.
+- **For ratings.** A pair's verdict is fit to count towards a model rating when it has at least 20 games over at least two maps, each from both sites; `arena rate` says so when a series falls short.
+
+`examples/rate.json` is a config to start from. The choices made here and why are in [`docs/decisions-rated-series.md`](docs/decisions-rated-series.md). Thirty-two 6,000-tick games take a few minutes a pair on one core.
 
 ### Maps
 
 Maps are prewritten files in `maps/`. `npx tsx scripts/site-balance.ts <map.json> [seeds] [ticks] [firstSeed]` plays the scripted baseline from every site and prints how each site did, which is how to tell whether a map favours a corner. Every shipped map is the same from every site: one set of features repeated at each quarter turn (or, on the two-faction `faultline`, at the half turn). The game itself prefers no compass direction either (route choice, the side of the base a new bot appears on, and the order in which `scan` lists things equally near are all worked out relative to the map, not to north; the example programs make their random choices as seen from home, facing the middle, and cost the same steps whichever way they face), so a match turned a quarter turn is the same match; tests hold it to that, one with a simple program and one (`tests/turned.test.ts`) with the full scripted baseline on `faultline` turned half a turn and `ridge-four` turned a quarter turn. Because the map, the game and the baseline all look the same from every site, `site-balance.ts` now gives every site exactly the same results: for each seed, the matches with the sites rotated are one match turned, so each faction's result falls once to each site. A lean it shows means one of the three has stopped being direction-neutral. (Before scan order and the example programs were made neutral, 192 games of 5,000 ticks on `highlands` gave the four sites 64, 52, 38 and 38 wins, counted the old way by assets at the cap; with base hit points alone deciding, baseline games there end in draws.) `ridge-four` (48 by 48, `scripts/make-ridge-four.py`) is small and plain, for tests and quick games. `highlands` (96 by 96, `scripts/make-highlands.py <out.json> [preview.png]`) is the real one: each faction starts on a plateau ringed by mountains with three gates, rivers with two fords each separate neighbours, lakes and ridges break up the ground between, and the richest ore sits in a crater in the middle with one door per faction.
 
-`faultline` (64 by 44, `scripts/make-faultline.py <out.json> [preview.png]`, `examples/duel.json`) is for two factions, and is the same from both sites at the half turn about the centre. Each base sits in a corner pocket walled by mountains with three gates, with two small fuel wells (refilling 30 per 100 ticks, up to 300) and 2,300 ore of its own. A fault runs corner to corner along the line where the two bases are equally far on foot: a rift river at each end, crossed at one ford, and a mountain ridge between, crossed at two passes and at a walled chamber in the centre. The chamber holds the richest ore (4,000), and each pass holds a rich fuel well (75 per 100 ticks, up to 750) the same 30 steps from both bases. The shortest walk between the bases is 54 steps, so a bot with a medium tank (150) can make the round trip; closing it leaves routes of 60, 60 and 62 steps. The north-west site used to do better (97 wins to 63 over 160 games of 4,000 ticks, counted by assets; 82 to 72 with 6 draws, mean base hit points 806 to 784, by base hit points): `scan` listed things equally near in compass order, so the two bases' miners went for different deposits, and the example programs made their random choices in compass terms. With both fixed, the same 160 games give 79 wins each and 2 draws. The baseline fights on this map. With bases of 1,000 hit points no base fell in any game sampled (48 of 6,000 and 9,000 ticks), so every one was decided at the cap; bases now have 400, and the baseline destroys one in about 40% of games (20 of 48 at 6,000 ticks, median tick about 3,700, earliest about 1,800). Its attacks fade after that (in 24 games of 9,000 ticks, one more base fell after tick 6,000), so `examples/duel.json` stops at 6,000. `npx tsx scripts/outcomes.ts <map.json> [games] [ticks] [rules-json] [firstSeed] [jobs]` plays such games and reports how they ended, base hit points, shots at bases and the fuel in each base's store over time.
+`faultline` (64 by 44, `scripts/make-faultline.py <out.json> [preview.png]`, `examples/duel.json`) is for two factions, and is the same from both sites at the half turn about the centre. Each base sits in a corner pocket walled by mountains with three gates, with two small fuel wells (refilling 30 per 100 ticks, up to 300) and 2,300 ore of its own. A fault runs corner to corner along the line where the two bases are equally far on foot: a rift river at each end, crossed at one ford, and a mountain ridge between, crossed at two passes and at a walled chamber in the centre. The chamber holds the richest ore (4,000), and each pass holds a rich fuel well (75 per 100 ticks, up to 750) the same 30 steps from both bases. The shortest walk between the bases is 54 steps, so a bot with a medium tank (150) can make the round trip; closing it leaves routes of 60, 60 and 62 steps. The north-west site used to do better (97 wins to 63 over 160 games of 4,000 ticks, counted by assets; 82 to 72 with 6 draws, mean base hit points 806 to 784, by base hit points): `scan` listed things equally near in compass order, so the two bases' miners went for different deposits, and the example programs made their random choices in compass terms. With both fixed, the same 160 games give 79 wins each and 2 draws. The baseline fights on this map. With bases of 1,000 hit points no base fell in any game sampled (48 of 6,000 and 9,000 ticks), so every one was decided at the cap; at 400 the baseline destroyed one in about 40% of games (20 of 48 at 6,000 ticks, median tick about 3,700, earliest about 1,800), but the rush example (`fighter` and `rusher`) destroyed the foreman's in 15 of 16, at a median tick of 477. Bases now have 600: the rush still beats the foreman 13 to 3 and destroys its base in 13 of 16 games of 6,000 ticks, at a median tick of 1,922, and two rushes finish each other in 13 of 16. Its attacks fade after that (in 24 games of 9,000 ticks, one more base fell after tick 6,000), so `examples/duel.json` stops at 6,000. `npx tsx scripts/outcomes.ts <map.json> [games] [ticks] [rules-json] [firstSeed] [jobs] [players]` plays such games (players: the scripted player of each faction, `default`, `foreman` or `rush`, for example `rush:foreman`) and reports how they ended, base hit points, shots at bases and the fuel in each base's store over time.
 
 ## Playing with models
 
@@ -214,25 +245,36 @@ Copy `examples/models.json` and edit it. Each faction has:
 | Field | Meaning |
 |---|---|
 | `name` | Faction name. |
-| `adapter` | `anthropic`, `openai` (any server that speaks the OpenAI chat-completions protocol), or `scripted` (the built-in baseline, no model). |
-| `model` | Model name as the endpoint knows it. |
-| `baseUrl` | Endpoint URL. Optional for `anthropic`; defaults to `https://api.openai.com/v1` for `openai`. |
-| `apiKeyEnv` | Name of the environment variable that holds the key. Keys are never read from the config file and never written to a replay. |
+| `adapter` | `gateway` (a model, called through Cloudflare AI Gateway) or `scripted` (the built-in baseline, no model). |
+| `model` | The model's name in the [AI Gateway catalogue](https://developers.cloudflare.com/ai-gateway/usage/rest-api/), maker first: `anthropic/claude-opus-5.5`, `openai/gpt-5.5`, `@cf/…` for Workers AI. |
+| `baseUrl` | Only to skip the gateway: the URL of a server of your own that speaks the chat-completions protocol (a local model, say). `model` is then whatever that server calls it. |
+| `apiKeyEnv` | With `baseUrl` only: the name of the environment variable that holds that server's key, if it wants one. Keys are never read from the config file and never written to a replay. |
 | `vision` | `true` sends the map image as well as the table. |
 | `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
-| `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
-| `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
-| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. Claude Opus 5.5 and Sonnet 5.5 have built-in prices. |
+| `effort` | `low`, `medium` or `high`, sent as `reasoning_effort`. Left out by default: some models refuse it together with tools. |
+| `maxTokensParam` | With `baseUrl` only: `max_tokens` for servers that do not know `max_completion_tokens`. |
+| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. `anthropic/claude-opus-5.5`, `anthropic/claude-sonnet-5.5` and `anthropic/claude-fable-5` have built-in prices. |
 
 Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
 
 Top-level settings: `map`, `seed`, `series`, `out`, `rules` (overrides for `RULES` in `src/config.ts`, for example `{"tickCap": 3000}`), `budgets` (`toolCallsPerWake`, `outputTokensPerWake`, `maxTokensPerCall`, `contextTokens`), `prep` (`toolCalls`, `outputTokens`), `recordImages`.
 
+Every model call is one request in the chat-completions shape to the gateway's REST API (`src/harness/adapters/gateway.ts`, `chat.ts`), paid for from the Cloudflare account's AI Gateway credits (Unified Billing), so there are no provider keys. Set where the gateway is:
+
+| Variable | Meaning |
+|---|---|
+| `CLOUDFLARE_ACCOUNT_ID` | The Cloudflare account. |
+| `CLOUDFLARE_API_TOKEN` | A token for it with **Workers AI Read** and AI Gateway access. |
+| `AI_GATEWAY_ID` | The gateway to log and bill under. Default `default`. |
+| `AI_GATEWAY_URL` | Instead of the account: the base URL of something that serves `/chat/completions` in the gateway's place (the hosted app's Worker, a test stand-in). The token is then optional. |
+
+Each call is tagged for the gateway's logs with what made it (`app`, and the faction or the match). The system prompt and the conversation so far are marked for prompt caching, which the gateway passes on to makers that need the marks.
+
 Then:
 
 ```sh
-export ANTHROPIC_API_KEY=...        # whatever names your config uses
+export CLOUDFLARE_ACCOUNT_ID=... CLOUDFLARE_API_TOKEN=...
 npm run arena -- prep my-config.json
 npm run arena -- run my-config.json
 ```
@@ -243,9 +285,9 @@ Every model call's token counts are added up per faction. `arena run` prints a `
 
 A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 model turns per faction, each with several tool calls. Set `tickCap` and the budgets with that cost in mind.
 
-**One-shot matches** are the cheap way to evaluate. With `"oneShot": true` each agent gets a single, larger wake-up at tick 0 (40 tool calls, 60,000 output tokens) and the match then runs to the end with no model calls: the base program builds, reflashes and scraps from the blueprints the agent gave it (`set_base_program` with `blueprints`), so a faction keeps playing with nobody awake. Run `arena prep` with the same config and the model is told its matches will be one-shot. `examples/one-shot.json` plays two scripted factions this way.
+**One-shot matches** are the cheap way to evaluate. With `"oneShot": true` each agent gets a single, larger wake-up at tick 0 (40 tool calls, 60,000 output tokens) and the match then runs to the end with no model calls: the base program builds, reflashes and scraps from the blueprints the agent gave it (`set_base_program` with `blueprints`), so a faction keeps playing with nobody awake. Run `arena prep` with the same config and the model is told its matches will be one-shot. `examples/one-shot.json` plays two scripted factions this way. A base program can ask for what a report would show its agent (`survey()`, `fleet()`, `deposits()`: everything in sight of the base and of bots in radio contact, its bots in contact and out of it, the deposits its faction remembers), and what it logs is in the agent's next report.
 
-**Practice matches in prep.** During `arena prep` a model can call `simulate_match`: its starting setup plays a whole match with nobody awake against the example setup, a mirror of itself, or another setup from its own library, and it reads the result (winner, builds and losses, program faults, a timeline) and tries again, up to 12 times a session. These run on a built-in practice map, so prep still learns nothing of the match map; `"practiceMap": "path.json"` in the config names another.
+**Practice matches in prep.** During `arena prep` a model can call `simulate_match`: its starting setup plays a whole match with nobody awake against the example setup, a mirror of itself, or another setup from its own library, and it reads the result and tries again, up to 12 times a session. The result is the whole match as a woken agent would have seen it: a turn update for every wake-up report it would have been given, the map included, each saying only what changed since the one before, with the winner, the opponent's totals and its own programs' faults on top. These run on a built-in practice map, so prep still learns nothing of the match map; `"practiceMap": "path.json"` in the config names another.
 
 ## How a match works
 
@@ -283,26 +325,29 @@ curl localhost:8080/replay -o match.replay.gz && npm run arena -- verify match.r
 | `POST /match` | Body: a `MatchRequest`. Answers `202 {"id"}`; `400 {"error"}` says what is wrong with the request; `409` if the runner already has a match. |
 | `GET /events?from=<n>` | Server-Sent Events. Each has a sequence number, counted from 1, as its `id` and in its data. `from` is the first one wanted, so a watcher that got as far as 41 asks for `from=42` (a `Last-Event-ID` header does the same). The stream ends after the last event of a finished match. |
 | `GET /replay` | The replay so far, gzipped; the whole replay once the match is done. `404` until the match itself has begun. |
-| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. |
+| `GET /notes`, `GET /shots` | The commentary's notes file and shots file, as JSON, once the commentary is over. `404 {"error"}` before that, for a match without one, and when it failed or left no such file. |
+| `POST /stop` | Ends the match at its next wake-up. The replay ends there and still verifies. During prep it ends prep at its next model call, and no match is played. During the commentary it ends that after the model call in hand, and what was written is kept. |
 | `GET /health` | `{"ok", "phase", "id", "tick"}`. |
 
 The types are in `src/server/protocol.ts`, which imports nothing from Node. Three kinds of event:
 
-- `status`: the phase (`prep`, `running`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase and after every wake-up. The last one carries the result (`done`) or a message (`failed`).
+- `status`: the phase (`prep`, `running`, `commentary`, `done`, `failed`), ticks run, the tick cap, and each faction's tokens and list-price cost so far. Sent at every change of phase, after every wake-up, and after every round of a commentary. The last one carries the result (`done`) or a message (`failed`). From the end of a match that asked for a commentary on, each also carries `commentary`: its state (`running`, `done`, `failed`), rounds, tool calls, notes and shots so far, its cost, and why it failed or was cut short.
 - `lines`: a batch of replay lines as JSON objects, in file order. All the batches in order are the replay file, line for line. A batch holds at most 10 ticks and about 256 KB.
 - `error`: a message that is safe to show. `fatal: false` is a warning and the match goes on.
 
 A faction with a model runs its prep session first, all of them side by side, with the usual prep budget; scripted factions need none.
 
-What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter, and for a model its `model`, `apiKey`, and optionally `baseUrl`, `vision` and `effort` (Anthropic only). `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
+What a request may ask for: `map` is the name of a file in `maps/`; `rules` may set `tickCap` only (100 to 9000); `budgets` are brought down to the server's limits (`LIMITS` in `protocol.ts`); a faction has a name, an adapter (`gateway` or `scripted`), and for a model its `model` (a catalogue name) and optionally `vision` and `effort`. `spendCapUsd` stops the match at the next wake-up once the list-price cost of all factions, prep included, passes it. Only models with a known list price (`PRICES` in `src/harness/spend.ts`) count towards it; the others show a cost of `null`.
 
-Keys come in the request and stay in memory until the match is over. They go to the model endpoint and nowhere else: not to an event, the replay, a log line or an error message. `baseUrl` must be https and a public host. Loopback, private, link-local and cloud-metadata addresses are refused, both when the request is checked and again at the address each call really connects to, and redirects are not followed. `RUNNER_ALLOW_PRIVATE=1` turns that off, for testing against a model server on your own machine. The service itself has no login: run it where only its caller can reach it.
+**Commentary.** A request may carry `commentary`: the commentator's `model` (a catalogue name, called through the gateway as a faction's is), an optional `effort`, and optional `budgets` (`toolCalls`, `outputTokens`, `maxUsd`). Left out, they are 200 tool calls, 150,000 output tokens and 5 dollars; each is brought down to the server's limit (200, 150,000 and 15; `LIMITS.commentary` in `protocol.ts`). When the match has ended and its replay is final, the phase becomes `commentary` (the status carries the result from then on) and `runCommentary` studies the replay, with a status after each round of about ten tool calls. Then the phase is `done` and `GET /notes` and `GET /shots` serve what was written. The commentary's spend is its own, outside `spendCapUsd`, and like it the dollar limit acts only for a model with a list price. A commentary that fails (its model cannot be used, a budget runs out before anything is written) is reported in the last status and never fails the match: the phase is still `done` and the replay is whole. One that runs out of a budget, is stopped, or passes 30 minutes keeps what it had written, if that is valid. No commentary is begun for a match that was stopped by `POST /stop`, or that failed.
+
+A request carries no key and no endpoint. The service calls models through the AI Gateway named in its environment (the variables under "Playing with models") and logs which at start; with none set it plays scripted factions only and answers `503` to a request with a model. The gateway token goes to the gateway and nowhere else: not to an event, the replay, a log line or an error message. The service itself has no login, and a model match spends the account's credits: run it where only its caller can reach it.
 
 Everything is held in memory. The events are kept for the whole match so a watcher can resume from anywhere; they share their lines with the replay being written, so they cost little on top of it. A 9000-tick match of four scripted factions on `highlands` is about 74 MB of lines as JSON (1.4 MB gzipped), and the process peaks near 1.7 GB, about 1 GB of it the compiler at the start. Give it 2 GB or more; with 1 GB it is killed.
 
 ```sh
 docker build -t ore-war-runner .           # Node 22, the service as an unprivileged user, no viewer or test tools
-docker run --rm -p 8080:8080 --memory 2g ore-war-runner
+docker run --rm -p 8080:8080 --memory 2g -e CLOUDFLARE_ACCOUNT_ID -e CLOUDFLARE_API_TOKEN ore-war-runner
 ```
 
 ## The hosted app on your machine
@@ -311,15 +356,17 @@ docker run --rm -p 8080:8080 --memory 2g ore-war-runner
 npm run dev:hosted        # builds the pages, then serves http://127.0.0.1:8787/   (PORT=9000 to change)
 ```
 
-This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no key needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. Finished replays are kept in `out/hosted/`; the list of matches is in memory and is gone when the server stops.
+This is the whole hosted app without Cloudflare, for development: `scripts/dev-hosted.ts` serves the built pages on the Worker's routes (`/` the gallery, `/new` the setup form, `/m/<id>` the viewer) and the Worker's API, and runs real matches, one runner process per match (`src/server/main.ts` on a free port), relaying each runner's events to watchers over WebSocket in the shapes the Worker's rooms use. Open `/new`, pick `faultline`, make both factions scripted (no gateway needed), start, and follow the link: the match plays live, **Stop match** ends it early, and it is listed at `/` when it is over. A match started with the form's **Commentary** section switched on goes on to its commentary when it ends (that needs the gateway variables, as a model faction does), and then shows its notes and **Watch the cut**. Finished replays are kept in `out/hosted/`, with each commentary's `<id>.notes.json` and `<id>.shots.json` beside them; the list of matches is in memory and is gone when the server stops.
 
-It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. To play a model served on your own machine, start it with `RUNNER_ALLOW_PRIVATE=1 npm run dev:hosted` and post the request yourself (`curl`), because the setup form only takes public https endpoints, as the hosted app must.
+It is a stand-in, not a server to put anywhere: no login, no rate limit, and it listens on 127.0.0.1 only. It uses the Worker's own request checks and limits (`cloud/src/validate.ts`, `limits.ts`, `routes.ts`) so the two do not drift. Each running match is a Node process that peaks near 1.7 GB. Model factions work when the gateway variables are set where you start it; the runners inherit them.
 
-`tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the key checked absent from everything the browser received, the replay, the stored files and the logs.
+`tests/hosted-commentary-e2e.test.ts` does the same for a match with a commentary, written by a scripted commentator behind a stand-in gateway: asked for on the form, shown as a phase on the watch page, then the notes on the page and the cut played to its end, the match marked in the gallery, and the gateway token checked absent from everything.
+
+`tests/hosted-e2e.test.ts` drives this in a browser: a scripted match from the form to the gallery and back as a replay that verifies, and a model match against a stand-in endpoint, watched live, joined late, stopped, with the gateway token checked absent from everything the browser received, the replay, the stored files and the logs.
 
 ## Hosted on Cloudflare
 
-`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
+`cloud/` holds the hosted app's server side: a Worker with the API (`/api/matches`), a Durable Object per match that runs the match in a Container and relays it to watchers, D1 for the list of matches and R2 for replays and for the notes and shots of matches that asked for a commentary. Deploying needs a Cloudflare account; the steps, the API and the limits are in [`cloud/README.md`](cloud/README.md).
 
 ## Layout
 
@@ -355,7 +402,7 @@ npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (
 npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`, then the two `cloud` commands.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the same suite split over four machines (`npm run coverage:shard -- --shard=1/4` and so on), then merges their results and holds the thresholds over the whole (`npm run coverage:merge`); the type check and the two `cloud` commands run alongside.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 

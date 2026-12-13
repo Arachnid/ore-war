@@ -1,9 +1,13 @@
-// One match, from request to replay: prep for the model factions, then the match, with everything that happens
-// kept as a numbered list of events that watchers read from wherever they left off.
+// One match, from request to replay: prep for the model factions, then the match, then (if asked for) a commentary
+// on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
+// wherever they left off.
 import { randomUUID } from 'node:crypto';
+import { warmCompiler } from '../bot/compile';
+import { runCommentary } from '../commentary/commentator';
+import type { NotesFile } from '../commentary/notes';
+import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, type Budgets } from '../config';
-import { AnthropicAdapter } from '../harness/adapters/anthropic';
-import { OpenAiAdapter } from '../harness/adapters/openai';
+import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
 import { LlmAgent } from '../harness/agent';
 import type { PrepFile } from '../harness/library';
@@ -14,13 +18,12 @@ import { ScriptedAgent } from '../harness/scripted';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 import { packLines } from '../replay/writer';
-import { guardedFetch } from './net';
-import { LIMITS, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
+import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionRequest, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
 
 export interface RunnerOptions {
-  /** Let model endpoints be plain http and on private addresses. For tests against a local stand-in server. */
-  allowPrivate?: boolean;
+  /** The AI Gateway every model call goes through. Without one only scripted factions can play. */
+  gateway?: GatewayConfig | null;
   log?: (line: string) => void;
   /** The prep session's budget. Default: the command line's. */
   prep?: Partial<typeof HARNESS.prep>;
@@ -29,6 +32,10 @@ export interface RunnerOptions {
   batchTicks?: number; batchBytes?: number;
   /** Stands in for the model endpoints. For tests. */
   adapterFor?: (faction: FactionRequest) => ModelAdapter;
+  /** Stands in for the commentator's model endpoint. For tests. */
+  commentatorFor?: (commentary: CommentaryRequest) => ModelAdapter;
+  /** How long a commentary may take before it is ended with what it has. Default: LIMITS.commentary.wallClockMs. */
+  commentaryMs?: number;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -38,7 +45,7 @@ class Failure extends Error {}
 class Metered implements ModelAdapter {
   readonly usage = noUsage();
   constructor(private inner: ModelAdapter | null, private refuse: () => string | null) {}
-  /** Let go of the adapter, and the key inside it. */
+  /** Let go of the adapter, and the token inside it. */
   close(): void { this.inner = null; }
   async complete(req: CompleteRequest): Promise<Completion> {
     const why = this.inner ? this.refuse() : 'the match is over';
@@ -74,6 +81,11 @@ export class Runner {
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
   private meters: (Metered | null)[] = [];
+  /** How the commentary stands; null when none was asked for, and until the match is over. */
+  commentary: CommentaryStatus | null = null;
+  private commentator: ModelAdapter | null = null;
+  private notesFile: NotesFile | null = null;
+  private shotsFile: ShotsFile | null = null;
   private log: (line: string) => void;
 
   constructor(private o: RunnerOptions = {}) { this.log = o.log ?? (() => {}); }
@@ -86,12 +98,12 @@ export class Runner {
     if (this.busy) throw new Error('the runner already has a match');
     this.match = match;
     this.id = randomUUID();
-    this.secrets = match.factions.flatMap((f) => (f.apiKey ? [f.apiKey] : []));
-    const fetcher = guardedFetch({ allowPrivate: !!this.o.allowPrivate });
+    const gateway = this.o.gateway ?? null;
+    this.secrets = gateway?.token ? [gateway.token] : [];
+    const c = match.commentary;
+    if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.meters = match.factions.map((f) => (f.adapter === 'scripted' ? null : new Metered(
-      this.o.adapterFor?.(f) ?? (f.adapter === 'anthropic'
-        ? new AnthropicAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.anthropic.com', effort: f.effort, fetch: fetcher })
-        : new OpenAiAdapter({ model: f.model!, apiKey: f.apiKey!, baseUrl: f.baseUrl ?? 'https://api.openai.com/v1', fetch: fetcher })),
+      this.o.adapterFor?.(f) ?? makeAdapter({ model: f.model!, effort: f.effort, metadata: { app: 'ore-war', match: this.id!, faction: f.name } }, gateway),
       // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
       () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
     const model = this.meters.some((m) => m);
@@ -102,7 +114,8 @@ export class Runner {
   /** Settles when the match is over, however it ended. Never rejects. */
   done: Promise<void> = Promise.resolve();
 
-  /** Ask the match to end at its next wake-up. False if there is nothing to stop. */
+  /** Ask the match to end at its next wake-up, or its commentary after the model call in hand (what it has
+   *  written so far is kept). False if there is nothing to stop. */
   stop(): boolean {
     if (!this.busy || this.finished) return false;
     if (!this.stopRequested) this.log(`match ${this.id}: stop requested`);
@@ -115,6 +128,10 @@ export class Runner {
     if (this.finalReplay) return this.finalReplay;
     return this.lines ? packLines(this.lines) : null;
   }
+
+  /** The commentary's files, once it is over; null when there is none (yet), or it left none. */
+  notes(): NotesFile | null { return this.notesFile; }
+  shots(): ShotsFile | null { return this.shotsFile; }
 
   /** Call `fn` whenever there are new events. Returns the way to stop being called. */
   watch(fn: () => void): () => void { this.watchers.add(fn); return () => { this.watchers.delete(fn); }; }
@@ -141,7 +158,7 @@ export class Runner {
   }
   private status(extra: Pick<StatusEvent, 'result' | 'message'> = {}): void {
     const spend = this.spend();
-    this.emit({ type: 'status', phase: this.phase as StatusEvent['phase'], tick: this.tick, tickCap: this.match!.tickCap, spend, spendUsd: spend.reduce((a, s) => a + (s.usd ?? 0), 0), ...extra });
+    this.emit({ type: 'status', phase: this.phase as StatusEvent['phase'], tick: this.tick, tickCap: this.match!.tickCap, spend, spendUsd: spend.reduce((a, s) => a + (s.usd ?? 0), 0), ...extra, ...(this.commentary ? { commentary: { ...this.commentary } } : {}) });
   }
   private setPhase(phase: Phase, extra: Pick<StatusEvent, 'result' | 'message'> = {}): void {
     this.phase = phase;
@@ -165,6 +182,10 @@ export class Runner {
   private async run(match: ValidMatch, model: boolean): Promise<void> {
     const preps: (PrepFile | null)[] = match.factions.map(() => null);
     if (model) {
+      // A model will have programs compiled; load the compiler while its first call is out. A scripted match
+      // needs none: its programs are the examples, which the image holds compiled.
+      const began = Date.now();
+      void warmCompiler().then((ok) => this.log(ok ? `match ${this.id}: compiler ready after ${Date.now() - began} ms` : `match ${this.id}: the compiler could not be started`));
       const P = { ...HARNESS.prep, ...this.o.prep };
       const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: match.budgets.maxTokensPerCall, contextTokens: P.contextTokens };
       await Promise.all(match.factions.map(async (f, i) => {
@@ -210,7 +231,42 @@ export class Runner {
     this.finalReplay = r.replay;
     const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(why && r.stopped ? { stopped: why } : {}) };
     this.forget();
+    if (match.commentary) await this.commentate(match.commentary, r.replay, result);
+    this.forgetCommentator();
     this.setPhase('done', { result });
+  }
+
+  /** The commentary on the finished replay. Whatever comes of it, the match is done and its replay stands. */
+  private async commentate(c: NonNullable<ValidMatch['commentary']>, replay: Uint8Array, result: MatchSummary): Promise<void> {
+    const price = (this.o.prices ?? PRICES)[c.model];
+    const status: CommentaryStatus = this.commentary = { state: 'running', model: c.model, round: 0, toolCalls: 0, outputTokens: 0, notes: 0, shots: 0, usd: price ? 0 : null };
+    const failed = (message: string) => { status.state = 'failed'; status.message = message; this.log(`match ${this.id}: commentary failed: ${message}`); };
+    // Whoever stopped the match wants it over: a commentary is not begun after that.
+    if (this.stopRequested) return failed('the match was stopped, so no commentary was written');
+    this.setPhase('commentary', { result });
+    const deadline = Date.now() + (this.o.commentaryMs ?? LIMITS.commentary.wallClockMs);
+    let late = false;
+    try {
+      const r = await runCommentary({
+        replay, adapter: this.commentator!, model: c.model, price, budgets: c.budgets, secrets: this.secrets,
+        shouldStop: () => this.stopRequested || (late ||= Date.now() >= deadline),
+        onProgress: (p) => {
+          Object.assign(status, { round: p.round, toolCalls: p.toolCalls, outputTokens: p.outputTokens, notes: p.notes, shots: p.shots, usd: p.usd });
+          this.status({ result });
+        },
+      });
+      status.usd = r.usd; status.toolCalls = r.toolCalls; status.outputTokens = r.usage.output;
+      const why = r.stoppedBecause === 'stopped' ? (late ? 'the commentary ran out of time' : 'the commentary was stopped')
+        : r.stoppedBecause === 'model-failed' ? `the commentator's model could not be used: ${this.scrub(r.detail ?? '').slice(0, 300)}`
+        : { finished: '', 'tool-calls': 'the tool-call budget ran out', 'output-tokens': 'the output-token budget ran out', spend: 'the spending limit was reached', idle: 'the commentator stopped working' }[r.stoppedBecause];
+      if (r.error) return failed(`${why}, before a note or a shot was written`);
+      this.notesFile = r.notes; this.shotsFile = r.shots;
+      Object.assign(status, { state: 'done', hasNotes: !!r.notes, hasShots: !!r.shots, finished: r.finished, notes: r.notes?.notes.length ?? 0, shots: r.shots?.shots.length ?? 0, ...(r.finished ? {} : { message: `${why}; what was written is kept` }) });
+      this.log(`match ${this.id}: commentary ${r.finished ? 'finished' : `cut short (${why})`}: ${status.notes} note(s), ${status.shots} shot(s), ${r.usage.calls} model call(s)`);
+    } catch (e) {
+      this.log(`match ${this.id}: commentary: internal error: ${this.scrub(String((e as Error)?.stack ?? e))}`);
+      failed('the commentary could not be run (an internal error)');
+    }
   }
 
   private fail(e: unknown): void {
@@ -219,12 +275,16 @@ export class Runner {
     this.flush();
     this.emit({ type: 'error', fatal: true, message });
     this.forget();
+    this.forgetCommentator();
     this.setPhase('failed', { message });
   }
-  /** The keys are needed no longer. */
+  /** The factions' adapters are needed no longer. */
   private forget(): void {
-    for (const f of this.match!.factions) delete f.apiKey;
     for (const m of this.meters) m?.close();
+  }
+  /** Nor the commentator's: the gateway token is held no longer. */
+  private forgetCommentator(): void {
+    this.commentator = null;
     this.secrets = [];
   }
 }

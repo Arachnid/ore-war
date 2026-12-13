@@ -4,27 +4,28 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
 <title>Ore War: new match</title>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the form</a>
 <header id="top">
-  <a id="brand" href="/" data-route="gallery"><b>ORE WAR</b><span>strategy played by models</span></a>
+  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WAR</a>
   <nav aria-label="Pages">
-    <a href="/" data-route="gallery">Matches</a>
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
     <a class="button primary" href="/new" data-route="new" aria-current="page">New match</a>
   </nav>
 </header>
 <main id="main">
   <h1>New match</h1>
-  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction uses your own API key and your provider bills you for it.</p>
+  <p class="lede">Pick a map, say who plays each faction, and set the limits. A model faction is called through this site's AI Gateway, which pays for it; no key is asked for.</p>
 
   <div id="errors" hidden tabindex="-1" role="alert" aria-labelledby="errors-title">
     <h2 id="errors-title">This match cannot start yet</h2>
     <ul id="errors-list"></ul>
   </div>
 
-  <!-- method="post" so that a submit before the script loads can never put a key in the address -->
   <form id="setup" method="post" action="/api/matches" novalidate autocomplete="off">
     <fieldset id="map-field" aria-describedby="map-error">
       <legend>Map</legend>
@@ -43,7 +44,27 @@
         <span class="note" id="factions-note" role="status"></span>
       </div>
       <p class="error" id="factions-error" hidden></p>
-      <p class="keynote" id="key-note"><b>What happens to your API key.</b> It is sent once, in the body of this request, over an encrypted connection. The server holds it in memory for this match only, uses it to call the model you named, and drops it when the match ends. It is never stored, never logged, and never written to the replay. This page does not keep it either: it is not put in the address, in browser storage or in the console, and the field is cleared when the match starts.</p>
+      <p class="keynote" id="key-note"><b>Who pays for a model.</b> Models are called through the Cloudflare AI Gateway of whoever runs this site and are paid for from its credits. The spend cap below is what stops a match that costs too much.</p>
+    </fieldset>
+
+    <fieldset id="commentary-field">
+      <legend>Commentary</legend>
+      <label class="check" for="commentary-on"><input type="checkbox" id="commentary-on" aria-describedby="commentary-hint">Write a commentary when the match ends</label>
+      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. Its model is called through the same gateway as the factions', and its cost is counted apart from their spend cap.</p>
+      <div class="grid" id="commentary-fields" hidden>
+        <div class="field">
+          <label for="c-model">Model</label>
+          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="c-model-hint c-model-error">
+          <p class="hint" id="c-model-hint">Its name in Cloudflare's model catalogue, such as anthropic/claude-opus-5.5.</p>
+          <p class="error" id="c-model-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="c-max-usd">Spending limit, US dollars</label>
+          <input type="text" inputmode="decimal" id="c-max-usd" value="5" aria-describedby="c-max-usd-hint c-max-usd-error">
+          <p class="hint" id="c-max-usd-hint">The commentary stops, keeping what it has written, once it has cost this much at list prices. At most 15.</p>
+          <p class="error" id="c-max-usd-error" hidden></p>
+        </div>
+      </div>
     </fieldset>
 
     <fieldset>

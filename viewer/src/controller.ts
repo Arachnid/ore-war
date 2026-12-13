@@ -1,5 +1,6 @@
 // Everything the viewer can be told to do. The on-screen controls call only this,
 // so a script (or later, a commentary agent) can drive the viewer the same way.
+import type { CommentaryStatus } from '../../src/server/protocol';
 import type { NotesFile } from '../../src/commentary/notes';
 import type { FactionSight, Inspection, ResimSource } from './resim-client';
 
@@ -23,8 +24,11 @@ export interface ViewState {
 }
 /** A match that is being followed while it runs (see live.ts). `controller.live` is null for a replay opened from a file. */
 export interface LiveState {
-  /** 'connecting' until the source says anything; then the runner's phase. Once 'done' the viewer is the plain explorer. */
-  phase: 'connecting' | 'prep' | 'running' | 'done' | 'failed';
+  /** 'connecting' until the source says anything; then the runner's phase. From 'commentary' on no more ticks come
+   *  (the match is over, its commentary being written). Once 'done' the viewer is the plain explorer. */
+  phase: 'connecting' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
+  /** How the match's commentary stands, once the match is over, if it asked for one. */
+  commentary?: CommentaryStatus | null;
   /** The tick the runner has reached and the most it will run, as it last said. */
   tick: number; tickCap: number;
   /** List-price spend so far in US dollars, per faction (null where it is not known). */
@@ -116,7 +120,8 @@ export class Controller {
     this.live = { phase: 'connecting', tick: 0, tickCap: 0, spend: [], following: false, error: null, connected: false, ...this.live, ...live };
     this.changed();
   }
-  private liveOpen(): boolean { return !!this.live && this.live.phase !== 'done' && this.live.phase !== 'failed'; }
+  /** More ticks may still come. */
+  private liveOpen(): boolean { return !!this.live && this.live.phase !== 'done' && this.live.phase !== 'failed' && this.live.phase !== 'commentary'; }
   /** Follow a live match: play up to the newest tick and stay with it as more arrive (the End key). Going
    *  anywhere else (scrubbing, stepping, jumping to an event, pausing) stops following. Once the match is over
    *  this is no more than going to the last tick. */
@@ -203,8 +208,13 @@ export class Controller {
   showNotes(on = true): void { this.notes = { ...this.notes, open: on && !!this.notes.file }; this.changed(); }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
+  /** Playback time passes only when `pass` is called, not as frames are drawn (`?clock=hand`): for a test or a
+   *  script that must see the same playback on any machine, however slowly it draws. */
+  handClock = false;
   /** Called once per drawn frame with the milliseconds since the last one. */
-  advance(ms: number): void {
+  advance(ms: number): void { if (!this.handClock) this.pass(ms); }
+  /** Let this many milliseconds of playback pass. */
+  pass(ms: number): void {
     if (!this.state.playing) return;
     const live = this.live, last = this.last(), before = this.state.tick;
     if (live?.following) {

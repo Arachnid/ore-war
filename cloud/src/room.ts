@@ -1,18 +1,22 @@
 // One Durable Object per match. It starts the runner, reads its event stream, keeps what late joiners need,
-// relays to watching browsers, and when the match ends saves the replay to R2 and the result to D1.
+// relays to watching browsers, and when the match ends saves the replay to R2 and the result to D1. A match that
+// asked for a commentary goes on after its end: the replay is saved at once, and when the commentator is done its
+// notes and shots are saved beside it. Whatever becomes of the commentary, the match is done and its replay kept.
 //
 // What is kept, and where:
-//  - `meta` (one small JSON row): who plays, where the match is, limits. Never an API key or a base URL.
+//  - `meta` (one small JSON row): who plays, where the match is, limits, the commentator's model and how its work
+//    stands.
 //  - `events`: every `lines` event from the runner, the latest `status`, and `error` events, by sequence number.
 //    Bounded by ROOM_BUFFER_MAX_BYTES: past that the oldest `lines` go, and a joiner who needs them is sent a
 //    `gap` message pointing at the replay so far. Deleted LIVE_TAIL_S after the match is over (the replay is in R2
 //    by then); until then a watcher who lost its connection near the end can still be sent the tail.
-//  - In memory only: the API keys (to scrub them from anything relayed, should the runner ever leak one) and
-//    the stream reader. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
+//  - In memory only: the stream reader. No key ever reaches the room: models are paid for by the account's AI
+//    Gateway. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
-import { replayPath, type GapMessage, type MatchInfo, type MatchStatus } from '../../src/server/api';
-import type { AdapterName as Adapter, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
+import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
+import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
+import { counts } from '../../src/server/ratings';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -20,6 +24,8 @@ export interface RoomInit {
   created: number;
   request: MatchRequest & { seed: number };
   public: boolean;
+  /** Whether the match may count towards the ratings (src/server/ratings.ts). */
+  rateable: boolean;
 }
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
 
@@ -38,17 +44,33 @@ interface Meta {
   places: number[] | null;    // from the replay's end line
   error: string | null; finished: number | null; replayKey: string | null;
   stopRequested: number | null;
+  rateable: boolean;          // may count towards the ratings
+  stopped: string | null;     // why the runner ended the match early, from its result
   outcome: 'done' | 'failed' | null; attempts: number;
   purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
+  commentary?: Commentary | null;            // null (or missing): none was asked for
+}
+/** A commentary as the room keeps it. `running` until its files are saved, or it is known to have failed. */
+interface Commentary {
+  state: MatchCommentary['state']; model: string; error: string | null;
+  notesKey: string | null; shotsKey: string | null;
+  last: CommentaryStatus | null;             // the runner's latest word on it
 }
 
 const PART_CHARS = 400_000;   // a stored row stays well under the 2 MB row limit even when every character is 3 bytes
 const REPLAY_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 150_000;
 const FINALIZE_ATTEMPTS = 3;
-const REDACTED = '[redacted]';
+const FILE_MAX_CHARS = 4_000_000;   // far more than a notes or shots file within its format's bounds can hold
 
 export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
+/** The commentary's files sit beside the replay. */
+export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `replays/${id}.${what}.json`;
+
+/** A commentary as the API gives it, from what is stored of it (the room's meta, or the D1 row). */
+export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null }): MatchCommentary {
+  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null };
+}
 
 function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout>;
@@ -63,7 +85,6 @@ export class MatchRoom extends DurableObject<Env> {
   private readonly sql: SqlStorage;
   private readonly limits: Limits;
   private client: RunnerClient | undefined;
-  private secrets: string[] = [];
   private starting = false;
   private pumping = false;
   private finalizing: Promise<void> | undefined;
@@ -95,7 +116,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   // ---- Calls from the Worker ----
 
-  /** Starts the runner and hands it the request. The request (with its keys) is used here and not kept. */
+  /** Starts the runner and hands it the request. */
   async start(init: RoomInit): Promise<StartResult> {
     if (this.meta) return { ok: false, status: 409, error: 'this match already exists' };
     const { request } = init;
@@ -105,10 +126,10 @@ export class MatchRoom extends DurableObject<Env> {
       factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
       state: 'starting', phase: 'starting', tick: 0, spend: null, spendUsd: null,
       lastSeq: -1, lines: 0, bytes: 0, trimmedSeq: -1, places: null,
-      error: null, finished: null, replayKey: null, stopRequested: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
+      error: null, finished: null, replayKey: null, stopRequested: null, rateable: init.rateable, stopped: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
+      commentary: request.commentary ? { state: 'running', model: request.commentary.model, error: null, notesKey: null, shotsKey: null, last: null } : null,
     };
     this.save();
-    this.secrets = request.factions.map((f) => f.apiKey ?? '').filter((k) => k.length >= 8);
     this.starting = true;
     await this.schedule();
     try {
@@ -119,12 +140,11 @@ export class MatchRoom extends DurableObject<Env> {
         // The runner refused the request (unknown map, a base URL it will not call...). Nothing happened: forget the room.
         await this.runner(init.id).shutdown().catch(() => {});
         this.meta = undefined;
-        this.secrets = [];
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
-        return { ok: false, status: 400, error: this.scrub(e.message) };
+        return { ok: false, status: 400, error: e.message };
       }
-      const error = `the runner did not start: ${this.scrub(messageOf(e))}`;
+      const error = `the runner did not start: ${messageOf(e)}`;
       await this.finalize('failed', error);
       return { ok: false, status: 502, error };
     }
@@ -136,20 +156,32 @@ export class MatchRoom extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /** Whether the match counts towards the ratings; while it runs, whether it still can. */
+  private rated(): boolean {
+    const m = this.meta!;
+    if (m.state === 'starting' || m.state === 'live') return !!m.rateable && m.stopRequested === null;
+    const done = m.state === 'done' || (m.state === 'finishing' && m.outcome === 'done');
+    return counts({ rateable: !!m.rateable, done, stopped: m.stopped, places: m.factions.map((_, i) => m.places?.[i] ?? null) });
+  }
+
   info(): MatchInfo | null {
     const m = this.meta;
     if (!m) return null;
-    const status: MatchStatus = m.state === 'starting' ? 'starting' : m.state === 'done' || m.state === 'failed' ? m.state : m.phase === 'running' ? 'running' : 'prep';
+    const c = m.commentary;
+    const status: MatchStatus = m.state === 'starting' ? 'starting' : m.state === 'done' || m.state === 'failed' ? m.state
+      : m.phase === 'running' || m.phase === 'commentary' ? m.phase : m.phase === 'done' ? (c ? 'commentary' : 'running') : 'prep'; // `done` here: its files are being saved
     return {
       id: m.id, status, created: m.created, finished: m.finished, map: m.map, seed: m.seed, ticks: m.tick, tickCap: m.tickCap,
       factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
-      spend: m.spend, public: m.public,
+      spend: m.spend, public: m.public, rated: this.rated(),
       replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayPath(m.id) : null,
       error: m.error,
+      commentary: c ? commentaryInfo(m.id, { ...c, usd: c.last?.usd ?? null }) : null,
     };
   }
 
-  /** Asks the match to end at the next wake-up. The replay stays valid and is saved as usual. */
+  /** Asks the match to end at the next wake-up, or its commentary after the model call in hand. The replay stays
+   *  valid and is saved as usual, and so is what the commentator had written. */
   async stop(): Promise<StartResult> {
     const m = this.meta;
     if (!m) return { ok: false, status: 404, error: 'no such match' };
@@ -251,16 +283,11 @@ export class MatchRoom extends DurableObject<Env> {
 
   // ---- The runner's stream ----
 
-  private scrub(text: string): string {
-    for (const secret of this.secrets) if (text.includes(secret)) text = text.split(secret).join(REDACTED);
-    return text;
-  }
-
   /** Stores and relays one event. Returns false for one already seen. */
   private handle(event: RunnerEvent): boolean {
     const m = this.meta!;
     if (event.seq <= m.lastSeq) return false;
-    const data = this.scrub(JSON.stringify(event));
+    const data = JSON.stringify(event);
     const line0 = m.lines;
     if (event.type === 'lines') {
       m.lines += event.lines.length;
@@ -270,7 +297,7 @@ export class MatchRoom extends DurableObject<Env> {
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
           line.factions.forEach((f: { model?: unknown }, i: number) => {
-            if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = this.scrub(f.model).slice(0, 120);
+            if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
           });
         }
       }
@@ -278,15 +305,22 @@ export class MatchRoom extends DurableObject<Env> {
       m.phase = event.phase;
       if (typeof event.tick === 'number') m.tick = Math.max(m.tick, event.tick);
       if (typeof event.tickCap === 'number') m.tickCap = event.tickCap;
-      if (Array.isArray(event.spend)) m.spend = JSON.parse(this.scrub(JSON.stringify(event.spend))) as FactionSpend[];
+      if (Array.isArray(event.spend)) m.spend = event.spend as FactionSpend[];
       if (typeof event.spendUsd === 'number') m.spendUsd = event.spendUsd;
       if (event.result) {
         if (typeof event.result.ticks === 'number') m.tick = Math.max(m.tick, event.result.ticks);
         m.places = placesOf(event.result) ?? m.places;
+        if (typeof event.result.stopped === 'string') m.stopped = event.result.stopped;
+      }
+      const c = m.commentary;
+      if (c && event.commentary && typeof event.commentary === 'object') {
+        c.last = JSON.parse(JSON.stringify(event.commentary)) as CommentaryStatus;
+        if (typeof c.last.message === 'string') c.error = c.last.message.slice(0, 300);
+        if (c.last.state === 'failed') c.state = 'failed';
       }
       this.dropStatus();
     } else if (typeof event.message === 'string') {
-      m.error = this.scrub(event.message).slice(0, 300);
+      m.error = event.message.slice(0, 300);
     }
     this.store(event.seq, event.type, line0, data);
     m.lastSeq = event.seq;
@@ -330,7 +364,7 @@ export class MatchRoom extends DurableObject<Env> {
   private ensurePump(): void {
     if (this.pumping || this.meta?.state !== 'live') return;
     this.pumping = true;
-    this.ctx.waitUntil(this.pump().catch((e) => console.error(`room ${this.meta?.id}: reader stopped: ${this.scrub(messageOf(e))}`)).finally(() => { this.pumping = false; }));
+    this.ctx.waitUntil(this.pump().catch((e) => console.error(`room ${this.meta?.id}: reader stopped: ${messageOf(e)}`)).finally(() => { this.pumping = false; }));
   }
 
   /** Reads the runner's events until the match is over, reconnecting from the last sequence number seen. */
@@ -345,6 +379,8 @@ export class MatchRoom extends DurableObject<Env> {
         for await (const event of this.runner(m.id).events(m.lastSeq + 1, this.abort.signal)) {
           if (m.state !== 'live') return;
           if (this.handle(event)) progressed = true;
+          // The match is over and its commentary begins: the replay is final, so it is saved now, whatever follows.
+          if (event.type === 'status' && event.phase === 'commentary') await this.keepResult();
           if (event.type === 'status' && (event.phase === 'done' || event.phase === 'failed')) {
             await this.finalize(event.phase, event.phase === 'failed' ? (event.message ?? m.error ?? 'the match failed') : null);
             return;
@@ -357,7 +393,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (m.state !== 'live') return;
       failures = progressed ? 1 : failures + 1;
       if (gone || failures > this.limits.runnerRetries) {
-        await this.finalize('failed', `lost the runner: ${this.scrub(reason)}`);
+        await this.finalize('failed', `lost the runner: ${reason}`);
         return;
       }
       await sleep(this.limits.runnerRetryMs * Math.min(failures, 5));
@@ -365,6 +401,55 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   // ---- The end of a match ----
+
+  /** Fetches the replay from the runner and writes it to R2. Throws if it cannot. */
+  private async saveReplay(complete: boolean): Promise<void> {
+    const m = this.meta!;
+    const response = await timeout(this.runner(m.id).replay(), REPLAY_TIMEOUT_MS, 'the replay');
+    if (!response.ok) throw new Error(`the runner answered ${response.status} for the replay`);
+    const bytes = await timeout(response.arrayBuffer(), REPLAY_TIMEOUT_MS, 'the replay');
+    if (bytes.byteLength === 0) throw new Error('the replay is empty');
+    await this.env.REPLAYS.put(replayKeyOf(m.id), bytes, {
+      httpMetadata: { contentType: 'application/gzip' },
+      customMetadata: { match: m.id, complete: String(complete) },
+    });
+    m.replayKey = replayKeyOf(m.id);
+    this.save();
+  }
+
+  /** The match itself is over while its commentary goes on: the replay and the result are put on record now, so
+   *  that nothing the commentary does, and no loss of the runner during it, can take them away. The row stays
+   *  `running` (the match still holds its slot and its Container). A failure here is made good at the end. */
+  private async keepResult(): Promise<void> {
+    const m = this.meta!;
+    if (m.replayKey) return;
+    try {
+      await this.saveReplay(true);
+      await this.env.DB.prepare('UPDATE matches SET ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ? WHERE id = ?')
+        .bind(m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))), m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, m.id)
+        .run();
+    } catch (e) {
+      console.error(`room ${m.id}: the replay was not saved before the commentary: ${messageOf(e)}`);
+    }
+  }
+
+  /** Fetches the commentary's files from the runner and writes them to R2 beside the replay. Throws if one that
+   *  the runner says it has cannot be had; those already saved stay saved. */
+  private async saveCommentary(c: Commentary): Promise<void> {
+    const m = this.meta!;
+    for (const what of ['notes', 'shots'] as const) {
+      const key = what === 'notes' ? 'notesKey' : 'shotsKey';
+      if (c[key] || !(what === 'notes' ? c.last?.hasNotes : c.last?.hasShots)) continue;
+      const response = await timeout(this.runner(m.id).file(what), REPLAY_TIMEOUT_MS, `the ${what}`);
+      if (!response.ok) throw new Error(`the runner answered ${response.status} for the ${what}`);
+      const text = await timeout(response.text(), REPLAY_TIMEOUT_MS, `the ${what}`);
+      if (text.length > FILE_MAX_CHARS) throw new Error(`the ${what} file is too large`);
+      JSON.parse(text); // it is served as JSON, so it must be JSON
+      await this.env.REPLAYS.put(fileKeyOf(m.id, what), text, { httpMetadata: { contentType: 'application/json' }, customMetadata: { match: m.id } });
+      c[key] = fileKeyOf(m.id, what);
+      this.save();
+    }
+  }
 
   private finalize(outcome: 'done' | 'failed', error: string | null): Promise<void> {
     this.finalizing ??= this.finish(outcome, error).finally(() => { this.finalizing = undefined; });
@@ -374,11 +459,19 @@ export class MatchRoom extends DurableObject<Env> {
   private async finish(wanted: 'done' | 'failed', why: string | null): Promise<void> {
     const m = this.meta;
     if (!m || m.state === 'done' || m.state === 'failed') return;
+    const c = m.commentary ?? null;
     if (m.state !== 'finishing') {
       m.state = 'finishing';
-      m.outcome = wanted;
       m.finished = Date.now();
-      if (why) m.error = this.scrub(why).slice(0, 300);
+      if (wanted === 'failed' && m.phase === 'commentary' && c) {
+        // The match was over; only its commentary is lost (the runner died, or did not stop in time).
+        m.outcome = 'done';
+        c.state = 'failed';
+        c.error = `the commentary was lost: ${(why ?? 'the runner failed').slice(0, 250)}`;
+      } else {
+        m.outcome = wanted;
+        if (why) m.error = why.slice(0, 300);
+      }
     }
     m.attempts++;
     this.save();
@@ -390,16 +483,7 @@ export class MatchRoom extends DurableObject<Env> {
     // The replay: complete when the match is done; whatever the runner still has when it failed.
     if (!m.replayKey) {
       try {
-        const response = await timeout(runner.replay(), REPLAY_TIMEOUT_MS, 'the replay');
-        if (!response.ok) throw new Error(`the runner answered ${response.status} for the replay`);
-        const bytes = await timeout(response.arrayBuffer(), REPLAY_TIMEOUT_MS, 'the replay');
-        if (bytes.byteLength === 0) throw new Error('the replay is empty');
-        await this.env.REPLAYS.put(replayKeyOf(m.id), bytes, {
-          httpMetadata: { contentType: 'application/gzip' },
-          customMetadata: { match: m.id, complete: String(outcome === 'done') },
-        });
-        m.replayKey = replayKeyOf(m.id);
-        this.save();
+        await this.saveReplay(outcome === 'done');
       } catch (e) {
         if (outcome === 'done' && m.attempts < FINALIZE_ATTEMPTS && !(e instanceof RunnerGone)) {
           await this.ctx.storage.setAlarm(Date.now() + 5000); // try again from the alarm
@@ -407,15 +491,39 @@ export class MatchRoom extends DurableObject<Env> {
         }
         if (outcome === 'done') {
           outcome = m.outcome = 'failed';
-          m.error = `the replay could not be saved: ${this.scrub(messageOf(e))}`;
+          m.error = `the replay could not be saved: ${messageOf(e)}`;
         }
       }
     }
 
+    // The commentary's files, when the runner says it has them. Without them the match is done all the same.
+    if (c && c.state === 'running') {
+      if (outcome === 'done' && c.last?.state === 'done') {
+        try {
+          await this.saveCommentary(c);
+          c.state = 'done';
+        } catch (e) {
+          if (m.attempts < FINALIZE_ATTEMPTS && !(e instanceof RunnerGone)) {
+            await this.ctx.storage.setAlarm(Date.now() + 5000); // try again from the alarm
+            return;
+          }
+          c.state = c.notesKey || c.shotsKey ? 'done' : 'failed';
+          c.error = `the commentary could not be saved: ${messageOf(e)}`;
+        }
+      } else {
+        c.state = 'failed';
+        c.error ??= outcome === 'failed' ? 'the match failed, so no commentary was written' : 'the runner said nothing of the commentary';
+      }
+      this.save();
+    }
+
     try {
-      await this.env.DB.prepare('UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ? WHERE id = ?')
+      await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?,
+          commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ? WHERE id = ?`)
         .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
-          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, m.id)
+          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0,
+          c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
+          c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, m.id)
         .run();
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {
@@ -426,12 +534,15 @@ export class MatchRoom extends DurableObject<Env> {
     }
 
     // Tell the watchers, unless the runner's own last word already did.
-    if (outcome === 'failed' && m.phase !== 'failed') {
+    if (m.phase !== outcome && (outcome === 'failed' || c)) {
       const last: StatusEvent = {
-        seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: m.tick, tickCap: m.tickCap ?? 0,
-        spend: m.spend ?? [], spendUsd: m.spendUsd ?? 0, message: m.error ?? 'the match failed',
+        seq: m.lastSeq + 1, type: 'status', phase: outcome, tick: m.tick, tickCap: m.tickCap ?? 0,
+        spend: m.spend ?? [], spendUsd: m.spendUsd ?? 0,
+        // A match that is done here without the runner's word lost its commentary on the way.
+        ...(outcome === 'failed' ? { message: m.error ?? 'the match failed' }
+          : { commentary: { model: c!.model, round: 0, toolCalls: 0, outputTokens: 0, notes: 0, shots: 0, usd: null, ...c!.last, state: 'failed' as const, message: c!.error ?? 'the commentary failed' } }),
       };
-      m.phase = 'failed';
+      m.phase = outcome;
       this.dropStatus();
       const data = JSON.stringify(last);
       this.store(last.seq, 'status', m.lines, data);
@@ -442,7 +553,6 @@ export class MatchRoom extends DurableObject<Env> {
     m.state = outcome;
     m.purgeAt = Date.now() + this.limits.liveTailMs;
     this.save();
-    this.secrets = [];
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));

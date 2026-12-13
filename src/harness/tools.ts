@@ -3,7 +3,7 @@
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designStats, RULES, type Rules } from '../config';
 import { practiceMap } from './practice';
-import { describeSimulation, simulateMatch, type SimSide } from './simulate';
+import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
 import type { Command, MapFile, Unit } from '../sim/types';
@@ -25,11 +25,12 @@ export interface Practice { map?: MapFile; rules?: Partial<Rules> }
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a: Args) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm']);
+const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -69,6 +70,30 @@ function page(source: string, fromLine: unknown, room: number): string | ToolRes
   return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
 }
 
+/** The most edits one edit_design call takes. */
+const MAX_EDITS = 20;
+
+/** A source with a list of exact replacements made in order: the result and how many places changed, or why an edit does not apply. */
+export function applyEdits(source: string, edits: unknown[], name: string): { source: string; count: number } | string {
+  let count = 0;
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i] as { old_string?: unknown; new_string?: unknown; replace_all?: unknown } | null, at = `edit ${i + 1}: `;
+    if (!e || typeof e !== 'object' || typeof e.old_string !== 'string' || !e.old_string) return `${at}old_string must be a non-empty string`;
+    if (typeof e.new_string !== 'string') return `${at}new_string must be a string (empty to delete the text)`;
+    if (e.old_string === e.new_string) return `${at}old_string and new_string are the same`;
+    const parts = source.split(e.old_string), found = parts.length - 1;
+    if (!found) return `${at}old_string was not found in "${name}". It must match the saved source exactly, spaces and line breaks included; get_design shows the source.`;
+    if (found > 1 && e.replace_all !== true) {
+      let line = 1;
+      const lines = parts.slice(0, -1).map((p) => { line += p.split('\n').length - 1; const l = line; line += (e.old_string as string).split('\n').length - 1; return l; });
+      return `${at}old_string is found ${found} times in "${name}" (lines ${lines.slice(0, 8).join(', ')}${lines.length > 8 ? ', …' : ''}). Give more of the text around the one you mean, or set replace_all to change every one.`;
+    }
+    source = parts.join(e.new_string);
+    count += found;
+  }
+  return { source, count };
+}
+
 export class ToolExecutor {
   ended = false;
   /** Commands accepted during the current wake-up, in order. */
@@ -103,7 +128,8 @@ export class ToolExecutor {
 
   async call(name: string, input: unknown): Promise<ToolResult> {
     const r = await this.dispatch(name, input);
-    if (r.text.length > HARNESS.toolResultChars) r.text = r.text.slice(0, HARNESS.toolResultChars) + '\n… (cut off)';
+    const room = this.tools.find((t) => t.def.name === name)?.maxChars ?? HARNESS.toolResultChars;
+    if (r.text.length > room) r.text = r.text.slice(0, room) + '\n… (cut off)';
     this.log.push({ name, input, result: r.text, ...(r.isError ? { isError: true } : {}) });
     return r;
   }
@@ -170,10 +196,26 @@ export class ToolExecutor {
     return { text: `${said}\nPicture (if you can see images): a close-up, then at map size facing two ways. Team colour shown: ${FACTION_COLOUR_NAMES[team % FACTION_COLOUR_NAMES.length]}${this.link ? '' : ', a stand-in until a match assigns yours'}.`, png };
   }
 
+  /** What is said of a base program just saved or changed, if the base has it: in prep nothing more is needed, in a match it has to be installed again. */
+  private installed(d: SavedDesign): string {
+    if (this.lib.baseProgram !== d.name) return '';
+    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
+  }
+
+  /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
+  private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
+    const s = designStats(d.parts!);
+    const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
+      : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
+    return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
+  }
+
   // ---------- the tools ----------
 
   private build(): Tool[] {
-    const parts = obj(Object.fromEntries(PART_NAMES.map((n) => [n, { type: 'integer', minimum: PARTS[n].min, maximum: PARTS[n].cost.length - 1 }])), [...PART_NAMES]);
+    const partLevels = Object.fromEntries(PART_NAMES.map((n) => [n, { type: 'integer', minimum: PARTS[n].min, maximum: PARTS[n].cost.length - 1 }]));
+    const parts = obj(partLevels, [...PART_NAMES]);
     const dumpArgs = { offset: INT, length: INT };
     return [
       {
@@ -183,12 +225,37 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
+          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
-          const s = designStats(d.parts);
-          const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
-          return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+        },
+      },
+      {
+        def: { name: 'edit_design', description: `Change part of a saved design's source without sending the rest: each edit replaces old_string with new_string, then the result is compiled and saved under the same name, with its parts and look as they are. old_string must match the saved source exactly (spaces and line breaks included) and be found once, unless replace_all is true, which changes every place it is found. Edits are made in order and all of them or none: if one does not apply, or the result does not compile, the design stays as it was. Up to ${MAX_EDITS} edits a call.`,
+          schema: obj({ name: STR, edits: { type: 'array', minItems: 1, maxItems: MAX_EDITS, items: obj({ old_string: STR, new_string: STR, replace_all: { type: 'boolean' } }, ['old_string', 'new_string']) } }, ['name', 'edits']) },
+        run: async (a) => {
+          const d = typeof a.name === 'string' ? this.lib.designs.get(a.name) : undefined;
+          if (!d) return err(`no design named "${String(a.name)}" in your library. Saved: ${[...this.lib.designs.keys()].join(', ') || 'none'}`);
+          if (!Array.isArray(a.edits) || a.edits.length < 1 || a.edits.length > MAX_EDITS) return err(`edits must be a list of 1 to ${MAX_EDITS} edits, each { old_string, new_string }`);
+          const r = applyEdits(d.source, a.edits, d.name);
+          if (typeof r === 'string') return err(`not edited. ${r}`);
+          const s = await this.lib.save(d.name, d.kind, d.parts, r.source);
+          if (!s.ok) return err(`not saved: "${d.name}" is as it was.\n${s.error}`);
+          const now = this.lib.designs.get(d.name)!;
+          const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
+          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.${this.installed(now)}`);
+        },
+      },
+      {
+        def: { name: 'set_parts', description: 'Change part levels of a saved bot design, and nothing else: its program and look stay, and nothing is compiled. parts: only the parts to change, with their new levels, like { "cargo": 2 }; the rest keep the levels they have. Returns the new ore cost and figures. A bot already built keeps its parts for good: reflashing changes a program, never parts.',
+          schema: obj({ design: STR, parts: obj(partLevels) }, ['design', 'parts']) },
+        run: (a) => {
+          const r = this.lib.setParts(a.design, a.parts);
+          if (!r.ok) return err(r.error);
+          const d = this.lib.designs.get(a.design as string)!;
+          if (!r.changed.length) return ok(`"${d.name}" already has those parts: nothing changed.`);
+          return ok(`parts of "${d.name}" changed (${r.changed.join(', ')}): cost ${d.cost} ore (was ${r.was}), ${this.summary(d, 'Bots already built keep the parts they were built with.').split(' ore, ').slice(1).join(' ore, ')}` +
+            (r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : ''));
         },
       },
       {
@@ -244,16 +311,18 @@ export class ToolExecutor {
       },
       {
         prepOnly: true,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. opponent: "examples" (default: the example foreman base program with the example bots) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${HARNESS.simulate.defaultTicks}, at most ${HARNESS.simulate.maxTicks}. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        // The updates are fitted to recordChars; the rest of the answer is short.
+        maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
             opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
-            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 },
+            ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
         run: async (a) => {
           if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this session are used`);
-          for (const k of ['ticks', 'seed', 'site']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
+          for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
           const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
           const mine = a.blueprints === undefined ? this.lib.blueprints : names(a.blueprints, 'blueprints');
           if (typeof mine === 'string') return err(mine);
@@ -282,15 +351,16 @@ export class ToolExecutor {
           } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
           else if (a.opponent === undefined || a.opponent === 'examples') {
             const ex = await (this.examples ??= Library.withExamples());
-            const home = map.sites[1 - site] ?? map.sites[0];
-            const step = (from: number, to: number) => from + Math.sign(to - from) * 4;
-            them = { name: 'examples', designs: ex.designs, base: 'foreman', blueprints: ex.blueprints, opening: [{ design: 'relay', message: [step(home.x, map.width >> 1), step(home.y, map.height >> 1)] }] };
-          } else return err('opponent must be "examples" or "mirror"');
+            them = { name: 'examples', ...exampleSide(ex.designs, ex.blueprints, map, 1 - site) };
+          } else if (a.opponent === 'rush') {
+            const ex = await (this.examples ??= Library.withExamples());
+            them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
+          } else return err('opponent must be "examples", "rush" or "mirror"');
           const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;
           const left = HARNESS.simulate.runs - this.simulations;
-          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r)}`);
+          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this session.\n${describeSimulation(r, { every: a.updates_every as number | undefined })}`);
         },
       },
       {
@@ -302,7 +372,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. The base holds each design as it is saved now: after saving a new version, call this again. During prep this only chooses the program and blueprints your base starts each match with.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'base');

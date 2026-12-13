@@ -1,19 +1,29 @@
 // The runner service's wire contract: what POST /match takes and what GET /events sends.
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
-import type { Budgets } from '../config';
+import type { Budgets, CommentaryBudgets } from '../config';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
-export type AdapterName = 'anthropic' | 'openai' | 'scripted';
+/** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. */
+export type AdapterName = 'gateway' | 'scripted';
 
 export interface FactionRequest {
   name: string;
   adapter: AdapterName;
-  model?: string; baseUrl?: string;
-  /** Used in memory only; never logged, stored, or written to a replay. */
-  apiKey?: string;
+  /** The model's name in Cloudflare's catalogue ("anthropic/claude-opus-5.5"), or "custom-{slug}/{model}". */
+  model?: string;
   vision?: boolean; effort?: string;
 }
+/** The commentator for a match: a model called through the gateway, as a faction's is, with what it may use. */
+export interface CommentaryRequest {
+  /** Its name in Cloudflare's catalogue. */
+  model: string;
+  effort?: string;
+  /** What the session may use. Left out: LIMITS.commentary.defaults. Each is clamped to LIMITS.commentary.max. */
+  budgets?: Partial<CommentaryCaps>;
+}
+/** The budgets a request may set for its commentary. `maxUsd` acts only where the model has a list price. */
+export type CommentaryCaps = Pick<CommentaryBudgets, 'toolCalls' | 'outputTokens' | 'maxUsd'>;
 export interface MatchRequest {
   /** Name of a map in maps/, with or without ".json". */
   map: string;
@@ -25,10 +35,14 @@ export interface MatchRequest {
   factions: FactionRequest[];
   /** The match stops at the next wake-up once list-price spend passes this. */
   spendCapUsd?: number;
+  /** Left out: no commentary. Given: once the match has ended a commentator studies the replay and writes notes
+   *  and shots for it (`GET /notes`, `GET /shots`). Its spend is its own, outside `spendCapUsd`. */
+  commentary?: CommentaryRequest;
 }
 
-/** `idle` is the runner before any match; it is reported by /health only, never in an event. */
-export type Phase = 'idle' | 'prep' | 'running' | 'done' | 'failed';
+/** `idle` is the runner before any match; it is reported by /health only, never in an event.
+ *  `commentary`: the match is over and its replay final; the commentator is at work. `done` follows whatever comes of it. */
+export type Phase = 'idle' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
 /** Why a match ended at a wake-up before the rules ended it. Also written to the replay's end line. */
 export type StopReason = 'stop-requested' | 'spend-cap';
 
@@ -50,7 +64,24 @@ export interface MatchSummary {
   stopped?: StopReason;
 }
 
-/** Sent at every change of phase and after every wake-up. */
+/** How a match's commentary stands. In every status from the end of the match on, when one was asked for. */
+export interface CommentaryStatus {
+  /** `failed`: there are no notes and no shots (see `message`). `done`: there is at least one of them. */
+  state: 'running' | 'done' | 'failed';
+  model: string;
+  /** Rounds of the session so far, and what it has used and written. */
+  round: number; toolCalls: number; outputTokens: number; notes: number; shots: number;
+  /** List-price cost so far; null when the model has no known price. */
+  usd: number | null;
+  /** With `done`: which of the two files there are. */
+  hasNotes?: boolean; hasShots?: boolean;
+  /** With `done`: true when the commentator called finish; false when it was cut short and what it had was kept. */
+  finished?: boolean;
+  /** Why it failed, or why it was cut short. Safe to show. */
+  message?: string;
+}
+
+/** Sent at every change of phase, after every wake-up, and after every round of a commentary. */
 export interface StatusEvent {
   seq: number; type: 'status';
   phase: Exclude<Phase, 'idle'>;
@@ -60,8 +91,9 @@ export interface StatusEvent {
   spend: FactionSpend[];
   /** Sum of the known costs. */
   spendUsd: number;
-  /** With phase `done`. */
+  /** With phase `done`, and with `commentary` (the match is over by then). */
   result?: MatchSummary;
+  commentary?: CommentaryStatus;
   /** With phase `failed`: why, safe to show. */
   message?: string;
 }
@@ -85,4 +117,11 @@ export const LIMITS = {
   budgets: { toolCallsPerWake: 12, outputTokensPerWake: 12_000, maxTokensPerCall: 6_000, contextTokens: 1_000_000 } satisfies Budgets,
   /** Ticks per `lines` event at most, and about how many bytes of JSON (one line alone may be bigger). */
   batchTicks: 10, batchBytes: 256 * 1024,
+  /** A hosted commentary: what a request without budgets gets, the most it may ask for (the command line's own
+   *  budgets), and how long the session may take before it is ended with what it has. */
+  commentary: {
+    defaults: { toolCalls: 200, outputTokens: 150_000, maxUsd: 5 } satisfies CommentaryCaps,
+    max: { toolCalls: 200, outputTokens: 150_000, maxUsd: 15 } satisfies CommentaryCaps,
+    wallClockMs: 30 * 60_000,
+  },
 } as const;

@@ -54,6 +54,7 @@
     "STOP_GRACE_S": "180",                // ...and is failed if it has not ended this long after being asked
     "DEFAULT_SPEND_CAP_USD": "5",         // used when a request has no spendCapUsd
     "MAX_SPEND_CAP_USD": "50",
+    "MAX_COMMENTARY_USD": "15",           // the most a commentary's own spending limit may be (never above 15); 0: no commentaries
     "MAX_BODY_BYTES": "16384",            // the largest POST /api/matches body
     "MAX_FACTIONS": "8",
     "RATE_LIMIT_MAX": "6",                // matches one address may create per window
@@ -61,7 +62,7 @@
     "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
-    "HOME_PAGE": "/gallery"               // the asset served for /: the gallery (gallery.html)
+    "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
 
   "observability": { "enabled": true }

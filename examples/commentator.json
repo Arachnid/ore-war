@@ -1,8 +1,7 @@
 {
   "commentator": {
-    "adapter": "anthropic",
-    "model": "claude-opus-5-5",
-    "apiKeyEnv": "ANTHROPIC_EVAL_API_KEY",
+    "adapter": "gateway",
+    "model": "anthropic/claude-opus-5.5",
     "vision": false
   },
   "budgets": { "toolCalls": 200, "outputTokens": 150000, "maxUsd": 15, "contextTokens": 150000 }

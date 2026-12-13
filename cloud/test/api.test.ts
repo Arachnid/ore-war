@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage as GalleryResponse, MatchInfo } from '../../src/server/api';
-import { BASE, app, CLOSING, E, END, HEADER, KEY, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+import { BASE, app, CLOSING, E, END, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
 
 afterEach(cleanUp);
 
@@ -15,11 +15,11 @@ describe('a match from creation to the gallery', () => {
     expect(made.watchUrl).toBe(`/m/${made.id}`);
     expect(made.stopToken).toMatch(/^[0-9a-f]{64}$/);
 
-    // The runner got the whole request, key included, with the server's default spend cap.
+    // The runner got the whole request, with the server's default spend cap. It holds no key: the gateway pays.
     const seen = await fake(made.id).look();
     expect(seen.booted).toBe(true);
     expect(seen.request).toMatchObject({ map: 'faultline', seed: 7, rules: { tickCap: 300 }, spendCapUsd: 5 });
-    expect(seen.request!.factions[0]).toMatchObject({ name: 'Red', apiKey: KEY, baseUrl: 'https://api.example.com/v1' });
+    expect(seen.request!.factions[0]).toEqual({ name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' });
     expect('public' in seen.request!).toBe(false);
 
     expect((await info(made.id)).status).toBe('prep');
@@ -39,7 +39,7 @@ describe('a match from creation to the gallery', () => {
       id: made.id, status: 'done', map: 'faultline', seed: 7, ticks: 120, tickCap: 300, spend: SPEND, public: true, error: null,
       replayUrl: `/api/matches/${made.id}/replay`,
       factions: [
-        { name: 'Red', adapter: 'anthropic', model: 'claude-test-20261201', place: 1 },
+        { name: 'Red', adapter: 'gateway', model: 'claude-test-20261201', place: 1 },
         { name: 'Blue', adapter: 'scripted', model: 'scripted', place: 0 },
       ],
     });
@@ -266,12 +266,10 @@ describe('limits', () => {
       [{ factions: [] }, /factions/],
       [{ factions: [{ name: 'A', adapter: 'scripted' }, { name: 'A', adapter: 'scripted' }] }, /names must differ/],
       [{ factions: [{ name: 'A', adapter: 'telnet' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
-      [{ factions: [{ name: 'A', adapter: 'openai' }, { name: 'B', adapter: 'scripted' }] }, /needs a model/],
-      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'http://api.example.com' }, { name: 'B', adapter: 'scripted' }] }, /https/],
-      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://169.254.169.254/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
-      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://localhost:8080' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
-      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://[::1]/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
-      [{ factions: [{ name: 'A', adapter: 'openai', model: 'm', baseUrl: 'https://db.internal/v1' }, { name: 'B', adapter: 'scripted' }] }, /public host/],
+      [{ factions: [{ name: 'A', adapter: 'gateway' }, { name: 'B', adapter: 'scripted' }] }, /needs a model/],
+      [{ factions: [{ name: 'A', adapter: 'anthropic', model: 'lab/m' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
+      [{ factions: [{ name: 'A', adapter: 'gateway', model: 'lab/m', apiKey: 'sk-x' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "apiKey"/],
+      [{ factions: [{ name: 'A', adapter: 'gateway', model: 'lab/m', baseUrl: 'https://api.example.com/v1' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "baseUrl"/],
       [{ spendCapUsd: 51 }, /spendCapUsd: at most 50/],
       [{ spendCapUsd: -1 }, /spendCapUsd/],
       [{ seed: 1.5 }, /seed/],
@@ -283,7 +281,7 @@ describe('limits', () => {
       const response = await post('/api/matches', matchBody(over));
       const body = (await response.json()) as { error: string };
       expect([response.status, body.error], JSON.stringify(over)).toEqual([400, expect.stringMatching(message)]);
-      expect(body.error).not.toContain(KEY);
+      expect(body.error).not.toContain('sk-x');
     }
     expect((await post('/api/matches', 'not json')).status).toBe(400);
     expect((await post('/api/matches', '[1]')).status).toBe(400);
@@ -335,7 +333,8 @@ describe('pages', () => {
     expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /');
     expect(await (await get('/m/assets/main-abc.js')).text()).toBe('asset /assets/main-abc.js');
-    expect(await (await get('/')).text()).toBe('asset /gallery');
+    expect(await (await get('/')).text()).toBe('asset /home');
+    expect(await (await get('/matches')).text()).toBe('asset /matches');
     expect(await (await get('/?match=abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/index.html?match=abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/new')).text()).toBe('asset /new');

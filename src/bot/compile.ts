@@ -1,3 +1,7 @@
+import { createHash } from 'node:crypto';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import { join } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import { instrument } from './meter';
 import { BotInstance } from './runtime';
@@ -29,21 +33,91 @@ const cache = new Map<string, Promise<CompileResult>>();
 
 const FLAGS = ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'];
 
+/**
+ * Compiler output kept on disk, so that a process need not load the compiler for text it has compiled before.
+ * `ORE_WAR_COMPILE_CACHE` names the directory; without it nothing is read or written. The runner's image is built
+ * with the example programs in it (src/server/precompile.ts), which is what every match starts with. What is kept
+ * is the compiler's own output for exactly this text, compiler version and flags; it then goes through the same
+ * metering and checks as fresh output. Only a process with `ORE_WAR_COMPILE_CACHE_WRITE=1` adds to it.
+ */
+let compilerVersion: string | undefined;
+function storedPath(text: string): string | null {
+  const dir = process.env.ORE_WAR_COMPILE_CACHE;
+  if (!dir) return null;
+  compilerVersion ??= String((createRequire(import.meta.url)('assemblyscript/package.json') as { version: string }).version);
+  return join(dir, createHash('sha256').update(JSON.stringify([compilerVersion, FLAGS, text])).digest('hex') + '.wasm');
+}
+function readStored(text: string): Uint8Array | null {
+  const path = storedPath(text);
+  if (!path) return null;
+  try { return new Uint8Array(readFileSync(path)); } catch { return null; }
+}
+function writeStored(text: string, wasm: Uint8Array): void {
+  const path = storedPath(text);
+  if (!path || process.env.ORE_WAR_COMPILE_CACHE_WRITE !== '1') return;
+  try {
+    mkdirSync(process.env.ORE_WAR_COMPILE_CACHE!, { recursive: true });
+    writeFileSync(path + '.part', wasm);
+    renameSync(path + '.part', path); // whole or not there: another process may be reading
+  } catch { /* a cache that cannot be written is only slower */ }
+}
+
 interface AscReply { wasm?: Uint8Array; stderr: string; error: string | null; gaveUp?: string }
-let worker: Worker | null = null;
+/** The compiler's worker thread, and whether it has loaded the compiler yet. */
+interface Compiler { w: Worker; ready: Promise<boolean> }
+let compiler: Compiler | null = null;
 let jobs = 0;
+let busy = 0; // compiles in hand: the worker keeps the process alive while there is one
+
+function startCompiler(): Compiler {
+  // `execArgv: []`: the worker is plain JavaScript and must not inherit this process's loaders. Under tsx (how the
+  // runner is started) the inherited loader put the whole compiler through a transform on every start: 30 s on half
+  // a vCPU, against 3 s without it.
+  const w = new Worker(new URL('./asc-worker.mjs', import.meta.url), { execArgv: [], stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } });
+  w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
+  const ready = new Promise<boolean>((done) => {
+    const settle = (ok: boolean) => { clearTimeout(timer); w.off('message', onMessage); w.off('exit', onGone); w.off('error', onGone); done(ok); };
+    const onMessage = (m: { ready?: boolean }) => { if (m.ready) settle(true); };
+    const onGone = () => settle(false);
+    const timer = setTimeout(() => settle(false), HARNESS.compilerStartMs);
+    w.on('message', onMessage); w.once('exit', onGone); w.once('error', onGone);
+  });
+  w.once('error', () => undefined); // a worker that dies idle must not take the process with it
+  return { w, ready };
+}
+
+/**
+ * Load the compiler now, so that the first compile does not wait for it. Loading takes seconds on a fast machine
+ * and half a minute on half a vCPU; it is never counted against a program's compile time.
+ */
+export async function warmCompiler(): Promise<boolean> {
+  const c = compiler ?? (compiler = startCompiler());
+  c.w.ref();
+  const ok = await c.ready;
+  if (!ok) { if (compiler === c) compiler = null; void c.w.terminate(); }
+  else if (!busy) c.w.unref();
+  return ok;
+}
 
 /** Run the compiler in a worker thread that can be stopped. One job at a time (callers queue). */
-function runCompiler(text: string, timeoutMs: number): Promise<AscReply> {
+async function runCompiler(text: string, timeoutMs: number): Promise<AscReply> {
+  const c = compiler ?? (compiler = startCompiler());
+  const w = c.w;
+  w.ref();
+  busy++;
+  if (!(await c.ready)) {
+    busy--;
+    if (compiler === c) compiler = null;
+    void w.terminate();
+    return { stderr: '', error: 'crashed', gaveUp: 'the compiler could not be started' };
+  }
   return new Promise((done) => {
-    const w = worker ?? (worker = new Worker(new URL('./asc-worker.mjs', import.meta.url), { stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } }));
-    w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
-    w.ref();
     const id = ++jobs;
     const finish = (reply: AscReply, keep: boolean) => {
       clearTimeout(timer);
+      busy--;
       w.off('message', onMessage); w.off('exit', onExit); w.off('error', onError);
-      if (keep) w.unref(); else { if (worker === w) worker = null; void w.terminate(); }
+      if (keep) { if (!busy) w.unref(); } else { if (compiler === c) compiler = null; void w.terminate(); }
       done(reply);
     };
     const onMessage = (m: AscReply & { id: number }) => { if (m.id === id) finish(m, true); };
@@ -58,7 +132,10 @@ function runCompiler(text: string, timeoutMs: number): Promise<AscReply> {
 async function compileNow(source: string, target: CompileTarget, timeoutMs: number): Promise<CompileResult> {
   if (typeof source !== 'string' || !source.trim()) return { ok: false, errors: 'source is empty' };
   if (source.length > 200_000) return { ok: false, errors: 'source is too long' };
-  const { wasm, stderr, error, gaveUp } = await runCompiler(target.prelude + '\n' + source, timeoutMs);
+  const text = target.prelude + '\n' + source;
+  const stored = readStored(text);
+  const { wasm, stderr, error, gaveUp } = stored ? { wasm: stored, stderr: '', error: null, gaveUp: undefined } : await runCompiler(text, timeoutMs);
+  if (!stored && wasm && !error && !gaveUp) writeStored(text, wasm);
   if (gaveUp) return { ok: false, errors: `${gaveUp}, so it was rejected. This usually means generics or @inline functions that expand without end. Simplify the program.` };
   if (error || !wasm) return { ok: false, errors: fixLines(stderr || error || 'compile failed') };
 

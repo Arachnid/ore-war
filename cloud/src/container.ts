@@ -10,7 +10,7 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
   defaultPort = RUNNER_PORT;
   enableInternet = true; // the runner calls the model endpoints
   pingEndpoint = 'runner/health';
-  envVars = { PORT: String(RUNNER_PORT), HOST: '0.0.0.0' }; // RUNNER_ALLOW_PRIVATE stays unset: public https endpoints only
+  envVars = { PORT: String(RUNNER_PORT), HOST: '0.0.0.0' };
 
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     // The room destroys the Container when the match is over. `sleepAfter` is only the backstop if the room never

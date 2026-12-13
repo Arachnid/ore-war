@@ -22,6 +22,10 @@ COPY --from=deps /opt/tsx /opt/tsx
 COPY package.json tsconfig.json ./
 COPY src ./src
 COPY maps ./maps
+# The example programs every match starts with, compiled now: a match then starts without loading the compiler,
+# which on half a vCPU takes longer than the match's first thousand ticks.
+ENV ORE_WAR_COMPILE_CACHE=/app/.compile-cache
+RUN ORE_WAR_COMPILE_CACHE_WRITE=1 node /opt/tsx/node_modules/tsx/dist/cli.mjs src/server/precompile.ts
 # The image's own unprivileged user. Nothing is written to disk: replays and keys live in memory only.
 USER node
 EXPOSE 8080
