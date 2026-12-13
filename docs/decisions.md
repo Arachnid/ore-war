@@ -30,6 +30,12 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **A look changed mid-match** makes a new version of the design, as saving it again does, so bots built afterwards wear it and living bots keep theirs. Nothing was added for this.
 - **Revisit if:** a viewer wants a base to change appearance smoothly rather than at a tick, or styles should be shown before the first tick is drawn.
 
+### Looks for the example designs (step 5)
+- **Chosen:** the miner, relay and raider have looks (`src/look/examples.ts`; pictures in `docs/graphics-trial/`), and the example library has a pale grey livery. The example base is the default base, so there is one base model to keep.
+- **Why pale:** every faction that keeps the examples wears the same looks, so only the team colour tells them apart; a quiet hull lets it.
+- **They are not in the rules text.** The Looks section keeps its deliberately dull syntax example, so agents are not handed three finished designs to imitate. `get_design` shows source and parts only, so today an agent cannot read a look back; left that way until one needs to.
+- **Revisit if:** agents keep the example looks in most matches (then show them less, or make designing a look part of the prep brief).
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.

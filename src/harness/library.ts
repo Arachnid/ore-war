@@ -4,6 +4,7 @@ import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
 import type { Usage } from './spend';
 import { defaultLook } from '../look/defaults';
+import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../look/examples';
 import { repairLivery, repairLook } from '../look/repair';
 import { DEFAULT_LIVERY, type Livery, type Look } from '../look/types';
 
@@ -128,6 +129,8 @@ export class Library {
       const r = await lib.save(e.name, e.kind, e.parts, e.source);
       if (!r.ok) throw new Error(`example "${e.name}" does not compile: ${r.error}`);
     }
+    for (const [name, look] of Object.entries(EXAMPLE_LOOKS)) lib.setLook(name, look);
+    lib.setLivery(EXAMPLE_LIVERY);
     lib.baseProgram = 'base';
     lib.blueprints = EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name);
     return lib;
