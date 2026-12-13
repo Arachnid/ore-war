@@ -1,0 +1,41 @@
+// Draws a match's box score and base hit point chart from its replay. Loaded only when a match has a replay.
+import { parseReplay } from '../../../src/replay/reader';
+import { ReplayModel } from '../model';
+import { boxScore, hpChart, type Box } from './box';
+import { $, cssColour, h } from './dom';
+
+const SVG = 'http://www.w3.org/2000/svg';
+function svg(tag: string, attrs: Record<string, string | number>, text?: string): SVGElement {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  if (text !== undefined) el.textContent = text;
+  return el;
+}
+const count = (n: number): string => n.toLocaleString('en-US');
+
+function draw(box: Box): void {
+  $('box-rows').replaceChildren(...box.rows.map((r) => h('tr', {},
+    h('th', { scope: 'row', class: 'side', style: `--c:${cssColour(r.colour)}` }, r.name),
+    h('td', { class: 'num' }, r.baseHp > 0 ? `${count(r.baseHp)} / ${count(box.baseMax)}` : 'Destroyed'),
+    h('td', { class: 'num' }, count(r.bots)),
+    h('td', { class: 'num hm' }, count(r.built)),
+    h('td', { class: 'num hm' }, count(r.lost)),
+    h('td', { class: 'num hm' }, count(r.ore)))));
+  const chart = hpChart(box), graph = $('hp') as unknown as SVGSVGElement;
+  graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
+  graph.setAttribute('aria-label', `Base hit points over the match. At the end: ${box.rows.map((r) => `${r.name} ${r.baseHp}`).join(', ')}.`);
+  graph.replaceChildren(
+    ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, count(r.hp))]),
+    ...chart.marks.map((m, i) => svg('text', { x: m.x, y: chart.height - 4, 'text-anchor': i === 0 ? 'start' : i === chart.marks.length - 1 ? 'end' : 'middle' }, count(m.tick))),
+    ...chart.lines.map((points, i) => svg('polyline', { points, fill: 'none', stroke: cssColour(box.rows[i].colour), 'stroke-width': 3, 'stroke-linejoin': 'round' })),
+    ...chart.ends.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: 5, fill: cssColour(box.rows[i].colour), stroke: '#14161a', 'stroke-width': 2 })),
+  );
+  $('box').hidden = false;
+}
+
+/** Fetches the replay and shows the box score; throws if the replay cannot be had or read. */
+export async function showBox(replayUrl: string): Promise<void> {
+  const res = await fetch(replayUrl);
+  if (!res.ok) throw new Error(`replay: ${res.status}`);
+  draw(boxScore(new ReplayModel(parseReplay(new Uint8Array(await res.arrayBuffer())))));
+}
