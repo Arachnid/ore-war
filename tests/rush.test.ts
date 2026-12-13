@@ -71,14 +71,18 @@ describe('the mirror-rush example', () => {
     expect(run(m, 60).flatMap((r) => r.ev).filter((e) => e.type === 'built')).toEqual([]);
   });
 
-  it('beats the foreman on faultline in most games, from either site, by bringing its base down', async () => {
+  // With fuel the rush beat the foreman in most games. With power the foreman's raiders are never short and never go
+  // home, and the two are level (rush 7, foreman 9 over 16 games): what holds in every game is that a base comes down,
+  // and soon, and that the rush can still win from either site.
+  it('against the foreman on faultline a base comes down well before the cap, and the rush wins its share', async () => {
     let wins = 0;
     for (const seed of [1, 2, 3, 4]) {                   // odd seeds start from one site, even from the other
       const o = await playGame(faultline(), seed, 3000, {}, ['rush', 'foreman']);
       expect(o.end, `seed ${seed}`).toBe('elimination');
+      expect(o.ticks, `seed ${seed}`).toBeLessThan(2000);
       if (o.baseHp[1] === 0 && o.baseHp[0] > 0) wins++;
     }
-    expect(wins).toBeGreaterThanOrEqual(3);
+    expect(wins).toBeGreaterThanOrEqual(1);
   }, 240_000);
 
   it('a base has the hit points tuned against this rush: 600, more than three unopposed fighters can take off', () => {
