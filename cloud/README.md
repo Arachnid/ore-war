@@ -103,7 +103,7 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 ### Ratings
 
-The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). Nothing but the `rated` flag of each match is stored: the answers are worked out from the rated matches and the rated series (below) each time, and may be cached for a minute. A match is rated when it is public, no faction has its own `baseUrl`, it finished with a result, and it was not stopped by hand or by the wall clock.
+The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). **Only rated series count** (below): a single match is never rated, so `rated` is false on every match and `GET /api/matches/:id/ratings` is empty (`RATE_SINGLE_MATCHES` in `ratings.ts`; the owner's decision, since one match is close to noise). Nothing is stored but the series: the answers are worked out from their rated pairs each time, and may be cached for a minute. In the shapes below, `matches` counts rated series pairs.
 
 **`GET /api/ratings`**: `{ models: ModelRating[], matches }`, best first:
 
