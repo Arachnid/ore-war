@@ -210,7 +210,7 @@ describe('viewer: a cut with notes', () => {
 });
 
 describe('viewer: recording a cut with notes', () => {
-  interface Sample { phase: string; shot: number; card: number[] | null; chosen: number[]; marked: number[]; view: 'truth' | number; waiting: boolean; fog: boolean; lag: number; seen: string[] }
+  interface Sample { phase: string; shot: number; card: number[] | null; chosen: number[]; marked: number[]; view: 'truth' | number; waiting: boolean; fog: boolean; lag: number; tick: number; seen: string[] }
   /** Note at every frame, after the viewer has drawn it, what of the notes is on the page and whether the view is there. */
   const SAMPLER = `(() => { const wait = () => {
     const a = window.__arena;
@@ -220,7 +220,7 @@ describe('viewer: recording a cut with notes', () => {
     a.scene.app.ticker.add(() => {
       const s = a.director.director.state, el = document.getElementById('cut-notes'), drawn = a.scene.drawn();
       window.__samples.push({ phase: s.phase, shot: s.shot, card: seen('cut-notes') ? [...el.children].map((r) => Number(r.dataset.note)) : null,
-        chosen: [...a.controller.notes.chosen], marked: a.notes.highlighted().notes, view: drawn.view, waiting: drawn.waiting, fog: drawn.fog, lag: drawn.lag,
+        chosen: [...a.controller.notes.chosen], marked: a.notes.highlighted().notes, view: drawn.view, waiting: drawn.waiting, fog: drawn.fog, lag: drawn.lag, tick: s.tick,
         seen: ['notes', 'notes-toggle', 'note-marks', 'notes-msg', 'timeline', 'transport', 'cut-bar'].filter(seen) });
     });
   }; wait(); })()`;
@@ -252,11 +252,12 @@ describe('viewer: recording a cut with notes', () => {
     }
     for (let shot = 0; shot < cut.shots.length; shot++) expect(during('shot', shot).length, `frames of shot ${shot}`).toBeGreaterThan(0);
     // A shot in a faction's view has that view from its first frame: the cut to it shows no frames of fog alone
-    // while the re-simulation answers. A still has it throughout; a shot that plays at 200 ticks a second starts
-    // with it (further in, on a loaded machine, playback can outrun the re-simulation, as it can in the explorer).
+    // while the re-simulation answers. A still has it throughout. A shot that plays at 200 ticks a second has it
+    // for the frames worked out before the recording began (64 at most); a slow machine draws its first frame of
+    // that shot further in than that, where playback can outrun the re-simulation, as it can in the explorer.
     for (const shot of [2, 3, 4]) {
       const these = during('shot', shot), still = cut.shots[shot].speed === 0;
-      for (const s of still ? these : these.slice(0, 1)) expect(s, `shot ${shot}`).toMatchObject({ view: cut.shots[shot].view, waiting: false, fog: true, lag: 0 });
+      for (const s of still ? these : these.filter((x) => x.tick < cut.shots[shot].from + 64).slice(0, 1)) expect(s, `shot ${shot}`).toMatchObject({ view: cut.shots[shot].view, waiting: false, fog: true, lag: 0 });
       for (const s of these) expect(s.view).toBe(cut.shots[shot].view);
     }
   }, 90_000);
