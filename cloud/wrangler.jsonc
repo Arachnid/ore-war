@@ -45,6 +45,8 @@
     { "binding": "DB", "database_name": "ore-war", "database_id": "515c0ee5-ae94-4b0e-a3d8-2a374bd2effb", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
+  // Model calls: the runner's Container reaches this binding through the Worker (src/ai.ts), so it holds no token.
+  "ai": { "binding": "AI" },
 
   // Limits. Each is read by src/env.ts, which also holds the defaults used when one is missing.
   "vars": {
@@ -61,6 +63,7 @@
     "RATE_LIMIT_WINDOW_S": "3600",
     "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
+    "AI_GATEWAY_ID": "default",           // the AI Gateway model calls are logged and billed under
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
     "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },

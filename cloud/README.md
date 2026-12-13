@@ -16,6 +16,8 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 | `src/room.ts` | `MatchRoom`: start, relay, buffer, finish, the clock |
 | `src/runner.ts` | `RunnerClient` (start, events, replay, the commentary's files, stop, shutdown), the HTTP client for it, the event-stream parser |
 | `src/container.ts` | `RunnerContainer`: the runner image as a Durable Object |
+| `src/ai.ts` | The model endpoint the Container calls, answered with the Worker's AI binding |
+| `src/admin.ts` | The access code for matches that spend AI credits |
 | `src/validate.ts`, `src/limits.ts`, `src/routes.ts` | Request checks, limits, page routes: nothing from Workers in them, so `scripts/dev-hosted.ts` uses the same |
 | `src/env.ts` | Bindings |
 | `../src/server/api.ts`, `protocol.ts` | The wire types: the API's and the runner's. The Worker, the pages and the viewer all import these |
@@ -25,7 +27,7 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 
 The app is deployed at <https://ore-war.arachnid-857.workers.dev> (first deployed 2026-12-13, by these steps). `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
 
-Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. The token needs edit on Workers Scripts, Containers, D1 and R2.
+Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. The token needs edit on Workers Scripts, Containers, D1 and R2, and Workers AI (the `AI` binding).
 
 1. **Account and plan.** A Cloudflare account on the **Workers Paid** plan: Containers are not on the free plan. R2 has to be switched on for the account once (dashboard, R2; it asks for a payment method even within its free allowance). Durable Objects, D1 and static assets need nothing more.
 2. **Tools.** Node 22, `npm ci` at the repository root (it installs Wrangler), and **Docker running** on the machine that deploys: `wrangler deploy` builds the runner image from `../Dockerfile` and pushes it to Cloudflare's registry.
@@ -33,10 +35,11 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 4. **D1.** `npx wrangler d1 create ore-war`, then put the `database_id` it prints into `wrangler.jsonc` in place of the zeros.
 5. **Tables.** `npx wrangler d1 migrations apply ore-war --remote`.
 6. **R2.** `npx wrangler r2 bucket create ore-war-replays`.
-7. **The salt for address hashes.** `npx wrangler secret put IP_HASH_SALT` and type any long random text. (The rate limit stores a salted hash of the creator's address, never the address. The first time, Wrangler may ask to create the Worker so it can hold the secret; say yes, or do this step after step 8.)
-8. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
-9. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-10. **Later deploys.** The same two commands of step 8. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`; apply it before deploying the Worker that reads them). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+7. **The salt for address hashes.** `npx wrangler secret put IP_HASH_SALT` and type any long random text. (The rate limit stores a salted hash of the creator's address, never the address. The first time, Wrangler may ask to create the Worker so it can hold the secret; say yes, or do this step after step 9.)
+8. **Models.** Model calls go through the account's AI Gateway and are paid for from its credits (dashboard, AI, AI Gateway: add credits under Unified Billing; the gateway `default` is made on first use, or name another in `AI_GATEWAY_ID`). `npx wrangler secret put ADMIN_TOKEN` and type a long random text: it is the access code a match with a model or a commentary must come with, and without it such matches are refused. Skip both for a deployment that only plays scripted factions.
+9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
+10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
+11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`; apply it before deploying the Worker that reads them). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 
@@ -59,7 +62,9 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `LIVE_TAIL_S` | 600 | How long after the end the room can still send a reconnecting watcher the last events. |
 | `WATCHDOG_S`, `RUNNER_RETRIES`, `RUNNER_RETRY_MS` | 20, 5, 2000 | How often the room's alarm checks on the match, and how it retries a lost event stream. |
 | `WATCH_PAGE` / `HOME_PAGE` | `/` / `/home` | The assets served for `/m/:id` (the viewer, `index.html`) and for `/` (the standings, `home.html`). The matches are `matches.html` at `/matches`. |
+| `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
+| `ADMIN_TOKEN` | (secret) | The access code for matches that spend AI credits. See step 8. |
 
 The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
@@ -125,7 +130,7 @@ The types and the arithmetic are in `src/server/ratings.ts`; why this system is 
 
 **Alarms.** While a match is live the room's alarm fires every `WATCHDOG_S`. If the room was evicted and nothing is reading the stream, it reconnects with `?from=` the sequence number after the last one stored, so nothing is lost or repeated. The same alarm enforces the wall clock, retries a finish that failed half-way, and deletes the buffered events `LIVE_TAIL_S` after the end. Watchers' sockets use the WebSocket hibernation API, so they survive an eviction too.
 
-**No API keys.** A request carries no key and no endpoint (both are refused as unknown fields). Models are called through Cloudflare AI Gateway and paid for from the account's credits. The runner in the Container has no gateway set yet, so the deployed app plays scripted factions only and answers `503` to a model faction; giving it the Worker's `AI` binding is the next change. What the room stores is built field by field from the request: map, seed, tick cap, each faction's name, adapter and model, and the commentator's model. Errors are logged without the request.
+**Models, and who pays.** A request carries no key and no endpoint (both are refused as unknown fields). The runner in the Container is told its gateway is `http://ai.internal/v1` (`AI_GATEWAY_URL`). That name exists nowhere: the Container's outbound requests to it are handed to the Worker (`outboundByHost` in `src/container.ts`), which makes the call with its `AI` binding through the gateway `AI_GATEWAY_ID`, tagged with the match and the faction for the gateway's log (`src/ai.ts`). So the Container holds no token at all, and it has no other way out: its Internet access is off. Because every model call spends the account's credits, `POST /api/matches` with a model faction or a commentary must carry `Authorization: Bearer <ADMIN_TOKEN>` (`401` without it or with a wrong one; `403` when the secret is not set); a match of scripted factions needs nothing. The check comes after the rate limit, so guesses are counted. What the room stores is built field by field from the request: map, seed, tick cap, each faction's name, adapter and model, and the commentator's model. Errors are logged without the request.
 
 ### Late joiners, and how much the room keeps
 
@@ -167,7 +172,7 @@ Without Docker, run the runner by itself (`npm run serve` at the repository root
 
 `test/` runs inside the Workers runtime (workerd) through `@cloudflare/vitest-plugin`, with local D1, R2 and Durable Objects. This is a separate Vitest project (`cloud/vitest.config.ts`); the repository's own `npm test` does not include it. The Container binding is bound to `FakeRunner` (`test/worker.ts`), a Durable Object that speaks the runner's HTTP API and plays the events a test pushes into it, so the real client, the stream parser and resume are exercised. A room can also be given any other `RunnerClient` by overriding `MatchRoom.runner()`.
 
-Covered: the full life of a match (create, live lines in order, done, replay in R2, row in D1, gallery); late joiner catch-up; resume with `from=`; the tail after the end and the `410` after it; the `gap` message; an event stored in parts; stop with right and wrong tokens; the concurrency limit, the rate limit, an oversized body, the tick cap and other refusals; a key or an endpoint in a request refused; a Container that dies, a runner that reports failure, a runner that does not start, a dropped stream, a replay that cannot be fetched; the wall clock; recovery after eviction. For a commentary (`test/commentary.test.ts`): the replay and result saved when the match ends, the notes and shots in R2 and served by the API, the state in D1, `MatchInfo` and the gallery, notes alone, a commentary that failed, a runner lost or not stopping during it (the match stays done), files that cannot be fetched, the request checks and the spending limit.
+Covered: the full life of a match (create, live lines in order, done, replay in R2, row in D1, gallery); late joiner catch-up; resume with `from=`; the tail after the end and the `410` after it; the `gap` message; an event stored in parts; stop with right and wrong tokens; the concurrency limit, the rate limit, an oversized body, the tick cap and other refusals; a key or an endpoint in a request refused; the access code (`test/ai.test.ts`, with the model endpoint: what it passes to the binding, its tags, its refusals); a Container that dies, a runner that reports failure, a runner that does not start, a dropped stream, a replay that cannot be fetched; the wall clock; recovery after eviction. For a commentary (`test/commentary.test.ts`): the replay and result saved when the match ends, the notes and shots in R2 and served by the API, the state in D1, `MatchInfo` and the gallery, notes alone, a commentary that failed, a runner lost or not stopping during it (the match stays done), files that cannot be fetched, the request checks and the spending limit.
 
 ## What the first deployment showed
 

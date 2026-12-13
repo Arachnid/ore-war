@@ -28,7 +28,7 @@ beforeAll(async () => {
 beforeEach(async () => {
   await context?.close();
   api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null;
-  api.posts.length = 0; api.requests.length = 0; consoleText.length = 0;
+  api.posts.length = 0; api.codes.length = 0; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
@@ -399,8 +399,8 @@ describe('new match form', () => {
     await f.locator('[data-f="adapter"]').selectOption('gateway');
     for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isVisible(), key).toBe(true);
     expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
-    // no key is asked for anywhere: the site's gateway pays
-    expect(await page.locator('input[type="password"]').count()).toBe(0);
+    // no model key is asked for anywhere: the site's gateway pays (the one secret on the form is the site's access code)
+    expect(await page.locator('fieldset.faction input[type="password"]').count()).toBe(0);
     expect(await page.locator('#key-note').innerText()).toMatch(/paid for from its credits/);
   });
 
@@ -572,6 +572,40 @@ describe('new match form', () => {
       map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
       commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
     }]);
+  });
+
+  it('asks for the access code only for a match that spends AI credits, and sends it in a header', async () => {
+    await openForm();
+    // The form opens with a model faction: the code is asked for.
+    expect(await page.locator('#access-field').isVisible()).toBe(true);
+    expect([await page.locator('#access-code').getAttribute('type'), await page.locator('#access-code').getAttribute('autocomplete')]).toEqual(['password', 'current-password']);
+    await page.locator('#access-code').fill('  THE-ACCESS-CODE ');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.codes).toEqual(['THE-ACCESS-CODE']);
+    expect(JSON.stringify(api.posts) + api.requests.join('\n') + page.url()).not.toContain('THE-ACCESS-CODE');
+
+    // Scripted factions only: nothing to pay for, so no code is asked for or sent, even one already typed.
+    await openForm();
+    await page.locator('#access-code').fill('THE-ACCESS-CODE');
+    await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
+    expect(await page.locator('#access-field').isHidden()).toBe(true);
+    await page.locator('#commentary-on').check();
+    expect(await page.locator('#access-field').isVisible()).toBe(true);
+    await page.locator('#commentary-on').uncheck();
+    expect(await page.locator('#access-field').isHidden()).toBe(true);
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.codes).toEqual(['THE-ACCESS-CODE', '']);
+
+    // A server that refuses the code says so on the form.
+    await openForm();
+    api.createError = 'the access code is wrong';
+    try {
+      await page.locator('#start').click();
+      await page.waitForSelector('#errors:not([hidden])');
+      expect((await summary()).join(' ')).toMatch(/The match was not started\. the access code is wrong/);
+    } finally { api.createError = null; }
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

@@ -97,7 +97,9 @@ Nick's calls: use the AI Gateway API for every model call, with one adapter in t
 - **Hosted commentary** follows: the request names the commentator's model and its budgets, nothing else. The room's second scrubber went with the keys; the runner still scrubs the gateway token from all it writes.
 - **[call]** Ratings: with the gateway a faction is the model it names, so the old "own base URL" exclusion becomes "a `custom-…` model" (a custom endpoint answers as whatever its owner points it at).
 - **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
-- **Open:** the deployed app has no gateway until the Worker gives the Container one (next PR). My plan there: a model match on the hosted app needs an admin secret, because it spends the account's credits; scripted matches stay open.
+- **The hosted app** (second PR): the Container calls `http://ai.internal/v1`, which the Worker answers with its `AI` binding (`cloud/src/ai.ts`, a Containers outbound handler). Nick asked for no second token, and this needs none: the Container holds no credential, and its Internet access is now off.
+- **[call]** A match that spends credits (a model faction, a commentary) needs the server's access code, the Worker secret `ADMIN_TOKEN`, sent as a Bearer token; with no secret set such matches are refused. Scripted matches stay open. Without this anyone who found the address could spend the credits, six matches an hour each up to the 50 dollar cap. The same secret guards the other admin-only calls. **Revisit** when there are accounts.
+- **[call]** The binding's errors do not say who refused, so the handler answers 400 (not retried) when the text looks like a bad request and 502 (retried) otherwise.
 
 ## 2026-12-13: model ratings
 
