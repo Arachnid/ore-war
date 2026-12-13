@@ -43,7 +43,7 @@ describe('viewer', () => {
   it('scrubbing moves to that tick', async () => {
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(await tick()).toBe(300);
-    expect(await page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/);
+    await expect.poll(() => page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/); // the page follows on the map's next frame
   });
 
   it('clicking a unit shows its design in the panel', async () => {
@@ -54,9 +54,8 @@ describe('viewer', () => {
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    const panel = await page.locator('#panel').innerText();
-    expect(panel).toContain(target.design);
-    expect(panel).toContain(`#${target.id}`);
+    await expect.poll(() => page.locator('#panel').innerText()).toContain(`#${target.id}`);
+    expect(await page.locator('#panel').innerText()).toContain(target.design);
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
   });
@@ -74,7 +73,7 @@ describe('viewer', () => {
     });
     await page.mouse.click(empty.x, empty.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBeNull();
-    expect(await page.locator('#panel').innerText()).toMatch(/click a unit/i);
+    await expect.poll(() => page.locator('#panel').innerText()).toMatch(/click a unit/i);
   });
 
   it('play advances the match and pause holds it', async () => {

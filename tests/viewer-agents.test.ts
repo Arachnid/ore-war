@@ -47,7 +47,7 @@ const selectedTab = () => page.locator('#agents .tabs [aria-selected="true"]').i
 describe('agent panel', () => {
   it('opens from the link on the first faction, at its first wake-up, opened', async () => {
     expect(await page.locator('#agents').isVisible()).toBe(true);
-    expect(await selectedTab()).toBe('red');
+    await expect.poll(selectedTab).toBe('red'); // the panel follows on the map's next frame
     expect(await cards()).toEqual([0]);
     const latest = page.locator('#agents details.wake').first();
     expect(await latest.getAttribute('open')).not.toBeNull();
@@ -90,11 +90,12 @@ describe('agent panel', () => {
 
   it('switches factions: a lost wake-up says why, and the scripted agent shows its tool log', async () => {
     await page.locator('#agents .tabs button', { hasText: 'blue' }).click();
-    expect(await selectedTab()).toBe('blue');
+    await expect.poll(selectedTab).toBe('blue'); // the panel follows on the map's next frame
     expect(await cards()).toEqual([200, 100, 0]);
     expect(await page.locator('#agents details.wake').first().innerText()).toMatch(/Lost wake-up: model call failed: endpoint answered 503/);
     expect(await page.locator('#agents .sum').innerText()).toMatch(/no price known/);
     await page.locator('#agents .tabs button', { hasText: 'amber' }).click();
+    await expect.poll(selectedTab).toBe('amber');
     const amber = await page.locator('#agents details.wake').first().innerText();
     expect(amber).toContain('queue_build');
     expect(await page.locator('#agents .sum').innerText()).toMatch(/no model calls/);
@@ -102,13 +103,14 @@ describe('agent panel', () => {
 
   it('lists every direct message, and a message leads to the wake-up that sent it', async () => {
     await page.locator('#agents .tabs button', { hasText: 'Messages' }).click();
+    await expect.poll(selectedTab).toBe('Messages');
     const expected = await page.evaluate(() => (window as any).__arena.feed.dmsUpTo(250).length);
     expect(await page.locator('#agents .dm-row').count()).toBe(expected);
     const first = page.locator('#agents .dm-row').first();
     expect(await first.innerText()).toMatch(/tick 200[\s\S]*→/);
     expect(await page.locator('#agents .dm-row', { hasText: 'From red at wake 1' }).innerText()).toMatch(/read at tick 300|not read yet/);
     await page.locator('#agents .dm-row', { hasText: 'From red at wake 1' }).locator('button.link').click();
-    expect(await selectedTab()).toBe('red');
+    await expect.poll(selectedTab).toBe('red'); // the panel follows on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.tick)).toBe(100);
     expect(await cards()).toEqual([100, 0]);
   });
@@ -116,7 +118,7 @@ describe('agent panel', () => {
   it('can be driven through the controller', async () => {
     await page.evaluate(() => (window as any).__arena.controller.showAgent(1, 300));
     await page.waitForFunction(() => document.querySelectorAll('#agents details.wake').length === 4);
-    expect(await selectedTab()).toBe('blue');
+    await expect.poll(selectedTab).toBe('blue'); // the panel follows on the map's next frame
     const card = page.locator('#agents details.wake[data-tick="300"]');
     expect(await card.getAttribute('open')).not.toBeNull();
     const text = await card.innerText();
