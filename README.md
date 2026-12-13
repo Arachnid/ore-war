@@ -51,6 +51,23 @@ A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
+### The app pages (M3)
+
+Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
+
+- `viewer/gallery.html`, served at `/`: finished matches from `GET /api/matches?cursor=`, newest first, a page at a time (map, factions and their models, places with `1st=` for a draw, ticks, spend, date, a link to watch), matches still running when the API lists them, and **New match**.
+- `viewer/new.html`, served at `/new`: the setup form. A map picker with a picture and facts drawn from `maps/index.json` (written at build time from `maps/*.json` by a small plugin in `viewer/vite.config.ts`), up to as many factions as the map has sites, each a scripted bot or a model (Anthropic or OpenAI-compatible, model name, base URL, API key, vision), a tick cap (at most 9000) and a spend cap with a note on what the match may cost. The form is checked in the browser the way the spec says the server checks it (`viewer/src/app/request.ts`), then sent as one `POST /api/matches`. The page then shows the watch link and the stop token.
+
+An API key typed into the form exists only in its input and in the body of that one request. It is never put in the address, in `localStorage` or `sessionStorage`, or in the console, and the input is cleared when the match starts. The stop token is kept in `sessionStorage` under `orewar.stop.<match id>` for the tab that made the match; `stopTokenFor(id)` in `viewer/src/app/stop-token.ts` reads it and `stopMatch(id, token)` in `viewer/src/app/api.ts` uses it.
+
+The watch address is `ROUTES.watch` in `viewer/src/app/api.ts`. The API types there mirror the spec; they are to be replaced by the ones in `src/server/protocol.ts`.
+
+To work on the pages without a Worker, `tests/fake-api.ts` serves the built pages and the spec's API with canned data:
+
+```sh
+npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
+```
+
 ### Series
 
 A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
@@ -173,6 +190,7 @@ src/harness/         model adapters, tools, the agent's view, prompts, prep, mat
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS)
+viewer/src/app/      the hosted app's gallery and setup form
 cloud/               the hosted app on Cloudflare: Worker, match rooms, D1, R2 (see cloud/README.md)
 maps/                map files
 examples/            example configs
