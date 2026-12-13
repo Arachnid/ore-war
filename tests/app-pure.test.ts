@@ -6,6 +6,8 @@ import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/ser
 import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
+import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
@@ -373,5 +375,48 @@ describe('the box score', () => {
     expect(chart.ends).toEqual([{ x: 748, y: 12 }, { x: 748, y: 184 }]);
     expect(hpChart({ rows: [], baseMax: 400, ticks: [], hp: [] })).toMatchObject({ lines: [], marks: [], ends: [] });
     expect(hpChart({ ...box, ticks: [5], hp: [[400], [300]] }).marks).toEqual([{ x: 60, tick: 5 }]);
+  });
+});
+
+describe('admin fixtures', () => {
+  const fx = (id: string, runAt: number, status: Fixture['status'] = 'scheduled', models: (string | null)[] = ['anthropic/claude-opus-5.5', null]): Fixture => ({
+    id, created: 0, runAt, status, map: 'faultline', tickCap: null, commentary: null, public: true, matchId: null, error: null,
+    factions: models.map((model, i) => ({ name: `f${i}`, adapter: model ? 'gateway' : 'scripted', model })),
+  });
+  const local = (d: number, h: number): number => new Date(2026, 11, d, h).getTime();
+  it('names a fixture by who plays', () => {
+    expect(fixtureTitle(fx('a', 0))).toBe('claude-opus-5.5 v scripted');
+    expect(fixtureTitle(fx('a', 0, 'scheduled', [null, 'openai/gpt-5.5', 'custom-lab/x']))).toBe('3-way: scripted, gpt-5.5, x');
+  });
+  it('groups what is to come by local day, soonest first, and lists the rest latest first', () => {
+    const all = [fx('c', local(15, 9)), fx('a', local(14, 20)), fx('b', local(14, 8), 'starting'), fx('z', local(14, 8)), fx('d', local(13, 9), 'started'), fx('e', local(13, 12), 'failed'), fx('f', local(16, 1), 'cancelled')];
+    expect(byDay(all).map((d) => [d.key, d.fixtures.map((f) => f.id)])).toEqual([['2026-12-14', ['b', 'z', 'a']], ['2026-12-15', ['c']]]);
+    expect(past(all).map((f) => f.id)).toEqual(['f', 'e', 'd']);
+    expect(byDay([])).toEqual([]);
+  });
+  it('builds the request from the form', () => {
+    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ' anthropic/claude-opus-5.5 '] };
+    expect(buildFixture(form, now, 2)).toEqual({ body: { runAt: local(14, 18) + 1_800_000, match: { map: 'faultline', factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }] } } });
+    expect(buildFixture({ ...form, ticks: ' 3000 ', commentary: 'anthropic/claude-sonnet-5.5' }, now)).toMatchObject({ body: { match: { rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } } } });
+    const eight = buildFixture({ ...form, sides: Array<string>(8).fill('') }, now, 8);
+    expect('body' in eight && eight.body.match.factions.map((f) => f.name)).toEqual(['red', 'blue', 'amber', 'green', 'purple', 'teal', 'faction-7', 'faction-8']);
+  });
+  it('says what is wrong with each field', () => {
+    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ''] };
+    const errors = (over: Partial<typeof form>, sites?: number) => { const r = buildFixture({ ...form, ...over }, now, sites); return 'errors' in r ? r.errors : {}; };
+    expect(errors({})).toEqual({});
+    expect(errors({ when: '' })).toEqual({ when: 'Say when it starts.' });
+    expect(errors({ when: 'tomorrow' })).toEqual({ when: 'Say when it starts.' });
+    expect(errors({ when: '2026-12-13T11:00' })).toEqual({ when: 'That time has passed.' });
+    expect(errors({ when: '2027-06-01T11:00' })).toEqual({ when: 'At most 90 days ahead.' });
+    expect(errors({ map: '' })).toEqual({ map: 'Choose a map.' });
+    expect(Object.keys(errors({ ticks: '1.5' }))).toEqual(['ticks']);
+    expect(Object.keys(errors({ ticks: '1' }))).toEqual(['ticks']);
+    expect(Object.keys(errors({ ticks: '999999' }))).toEqual(['ticks']);
+    expect(errors({ sides: [''] }).sides).toBe('A match needs at least 2 sides.');
+    expect(errors({ sides: ['', '', ''] }, 2).sides).toBe('This map has room for 2 sides.');
+    expect(errors({ sides: ['opus', ''] }).sides).toContain('the provider first');
+    expect(errors({ commentary: 'not a model' }).commentary).toContain("Cloudflare's catalogue");
+    expect(Object.keys(errors({ when: '', map: '', ticks: 'x', sides: [], commentary: '!' })).sort()).toEqual(['commentary', 'map', 'sides', 'ticks', 'when']);
   });
 });

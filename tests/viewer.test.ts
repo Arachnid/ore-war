@@ -377,6 +377,56 @@ describe('viewer', () => {
     await p.close();
   });
 
+  it('a turret turns to what it fires at, holds there, and comes back to the front', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    // the first shot of the match from a unit that then holds its fire long enough to be seen coming back
+    const shot = await arena<{ frame: number; from: number; to: number; bearing: number; front: number } | null>(`
+      const m = a.model;
+      for (let f = 0; f < m.length - 20; f++) for (const [from, to] of m.frame(f).shots) {
+        let again = false;
+        for (let g = f + 1; g <= f + 12; g++) if (m.frame(g).shots.some((s) => s[0] === from)) again = true;
+        const u = m.unit(f, from), t = m.unit(f, to) || m.unit(f - 1, to), later = m.unit(f + 12, from);
+        if (again || !u || !t || !later) continue;
+        return { frame: f, from, to, bearing: ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360, front: later.facing * 90 };
+      }
+      return null;`);
+    expect(shot).not.toBeNull();
+    const aim = async (frame: number) => { await arena(`a.controller.goTo(${frame});`); await page.waitForTimeout(250); return arena<number | null>(`return a.scene.aimOf(${shot!.from});`); };
+    const apart = (x: number, y: number) => Math.abs(((x - y + 540) % 360) - 180);
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // three ticks on it is still on its target, wherever the two of them have got to (or on where the target fell)
+    const held = (await aim(shot!.frame + 3))!;
+    const now = await arena<number>(`const m = a.model, f = ${shot!.frame + 3}, u = m.unit(f, ${shot!.from}); let t = m.unit(f, ${shot!.to}); for (let g = ${shot!.frame}; !t; g--) t = m.unit(g, ${shot!.to});
+      return ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360;`);
+    expect(apart(held, now)).toBeLessThan(0.01);
+    expect(apart((await aim(shot!.frame + 12))!, shot!.front)).toBeLessThan(0.01);
+    // stepping back shows the same thing again: it is worked out from the tick, not from what was drawn before
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // a unit with no gun has no turret to point
+    const unarmed = await arena<number>(`return a.model.units(${shot!.frame}).find((u) => u.kind === 'bot' && u.parts.weapon === 0).id;`);
+    expect(await arena(`return a.scene.aimOf(${unarmed});`)).toBeNull();
+    expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
+  });
+
+  it('a new bot rises out of the ground, a destroyed one flies apart, and lamps pulse', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    const at = (frame: number) => arena<{ building: number[]; pieces: number; glow: number }>(`a.controller.goTo(${frame}); return null;`)
+      .then(() => page.waitForTimeout(200)).then(() => arena<{ building: number[]; pieces: number; glow: number }>(`return a.scene.effects();`));
+    const built = await arena<{ frame: number; id: number }>(`for (let f = 0; f < a.model.length; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'built'); if (e) return { frame: f, id: e.id }; }`);
+    expect((await at(built.frame)).building).toContain(built.id);
+    expect((await at(built.frame + 10)).building).not.toContain(built.id);
+    const died = await arena<{ frame: number } | null>(`for (let f = 0; f < a.model.length - 10; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'died' && e.x !== undefined); if (e) return { frame: f }; } return null;`);
+    expect(died).not.toBeNull();
+    expect((await at(died!.frame)).pieces).toBeGreaterThan(0);
+    expect((await at(died!.frame + 2)).pieces).toBeGreaterThan(0);
+    // nothing flies in a frame long after every death
+    const quiet = await arena<number | null>(`for (let f = 20; f < a.model.length; f++) { let near = false; for (let g = f - 9; g <= f; g++) if (a.model.eventsAt(g).some((e) => e.type === 'died')) near = true; if (!near) return f; } return null;`);
+    if (quiet !== null) expect((await at(quiet)).pieces).toBe(0);
+    const g = (await at(built.frame)).glow;
+    expect(g).toBeGreaterThanOrEqual(0.75);
+    expect(g).toBeLessThanOrEqual(1);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {

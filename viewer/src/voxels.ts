@@ -1,12 +1,12 @@
 // Block models as triangles: a grid of columns, each a colour and a height, turned into the faces that can be seen.
 // No engine in here, so that it can be tested without a browser: scene.ts hands the arrays to three.js.
 import { buildModel, roleColour } from '../../src/look/model';
-import type { Grid, Livery } from '../../src/look/types';
+import type { Grid, Livery, Role } from '../../src/look/types';
 
 /** Triangles for one mesh. `colour` is linear RGB, three numbers a corner; `column` is the column each corner belongs to. */
 export interface MeshData { position: Float32Array; normal: Float32Array; colour: Float32Array; column: Uint32Array; index: Uint32Array }
 /** A column: its top at `h`, coloured `colour` (0xRRGGBB) on top and `side` (the same when left out) down its sides. */
-export interface Column { h: number; colour: number; side?: number }
+export interface Column { h: number; colour: number; side?: number; /** It is there, hiding its neighbours' faces, but is not drawn. */ skip?: boolean }
 
 const toLinear = (c: number) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4);
 /** 0xRRGGBB as linear RGB, each 0 to 1: what a vertex colour has to be. */
@@ -30,7 +30,7 @@ export function columns(w: number, d: number, at: (x: number, z: number) => Colu
   };
   for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
     const c = get(x, z);
-    if (!c || c.h <= floor) continue;
+    if (!c || c.h <= floor || c.skip) continue;
     const h = c.h, col = z * w + x, side = c.side ?? c.colour;
     quad([[x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z]], [0, 1, 0], c.colour, col);
     let n = top(x, z - 1); // the face looking north
@@ -46,11 +46,12 @@ export function columns(w: number, d: number, at: (x: number, z: number) => Colu
 }
 
 /** One part of a look (a hull, a base or a turret) as blocks one unit across: x across, z from the front (row 0) back. */
-export function gridMesh(grid: Grid, livery: Livery, team: number): MeshData & { w: number; d: number; h: number } {
+/** `only`: draw just the cells of this role (the rest are still there to hide the faces they cover). */
+export function gridMesh(grid: Grid, livery: Livery, team: number, only?: Role): MeshData & { w: number; d: number; h: number } {
   const m = buildModel(grid);
   const mesh = columns(m.w, m.d, (x, z) => {
     const c = m.cell(x, z);
-    return c && c.height > 0 ? { h: c.height, colour: roleColour(c.role, livery, team) } : null;
+    return c && c.height > 0 ? { h: c.height, colour: roleColour(c.role, livery, team), skip: only !== undefined && c.role !== only } : null;
   });
   return { ...mesh, w: m.w, d: m.d, h: m.h };
 }

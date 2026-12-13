@@ -44,6 +44,16 @@ export function ticksLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
 
 /** A finished match in a line: who beat whom, by model, or by faction name when the models are the same.
  *  `winners` are the names to set in bold. Empty when the match has no result. */
+/** A share of 1 as a whole percentage. */
+export const pct = (x: number): string => `${Math.round(x * 100)}%`;
+/** Who a series' verdict favours, in words: `a` and `b` are the two sides, the verdict is a's. */
+export const verdictWord = (v: 'ahead' | 'behind' | 'even', a: string, b: string): string => (v === 'ahead' ? a : v === 'behind' ? b : 'Not separated');
+/** A series named by who played: its models, best known first as entered. */
+export function seriesTitle(s: { entries: { model: string }[] }): string {
+  const models = [...new Set(s.entries.map((e) => String(e.model)))];
+  return models.length === 0 ? 'A series' : models.length <= 3 ? models.join(' v ') : `${models.length} models`;
+}
+
 export function resultWords(factions: MatchInfo['factions']): { text: string; winners: string[] } {
   const list = Array.isArray(factions) ? factions : [];
   if (!list.length || list.some((f) => typeof f.place !== 'number')) return { text: '', winners: [] };

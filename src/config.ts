@@ -2,10 +2,9 @@
 export const RULES = {
   wakeInterval: 100,
   tickCap: 4000,
-  // The collapse: from tick `start` on, each base loses one hit point at even intervals, lossPct% of a full base's hit
-  // points by the cap, except the base of the one faction with more bots than any other within `radius` cells of the
-  // middle of the map. A match that ends by `start` has none, and lossPct: 0 turns it off. See collapseOf below.
-  collapse: { start: 2400, lossPct: 80, radius: 4 },
+  // The siege: from tick `start` on, shots at a base do more and more damage: 100% at `start`, rising evenly to maxPct% at
+  // the tick cap. A match that ends by `start` has none, and maxPct: 100 turns it off. See siegePct below.
+  siege: { start: 2400, maxPct: 400 },
   channels: 8,
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
@@ -36,14 +35,15 @@ export const RULES = {
 };
 export type Rules = typeof RULES;
 
-/** When the collapse starts and how often a base loses a hit point; null when it is off. The interval is rounded up, so
- *  the loss never passes lossPct% of a full base. */
-export function collapseOf(R: Rules): { start: number; every: number; total: number } | null {
-  const total = Math.floor(R.base.hp * R.collapse.lossPct / 100);
-  const start = R.collapse.start;
-  if (total <= 0 || start >= R.tickCap) return null;
-  const every = Math.max(1, Math.ceil((R.tickCap - start) / total));
-  return { start, every, total: Math.ceil((R.tickCap - start) / every) };
+/** The tick from which shots at a base do extra damage, or -1 when the siege is off. */
+export const siegeStart = (R: Rules): number => (R.siege.maxPct > 100 && R.siege.start < R.tickCap ? R.siege.start : -1);
+
+/** What a shot at a base does at tick t, as a percentage of the weapon's damage: 100 until the siege starts, then rising
+ *  evenly to maxPct at the tick cap. */
+export function siegePct(R: Rules, t: number): number {
+  const start = siegeStart(R);
+  if (start < 0 || t <= start) return 100;
+  return 100 + Math.floor((R.siege.maxPct - 100) * (Math.min(t, R.tickCap) - start) / (R.tickCap - start));
 }
 
 export interface Parts {
