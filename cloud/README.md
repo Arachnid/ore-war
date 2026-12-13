@@ -75,14 +75,14 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 { id, status: 'starting'|'prep'|'running'|'commentary'|'done'|'failed', created, finished: number|null, map, seed,
   ticks, tickCap: number|null, factions: [{ name, adapter, model: string|null, place: number|null }],
   spend: FactionSpend[]|null /* the runner's last status: [{ name, model, usage, usd }] */,
-  public: boolean, replayUrl: string|null, error: string|null,
+  public: boolean, rated: boolean, replayUrl: string|null, error: string|null,
   commentary: null /* none was asked for */ | { state: 'running'|'done'|'failed', model, usd: number|null,
     error: string|null, notesUrl: string|null, shotsUrl: string|null } }
 ```
 
 `status` `commentary`: the match is over, its replay and result are saved, and its commentary is being written. `commentary.state` is `running` from creation until the commentary is over; a match "has a cut" when `shotsUrl` is set. `commentary.error` says why it failed, or why it was cut short when what it had was kept.
 
-`place` is 0 for the best and shared by factions that drew; `model` is the name the replay's header gives once the match has begun.
+`place` is 0 for the best and shared by factions that drew; `model` is the name the replay's header gives once the match has begun. `rated`: the match counts towards the model ratings (below); while it is live, whether it still can.
 
 **`GET /api/matches/:id/live`**: a WebSocket. Each message is one runner event as JSON, `{ seq, type: 'status'|'lines'|'error', ... }`, exactly as the runner sent it. A new watcher is first sent what the room has, in order: every `lines` event, `error` events, and the latest `status` only (older ones are superseded). `?from=<seq>` asks for events numbered `seq` and up (the runner counts from 1), for a watcher that reconnects: the viewer sends the number after the last one it saw. The socket is closed with code 1000 after the final status (`done` or `failed`). The text message `ping` is answered `pong`. Once the match has been over for `LIVE_TAIL_S` the upgrade is refused with `410 { error, replayUrl }`: load the replay instead.
 
@@ -95,6 +95,24 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 **`GET /api/matches?cursor=&limit=`**: `{ matches: MatchInfo[], cursor: string|null, running?: MatchInfo[] }`. `matches` are the finished (`done`) public matches, newest first, 24 a page (`limit` up to 100); pass `cursor` back for the next page; `null` means the end. The first page also carries `running`: the public matches in progress.
 
 **Pages.** `/` is the gallery (`gallery.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
+
+### Ratings
+
+The types and the arithmetic are in `src/server/ratings.ts`; why this system is in `docs/decisions.md` ("model ratings"). Nothing but the `rated` flag of each match is stored: the answers are worked out from the rated matches each time, and may be cached for a minute. A match is rated when it is public, no faction has its own `baseUrl`, it finished with a result, and it was not stopped by hand or by the wall clock.
+
+**`GET /api/ratings`**: `{ models: ModelRating[], matches }`, best first:
+
+```ts
+{ model, rating /* the number to show */, spread /* "± this" */, mu, sigma, matches, wins, draws, losses, lastPlayed }
+```
+
+**`GET /api/ratings/model?name=<model>`**: `{ model: ModelRating, position /* 1 best */, history: RatingChange[] }`, the history newest first; `404` for a model with no rated match. The name is the one the table gives (in the query because model names can contain `/`).
+
+```ts
+{ match, finished, model, factions: string[], place /* 0 best, shared in a draw */, opponents: string[], before, after, mu, sigma }
+```
+
+**`GET /api/matches/:id/ratings`**: `{ changes: RatingChange[] }`, what the match did to each of its models; empty if it is not rated or was one model against itself.
 
 ## How a match runs
 

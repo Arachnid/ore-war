@@ -16,6 +16,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
+import { counts } from '../../src/server/ratings';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -23,6 +24,8 @@ export interface RoomInit {
   created: number;
   request: MatchRequest & { seed: number };
   public: boolean;
+  /** Whether the match may count towards the ratings (src/server/ratings.ts). */
+  rateable: boolean;
 }
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
 
@@ -41,6 +44,8 @@ interface Meta {
   places: number[] | null;    // from the replay's end line
   error: string | null; finished: number | null; replayKey: string | null;
   stopRequested: number | null;
+  rateable: boolean;          // may count towards the ratings
+  stopped: string | null;     // why the runner ended the match early, from its result
   outcome: 'done' | 'failed' | null; attempts: number;
   purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
   commentary?: Commentary | null;            // null (or missing): none was asked for
@@ -123,7 +128,7 @@ export class MatchRoom extends DurableObject<Env> {
       factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
       state: 'starting', phase: 'starting', tick: 0, spend: null, spendUsd: null,
       lastSeq: -1, lines: 0, bytes: 0, trimmedSeq: -1, places: null,
-      error: null, finished: null, replayKey: null, stopRequested: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
+      error: null, finished: null, replayKey: null, stopRequested: null, rateable: init.rateable, stopped: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
       commentary: request.commentary ? { state: 'running', model: request.commentary.model, error: null, notesKey: null, shotsKey: null, last: null } : null,
     };
     this.save();
@@ -155,6 +160,14 @@ export class MatchRoom extends DurableObject<Env> {
     return { ok: true };
   }
 
+  /** Whether the match counts towards the ratings; while it runs, whether it still can. */
+  private rated(): boolean {
+    const m = this.meta!;
+    if (m.state === 'starting' || m.state === 'live') return !!m.rateable && m.stopRequested === null;
+    const done = m.state === 'done' || (m.state === 'finishing' && m.outcome === 'done');
+    return counts({ rateable: !!m.rateable, done, stopped: m.stopped, places: m.factions.map((_, i) => m.places?.[i] ?? null) });
+  }
+
   info(): MatchInfo | null {
     const m = this.meta;
     if (!m) return null;
@@ -164,7 +177,7 @@ export class MatchRoom extends DurableObject<Env> {
     return {
       id: m.id, status, created: m.created, finished: m.finished, map: m.map, seed: m.seed, ticks: m.tick, tickCap: m.tickCap,
       factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
-      spend: m.spend, public: m.public,
+      spend: m.spend, public: m.public, rated: this.rated(),
       replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayPath(m.id) : null,
       error: m.error,
       commentary: c ? commentaryInfo(m.id, { ...c, usd: c.last?.usd ?? null }) : null,
@@ -306,6 +319,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (event.result) {
         if (typeof event.result.ticks === 'number') m.tick = Math.max(m.tick, event.result.ticks);
         m.places = placesOf(event.result) ?? m.places;
+        if (typeof event.result.stopped === 'string') m.stopped = event.result.stopped;
       }
       const c = m.commentary;
       if (c && event.commentary && typeof event.commentary === 'object') {
@@ -513,10 +527,10 @@ export class MatchRoom extends DurableObject<Env> {
     }
 
     try {
-      await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?,
+      await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?,
           commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ? WHERE id = ?`)
         .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
-          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null,
+          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0,
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
           c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, m.id)
         .run();
