@@ -170,7 +170,7 @@ export class Runner {
       await Promise.all(match.factions.map(async (f, i) => {
         const meter = this.meters[i];
         if (!meter) return;
-        const agent = new LlmAgent(meter, { system: systemPrompt({ mode: 'prep', budgets, rules: match.rules }), model: f.model!, vision: false, budgets });
+        const agent = new LlmAgent(meter, { system: systemPrompt({ mode: 'prep', budgets, rules: match.rules }), model: f.model!, vision: !!f.vision, budgets });
         const { skipped, ...file } = await runPrep(agent, f.model!);
         preps[i] = file;
         this.log(`match ${this.id}: ${f.name}: prep made ${meter.usage.calls} model call(s)${skipped ? ', and was cut short' : ''}`);

@@ -3,13 +3,20 @@ import { HARNESS, RULES, designCost, validateParts, type Parts } from '../config
 import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
 import type { Usage } from './spend';
+import { defaultLook } from '../look/defaults';
+import { repairLivery, repairLook } from '../look/repair';
+import { DEFAULT_LIVERY, type Livery, type Look } from '../look/types';
 
-export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number }
+/** `look`: how a bot design is drawn, null for the default look for its parts. A base program has none: the base's look belongs to the faction. */
+export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number; look: Look | null }
 
 /** What a model carries from prep into every match: sources and notes, nothing compiled. */
 export interface PrepFile {
   version: 1; model: string; notes: string; baseProgram: string | null;
-  designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string }[];
+  designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; look?: Look }[];
+  /** The faction's colours and the look of its base; left out while they are the defaults. */
+  livery?: Livery;
+  baseLook?: Look;
   /** Bot designs the base starts each match holding, for its own program to build from, by slot. */
   blueprints?: string[];
   tests: { name: string; source: string }[];
@@ -27,8 +34,15 @@ export class Library {
   /** Names of the bot designs the base holds for its own program, by slot. A name whose design is gone or is no bot design is dropped when used. */
   blueprints: string[] = [];
   notes = '';
+  /** The faction's two colours, and the look of its base (null: the default base). */
+  livery: Livery = { ...DEFAULT_LIVERY };
+  baseLook: Look | null = null;
 
-  async save(name: unknown, kind: unknown, parts: unknown, source: unknown): Promise<{ ok: true; cost: number } | { ok: false; error: string }> {
+  /**
+   * `look`: left out, the design keeps the look it has; null returns it to the default; anything else is read
+   * forgivingly, and what had to be repaired comes back as warnings. A look never stops a design being saved.
+   */
+  async save(name: unknown, kind: unknown, parts: unknown, source: unknown, look?: unknown): Promise<{ ok: true; cost: number; warnings: string[] } | { ok: false; error: string }> {
     if (typeof name !== 'string' || !NAME.test(name)) return { ok: false, error: 'name must be 1-24 letters, digits, "_" or "-", starting with a letter' };
     if (kind !== 'bot' && kind !== 'base') return { ok: false, error: 'kind must be "bot" or "base"' };
     if (typeof source !== 'string' || !source.trim()) return { ok: false, error: 'source must be the program text' };
@@ -39,15 +53,54 @@ export class Library {
     if (!c.ok) return { ok: false, error: c.errors };
     const p = kind === 'bot' ? { ...(parts as Parts) } : null;
     const cost = p ? designCost(p) : 0;
-    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost });
-    return { ok: true, cost };
+    let kept: Look | null = null, warnings: string[] = [];
+    if (!p) { if (look !== undefined && look !== null) warnings = ['look: a base program has none; set the look of your base with set_livery']; }
+    // A kept look is read again in case the new parts gained or lost a weapon, and with it the turret.
+    else ({ look: kept, warnings } = repairLook(look === undefined ? this.designs.get(name)?.look : look, 'bot', p.weapon > 0));
+    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept });
+    return { ok: true, cost, warnings };
+  }
+
+  /** Change the look of a saved bot design and nothing else. The design becomes a new version, as when it is saved again. */
+  setLook(name: unknown, look: unknown): { ok: true; warnings: string[] } | { ok: false; error: string } {
+    const d = typeof name === 'string' ? this.designs.get(name) : undefined;
+    if (!d) return { ok: false, error: `no design named "${String(name)}" in your library. Saved: ${[...this.designs.keys()].join(', ') || 'none'}` };
+    if (!d.parts) return { ok: false, error: `"${d.name}" is a base program, which has no look; set the look of your base with set_livery` };
+    const r = repairLook(look, 'bot', d.parts.weapon > 0);
+    this.designs.set(d.name, { ...d, look: r.look });
+    return { ok: true, warnings: r.warnings };
+  }
+
+  /** Set any of the faction's colours and its base look (`{ primary, accent, base }`); what is left out, or unusable, stays as it is. */
+  setLivery(input: unknown): { warnings: string[] } {
+    const { livery, warnings } = repairLivery(input, this.livery);
+    this.livery = livery;
+    const base = typeof input === 'object' && input !== null && !Array.isArray(input) ? (input as { base?: unknown }).base : undefined;
+    if (base === null) this.baseLook = null;
+    else if (base !== undefined) {
+      const r = repairLook(base, 'base', false);
+      if (r.look) this.baseLook = r.look;
+      warnings.push(...r.warnings.map((w) => (r.look ? w : w.replace('the default look is used', 'your base look is unchanged'))));
+    }
+    return { warnings };
+  }
+
+  /** How a saved bot design is drawn: its own look, or the default for its parts. */
+  lookOf(name: string): Look {
+    const d = this.designs.get(name);
+    return d?.look ?? defaultLook(d?.parts ?? null);
+  }
+  /** How the faction's base is drawn. */
+  baseLookOrDefault(): Look { return this.baseLook ?? defaultLook(null); }
+  private defaultLivery(): boolean { return this.livery.primary === DEFAULT_LIVERY.primary && this.livery.accent === DEFAULT_LIVERY.accent;
   }
 
   toFile(model: string): PrepFile {
     return {
       version: 1, model, notes: this.notes, baseProgram: this.baseProgram,
       ...(this.blueprints.length ? { blueprints: [...this.blueprints] } : {}),
-      designs: [...this.designs.values()].map(({ name, kind, parts, source }) => ({ name, kind, parts, source })),
+      designs: [...this.designs.values()].map(({ name, kind, parts, source, look }) => ({ name, kind, parts, source, ...(look ? { look } : {}) })),
+      ...(this.defaultLivery() ? {} : { livery: { ...this.livery } }), ...(this.baseLook ? { baseLook: this.baseLook } : {}),
       tests: [...this.tests].map(([name, source]) => ({ name, source })),
     };
   }
@@ -57,11 +110,12 @@ export class Library {
     if (!file || file.version !== 1 || !Array.isArray(file.designs)) throw new Error('not a prep file this version understands');
     const lib = new Library();
     for (const d of file.designs) {
-      const r = await lib.save(d.name, d.kind, d.parts, d.source);
+      const r = await lib.save(d.name, d.kind, d.parts, d.source, d.kind === 'bot' ? d.look : undefined);
       if (!r.ok) throw new Error(`prep file: design "${d.name}" was rejected: ${r.error}`);
     }
     for (const t of file.tests ?? []) lib.tests.set(String(t.name), String(t.source));
     lib.notes = String(file.notes ?? '').slice(0, HARNESS.notesChars);
+    lib.setLivery({ ...(typeof file.livery === 'object' && file.livery !== null ? file.livery : {}), ...(file.baseLook === undefined ? {} : { base: file.baseLook }) });
     lib.baseProgram = file.baseProgram && lib.designs.get(file.baseProgram)?.kind === 'base' ? file.baseProgram : null;
     lib.blueprints = (Array.isArray(file.blueprints) ? file.blueprints : []).filter((n) => lib.designs.get(n)?.kind === 'bot').slice(0, RULES.blueprintMax);
     return lib;
