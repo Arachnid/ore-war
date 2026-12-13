@@ -2,6 +2,46 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: armour and weapon levels after power and crystal
+
+### What power changed
+- With fuel, a bot fired once a tick; now its plant sets how often. A fighter on a level 2 plant (60 W) fires a 300 Wt shot every five ticks whatever weapon it carries, so every bot brings the same firepower and the cheapest one wins by numbers. Measured with `scripts/part-duel.ts` on fighters with that plant, and crystal left out entirely: weapon 1 beat weapon 2 20 to 0 when massed, armour 1 beat armour 3 20 to 0. Counting crystal only makes the top levels dearer.
+- `scripts/part-duel.ts` now takes a sixth argument, the ore one crystal is worth when pricing a design. The fights below count a crystal as one ore: the same mining time, and the least it can be worth, since crystal runs out.
+
+### Chosen
+- **Weapon 1:** 35 ore (was 25), and a shot takes 450 Wt (was 300). Weapon 2 is unchanged at 60 ore, 60 crystal, 300 Wt. The two still do 5 damage, so level 2 buys reach and half as many shots again on the same plant.
+- **Armour:** 0/30/50/60 ore for 20/40/50/70 hit points (was 0/30/55/85 for 20/40/50/60), crystal unchanged at 20 and 50 for levels 2 and 3. Level 3 is now cheap in ore and dear in crystal.
+
+| Pairing (20 fights each, fighters on plant 2, crystal = 1 ore) | 2 to 5 bots a side | 8 to 20 a side |
+| --- | --- | --- |
+| weapon 1 v 2, before | 20 to 0 | 20 to 0 |
+| **weapon 1 v 2, now** | 16 to 4 | 6 to 14 |
+| armour 1 v 2, now | 8 to 12 | 14 to 6 |
+| armour 2 v 3, now | 8 to 12 | 6 to 14 |
+| armour 1 v 3, before / now | 18 to 2 / 16 to 4 | 20 to 0 / 11 to 9 |
+
+- **Tried:** weapon 2 firing on 200 or 175 Wt (it also made every raider hit bases half again as hard, which ended the foreman's games 500 ticks sooner and undid the base hit point change); weapon 1 slowed alone (still ahead massed, 11 to 7); several armour curves. These interact: how fast weapons fire changes which armour wins.
+- **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
+- **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
+
+## 2026-12-13: base hit points after power and crystal
+
+### 600 to 1,000
+- **Chosen:** `RULES.base.hp` is 1,000. The siege start stays at tick 2,400.
+- **Why:** 600 was tuned when fuel sent attackers home. With power they never leave, so an unanswered attack only gets stronger and hit points alone set how soon a game ends. At 600 every scripted game on faultline ended by tick 2,542, and the rush finished the foreman as early as tick 596: before an agent woken every 100 ticks has had six turns to see it and answer.
+- **Measured** (faultline, 16 games of 4,000 ticks a cell, `scripts/outcomes.ts`, with the siege; every game ended with a base destroyed. The siege starts after nearly all of these end, so the numbers match those taken under the collapse to within a game):
+
+| Base hp | rush v foreman: wins, median end (range) | rush v rush: median end | foreman v foreman: median end (range) |
+| --- | --- | --- | --- |
+| 600 | 7 to 9, 751 (596 to 1,206) | 931 | 1,617 (1,196 to 2,542) |
+| **1,000** | 7 to 9, 915 (689 to 1,413) | 1,135 | 2,091 (1,604 to 3,040) |
+| 1,500 | 7 to 9, 1,121 (795 to 1,672) | 1,405 | 2,581 (2,114 to 3,332) |
+| 2,000 | 7 to 9, 1,266 (881 to 1,930) | 1,629 | 2,750 (2,566 to 3,385) |
+
+- **Why not higher:** each step buys less, since attackers pile up (2,000 hit points delay the rush by only 500 ticks over 600), while two foremen are pushed past tick 2,400 into the siege, which is meant for stalls, not for the ordinary game.
+- **Siege start not moved:** at 1,000 about one foreman game in five runs past tick 2,400. Scripted players all attack; agents that turtle are what the siege is for.
+- **The rush and the foreman are level now** (7 to 9 at every value). With power the raider never goes home either, so the foreman is a rush with four miners. Tried and not shipped: a rusher with three or four miners (3 to 13, 6 to 10), and fighters with armour 1 or 2 (6 to 10, 4 to 12), or weapon 1 (0 to 16, 1 to 14). In these games the rusher's crystal store sits at 150 to 190: ore, not crystal, paces it. The rush stays as the fast practice opponent: in each pairing it ends games soonest.
+- **Revisit if:** live matches end before agents have reacted (raise this), or run to the cap untouched (lower it).
 ## 2026-12-13: scheduled matches (fixtures)
 
 Nick asked for an admin interface that schedules matches. Nothing scheduled matches before; this is the queue under that screen (`cloud/src/fixtures.ts`, API in `cloud/README.md`).
@@ -11,7 +51,7 @@ Nick asked for an admin interface that schedules matches. Nothing scheduled matc
 - **[call]** A fixture that cannot start (request refused, runner down) is marked failed with the reason and is not retried: a retry could start a match hours late, and the admin can schedule it again.
 - **Nick's decision (12:59Z):** the admin interface is behind Cloudflare Zero Trust (Access), not an access code. `/admin` and `/api/admin/*` are the paths of one Access application; the Worker checks the token Access adds to each request (`accessGate` in `cloud/src/admin.ts`, with `jose`, as Cloudflare's documentation gives it).
 - **[call]** With Access not set up (`ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` missing) every admin call is refused: missing settings must not mean an open admin API. Only the header Access sets is read, never the cookie, which a page cannot be relied on to pass.
-- **[call]** A fixture is not checked again when it starts: scheduling it was the admin's act, so a scheduled match may have models without the access code that `POST /api/matches` asks for.
+- **[call]** A fixture is not checked again when it starts: scheduling it was the admin's act, so a scheduled match may have models, which `POST /api/matches` refuses.
 - **[call]** The list of fixtures to come is public (`GET /api/fixtures`), so the site can show what is on next; a fixture scheduled with `public: false` is left out.
 - **[call]** A started fixture's stop token is thrown away. The wall clock limit still ends a match that runs long.
 - **Revisit:** a stop button for the admin; the local stand-in (`scripts/dev-hosted.ts`) has no fixtures.
@@ -182,7 +222,7 @@ Nick's calls: use the AI Gateway API for every model call, with one adapter in t
 - **[call]** Ratings: with the gateway a faction is the model it names, so the old "own base URL" exclusion becomes "a `custom-…` model" (a custom endpoint answers as whatever its owner points it at).
 - **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
 - **The hosted app** (second PR): the Container calls `http://ai.internal/v1`, which the Worker answers with its `AI` binding (`cloud/src/ai.ts`, a Containers outbound handler). Nick asked for no second token, and this needs none: the Container holds no credential, and its Internet access is now off.
-- **[call]** A match that spends credits (a model faction, a commentary) needs the server's access code, the Worker secret `ADMIN_TOKEN`, sent as a Bearer token; with no secret set such matches are refused. Scripted matches stay open. Without this anyone who found the address could spend the credits, six matches an hour each up to the 50 dollar cap. The same secret guards the other admin-only calls. **Revisit** when there are accounts.
+- **[call, replaced the same day]** A match that spends credits (a model faction, a commentary) needs the server's access code, the Worker secret `ADMIN_TOKEN`, sent as a Bearer token; with no secret set such matches are refused. *Replaced by Cloudflare Access (Nick, 12:59Z): such matches are started at `POST /api/admin/matches`, rated series added and removed at `/api/admin/series`, `arena publish` signs in with an Access service token, and `ADMIN_TOKEN` is gone.* Scripted matches stay open. Without this anyone who found the address could spend the credits, six matches an hour each up to the 50 dollar cap. The same secret guards the other admin-only calls. **Revisit** when there are accounts.
 - **[call]** The binding's errors do not say who refused, so the handler answers 400 (not retried) when the text looks like a bad request and 502 (retried) otherwise.
 
 ## 2026-12-13: model ratings

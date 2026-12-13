@@ -27,8 +27,8 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.adminRefusal = null;
-  api.posts.length = 0; api.codes.length = 0; api.requests.length = 0; consoleText.length = 0;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
@@ -231,7 +231,7 @@ describe('a match report', () => {
     const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
     expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
     expect(rows[0][0]).toBe('red');
-    for (const r of rows) { expect(r[1]).toMatch(/^(\d+ \/ \d+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
+    for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -376,6 +376,78 @@ describe('the admin fixtures desk', () => {
     await expect.poll(() => page.locator('#gate').isVisible()).toBe(true);
     expect(await page.locator('#desk').isHidden()).toBe(true);
     expect(errors).toEqual([]);
+  });
+});
+
+describe('the admin endpoint editor', () => {
+  async function open(): Promise<void> {
+    await page.goto(`${api.url}/admin-endpoints`);
+    await page.waitForSelector('#desk:not([hidden])');
+  }
+
+  it('adds an endpoint with a key it never shows again, and checks the form first', async () => {
+    await open();
+    expect(await page.locator('#state').innerText()).toBe('No endpoints yet.');
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Endpoints');
+    await page.locator('#save').click();
+    expect(await page.locator('#e-name-error').innerText()).toBe('Give it a name.');
+    expect(await page.locator('#e-base-error').isVisible()).toBe(true);
+    await page.locator('#e-name').fill('Local Llama');
+    expect(await page.locator('#e-slug').inputValue()).toBe('local-llama');
+    await page.locator('#e-base').fill('https://llm.example.com/v1/chat/completions');
+    await page.locator('#e-key').fill('sk-secret-1');
+    await page.locator('#save').click();
+    await expect.poll(() => page.locator('#save-state').innerText()).toBe('Saved Local Llama.');
+    expect(api.endpoints[0]).toMatchObject({ slug: 'local-llama', baseUrl: 'https://llm.example.com/v1', key: 'sk-secret-1', enabled: true });
+    const row = page.locator('#rows tr[data-slug="local-llama"]');
+    expect((await row.innerText()).replace(/\s+/g, ' ')).toContain('Local Llama custom-local-llama/<model> https://llm.example.com/v1 Yes On');
+    expect(await page.content()).not.toContain('sk-secret-1');
+    expect(await page.locator('#e-key').inputValue()).toBe('');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-endpoints-desktop.png'), fullPage: true });
+  });
+
+  it('changes, turns off and deletes one, asking twice before it deletes', async () => {
+    api.endpoints = [
+      { slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1, key: 'k' },
+      { slug: 'vllm', name: 'vLLM box', baseUrl: 'https://vllm.example.net/openai/v1', enabled: true, hasKey: false, created: 2 },
+    ];
+    await open();
+    const llama = page.locator('#rows tr[data-slug="local-llama"]');
+    await llama.getByRole('button', { name: 'Change Local Llama' }).click();
+    expect(await page.locator('#form-title').textContent()).toBe('Change Local Llama');
+    expect(await page.locator('#e-slug').getAttribute('readonly')).not.toBeNull();
+    await page.locator('#save').click();
+    expect(await page.locator('#save-state').innerText()).toBe('Nothing changed.');
+    await page.locator('#e-name').fill('Llama');
+    await page.locator('#e-remove-key').check();
+    await page.locator('#save').click();
+    await expect.poll(() => page.locator('#save-state').innerText()).toBe('Saved Llama.');
+    expect(api.endpointPatches).toEqual([{ name: 'Llama', key: null }]);
+    expect(await llama.locator('td').nth(1).innerText()).toBe('No');
+    await page.locator('#rows tr[data-slug="vllm"]').getByRole('button', { name: 'Turn off vLLM box' }).click();
+    await expect.poll(() => page.locator('#rows tr[data-slug="vllm"]').getAttribute('class')).toBe('off');
+    expect(api.endpointPatches[1]).toEqual({ enabled: false });
+    const del = page.locator('#rows tr[data-slug="vllm"]').getByRole('button', { name: 'Delete vLLM box' });
+    await del.click();
+    expect(await del.innerText()).toBe('Delete for good');
+    expect(api.endpoints).toHaveLength(2);
+    await del.click();
+    await expect.poll(() => page.locator('#rows tr').count()).toBe(1);
+    expect(api.endpoints.map((e) => e.slug)).toEqual(['local-llama']);
+    expect(errors).toEqual([]);
+  });
+
+  it('fits a phone, and shuts like the fixtures desk when Access refuses', async () => {
+    api.endpoints = [{ slug: 'local-llama', name: 'Local Llama', baseUrl: 'https://llm.example.com/v1', enabled: true, hasKey: true, created: 1, key: 'k' }];
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-endpoints-mobile.png'), fullPage: true });
+    api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
+    await page.reload();
+    await expect.poll(() => page.locator('#gate-text').innerText()).toContain('Sign in again');
+    expect(await page.locator('#desk').isHidden()).toBe(true);
   });
 });
 
@@ -545,8 +617,8 @@ describe('new match form', () => {
     await f.locator('[data-f="adapter"]').selectOption('gateway');
     for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isVisible(), key).toBe(true);
     expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
-    // no model key is asked for anywhere: the site's gateway pays (the one secret on the form is the site's access code)
-    expect(await page.locator('fieldset.faction input[type="password"]').count()).toBe(0);
+    // no model key or code is asked for anywhere: the site's gateway pays, and the admin is signed in by Cloudflare Access
+    expect(await page.locator('input[type="password"]').count()).toBe(0);
     expect(await page.locator('#key-note').innerText()).toMatch(/paid for from its credits/);
   });
 
@@ -720,20 +792,18 @@ describe('new match form', () => {
     }]);
   });
 
-  it('asks for the access code only for a match that spends AI credits, and sends it in a header', async () => {
+  it('sends a match that spends AI credits as the admin, and says to sign in when Access has not', async () => {
     await openForm();
-    // The form opens with a model faction: the code is asked for.
+    // The form opens with a model faction: it is the admin's to start, and the form says so.
     expect(await page.locator('#access-field').isVisible()).toBe(true);
-    expect([await page.locator('#access-code').getAttribute('type'), await page.locator('#access-code').getAttribute('autocomplete')]).toEqual(['password', 'current-password']);
-    await page.locator('#access-code').fill('  THE-ACCESS-CODE ');
+    expect(await page.locator('#access-hint').innerText()).toMatch(/only its admin can start one\. Sign in at the admin page first/);
+    expect(await page.locator('#access-hint a').getAttribute('href')).toBe('/admin');
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.codes).toEqual(['THE-ACCESS-CODE']);
-    expect(JSON.stringify(api.posts) + api.requests.join('\n') + page.url()).not.toContain('THE-ACCESS-CODE');
+    expect(api.paths).toEqual(['/api/admin/matches']);
 
-    // Scripted factions only: nothing to pay for, so no code is asked for or sent, even one already typed.
+    // Scripted factions only: nothing to pay for, so it goes to the open address.
     await openForm();
-    await page.locator('#access-code').fill('THE-ACCESS-CODE');
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
     expect(await page.locator('#access-field').isHidden()).toBe(true);
     await page.locator('#commentary-on').check();
@@ -742,16 +812,17 @@ describe('new match form', () => {
     expect(await page.locator('#access-field').isHidden()).toBe(true);
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.codes).toEqual(['THE-ACCESS-CODE', '']);
+    expect(api.paths).toEqual(['/api/admin/matches', '/api/matches']);
 
-    // A server that refuses the code says so on the form.
+    // Not signed in: Access sends the request to its sign-in page, and the form says what to do.
     await openForm();
-    api.createError = 'the access code is wrong';
+    api.signedOut = true;
     try {
       await page.locator('#start').click();
       await page.waitForSelector('#errors:not([hidden])');
-      expect((await summary()).join(' ')).toMatch(/The match was not started\. the access code is wrong/);
-    } finally { api.createError = null; }
+      expect((await summary()).join(' ')).toMatch(/The match was not started\. Only the admin can do this\. Sign in at \/admin first/);
+      expect(api.paths).toHaveLength(2);
+    } finally { api.signedOut = false; }
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

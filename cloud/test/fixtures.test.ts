@@ -4,7 +4,7 @@ import type { Env } from '../src/env';
 import { accessGate } from '../src/admin';
 import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
-import { ACCESS, BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
+import { BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
 
 afterEach(cleanUp);
 
@@ -36,7 +36,7 @@ describe('the admin gate (Cloudflare Access)', () => {
       expect(await none.json()).toEqual({ error: 'sign in through Cloudflare Access to use the admin interface' });
     }
     // The old access code opens nothing here, and neither does a token in the cookie alone.
-    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: `Bearer ${ACCESS}` })).status).toBe(401);
+    expect((await call('GET', '/api/admin/fixtures', undefined, { authorization: 'Bearer an-old-access-code-0123' })).status).toBe(401);
     expect((await call('GET', '/api/admin/fixtures', undefined, { cookie: `CF_Authorization=${await accessToken()}` })).status).toBe(401);
     expect((await call('GET', '/api/admin/fixtures')).status).toBe(200);
   });

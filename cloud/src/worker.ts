@@ -1,9 +1,10 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
-import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
-import { modelGate } from './admin';
+import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { accessGate, spendsCredits } from './admin';
+import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
@@ -61,11 +62,16 @@ const rowOf = (env: Env, id: string): Promise<Row | null> => env.DB.prepare('SEL
 /** A row is live for as long as its room could still be running it; older "running" rows are leftovers and hold no slot. */
 const liveSince = (limits: Limits, now: number): number => now - limits.wallClockMs - limits.stopGraceMs - 300_000;
 
-async function createMatch(request: Request, env: Env): Promise<Response> {
+/** `POST /api/matches` (anyone: scripted factions only) and `POST /api/admin/matches` (the admin: any factions and a
+ *  commentary). Every model call spends the account's AI credits, so only the admin, signed in through Cloudflare
+ *  Access, may start a match that makes any. */
+async function createMatch(request: Request, env: Env, admin: boolean): Promise<Response> {
   const limits = limitsOf(env);
   const body = await readLimitedJson(request, limits.maxBodyBytes);
   const { request: match, isPublic } = validateCreate(body, limits);
   const now = Date.now();
+  // The admin is not rate-limited: Access has already said who they are.
+  if (admin) return started(await startMatch(env, limits, match, isPublic, now));
 
   // The rate limit: creations from this address in the window, refused ones included.
   const ipHash = await sha256(`${env.IP_HASH_SALT ?? ''}|${request.headers.get('cf-connecting-ip') ?? 'unknown'}`);
@@ -79,15 +85,20 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
     return fail(429, 'too many matches created from this address; try again later', { 'retry-after': String(wait) });
   }
   await env.DB.prepare('INSERT INTO creations (ip_hash, at) VALUES (?, ?)').bind(ipHash, now).run();
+  if (spendsCredits(match)) return fail(403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
+  return started(await startMatch(env, limits, match, isPublic, now));
+}
 
-  // After the rate limit, so guesses at the access code are counted too.
-  const refused = modelGate(match, request.headers.get('authorization'), env.ADMIN_TOKEN, true);
-  if (refused) return fail(refused.status, refused.error);
+function started(s: Started): Response {
+  if (!s.ok) return fail(s.status, s.error, s.status === 503 ? { 'retry-after': '60' } : {});
+  return json({ id: s.id, watchUrl: watchPath(s.id), stopToken: s.stopToken } satisfies CreateMatchResponse, 201);
+}
 
-  const started = await startMatch(env, limits, match, isPublic, now);
-  if (!started.ok) return fail(started.status, started.error, started.status === 503 ? { 'retry-after': '60' } : {});
-  const response: CreateMatchResponse = { id: started.id, watchUrl: watchPath(started.id), stopToken: started.stopToken };
-  return json(response, 201);
+/** Runs `then` for the admin, signed in through Cloudflare Access, and refuses everyone else (admin.ts). */
+async function asAdmin(request: Request, env: Env, then: () => Promise<Response>): Promise<Response> {
+  const admin = await accessGate(request, env);
+  if ('status' in admin) { request.body?.cancel().catch(() => {}); return fail(admin.status, admin.error); }
+  return then();
 }
 
 type Started = { ok: true; id: string; stopToken: string } | { ok: false; status: number; error: string };
@@ -258,14 +269,8 @@ interface SeriesRow { id: string; created: number; summary: string }
 const seriesInfo = (row: SeriesRow): SeriesInfo => ({ id: row.id, created: row.created, summary: JSON.parse(row.summary) as SeriesSummary, fileUrl: seriesFilePath(row.id) });
 const seriesKey = (id: string): string => `series/${id}.json`;
 
-/** Whether the request carries the owner's secret. With no secret set, nobody is the owner. */
-export function isAdmin(request: Request, env: Env): boolean {
-  const given = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
-  return !!env.ADMIN_TOKEN && !!given && sameText(given, env.ADMIN_TOKEN);
-}
-
+/** `POST /api/admin/series`: the admin only (asAdmin). */
 async function createSeries(request: Request, env: Env): Promise<Response> {
-  if (!isAdmin(request, env)) return fail(403, 'adding a series needs the owner\'s token');
   let file: SeriesFile;
   try { file = parseSeries(await readLimitedJson(request, SERIES_LIMITS.bytes)); }
   catch (e) { if (e instanceof BadRequest) throw e; return fail(400, (e as Error).message); }
@@ -276,11 +281,30 @@ async function createSeries(request: Request, env: Env): Promise<Response> {
   return json({ id, url: seriesPath(id), rated: summary.pairs.filter((p) => p.rated).length } satisfies CreateSeriesResponse, 201);
 }
 
+/** `DELETE /api/admin/series/:id`: the admin only (asAdmin). */
+async function removeSeries(env: Env, id: string): Promise<Response> {
+  const row = SERIES_ID.test(id) ? await env.DB.prepare('SELECT id FROM series WHERE id = ?').bind(id).first<{ id: string }>() : null;
+  if (!row) return fail(404, 'no such series');
+  // The row first: the ratings stop counting it at once, and a file without a row is only clutter.
+  await env.DB.prepare('DELETE FROM series WHERE id = ?').bind(id).run();
+  await env.REPLAYS.delete(seriesKey(id));
+  return json({ ok: true });
+}
+
 async function seriesApi(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
+  if (path === ADMIN_SERIES_PATH) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    return asAdmin(request, env, () => createSeries(request, env));
+  }
+  const removing = /^\/api\/admin\/series\/([^/]+)$/.exec(path);
+  if (removing) {
+    if (method !== 'DELETE') return fail(405, 'method not allowed', { allow: 'DELETE' });
+    return asAdmin(request, env, () => removeSeries(env, removing[1]));
+  }
   if (path === '/api/series') {
-    if (method === 'POST') return createSeries(request, env);
-    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
+    if (method === 'POST') return fail(405, `a series is added by the admin, at ${ADMIN_SERIES_PATH}`, { allow: 'GET' });
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     const rows = (await env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created DESC, id LIMIT 50').all<SeriesRow>()).results;
     return json({ series: rows.map(seriesInfo) } satisfies SeriesListPage, 200, RATINGS_CACHE);
   }
@@ -289,14 +313,7 @@ async function seriesApi(request: Request, env: Env, path: string): Promise<Resp
   const [, id, action] = found;
   const row = SERIES_ID.test(id) ? await env.DB.prepare('SELECT id, created, summary FROM series WHERE id = ?').bind(id).first<SeriesRow>() : null;
   if (!row) return fail(404, 'no such series');
-  if (action === undefined && method === 'DELETE') {
-    if (!isAdmin(request, env)) return fail(403, 'removing a series needs the owner\'s token');
-    // The row first: the ratings stop counting it at once, and a file without a row is only clutter.
-    await env.DB.prepare('DELETE FROM series WHERE id = ?').bind(id).run();
-    await env.REPLAYS.delete(seriesKey(id));
-    return json({ ok: true });
-  }
-  if (method !== 'GET') return fail(405, 'method not allowed', { allow: action === undefined ? 'GET, DELETE' : 'GET' });
+  if (method !== 'GET') return fail(405, action === undefined && method === 'DELETE' ? `a series is removed by the admin, at ${ADMIN_SERIES_PATH}/${id}` : 'method not allowed', { allow: 'GET' });
   if (action === undefined) return json(seriesInfo(row), 200, RATINGS_CACHE);
   if (action === '/ratings') return json(seriesRatingsPage(await ratings(env), id) satisfies MatchRatingsPage, 200, RATINGS_CACHE);
   if (action === '/file') {
@@ -306,16 +323,46 @@ async function seriesApi(request: Request, env: Env, path: string): Promise<Resp
   return fail(404, 'not found');
 }
 
+// ---- Custom endpoints (endpoints.ts), the admin's only (behind Cloudflare Access) ----
+
+async function endpointsApi(request: Request, env: Env, path: string): Promise<Response> {
+  const admin = await accessGate(request, env);
+  if ('status' in admin) { request.body?.cancel().catch(() => {}); return fail(admin.status, admin.error); }
+  const method = request.method;
+  try {
+    const endpoints = () => new Endpoints(env);
+    if (path === '/api/admin/endpoints') {
+      if (method === 'GET') return json({ endpoints: await endpoints().list() } satisfies EndpointList);
+      if (method === 'POST') return json(await endpoints().create(parseCreate(await readLimitedJson(request, 8192))), 201);
+      return fail(405, 'method not allowed', { allow: 'GET, POST' });
+    }
+    const slug = /^\/api\/admin\/endpoints\/([^/]+)$/.exec(path)?.[1];
+    if (!slug || !SLUG.test(slug)) return fail(404, 'no such endpoint');
+    if (method === 'GET') return json(await endpoints().get(slug));
+    if (method === 'PATCH') return json(await endpoints().update(slug, parseUpdate(await readLimitedJson(request, 8192))));
+    if (method === 'DELETE') { await endpoints().remove(slug); return json({ ok: true }); }
+    return fail(405, 'method not allowed', { allow: 'GET, PATCH, DELETE' });
+  } catch (e) {
+    if (e instanceof EndpointError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
+  if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
   if (path === '/api/matches') {
-    if (method === 'POST') return createMatch(request, env);
+    if (method === 'POST') return createMatch(request, env, false);
     if (method === 'GET') return gallery(request, env);
     return fail(405, 'method not allowed', { allow: 'GET, POST' });
   }
+  if (path === ADMIN_MATCHES_PATH) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    return asAdmin(request, env, () => createMatch(request, env, true));
+  }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
-  if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(request, env, path);
+  if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;

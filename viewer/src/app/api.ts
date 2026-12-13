@@ -1,6 +1,7 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
+import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
 import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from '../../../src/server/series';
 import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
@@ -11,7 +12,7 @@ export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', endpoints: '/admin-endpoints', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -33,6 +34,8 @@ async function failure(res: Response): Promise<ApiError> {
 async function json<T>(doFetch: Fetch, url: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try { res = await doFetch(url, init); } catch { throw new ApiError('Could not reach the server. Check your connection and try again.', 0); }
+  // An admin address asked with `redirect: 'manual'` by someone Cloudflare Access has not signed in: it sends them to its sign-in page.
+  if (res.type === 'opaqueredirect' || (res.status >= 300 && res.status < 400)) throw new ApiError(`Only the admin can do this. Sign in at ${ROUTES.admin} first, then try again.`, 401);
   if (!res.ok) throw await failure(res);
   try { return await res.json() as T; } catch { throw new ApiError('The server sent an answer this page could not read.', res.status); }
 }
@@ -80,6 +83,22 @@ export async function cancelFixture(id: string, doFetch: Fetch = theFetch): Prom
   if (!res.ok) throw await failure(res);
 }
 
+const ADMIN_ENDPOINTS = '/api/admin/endpoints';
+const endpointPath = (slug: string): string => `${ADMIN_ENDPOINTS}/${encodeURIComponent(slug)}`;
+const sendJson = (method: string, body: unknown): RequestInit => ({ method, headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) });
+
+/** The custom endpoints, by slug. */
+export async function listEndpoints(doFetch: Fetch = theFetch): Promise<Endpoint[]> {
+  const page = await json<{ endpoints: Endpoint[] }>(doFetch, ADMIN_ENDPOINTS, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.endpoints)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.endpoints;
+}
+export const createEndpoint = (body: CreateEndpointBody, doFetch: Fetch = theFetch): Promise<Endpoint> => json<Endpoint>(doFetch, ADMIN_ENDPOINTS, sendJson('POST', body));
+export const updateEndpoint = (slug: string, body: UpdateEndpointBody, doFetch: Fetch = theFetch): Promise<Endpoint> => json<Endpoint>(doFetch, endpointPath(slug), sendJson('PATCH', body));
+export async function deleteEndpoint(slug: string, doFetch: Fetch = theFetch): Promise<void> {
+  await json<unknown>(doFetch, endpointPath(slug), { method: 'DELETE', headers: { accept: 'application/json' } });
+}
+
 /** One rated series: its setups, pairs and verdicts, without the games. A series that does not exist is a 404. */
 export async function getSeries(id: string, doFetch: Fetch = theFetch): Promise<SeriesInfo> {
   const info = await json<SeriesInfo>(doFetch, seriesPath(encodeURIComponent(id)), { headers: { accept: 'application/json' } });
@@ -114,12 +133,12 @@ export async function getNotes(url: string, doFetch: Fetch = theFetch): Promise<
   return file;
 }
 
-/** Starts a match. The server's access code, for a match that spends its AI credits, goes in the Authorization
- *  header, never in the address or the body. */
-export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, accessCode = ''): Promise<CreateMatchResponse> {
-  const res = await json<CreateMatchResponse>(doFetch, `${API}/matches`, {
-    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json', ...(accessCode ? { authorization: `Bearer ${accessCode}` } : {}) }, body: JSON.stringify(request),
-    cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer',
+/** Starts a match. One that spends the server's AI credits (a model, a commentary) goes to the admin address, which
+ *  Cloudflare Access lets through only for the admin: their sign-in at /admin goes with it as a cookie. */
+export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, admin = false): Promise<CreateMatchResponse> {
+  const res = await json<CreateMatchResponse>(doFetch, admin ? ADMIN_MATCHES_PATH : `${API}/matches`, {
+    method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(request),
+    cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'manual',
   });
   if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string' || typeof res.stopToken !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
   return res;

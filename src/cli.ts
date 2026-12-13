@@ -16,7 +16,10 @@ import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, serie
 import { runPrep, runRevision } from './harness/prep';
 import { revisionBrief } from './harness/revise';
 import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
-import { SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
+import { ADMIN_SERIES_PATH, SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
+
+/** Where `arena publish` finds the Cloudflare Access service token it signs in to a site with. */
+export const ACCESS_ID_ENV = 'ORE_WAR_ACCESS_CLIENT_ID', ACCESS_SECRET_ENV = 'ORE_WAR_ACCESS_CLIENT_SECRET';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
@@ -89,10 +92,10 @@ const USAGE = `Usage:
                                                                      the revision round: the faction's model reads how
                                                                      that setup did in the played series, practises
                                                                      against the setups it met, and saves a new prep file
-  arena publish <out/series.json> --to <https://site> [--token-env <NAME>]
-                                                                     add a played series to a hosted site, where its
-                                                                     pairs count towards the model ratings; the owner's
-                                                                     token is read from ADMIN_TOKEN (or the variable named)
+  arena publish <out/series.json> --to <https://site>               add a played series to a hosted site, where its
+                                                                     pairs count towards the model ratings; signs in to
+                                                                     the site's Cloudflare Access with the service token
+                                                                     in ORE_WAR_ACCESS_CLIENT_ID and _SECRET
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -420,14 +423,20 @@ async function publish(args: string[], flags: Record<string, string>, log: Log):
   try { series = parseSeries(JSON.parse(text)); } catch (e) { throw new UserError(`${path} is not a series file: ${(e as Error).message}`); }
   const rated = summaryOf(series).pairs.filter((p) => p.rated).length;
   if (!rated) log(`note: no pair of this series counts towards the ratings (a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites, between setups of different models)`);
-  const env = flags['token-env'] || 'ADMIN_TOKEN';
-  const token = process.env[env];
-  if (!token) throw new UserError(`environment variable ${env} is not set. It should hold the site owner's token.`);
+  // The admin addresses are behind Cloudflare Access; a script signs in with a service token. A server on this
+  // machine (npm run dev:hosted) has no Access in front of it and needs none.
+  const local = ['localhost', '127.0.0.1'].includes(site.hostname);
+  const id = process.env[ACCESS_ID_ENV], secret = process.env[ACCESS_SECRET_ENV];
+  if (!local && (!id || !secret)) throw new UserError(`${ACCESS_ID_ENV} and ${ACCESS_SECRET_ENV} must hold a Cloudflare Access service token that the site's admin application allows (Zero Trust, Access, Service credentials)`);
+  const access: Record<string, string> = id && secret ? { 'cf-access-client-id': id, 'cf-access-client-secret': secret } : {};
   let response: Response;
-  try { response = await fetch(new URL(seriesListPath, site), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(series) }); }
+  try { response = await fetch(new URL(ADMIN_SERIES_PATH, site), { method: 'POST', redirect: 'manual', headers: { 'content-type': 'application/json', ...access }, body: JSON.stringify(series) }); }
   catch (e) { throw new UserError(`could not reach ${site.origin}: ${(e as Error).message}`); }
+  // Access answers a request it does not let through with a redirect to its sign-in page.
+  if (response.status >= 300 && response.status < 400) throw new UserError(`${site.origin}'s Cloudflare Access did not accept the service token in ${ACCESS_ID_ENV} and ${ACCESS_SECRET_ENV} (it sent the request to its sign-in page)`);
   const body = (await response.json().catch(() => ({}))) as Partial<CreateSeriesResponse> & { error?: string };
-  if (response.status !== 201 || !body.id) throw new UserError(`${site.origin} refused the series (${response.status}): ${String(body.error ?? 'no reason given').split(token).join('[token]')}`);
+  const hide = (text: string) => (secret ? text.split(secret).join('[secret]') : text);
+  if (response.status !== 201 || !body.id) throw new UserError(`${site.origin} refused the series (${response.status}): ${hide(String(body.error ?? 'no reason given'))}`);
   log(`published: ${series.pairs.length} pair(s), ${body.rated} counting towards the ratings  ->  ${new URL(body.url ?? seriesListPath, site).href}`);
   return 0;
 }

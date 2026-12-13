@@ -64,7 +64,7 @@ const api = (path: string, init?: RequestInit) => fetch(`${hosted.url}${path}`, 
 const settled = (id: string) => expect.poll(async () => (await info(id)).status, { timeout: 90_000, interval: 250 }).toBe('done');
 /** Start a match of two scripted factions with a commentary, through the API. */
 async function create(_model: FakeModel, tickCap = 300): Promise<CreateMatchResponse> {
-  const res = await api('/api/matches', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+  const res = await api('/api/admin/matches', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
     map: 'faultline', rules: { tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
     commentary: { model: 'lab/stand-in-commentator' },
   }) });
@@ -86,7 +86,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const w = await watchedPage(context), page = w.page;
     let posted = '';
-    page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/api/matches')) posted = r.postData()!; });
+    page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
     await page.goto(`${hosted.url}/new`);
     await page.waitForSelector('#maps input[name="map"]');
     await page.locator('fieldset.faction').first().locator('[data-f="adapter"]').selectOption('scripted');

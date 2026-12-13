@@ -5,7 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHosted, type Hosted } from '../scripts/dev-hosted';
-import { main } from '../src/cli';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { ACCESS_ID_ENV, ACCESS_SECRET_ENV, main } from '../src/cli';
 import { rateAll, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatingsPage } from '../src/server/ratings';
 import {
   SERIES, SERIES_ID, SERIES_LIMITS, parseSeries, schedule, seriesFilePath, seriesListPath, seriesPath, summarise, summaryOf,
@@ -124,45 +126,59 @@ describe('what a series adds to the ratings', () => {
 });
 
 describe('arena publish', () => {
-  const TOKEN = 'local-owner-token-0123456789';
   let hosted: Hosted, dir: string, path: string;
   const cli = async (...argv: string[]): Promise<{ code: number; out: string }> => { const lines: string[] = []; const code = await main(argv, (l) => lines.push(l)); return { code, out: lines.join('\n') }; };
   const get = async <T>(p: string): Promise<T> => (await (await fetch(hosted.url + p)).json()) as T;
+  /** A site that answers as Cloudflare Access does in front of the admin addresses: a redirect to its sign-in page
+   *  unless the service token is the right one, and then what the stand-in answers. */
+  let gate: http.Server, gated = '';
+  const seen: Record<string, string | undefined>[] = [];
 
   beforeAll(async () => {
     dir = mkdtempSync(join(tmpdir(), 'arena-publish-'));
     path = join(dir, 'series.json');
     writeFileSync(path, JSON.stringify(file()));
-    hosted = await startHosted({ port: 0, dist: join(dir, 'dist'), outDir: join(dir, 'hosted'), adminToken: TOKEN });
+    hosted = await startHosted({ port: 0, dist: join(dir, 'dist'), outDir: join(dir, 'hosted') });
+    gate = http.createServer((req, res) => {
+      seen.push({ id: req.headers['cf-access-client-id'] as string | undefined, secret: req.headers['cf-access-client-secret'] as string | undefined });
+      if (req.headers['cf-access-client-secret'] !== 'right-secret') { req.resume(); res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return res.end(); }
+      const chunks: Buffer[] = [];
+      req.on('data', (c: Buffer) => chunks.push(c)).on('end', async () => {
+        const r = await fetch(hosted.url + req.url, { method: req.method, headers: { 'content-type': 'application/json' }, body: Buffer.concat(chunks) });
+        res.writeHead(r.status, { 'content-type': 'application/json' }); res.end(await r.text());
+      });
+    });
+    await new Promise<void>((ok) => gate.listen(0, '127.0.0.1', ok));
+    gated = `http://localhost:${(gate.address() as AddressInfo).port}`;
   });
-  afterAll(async () => { await hosted.close(); delete process.env.ARENA_TEST_OWNER; });
+  afterAll(async () => { await hosted.close(); gate.close(); delete process.env[ACCESS_ID_ENV]; delete process.env[ACCESS_SECRET_ENV]; });
 
   it('explains what it cannot send', async () => {
-    process.env.ARENA_TEST_OWNER = TOKEN;
-    const env = ['--token-env', 'ARENA_TEST_OWNER'];
     expect((await cli('publish', path)).out).toContain('Usage:');
     expect((await cli('publish', join(dir, 'gone.json'), '--to', hosted.url)).out).toContain('no such series file');
     expect((await cli('publish', path, '--to', 'not an address')).out).toContain('--to must be the address of the site');
     expect((await cli('publish', path, '--to', 'http://ore.example')).out).toContain('--to must be an https address');
     const broken = join(dir, 'broken.json');
     writeFileSync(broken, '{"version":1}');
-    expect((await cli('publish', broken, '--to', hosted.url, ...env)).out).toContain('is not a series file: series: maps must be');
+    expect((await cli('publish', broken, '--to', hosted.url)).out).toContain('is not a series file: series: maps must be');
     writeFileSync(broken, ' '.repeat(SERIES_LIMITS.bytes + 1));
-    expect((await cli('publish', broken, '--to', hosted.url, ...env)).out).toContain('is larger than');
-    expect((await cli('publish', path, '--to', hosted.url, '--token-env', 'ARENA_TEST_NO_SUCH_TOKEN')).out).toContain('environment variable ARENA_TEST_NO_SUCH_TOKEN is not set');
-    expect((await cli('publish', path, '--to', 'http://127.0.0.1:9', ...env)).out).toContain('could not reach http://127.0.0.1:9');
-    process.env.ARENA_TEST_OWNER = 'the-wrong-token-0000000000000';
-    const refused = await cli('publish', path, '--to', hosted.url, ...env);
+    expect((await cli('publish', broken, '--to', hosted.url)).out).toContain('is larger than');
+    // A site elsewhere is behind Access: without a service token there is nothing to send.
+    expect((await cli('publish', path, '--to', 'https://ore.example')).out).toContain(`${ACCESS_ID_ENV} and ${ACCESS_SECRET_ENV} must hold a Cloudflare Access service token`);
+    expect((await cli('publish', path, '--to', 'http://127.0.0.1:9')).out).toContain('could not reach http://127.0.0.1:9');
+    process.env[ACCESS_ID_ENV] = 'client-id.access'; process.env[ACCESS_SECRET_ENV] = 'the-wrong-secret';
+    const refused = await cli('publish', path, '--to', gated);
     expect(refused.code).toBe(1);
-    expect(refused.out).toContain('refused the series (403): adding a series needs the owner\'s token');
+    expect(refused.out).toContain('Cloudflare Access did not accept the service token');
+    expect(seen.at(-1)).toEqual({ id: 'client-id.access', secret: 'the-wrong-secret' });
     expect(await get<SeriesListPage>('/api/series')).toEqual({ series: [] });
   });
 
   it('adds the series to the site, where its pairs count towards the ratings until it is removed', async () => {
-    process.env.ARENA_TEST_OWNER = TOKEN;
-    const r = await cli('publish', path, '--to', hosted.url, '--token-env', 'ARENA_TEST_OWNER');
+    process.env[ACCESS_ID_ENV] = 'client-id.access'; process.env[ACCESS_SECRET_ENV] = 'right-secret';
+    const r = await cli('publish', path, '--to', gated);
     expect(r.code, r.out).toBe(0);
-    expect(r.out).toMatch(/published: 4 pair\(s\), 3 counting towards the ratings {2}->  http:\/\/127\.0\.0\.1:\d+\/api\/series\/[0-9a-f]{16}/);
+    expect(r.out).toMatch(/published: 4 pair\(s\), 3 counting towards the ratings {2}->  http:\/\/localhost:\d+\/api\/series\/[0-9a-f]{16}/);
     const { series } = await get<SeriesListPage>('/api/series');
     expect(series.length).toBe(1);
     const { id } = series[0];
@@ -174,23 +190,28 @@ describe('arena publish', () => {
     expect(table.models.map((m) => m.model)).toEqual(['opus', 'examples', 'sonnet']);
     expect((await get<MatchRatingsPage>(`/api/series/${id}/ratings`)).changes.length).toBe(6);
 
-    const send = (method: string, p: string, token?: string) => fetch(hosted.url + p, { method, headers: token ? { authorization: `Bearer ${token}` } : {} });
+    // On this machine the admin addresses are open (there is no Access in front of it); the public ones only read.
+    const send = (method: string, p: string) => fetch(hosted.url + p, { method });
     expect((await send('GET', '/api/series/nope')).status).toBe(404);
     expect((await send('GET', `/api/series/${id}/games`)).status).toBe(404);
     expect((await send('PUT', '/api/series')).status).toBe(405);
+    expect((await send('POST', '/api/series')).status).toBe(405);
     expect((await send('POST', `/api/series/${id}`)).status).toBe(405);
-    expect((await send('DELETE', `/api/series/${id}`)).status).toBe(403);
-    expect((await send('DELETE', `/api/series/${id}`, 'x'.repeat(TOKEN.length))).status).toBe(403);
-    expect((await send('DELETE', `/api/series/${id}`, TOKEN)).status).toBe(200);
+    expect((await send('DELETE', `/api/series/${id}`)).status).toBe(405);
+    expect((await send('GET', '/api/admin/series')).status).toBe(405);
+    expect((await send('GET', `/api/admin/series/${id}`)).status).toBe(405);
+    expect((await send('DELETE', '/api/admin/series/0000000000000000')).status).toBe(404);
+    expect((await send('DELETE', `/api/admin/series/${id}`)).status).toBe(200);
     expect(await get<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
 
-    // A series too thin to rate is kept all the same, and the command says so.
+    // A series too thin to rate is kept all the same, and the command says so; a local site needs no token.
+    delete process.env[ACCESS_ID_ENV]; delete process.env[ACCESS_SECRET_ENV];
     const thin = join(dir, 'thin.json');
     writeFileSync(thin, JSON.stringify(summarise(ENTRIES, [{ a: 'opus#1', b: 'sonnet#1', games: games(32).slice(0, 8) }], { ...HEAD, seeds: 4 })));
-    const again = await cli('publish', thin, '--to', hosted.url, '--token-env', 'ARENA_TEST_OWNER');
+    const again = await cli('publish', thin, '--to', hosted.url);
     expect(again.code, again.out).toBe(0);
     expect(again.out).toContain('note: no pair of this series counts towards the ratings');
-    const bad = await fetch(hosted.url + '/api/series', { method: 'POST', headers: { authorization: `Bearer ${TOKEN}`, 'content-type': 'application/json' }, body: '{"version":3}' });
+    const bad = await fetch(hosted.url + '/api/admin/series', { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{"version":3}' });
     expect(bad.status).toBe(400);
     expect(((await bad.json()) as CreateSeriesResponse & { error: string }).error).toBe('series: version must be 1');
   });

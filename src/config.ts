@@ -14,9 +14,10 @@ export const RULES = {
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
-  // base hp, tuned against the rush example on faultline with fuel (scripts/outcomes.ts): 400 to 600. Measured again with
-  // power and crystal in docs/decisions.md.
-  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
+  // base hp: with power and crystal nothing sends attackers home, so hit points alone set how fast an unanswered attack
+  // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
+  // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
+  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
   mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
@@ -67,11 +68,12 @@ export const PARTS = {
   drive: { min: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
   plant: { min: 1, cost: [0, 0, 20, 50], crystal: [0, 0, 0, 20], watts: [0, 30, 60, 120] },
   battery: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], capacity: [0, 600, 1500, 3000] }, // watt-ticks
-  // armour: levels 1 to 3 are tuned to be worth about the same on a fighter at equal ore (scripts/part-duel.ts); level 0 is for bots not meant to fight
-  armour: { min: 0, cost: [0, 30, 55, 85], crystal: [0, 0, 20, 50], hp: [20, 40, 50, 60] },
-  // weapon: the two levels hit alike; level 2 buys reach. Level 1 is even with it at equal ore in a small fight, level 2 wins when bots are massed (scripts/part-duel.ts).
-  // A shot takes the same energy at either level, since it does the same damage.
-  weapon: { min: 0, cost: [0, 25, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 300, 300] },
+  // armour and weapon are tuned so that each level wins at equal cost in fights of some size, with crystal priced as ore
+  // and a fighter's real plant (scripts/part-duel.ts; docs/decisions.md). Level 0 armour is for bots not meant to fight.
+  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 20, 50], hp: [20, 40, 50, 70] },
+  // weapon: the two levels hit alike. Level 2 buys reach and fires half as often again on the same power; level 1 is
+  // the better buy in a small fight, level 2 when bots are massed.
+  weapon: { min: 0, cost: [0, 35, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 450, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
   antenna: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },

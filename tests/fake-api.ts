@@ -10,6 +10,7 @@ import { pagePath } from '../cloud/src/routes';
 import type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
 import type { SeriesInfo } from '../src/server/series';
+import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
@@ -108,17 +109,19 @@ export interface FakeApi {
   ratings: ModelRating[]; ratingsError: string | null;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
-  fixtures: Fixture[]; adminRefusal: { status: number; error: string } | null;
+  fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
-  /** When set, POST /api/matches answers 400 with this message. */
+  /** When set, POST /api/matches (and /api/admin/matches) answers 400 with this message. */
   createError: string | null;
   /** Every match request received, parsed, in order. */
-  posts: MatchRequest[]; fixturePosts: CreateFixtureBody[];
-  /** The access code each created match came with ('' for none), in step with `posts`. */
-  codes: string[];
+  posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
+  /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
+  paths: string[];
+  /** When true, /api/admin/matches answers as Cloudflare Access does to someone it has not signed in: a redirect to its sign-in page. */
+  signedOut: boolean;
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
   /** Stop tokens handed out, by match id; a stopped match is removed. */
@@ -131,7 +134,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, fixtures: [], adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], codes: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, fixtures: [], endpoints: [], adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -166,11 +169,12 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path === '/api/series' && method === 'GET') return send(res, 200, { series: [cannedSeries()] });
     const oneSeries = /^\/api\/series\/([^/]+)$/.exec(path);
     if (oneSeries && method === 'GET') return oneSeries[1] === fakeId(700) ? send(res, 200, cannedSeries()) : send(res, 404, { error: 'no such series' });
-    if (path === '/api/matches' && method === 'POST') {
+    if ((path === '/api/matches' || path === '/api/admin/matches') && method === 'POST') {
+      if (path === '/api/admin/matches' && api.signedOut) { await read(req); res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return void res.end(); }
       let body: MatchRequest;
       try { body = JSON.parse(await read(req)); } catch { return send(res, 400, { error: 'the request is not JSON' }); }
       api.posts.push(body);
-      api.codes.push((req.headers.authorization ?? '').replace(/^Bearer /, ''));
+      api.paths.push(path);
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
       const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
@@ -204,6 +208,29 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
+    if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) {
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      const view = ({ key, ...e }: Endpoint & { key?: string }): Endpoint => ({ ...e, hasKey: !!key });
+      const slug = decodeURIComponent(path.slice('/api/admin/endpoints/'.length));
+      if (path === '/api/admin/endpoints') {
+        if (method === 'GET') return send(res, 200, { endpoints: [...api.endpoints].sort((a, b) => a.slug.localeCompare(b.slug)).map(view) });
+        const body = JSON.parse(await read(req)) as CreateEndpointBody;
+        if (api.endpoints.some((e) => e.slug === body.slug)) return send(res, 409, { error: 'an endpoint with that slug exists' });
+        const made = { slug: body.slug, name: body.name, baseUrl: body.baseUrl, enabled: body.enabled, hasKey: false, created: Date.now(), key: body.key };
+        api.endpoints.push(made);
+        return send(res, 201, view(made));
+      }
+      const found = api.endpoints.find((e) => e.slug === slug);
+      if (!found) return send(res, 404, { error: 'no such endpoint' });
+      if (method === 'DELETE') { api.endpoints = api.endpoints.filter((e) => e !== found); return send(res, 200, { ok: true }); }
+      if (method === 'PATCH') {
+        const body = JSON.parse(await read(req)) as UpdateEndpointBody;
+        api.endpointPatches.push(body);
+        Object.assign(found, { ...body, key: body.key === null ? undefined : body.key ?? found.key });
+        return send(res, 200, view(found));
+      }
+      return send(res, 200, view(found));
+    }
     if (path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) {
       const body = method === 'POST' ? await read(req) : '';
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
@@ -229,7 +256,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' || to === '/series' ? `${to}.html` : to));
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' || to === '/admin-endpoints' || to === '/series' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));
