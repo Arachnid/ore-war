@@ -1,0 +1,145 @@
+// The broadcast graphics of a cut, over the map while it plays: a scoreboard (each base's hit points, ore, crystal
+// and bots at the tick on screen), a lower third introducing a faction, a card with a faction's own words, and
+// short labels pinned to units or cells. The director says which are up (DirectorState: hud, card, quote,
+// callouts); this draws them. Every word here that a model or a player wrote goes on the page as text.
+import { RULES } from '../../src/config';
+import type { DirectorState } from '../../src/commentary/shots';
+import type { ReplayModel } from './model';
+import type { Scene } from './scene';
+
+const STYLE = `
+  #cut-score { position: absolute; top: 14px; left: 50%; transform: translateX(-50%); z-index: 5; display: flex; gap: 10px; pointer-events: none; }
+  #cut-score .side { min-width: 210px; background: rgba(14, 16, 19, 0.88); border: 1px solid var(--edge-hi); border-top: 4px solid var(--c); border-radius: 3px; padding: 6px 10px 7px; }
+  #cut-score .name { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+  #cut-score .hp { position: relative; height: 8px; margin: 5px 0 4px; background: #2a3038; border-radius: 2px; overflow: hidden; }
+  #cut-score .hp i { position: absolute; inset: 0 auto 0 0; background: var(--c); }
+  #cut-score .stats { display: flex; gap: 12px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #cut-score .stats b { color: var(--fg, #e8eaed); font-weight: 600; }
+  #cut-score .side.out { opacity: 0.55; }
+  #cut-lower { position: absolute; left: 40px; bottom: 150px; z-index: 5; display: grid; gap: 2px; background: rgba(14, 16, 19, 0.9); border-left: 8px solid var(--c); padding: 10px 22px 12px 16px; pointer-events: none; max-width: 46%; }
+  #cut-lower .name { font-size: 30px; font-weight: 800; letter-spacing: 0.01em; overflow-wrap: anywhere; }
+  #cut-lower .model { font-size: 15px; color: var(--dim); overflow-wrap: anywhere; }
+  #cut-quote { position: absolute; top: 18%; left: 50%; transform: translateX(-50%); z-index: 6; width: min(820px, 70%); background: rgba(14, 16, 19, 0.93); border: 1px solid var(--edge-hi); border-left: 8px solid var(--c); border-radius: 3px; padding: 18px 26px 16px; pointer-events: none; }
+  #cut-quote blockquote { margin: 0; font-size: 24px; line-height: 1.4; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #cut-quote .from { margin-top: 10px; font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
+  #cut-quote .from b { color: var(--c); }
+  #cut-callouts { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+  #cut-callouts .call { position: absolute; transform: translate(-50%, calc(-100% - 26px)); background: rgba(14, 16, 19, 0.92); border: 1px solid #ffd23f; color: #fff; border-radius: 3px; padding: 3px 9px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  #cut-callouts .call::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 22px; margin-left: -1px; background: #ffd23f; }
+  #cut-score[hidden], #cut-lower[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
+  body.record #cut-score { top: 18px; }
+`;
+
+const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;
+const el = (tag: string, cls?: string, text?: string): HTMLElement => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text !== undefined) e.textContent = text;
+  return e;
+};
+
+export class CutGraphics {
+  private score = el('div');
+  private lower = el('div');
+  private quote = el('div');
+  private calls = el('div');
+  private sides: { root: HTMLElement; bar: HTMLElement; stats: HTMLElement; key: string }[] = [];
+  private lowerKey = '';
+  private quoteKey = '';
+  private callKey = '';
+  private maxHp: number;
+
+  /** `unitAt`: where a unit is at a playback time, in cells (the director's own reckoning), or null if never. */
+  constructor(private model: ReplayModel, private scene: Scene, private stage: HTMLElement, private unitAt: (id: number, time: number) => { x: number; y: number } | null) {
+    const style = document.createElement('style');
+    style.textContent = STYLE;
+    document.head.append(style);
+    this.maxHp = model.replay.header.rules?.base?.hp ?? RULES.base.hp;
+    this.score.id = 'cut-score'; this.score.hidden = true;
+    for (const f of model.factions) {
+      const root = el('div', 'side'), bar = el('i'), hp = el('div', 'hp'), stats = el('div', 'stats');
+      root.style.setProperty('--c', hex(f.colour));
+      hp.append(bar);
+      root.append(el('div', 'name', f.name), hp, stats);
+      this.score.append(root);
+      this.sides.push({ root, bar, stats, key: '' });
+    }
+    this.lower.id = 'cut-lower'; this.lower.hidden = true;
+    this.quote.id = 'cut-quote'; this.quote.hidden = true;
+    this.calls.id = 'cut-callouts';
+    stage.append(this.score, this.lower, this.quote, this.calls);
+  }
+
+  /** Show what the director wants at this moment. `time`: the playback position, with fraction, for callouts on moving units. */
+  show(s: DirectorState, time: number): void {
+    this.scoreboard(s);
+    this.lowerThird(s);
+    this.quoteCard(s);
+    this.callouts(s, time);
+  }
+
+  private scoreboard(s: DirectorState): void {
+    this.score.hidden = !s.hud;
+    if (!s.hud) return;
+    const standing = this.model.standing(Math.max(0, Math.min(this.model.length - 1, s.tick)));
+    standing.forEach((f, i) => {
+      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}`;
+      if (!side || side.key === key) return;
+      side.key = key;
+      side.root.classList.toggle('out', !f.alive);
+      side.bar.style.width = `${Math.max(0, Math.min(100, (f.baseHp / this.maxHp) * 100))}%`;
+      side.stats.replaceChildren();
+      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`]] as const) {
+        const item = el('span', undefined, `${label} `);
+        item.append(el('b', undefined, value));
+        side.stats.append(item);
+      }
+    });
+  }
+
+  private lowerThird(s: DirectorState): void {
+    const f = s.card ? this.model.factions[s.card.faction] : undefined, key = f ? `${s.card!.faction}` : '';
+    if (key === this.lowerKey) return;
+    this.lowerKey = key;
+    this.lower.hidden = !f;
+    this.lower.replaceChildren();
+    if (!f) return;
+    this.lower.style.setProperty('--c', hex(f.colour));
+    this.lower.append(el('div', 'name', f.name), el('div', 'model', f.model === 'scripted' ? 'a scripted opponent' : f.model));
+  }
+
+  private quoteCard(s: DirectorState): void {
+    const q = s.quote, f = q ? this.model.factions[q.faction] : undefined, key = q && f ? JSON.stringify(q) : '';
+    if (key === this.quoteKey) return;
+    this.quoteKey = key;
+    this.quote.hidden = !key;
+    this.quote.replaceChildren();
+    if (!q || !f) return;
+    this.quote.style.setProperty('--c', hex(f.colour));
+    const from = el('div', 'from');
+    from.append(el('b', undefined, f.name), document.createTextNode(` · ${f.model}${q.source.trim() ? ` · ${q.source.trim()}` : ''}`));
+    this.quote.append(el('blockquote', undefined, `“${q.text.trim()}”`), from);
+  }
+
+  private callouts(s: DirectorState, time: number): void {
+    const key = JSON.stringify(s.callouts);
+    if (key !== this.callKey) {
+      this.callKey = key;
+      this.calls.replaceChildren(...s.callouts.map((c) => el('div', 'call', c.text)));
+    }
+    if (!s.callouts.length) return;
+    const origin = this.stage.getBoundingClientRect();
+    s.callouts.forEach((c, i) => {
+      const label = this.calls.children[i] as HTMLElement | undefined;
+      if (!label) return;
+      const at = c.unit !== undefined ? this.unitAt(c.unit, time) : c.cell ?? null;
+      label.hidden = !at;
+      if (!at) return;
+      const p = this.scene.screenOf(at.x, at.y);
+      label.style.left = `${p.x - origin.left}px`;
+      label.style.top = `${p.y - origin.top}px`;
+    });
+  }
+
+  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls]) e.remove(); }
+}

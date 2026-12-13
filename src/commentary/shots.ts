@@ -28,7 +28,16 @@ export interface Shot {
   narration: string;           // at most 400 characters; the caption for the length of the shot
   notes?: number[];            // ids of notes to show while the shot plays
   lines?: Line[];              // spoken commentary, one after another from the start of the shot; see Line
+  card?: { faction: number };  // a lower-third card introducing a faction: its name, colour and model
+  quote?: Quote;               // a faction's own words on a card over the picture, checked against the record
+  callouts?: Callout[];        // short labels pinned to units or cells
+  hud?: boolean;               // false hides the scoreboard for this shot
 }
+/** Words a faction's agent or program wrote, quoted exactly. `source` says where: "wake-up at tick 600",
+ *  "message to Blue", "program raider". */
+export interface Quote { faction: number; text: string; source: string }
+/** A label on the picture, pinned to a unit (while it is on the map) or to a cell. */
+export interface Callout { unit?: number; cell?: { x: number; y: number }; text: string }
 /** One of the commentators who speak the lines of a cut. */
 export interface CastMember {
   name: string;                // at most 40 characters; shown beside the caption
@@ -63,6 +72,7 @@ export const SHOT_LIMITS = {
   /** No cut within `cutMs` can have more, as each shot takes at least `SHOT_MIN_MS`. */
   shots: 450,
   cast: 4, name: 40, role: 80, voice: 64, line: 300, lines: 16, lineMs: 60_000,
+  quote: 280, source: 60, callouts: 4, callout: 40,
 };
 /** Spoken lines: a pause before the first, between two, and after the last; and, until a line is voiced, the time
  *  it is taken to need (a commentator speaks some 15 characters a second). */
@@ -157,7 +167,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
   else input.shots.forEach((raw: unknown, i: number) => {
     const where = `shots[${i}]`, before = errors.length;
     if (!isObject(raw)) { errors.push(`${where}: must be an object`); return; }
-    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'lines'], where);
+    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'lines', 'card', 'quote', 'callouts', 'hud'], where);
     const { from, to, speed, holdMs, view, select, notes } = raw;
     const last = replay ? replay.length - 1 : Infinity;
     if (!isIndex(from)) errors.push(`${where}.from: must be a tick (a whole number, 0 or more)`);
@@ -190,11 +200,48 @@ export function validateShots(input: unknown, replay?: { length: number; faction
       else if (notes.length > SHOT_LIMITS.notes) errors.push(`${where}.notes: ${notes.length} notes; at most ${SHOT_LIMITS.notes}`);
     }
     const lines = raw.lines === undefined ? undefined : linesOf(raw.lines, `${where}.lines`, cast, errors, extras, text);
+    const faction = (v: unknown, at: string) => {
+      if (!isIndex(v)) errors.push(`${at}: must be a faction's number`);
+      else if (replay && v >= replay.factions) errors.push(`${at}: there is no faction ${v} (the replay has ${replay.factions})`);
+    };
+    let card: { faction: number } | undefined, quote: Quote | undefined, callouts: Callout[] | undefined;
+    if (raw.card !== undefined) {
+      if (!isObject(raw.card)) errors.push(`${where}.card: must be {faction}`);
+      else { extras(raw.card, ['faction'], `${where}.card`); faction(raw.card.faction, `${where}.card.faction`); card = { faction: raw.card.faction as number }; }
+    }
+    if (raw.quote !== undefined) {
+      const q = raw.quote;
+      if (!isObject(q)) errors.push(`${where}.quote: must be {faction, text, source}`);
+      else {
+        extras(q, ['faction', 'text', 'source'], `${where}.quote`);
+        faction(q.faction, `${where}.quote.faction`);
+        const said = text(q.text, `${where}.quote.text`, SHOT_LIMITS.quote), from = text(q.source, `${where}.quote.source`, SHOT_LIMITS.source);
+        if (typeof q.text === 'string' && !said.trim()) errors.push(`${where}.quote.text: must not be empty`);
+        quote = { faction: q.faction as number, text: said, source: from };
+      }
+    }
+    if (raw.callouts !== undefined) {
+      if (!Array.isArray(raw.callouts) || raw.callouts.length > SHOT_LIMITS.callouts) errors.push(`${where}.callouts: must be a list of at most ${SHOT_LIMITS.callouts}`);
+      else callouts = raw.callouts.flatMap((c: unknown, j: number) => {
+        const at = `${where}.callouts[${j}]`;
+        if (!isObject(c)) { errors.push(`${at}: must be {unit or cell, text}`); return []; }
+        extras(c, ['unit', 'cell', 'text'], at);
+        const label = text(c.text, `${at}.text`, SHOT_LIMITS.callout);
+        if (typeof c.text === 'string' && !label.trim()) errors.push(`${at}.text: must not be empty`);
+        const hasUnit = c.unit !== undefined, hasCell = c.cell !== undefined;
+        if (hasUnit === hasCell) { errors.push(`${at}: give a unit or a cell, not both`); return []; }
+        if (hasUnit && !isIndex(c.unit)) { errors.push(`${at}.unit: must be a unit's id`); return []; }
+        if (hasCell && (!isObject(c.cell) || !isIndex(c.cell.x) || !isIndex(c.cell.y))) { errors.push(`${at}.cell: must be {x, y}, a map cell`); return []; }
+        return [hasUnit ? { unit: c.unit as number, text: label } : { cell: { x: (c.cell as Fields).x as number, y: (c.cell as Fields).y as number }, text: label }];
+      });
+    }
+    if (raw.hud !== undefined && typeof raw.hud !== 'boolean') errors.push(`${where}.hud: must be true or false`);
     if (errors.length > before || !camera) return;
     shots.push({
       from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera, ...(angle ? { angle } : {}),
       ...(view !== undefined ? { view: view as 'truth' | number } : {}), ...(select !== undefined ? { select: select as number } : {}),
       narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}), ...(lines ? { lines } : {}),
+      ...(card ? { card } : {}), ...(quote ? { quote } : {}), ...(callouts ? { callouts } : {}), ...(raw.hud === false ? { hud: false } : {}),
     });
   });
   if (errors.length) return { ok: false, errors };
@@ -313,6 +360,8 @@ export interface DirectorState {
   line: { index: number; speaker: number; name: string; colour: string | null } | null;
   /** Ids of the notes to show with this shot. */
   notes: number[];
+  /** Graphics over the picture: the faction card, the quote card, the callouts, and whether the scoreboard is up. */
+  card: { faction: number } | null; quote: Quote | null; callouts: Callout[]; hud: boolean;
   playing: boolean; done: boolean;
 }
 
@@ -380,6 +429,8 @@ export class Director {
       phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
       tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed: shot.speed,
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
+      card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
+      hud: !onTitle && shot.hud !== false,
       title: onTitle ? title : '', caption, line, notes: shot.notes ? [...shot.notes] : [],
       playing: false, done,
     };

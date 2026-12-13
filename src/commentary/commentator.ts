@@ -20,6 +20,7 @@ import type { Replay } from '../replay/format';
 import { parseReplay } from '../replay/reader';
 import { ANALYST_TOOLS, Analyst, type ToolAnswer } from './analyst';
 import { replayDigest } from './digest';
+import { findQuote, searchQuotes } from './quotes';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
@@ -78,7 +79,7 @@ const minutes = (ms: number): string => `${Math.floor(ms / 60000)} min ${Math.ro
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 const NOTE_ARGS = ['tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence'] as const;
-const SHOT_ARGS = ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes'] as const;
+const SHOT_ARGS = ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'card', 'quote', 'callouts', 'hud'] as const;
 
 /**
  * The commentary being written: notes, shots, summary and title for one replay, and the operations on them.
@@ -190,6 +191,11 @@ export class Draft {
       if (c.fit !== 'map' && (c.fit.x >= m.width || c.fit.y >= m.height || c.fit.x + c.fit.width <= 0 || c.fit.y + c.fit.height <= 0)) out.push(`camera.fit: that region is off the map, which is ${m.width} by ${m.height}`);
     } else if (c.x < 0 || c.y < 0 || c.x >= m.width || c.y >= m.height) out.push(`camera: cell (${c.x},${c.y}) is off the map, which is ${m.width} by ${m.height} (x 0 to ${m.width - 1}, y 0 to ${m.height - 1})`);
     if (s.select !== undefined) unit(s.select, 'select');
+    if (s.quote && !findQuote(this.replay, s.quote.faction, s.quote.text)) out.push(`quote: those words are not in faction ${s.quote.faction}'s record word for word (find_quote finds what it did write; quote it exactly, or a shorter stretch of it)`);
+    for (const [j, c] of (s.callouts ?? []).entries()) {
+      if (c.unit !== undefined) unit(c.unit, `callouts[${j}].unit`);
+      else if (c.cell && (c.cell.x >= m.width || c.cell.y >= m.height)) out.push(`callouts[${j}].cell: (${c.cell.x},${c.cell.y}) is off the map, which is ${m.width} by ${m.height}`);
+    }
     const missing = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
     if (missing.length) out.push(`notes: there is no note ${missing.join(', ')}. ${this.notes.length ? `Note ids: ${this.notes.map((n) => n.id).sort((x, y) => x - y).join(', ')}` : 'There are no notes yet: add the note first'}`);
     return out;
@@ -238,6 +244,13 @@ export class Draft {
     this.shots = shots;
     const notes = [...warnings, ...this.shotHints(shot)];
     return ok(`${verb} shot ${at + 1} of ${shots.length}: ${this.shotRow(shot)}; ${secs(shotMs(shot))} on screen. ${this.total()}` + (notes.length ? ` Note: ${notes.join('; ')}.` : ''));
+  }
+  findQuote(a: Args): ToolAnswer {
+    const f = a.faction, words = a.words;
+    if (typeof f !== 'number' || !Number.isInteger(f) || f < 0 || f >= this.replay.header.factions.length) return bad(`faction must be one of: ${this.factions}`);
+    if (!Array.isArray(words) || !words.length || !words.every((w) => typeof w === 'string' && w.trim())) return bad('words must be a list of one or more words');
+    const found = searchQuotes(this.replay, f, (words as string[]).map((w) => w.trim()));
+    return ok(found.length ? found.map((p) => `${p.source}: "${p.excerpt}"`).join('\n') : `nothing faction ${f} wrote has all of: ${(words as string[]).join(', ')}`);
   }
   addShot(a: Args): ToolAnswer {
     const C = HARNESS.commentary;
@@ -369,6 +382,10 @@ const SHOT_PROPS = {
   select: { type: 'integer', description: 'A unit whose inspector is open during the shot.' },
   narration: { type: 'string', description: `The caption, at most ${SHOT_LIMITS.narration} characters. "" for none.` },
   notes: { type: 'array', items: INT, description: 'Ids of notes to show while the shot plays.' },
+  card: { type: 'object', description: 'A lower-third card introducing a faction while the shot plays: {"faction": its number}. Its name, colour and model.' },
+  quote: { type: 'object', description: `A faction's own words on a card over the picture: {"faction", "text": exactly as it wrote them, at most ${SHOT_LIMITS.quote} characters, "source": where, e.g. "wake-up at tick 600", "message to Blue", "program raider"}. Checked against the record.` },
+  callouts: { type: 'array', items: { type: 'object' }, description: `Up to ${SHOT_LIMITS.callouts} short labels pinned to the picture: {"unit": id, "text"} or {"cell": {"x","y"}, "text"}, text at most ${SHOT_LIMITS.callout} characters.` },
+  hud: { type: 'boolean', description: 'false hides the scoreboard (bases\' hit points, ore, crystal and bots) for this shot. It is shown by default.' },
 };
 const optional = (props: Record<string, Record<string, unknown>>, keys: string[]) => Object.fromEntries(Object.entries(props).map(([k, v]) => [k, keys.includes(k) ? { ...v, type: [...[v.type].flat(), 'null'], description: `${v.description ?? ''} null removes it.`.trim() } : v]));
 const SHOT_NUMBER = described(INT, 'The shot\'s number in playing order, from 1 (list_shots shows them).');
@@ -383,11 +400,13 @@ export const DRAFT_TOOLS: DraftTool[] = [
   { name: 'add_shot', description: 'Add a shot to the cut: at the end, or at a position. Answers with how long it is on screen and how long the cut now is. Checked against the match: ticks, units, the faction of a view, note ids, and the length of the whole cut.',
     schema: obj({ ...SHOT_PROPS, position: described(INT, 'Where in the cut to put it, from 1; the shots from there on move down. Left out: at the end.') }, ['from', 'to', 'speed', 'camera', 'narration']), run: (d, a) => d.addShot(a) },
   { name: 'edit_shot', description: 'Change a shot, move it, or both: give its number, only the fields to change, and a position to move it to.',
-    schema: obj({ shot: SHOT_NUMBER, ...optional(SHOT_PROPS, ['holdMs', 'angle', 'view', 'select', 'notes']), position: described(INT, 'The place to move it to, from 1.') }, ['shot']), run: (d, a) => d.editShot(a) },
+    schema: obj({ shot: SHOT_NUMBER, ...optional(SHOT_PROPS, ['holdMs', 'angle', 'view', 'select', 'notes', 'card', 'quote', 'callouts', 'hud']), position: described(INT, 'The place to move it to, from 1.') }, ['shot']), run: (d, a) => d.editShot(a) },
   { name: 'remove_shot', description: 'Take a shot out of the cut by its number.', schema: obj({ shot: SHOT_NUMBER }, ['shot']), run: (d, a) => d.removeShot(a) },
   { name: 'list_shots', description: 'The cut so far in playing order: when each shot starts and ends, how long it lasts, what it shows, and the total. With a shot number: that shot in full.', schema: obj({ shot: SHOT_NUMBER }), run: (d, a) => d.listShots(a) },
   { name: 'set_summary', description: `Set the summary of the notes: the match in a paragraph, at most ${NOTES_LIMITS.summary} characters. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setSummary(a) },
   { name: 'set_title', description: `Set the title of the cut, shown as a card before the first shot. At most ${SHOT_LIMITS.title} characters. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setTitle(a) },
+  { name: 'find_quote', description: `Passages a faction wrote (its agent's reasoning and replies, notes, messages, and its programs' source) with all the given words in them, each with where it is from: for a quote card, which must quote the record exactly.`,
+    schema: obj({ faction: described(INT, 'The faction.'), words: { type: 'array', items: { type: 'string' }, description: 'Words every passage must contain (any case).' } }, ['faction', 'words']), run: (d, a) => d.findQuote(a) },
   { name: 'finish', description: 'Hand in the notes and the cut. Refused, with what is missing, until there is a summary, a title, at least one note and one shot, and every note a shot names exists. Ends the session.', schema: obj({}), run: (d) => d.finish() },
 ];
 

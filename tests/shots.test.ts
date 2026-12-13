@@ -256,7 +256,7 @@ describe('Director', () => {
     expect(d.playing).toBe(false);
     expect(d.state).toEqual({
       phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, moving: false, speed: 50,
-      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], playing: false, done: false,
+      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], card: null, quote: null, callouts: [], hud: false, playing: false, done: false,
     });
     // paused, time does not pass
     expect(d.advance(5000).ms).toBe(0);
@@ -420,5 +420,30 @@ describe('spoken lines', () => {
     // Between two lines the first stays up, so the caption does not blink.
     expect(d.at(2400)).toMatchObject({ caption: 'And they are off!' });
     expect(d.at(2550)).toMatchObject({ caption: 'Too early.', line: { index: 1, speaker: 1, name: 'Ada', colour: null } });
+  });
+});
+
+describe('graphics on a shot', () => {
+  const g = (over: Partial<Shot>) => shot({ card: { faction: 1 }, quote: { faction: 0, text: 'I will win.', source: 'wake-up at tick 5' }, callouts: [{ unit: 7, text: 'him' }, { cell: { x: 1, y: 2 }, text: 'here' }], hud: false, ...over });
+  it('keeps a card, a quote, callouts and a hidden scoreboard', () => {
+    const r = good(file([g({}), shot({ hud: true })]), { length: 100, factions: 2 });
+    expect(r.file.shots[0]).toMatchObject({ card: { faction: 1 }, quote: { faction: 0, text: 'I will win.', source: 'wake-up at tick 5' }, callouts: [{ unit: 7, text: 'him' }, { cell: { x: 1, y: 2 }, text: 'here' }], hud: false });
+    expect(r.file.shots[1]).not.toHaveProperty('hud'); // shown is the default
+  });
+  it('refuses what it cannot show', () => {
+    expect(errorsOf(file([g({ card: { faction: 2 } })]), { length: 100, factions: 2 })).toEqual(['shots[0].card.faction: there is no faction 2 (the replay has 2)']);
+    expect(errorsOf(file([g({ quote: { faction: 0, text: ' ', source: 'x'.repeat(61) } })]))).toEqual([`shots[0].quote.source: 61 characters; at most ${SHOT_LIMITS.source}`, 'shots[0].quote.text: must not be empty']);
+    expect(errorsOf(file([g({ callouts: [{ unit: 1, cell: { x: 1, y: 1 }, text: 'both' }] })]))).toEqual(['shots[0].callouts[0]: give a unit or a cell, not both']);
+    expect(errorsOf(file([g({ callouts: [{ cell: { x: -1, y: 1 }, text: 'x' }] })]))).toEqual(['shots[0].callouts[0].cell: must be {x, y}, a map cell']);
+    expect(errorsOf(file([g({ callouts: Array.from({ length: 5 }, () => ({ unit: 1, text: 'x' })) })]))).toEqual([`shots[0].callouts: must be a list of at most ${SHOT_LIMITS.callouts}`]);
+    expect(errorsOf(file([g({ hud: 'no' as never })]))).toEqual(['shots[0].hud: must be true or false']);
+  });
+  it('puts them up for their shot only, never on the title card', () => {
+    const d = new Director(good(file([g({}), shot()], { title: 'T' })).file);
+    expect(d.at(0)).toMatchObject({ phase: 'title', card: null, quote: null, callouts: [], hud: false });
+    const on = d.at(d.starts[0] + 10);
+    expect(on).toMatchObject({ card: { faction: 1 }, quote: { text: 'I will win.' }, hud: false });
+    expect(on.callouts).toHaveLength(2);
+    expect(d.at(d.starts[1] + 10)).toMatchObject({ card: null, quote: null, callouts: [], hud: true });
   });
 });
