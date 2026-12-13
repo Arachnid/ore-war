@@ -68,5 +68,14 @@
     "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
 
+  // Every minute the Worker starts the scheduled matches (fixtures) that are due: src/fixtures.ts.
+  "triggers": { "crons": ["* * * * *"] },
+
+  // The admin interface (/admin and /api/admin/*) is behind a Cloudflare Access application; the Worker checks the
+  // token Access adds to each request (src/admin.ts). Until both are set, every admin call is refused.
+  //   ACCESS_TEAM_DOMAIN: "https://<team>.cloudflareaccess.com"
+  //   ACCESS_AUD: the application's audience tag (Zero Trust, Access, Applications, the application, Additional settings)
+  // Set them as vars here or in the dashboard.
+
   "observability": { "enabled": true }
 }

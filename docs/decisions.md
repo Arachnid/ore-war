@@ -2,6 +2,20 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: scheduled matches (fixtures)
+
+Nick asked for an admin interface that schedules matches. Nothing scheduled matches before; this is the queue under that screen (`cloud/src/fixtures.ts`, API in `cloud/README.md`).
+
+- **[call]** A fixture is a whole match request and a start time, nothing more: no recurring schedules, no round robin generator and no monthly spend cap yet. Those are in the admin mockup but Nick has not decided them; a queue is what each of them would feed.
+- **[call]** A Cron Trigger every minute starts what is due, at most 4 a run. A due fixture that finds every slot taken waits for the next run, in order, and is never dropped.
+- **[call]** A fixture that cannot start (request refused, runner down) is marked failed with the reason and is not retried: a retry could start a match hours late, and the admin can schedule it again.
+- **Nick's decision (12:59Z):** the admin interface is behind Cloudflare Zero Trust (Access), not an access code. `/admin` and `/api/admin/*` are the paths of one Access application; the Worker checks the token Access adds to each request (`accessGate` in `cloud/src/admin.ts`, with `jose`, as Cloudflare's documentation gives it).
+- **[call]** With Access not set up (`ACCESS_TEAM_DOMAIN` or `ACCESS_AUD` missing) every admin call is refused: missing settings must not mean an open admin API. Only the header Access sets is read, never the cookie, which a page cannot be relied on to pass.
+- **[call]** A fixture is not checked again when it starts: scheduling it was the admin's act, so a scheduled match may have models without the access code that `POST /api/matches` asks for.
+- **[call]** The list of fixtures to come is public (`GET /api/fixtures`), so the site can show what is on next; a fixture scheduled with `public: false` is left out.
+- **[call]** A started fixture's stop token is thrown away. The wall clock limit still ends a match that runs long.
+- **Revisit:** a stop button for the admin; the local stand-in (`scripts/dev-hosted.ts`) has no fixtures.
+
 ## 2026-12-13: power and crystal replace fuel
 
 The owner asked to evaluate removing fuel and giving a second resource another job, then chose: power plus crystal; crystal is not renewable; batteries are measured in watt-ticks; no thinking at all on zero power. The evaluation (free scripted games on faultline, 12 per rule set, with a throwaway patch) is in the project's report "Ore War: replacing fuel": with fuel, 8 of 12 games ended with a base destroyed, at tick 4,780 on average, with 49 shots per 1,000 ticks and bots out of fuel 21% of the time; with self-powered bots, 11 of 12, tick 2,290, 154 shots, never out of energy.
