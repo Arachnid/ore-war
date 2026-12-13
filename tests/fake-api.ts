@@ -8,6 +8,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pagePath } from '../cloud/src/routes';
 import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
+import type { ModelRating, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.wasm': 'application/wasm' };
@@ -39,6 +40,12 @@ export function cannedMatches(): MatchInfo[] {
     info(101, 6, 'done', 'ridge-four', 9, 5120, 6000, [['red', null, 1, 0], ['blue', null, 0, 0]]),
   ];
 }
+const rating = (model: string, value: number, spread: number, wins: number, draws: number, losses: number): ModelRating => ({
+  model, rating: value, spread, mu: 25, sigma: spread / 120, matches: wins + draws + losses, wins, draws, losses, lastPlayed: Date.UTC(2026, 11, 13, 18, 30),
+});
+export function cannedRatings(): ModelRating[] {
+  return [rating('claude-opus-5-5', 1104, 212, 3, 1, 0), rating('claude-sonnet-5-5', 1010, 240, 1, 1, 2), rating('scripted', 962, 198, 0, 0, 2)];
+}
 export function cannedRunning(): MatchInfo[] {
   return [info(108, 0, 'running', 'highlands', 4, 1200, 6000, [['red', 'claude-opus-5-5', null, 1.1], ['blue', 'claude-opus-5-5', null, 1.1]])];
 }
@@ -47,6 +54,8 @@ export interface FakeApi {
   server: http.Server; url: string;
   /** What the gallery lists; change these between page loads to stage a case. */
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
+  /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
+  ratings: ModelRating[]; ratingsError: string | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches answers 400 with this message. */
@@ -65,7 +74,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -83,6 +92,11 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
       const page: GalleryPage = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
       if (from === 0) page.running = api.running;
+      return send(res, 200, page);
+    }
+    if (path === '/api/ratings' && method === 'GET') {
+      if (api.ratingsError) return send(res, 500, { error: api.ratingsError });
+      const page: RatingsPage = { models: api.ratings, matches: api.ratings.reduce((n, m) => n + m.matches, 0) / 2 };
       return send(res, 200, page);
     }
     if (path === '/api/matches' && method === 'POST') {
@@ -115,9 +129,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
-    // The Worker's page routes; `/new` is new.html, as the assets serve it.
-    const to = pagePath(path, url.searchParams, '/index.html', '/gallery.html');
-    const file = resolve(root, '.' + (to === '/new' ? '/new.html' : to));
+    // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
+    const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));
@@ -130,6 +144,6 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dist = join(fileURLToPath(new URL('..', import.meta.url)), 'viewer', 'dist');
-  if (!existsSync(join(dist, 'gallery.html'))) { console.error('Build the pages first: npm run build:viewer'); process.exit(1); }
+  if (!existsSync(join(dist, 'home.html'))) { console.error('Build the pages first: npm run build:viewer'); process.exit(1); }
   void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore War pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
 }

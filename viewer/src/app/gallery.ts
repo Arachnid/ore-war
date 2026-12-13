@@ -1,5 +1,6 @@
 // The gallery: finished matches, newest first, a page at a time; matches still running, when the API lists them.
 // A match whose commentary left a cut is marked, with a link that plays it.
+import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';

@@ -41,3 +41,25 @@ export function ticksLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
   if (typeof m.ticks !== 'number') return '–';
   return m.ticks.toLocaleString('en-US') + (typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : '');
 }
+
+/** A finished match in a line: who beat whom, by model, or by faction name when the models are the same.
+ *  `winners` are the names to set in bold. Empty when the match has no result. */
+export function resultWords(factions: MatchInfo['factions']): { text: string; winners: string[] } {
+  const list = Array.isArray(factions) ? factions : [];
+  if (!list.length || list.some((f) => typeof f.place !== 'number')) return { text: '', winners: [] };
+  const models = list.map((f) => f.model ?? 'scripted');
+  const labels = new Set(models).size === models.length ? models : list.map((f) => String(f.name));
+  const won = labels.filter((_, i) => list[i].place === 0), rest = labels.filter((_, i) => list[i].place !== 0);
+  const and = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
+  if (!rest.length) return { text: `${and(won)} drew`, winners: [] };
+  return { text: `${and(won)} beat ${and(rest)}`, winners: won };
+}
+
+/** Under a result: the map, the length, and the model when every faction ran the same one. */
+export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
+  const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted'));
+  const parts = [String(m.map)];
+  if (typeof m.ticks === 'number') parts.push(`${m.ticks.toLocaleString('en-US')} ticks`);
+  if (models.size === 1 && (m.factions?.length ?? 0) > 1) parts.push(`all ${[...models][0]}`);
+  return parts.join(' · ');
+}

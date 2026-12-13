@@ -1,11 +1,11 @@
 // Which built file answers which page address. Shared by the Worker and the local stand-in (scripts/dev-hosted.ts).
 //   `/m/<id>`      the viewer, following that match; its own files are linked relative to it, so `/m/<file>` is `/<file>`;
-//   `/`            the gallery, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
+//   `/`            the standings, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
 //   `/index.html`  the viewer, as its links without a match id expect.
 // Everything else is a file's own path.
 export const MATCH_ID = /^[a-z0-9]{16}$/;
 
-/** The path to serve for a page request. `viewer` and `home` are where the viewer and the gallery are served from. */
+/** The path to serve for a page request. `viewer` and `home` are where the viewer and the standings are served from. */
 export function pagePath(path: string, query: URLSearchParams, viewer: string, home: string): string {
   if (path.startsWith('/m/')) {
     const rest = path.slice('/m/'.length);
