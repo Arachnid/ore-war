@@ -2,6 +2,28 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: armour and weapon levels after power and crystal
+
+### What power changed
+- With fuel, a bot fired once a tick; now its plant sets how often. A fighter on a level 2 plant (60 W) fires a 300 Wt shot every five ticks whatever weapon it carries, so every bot brings the same firepower and the cheapest one wins by numbers. Measured with `scripts/part-duel.ts` on fighters with that plant, and crystal left out entirely: weapon 1 beat weapon 2 20 to 0 when massed, armour 1 beat armour 3 20 to 0. Counting crystal only makes the top levels dearer.
+- `scripts/part-duel.ts` now takes a sixth argument, the ore one crystal is worth when pricing a design. The fights below count a crystal as one ore: the same mining time, and the least it can be worth, since crystal runs out.
+
+### Chosen
+- **Weapon 1:** 35 ore (was 25), and a shot takes 450 Wt (was 300). Weapon 2 is unchanged at 60 ore, 60 crystal, 300 Wt. The two still do 5 damage, so level 2 buys reach and half as many shots again on the same plant.
+- **Armour:** 0/30/50/60 ore for 20/40/50/70 hit points (was 0/30/55/85 for 20/40/50/60), crystal unchanged at 20 and 50 for levels 2 and 3. Level 3 is now cheap in ore and dear in crystal.
+
+| Pairing (20 fights each, fighters on plant 2, crystal = 1 ore) | 2 to 5 bots a side | 8 to 20 a side |
+| --- | --- | --- |
+| weapon 1 v 2, before | 20 to 0 | 20 to 0 |
+| **weapon 1 v 2, now** | 16 to 4 | 6 to 14 |
+| armour 1 v 2, now | 8 to 12 | 14 to 6 |
+| armour 2 v 3, now | 8 to 12 | 6 to 14 |
+| armour 1 v 3, before / now | 18 to 2 / 16 to 4 | 20 to 0 / 11 to 9 |
+
+- **Tried:** weapon 2 firing on 200 or 175 Wt (it also made every raider hit bases half again as hard, which ended the foreman's games 500 ticks sooner and undid the base hit point change); weapon 1 slowed alone (still ahead massed, 11 to 7); several armour curves. These interact: how fast weapons fire changes which armour wins.
+- **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
+- **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
+
 ## 2026-12-13: base hit points after power and crystal
 
 ### 600 to 1,000
