@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, createMatch, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { ratingChart } from '../viewer/src/app/chart';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
 import { GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { LIMITS, baseUrlProblem, buildRequest, estimate, estimateNote, redacted, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
@@ -316,5 +317,27 @@ describe('the match of the day', () => {
     expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
     expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
     expect(matchOfTheDay([])).toBeNull();
+  });
+});
+
+describe('the rating graph', () => {
+  it('draws a line inside a band, with rules on round numbers', () => {
+    const c = ratingChart([{ rating: 1000, spread: 300 }, { rating: 1040, spread: 250 }, { rating: 1100, spread: 200 }]);
+    expect(c.points).toHaveLength(3);
+    expect(c.points[0].x).toBeLessThan(c.points[2].x);
+    expect(c.points[0].y).toBeGreaterThan(c.points[2].y); // a higher rating is drawn higher
+    expect(c.line.split(' ')).toHaveLength(3);
+    expect(c.band.split(' ')).toHaveLength(6);
+    expect(c.rules.map((r) => r.rating)).toEqual([600, 800, 1000, 1200, 1400]);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBeGreaterThanOrEqual(0);
+    expect(Math.max(...ys)).toBeLessThanOrEqual(c.height);
+  });
+  it('puts a single point in the middle and draws nothing for none', () => {
+    const one = ratingChart([{ rating: 1000, spread: 0 }], 760, 230, 48, 12);
+    expect(one.points).toEqual([{ x: 398, y: expect.any(Number) }]);
+    expect(one.rules.length).toBeGreaterThanOrEqual(2);
+    expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
+    expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
   });
 });

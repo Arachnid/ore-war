@@ -2,20 +2,15 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
-## 2026-12-13: a one-shot agent sees the whole practice game
+## 2026-12-13: critics' review, acted on
 
-The owner asked: "In one shot mode, the agent should get a summary that's equivalent to all the turn updates it would have gotten in interactive mode, so it sees the whole game, assuming that's not too much for its context. This includes regular map updates. Remove any summaries made obsolete by this change."
+The owner asked for every recommendation of the critics' review (2026-12-13) except the fuel changes and revealing base sites. One feature per pull request; each adds its entry here.
 
-### Turn updates in `simulate_match`
-- **Where it applies:** the practice matches of prep. That is the only place a one-shot agent reads a finished game: in a real one-shot match it is woken once, at tick 0, and nothing is shown to it afterwards (agents carry only their prep file between matches). **Revisit** if a review after a real match is wanted; `UpdateLog` (`src/harness/updates.ts`) would give it the same record.
-- **Chosen:** the report is now the agent's own side told as turn updates: one for every wake-up report a woken agent would have had (every 100 ticks) and one at the end. They are built by `observe`, the function a woken agent's report comes from, from a `FactionView` tracked as a match tracks it, so the two cannot drift apart. A test plays the same match woken and unwoken and checks that every part of every report can be read back from the updates.
-- **Size, measured:** the plain reports of a 5,600-tick mirror game of the example setup on `faultline` come to about 102,000 characters, and that is without the map, which a report leaves to `read_map` once it is past 1,500 characters. Too much, twelve runs a session into a 150,000-token context.
-- **[call] Compression that drops nothing:** after the first update, a part that reads the same as in the update before is left out; deposits are listed only when the amount last seen changes; map rows only when more of them is known (whole rows at full width, so they line up with earlier ones). Notes and direct messages are left out: nobody is awake. The same game is then about 47,000 characters with the full map history in it; 3,000 ticks on the practice map about 14,000.
-- **[call] When it still does not fit:** the answer has room for 60,000 characters of updates (`HARNESS.simulate.recordChars`; other tools stay at 6,000). Updates are kept at 100, 200, 400, 800 and 1,600 ticks, and the shortest interval at which the whole game fits is shown; each update covers everything since the one before, so events are never lost, only the in-between positions. The agent can ask for a longer interval with `updates_every` to spend less context. **Revisit:** 60,000 characters is roughly 15,000 to 20,000 tokens a run; lower it if prep sessions get expensive.
-- **Removed as obsolete:** the agent's own "built", "alive at the end, destroyed, scrapped, flashed, hauled in" and base lines, and the twelve-row timeline of stores, bots, queue and base hit points. All of it is in the updates, with when and where.
-- **Kept:** the result line; the opponent's totals (the truth at the end, which no report of the agent's own would show it); and the agent's program trouble and first log lines, which no wake-up report carries.
-- **[call]** A wake-up report, and so an update, now says when a bot was scrapped at the base ("unit 12 scrapped at your base for 40 ore"). A base program can scrap by itself since one-shot play, and the agent was not told.
-- **Open pull request 3** (live-match findings) adds more summaries to the old report: the factory standing idle, the fuel store running low, designs standing still or dry, deposits running out. Each can be read off the updates, so by the owner's rule they are obsolete too; they are not on master and are left to that pull request.
+### Tiebreak at the cap: damage dealt to bases
+- **Chosen:** survivors with equal base hit points are ranked by the damage their own shots did to other factions' bases (`FactionState.baseDamage`; shots at one's own base do not count). Equal on both is still a draw. The replay version is now 3, since the state that is hashed has a new field.
+- **Why:** it was the tiebreak this log already named, and it rewards attacking, not hoarding.
+- **Limit:** in a duel it changes nothing: with no repair, the damage I dealt is the hit points you lost. It separates survivors only with three or more factions (two that both sit at full hit points, one of which hurt a third). Duel draws are for the escalation clock to break.
+- **Revisit if:** factions shoot a weak third party's base only to farm the tiebreak.
 
 ## 2026-12-13: design-editing tools
 
@@ -25,6 +20,10 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Chosen:** `edit_design` takes a design name and a list of edits, each `{ old_string, new_string, replace_all? }`. They are made in order, the result is compiled once and saved under the same name with its parts and look. All or nothing: if an edit does not apply or the result does not compile, the design is unchanged. `old_string` must be found exactly once unless `replace_all` is set; when it is found more often the answer gives the line numbers. At most 20 edits a call. Offered in prep and in matches.
 - **Why a list:** a rename and the like only compile together, and each compile is a tool call out of the agent's budget.
 - **Revisit:** it edits designs only, not saved tests (a test is run by sending it, so there is nothing to save a resend of).
+
+### `set_parts`: change part levels without the source
+- **Chosen:** `set_parts` takes a design name and only the parts to change (`{ "cargo": 2 }`); the rest keep their levels. Nothing is compiled: the program is kept as it is. The answer gives the old and new cost and the new figures. The look is read again, so a design that loses its weapon loses its turret. Offered in prep and in matches.
+- **Why partial:** the complaint was having to resend everything to change one level. A full parts list works too.
 
 ## 2026-12-13: model ratings
 
@@ -107,6 +106,21 @@ Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per
 - **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
 - **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
 - **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
+## 2026-12-13: a one-shot agent sees the whole practice game
+
+The owner asked: "In one shot mode, the agent should get a summary that's equivalent to all the turn updates it would have gotten in interactive mode, so it sees the whole game, assuming that's not too much for its context. This includes regular map updates. Remove any summaries made obsolete by this change."
+
+### Turn updates in `simulate_match`
+- **Where it applies:** the practice matches of prep. That is the only place a one-shot agent reads a finished game: in a real one-shot match it is woken once, at tick 0, and nothing is shown to it afterwards (agents carry only their prep file between matches). **Revisit** if a review after a real match is wanted; `UpdateLog` (`src/harness/updates.ts`) would give it the same record.
+- **Chosen:** the report is now the agent's own side told as turn updates: one for every wake-up report a woken agent would have had (every 100 ticks) and one at the end. They are built by `observe`, the function a woken agent's report comes from, from a `FactionView` tracked as a match tracks it, so the two cannot drift apart. A test plays the same match woken and unwoken and checks that every part of every report can be read back from the updates.
+- **Size, measured:** the plain reports of a 5,600-tick mirror game of the example setup on `faultline` come to about 102,000 characters, and that is without the map, which a report leaves to `read_map` once it is past 1,500 characters. Too much, twelve runs a session into a 150,000-token context.
+- **[call] Compression that drops nothing:** after the first update, a part that reads the same as in the update before is left out; deposits are listed only when the amount last seen changes; map rows only when more of them is known (whole rows at full width, so they line up with earlier ones). Notes and direct messages are left out: nobody is awake. The same game is then about 47,000 characters with the full map history in it; 3,000 ticks on the practice map about 14,000.
+- **[call] When it still does not fit:** the answer has room for 60,000 characters of updates (`HARNESS.simulate.recordChars`; other tools stay at 6,000). Updates are kept at 100, 200, 400, 800 and 1,600 ticks, and the shortest interval at which the whole game fits is shown; each update covers everything since the one before, so events are never lost, only the in-between positions. The agent can ask for a longer interval with `updates_every` to spend less context. **Revisit:** 60,000 characters is roughly 15,000 to 20,000 tokens a run; lower it if prep sessions get expensive.
+- **Removed as obsolete:** the agent's own "built", "alive at the end, destroyed, scrapped, flashed, hauled in" and base lines, and the twelve-row timeline of stores, bots, queue and base hit points. All of it is in the updates, with when and where.
+- **Kept:** the result line; the opponent's totals (the truth at the end, which no report of the agent's own would show it); and the agent's program trouble and first log lines, which no wake-up report carries.
+- **[call]** A wake-up report, and so an update, now says when a bot was scrapped at the base ("unit 12 scrapped at your base for 40 ore"). A base program can scrap by itself since one-shot play, and the agent was not told.
+- **Open pull request 3** (live-match findings) adds more summaries to the old report: the factory standing idle, the fuel store running low, designs standing still or dry, deposits running out. Each can be read off the updates, so by the owner's rule they are obsolete too; they are not on master and are left to that pull request.
 
 ## 2026-12-13: one-shot play
 

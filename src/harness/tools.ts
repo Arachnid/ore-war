@@ -196,17 +196,18 @@ export class ToolExecutor {
   }
 
   /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
-  private summary(d: SavedDesign): string {
+  private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
     const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
     return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale;
+      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
 
   // ---------- the tools ----------
 
   private build(): Tool[] {
-    const parts = obj(Object.fromEntries(PART_NAMES.map((n) => [n, { type: 'integer', minimum: PARTS[n].min, maximum: PARTS[n].cost.length - 1 }])), [...PART_NAMES]);
+    const partLevels = Object.fromEntries(PART_NAMES.map((n) => [n, { type: 'integer', minimum: PARTS[n].min, maximum: PARTS[n].cost.length - 1 }]));
+    const parts = obj(partLevels, [...PART_NAMES]);
     const dumpArgs = { offset: INT, length: INT };
     return [
       {
@@ -235,6 +236,18 @@ export class ToolExecutor {
           const now = this.lib.designs.get(d.name)!;
           const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
           return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.`);
+        },
+      },
+      {
+        def: { name: 'set_parts', description: 'Change part levels of a saved bot design, and nothing else: its program and look stay, and nothing is compiled. parts: only the parts to change, with their new levels, like { "cargo": 2 }; the rest keep the levels they have. Returns the new ore cost and figures. A bot already built keeps its parts for good: reflashing changes a program, never parts.',
+          schema: obj({ design: STR, parts: obj(partLevels) }, ['design', 'parts']) },
+        run: (a) => {
+          const r = this.lib.setParts(a.design, a.parts);
+          if (!r.ok) return err(r.error);
+          const d = this.lib.designs.get(a.design as string)!;
+          if (!r.changed.length) return ok(`"${d.name}" already has those parts: nothing changed.`);
+          return ok(`parts of "${d.name}" changed (${r.changed.join(', ')}): cost ${d.cost} ore (was ${r.was}), ${this.summary(d, 'Bots already built keep the parts they were built with.').split(' ore, ').slice(1).join(' ore, ')}` +
+            (r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : ''));
         },
       },
       {
