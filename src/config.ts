@@ -5,6 +5,9 @@ export const RULES = {
   // The siege: from tick `start` on, shots at a base do more and more damage: 100% at `start`, rising evenly to maxPct% at
   // the tick cap. A match that ends by `start` has none, and maxPct: 100 turns it off. See siegePct below.
   siege: { start: 2400, maxPct: 400 },
+  // Whether bots can flash (overwrite) other bots' programs in the field. Off by default in one-shot play (see
+  // oneShotRules), where nobody is woken to load firmware for it or to read what a capture reveals.
+  flashing: true,
   channels: 8,
   mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
@@ -34,6 +37,9 @@ export const RULES = {
   hashInterval: 100,
 };
 export type Rules = typeof RULES;
+
+/** The rules of a one-shot match, a prep for one, or a rated series of preps: flashing is off unless `over` turns it on. */
+export const oneShotRules = (over: Partial<Rules> = {}): Partial<Rules> => ({ flashing: false, ...over });
 
 /** The tick from which shots at a base do extra damage, or -1 when the siege is off. */
 export const siegeStart = (R: Rules): number => (R.siege.maxPct > 100 && R.siege.start < R.tickCap ? R.siege.start : -1);

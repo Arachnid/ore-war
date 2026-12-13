@@ -4,6 +4,7 @@ import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { accessGate, spendsCredits } from './admin';
+import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
@@ -322,8 +323,34 @@ async function seriesApi(request: Request, env: Env, path: string): Promise<Resp
   return fail(404, 'not found');
 }
 
+// ---- Custom endpoints (endpoints.ts), the admin's only (behind Cloudflare Access) ----
+
+async function endpointsApi(request: Request, env: Env, path: string): Promise<Response> {
+  const admin = await accessGate(request, env);
+  if ('status' in admin) { request.body?.cancel().catch(() => {}); return fail(admin.status, admin.error); }
+  const method = request.method;
+  try {
+    const endpoints = () => new Endpoints(env);
+    if (path === '/api/admin/endpoints') {
+      if (method === 'GET') return json({ endpoints: await endpoints().list() } satisfies EndpointList);
+      if (method === 'POST') return json(await endpoints().create(parseCreate(await readLimitedJson(request, 8192))), 201);
+      return fail(405, 'method not allowed', { allow: 'GET, POST' });
+    }
+    const slug = /^\/api\/admin\/endpoints\/([^/]+)$/.exec(path)?.[1];
+    if (!slug || !SLUG.test(slug)) return fail(404, 'no such endpoint');
+    if (method === 'GET') return json(await endpoints().get(slug));
+    if (method === 'PATCH') return json(await endpoints().update(slug, parseUpdate(await readLimitedJson(request, 8192))));
+    if (method === 'DELETE') { await endpoints().remove(slug); return json({ ok: true }); }
+    return fail(405, 'method not allowed', { allow: 'GET, PATCH, DELETE' });
+  } catch (e) {
+    if (e instanceof EndpointError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
 async function api(request: Request, env: Env, path: string): Promise<Response> {
   const method = request.method;
+  if (path === '/api/admin/endpoints' || path.startsWith('/api/admin/endpoints/')) return endpointsApi(request, env, path);
   if (path === '/api/matches') {
     if (method === 'POST') return createMatch(request, env, false);
     if (method === 'GET') return gallery(request, env);

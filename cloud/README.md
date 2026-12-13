@@ -66,6 +66,8 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 | `AI_GATEWAY_ID` | `default` | The AI Gateway model calls are logged and billed under. |
 | `IP_HASH_SALT` | (secret) | See step 7. |
 | `ACCESS_TEAM_DOMAIN`, `ACCESS_AUD` | (in `wrangler.jsonc`) | The Zero Trust team's address and the Access application's audience tag (step 8a). Either missing: every admin call is refused. |
+| `CLOUDFLARE_ACCOUNT_ID`, `SECRETS_STORE_ID` | (in `wrangler.jsonc`) | The account, and the Secrets Store the gateway keeps custom endpoints' keys in (the gateway's own store). |
+| `GATEWAY_ADMIN_TOKEN` | (secret) | A Cloudflare API token with AI Gateway Edit and Run and Secrets Store Edit, for custom endpoints. Unset: the endpoints API answers `503` and `custom-…` models are refused. |
 
 The Container's size is `instance_type` in `wrangler.jsonc` (`standard-1`: half a vCPU, 4 GiB). The runner peaks near 1.75 GiB, so it needs 2 GiB or more: `basic` (1 GiB) is too small. The runner compiles every bot program with the AssemblyScript compiler, so if prep or wake-ups are slow, try `standard-2`.
 
@@ -159,6 +161,16 @@ A rated series is a set of prepared setups played against each other over many f
 **`GET /api/series/:id/file`**: the whole file, every game included. **`GET /api/series/:id/ratings`**: `{ changes: RatingChange[] }`, what its rated pairs did to each model. **`DELETE /api/admin/series/:id`** (the admin only) removes it, and its results leave the ratings.
 
 **In the ratings.** A pair is rated when it has at least 20 games over at least two maps, each from both sites, and its setups are from different models. It counts as one result however many games it has: the setup that is ahead (its whole 95% interval above 50%) wins, and a pair the games do not separate is a draw. It takes its place among the matches by the time the series was added. A `RatingChange` from a series has `series` set to the series id, and its `match` is `<series id>.<pair number>`, which is not a match to link to.
+
+### Custom endpoints
+
+A custom endpoint is a model server of the owner's own that speaks chat completions (another provider, a fine-tune, a machine at home). Matches use it as the model `custom-<slug>/<its model name>`. Nothing about it is kept here: it is an AI Gateway custom provider, and its key a Secrets Store secret (`<gateway>_<slug>_default`, scope `ai_gateway`) that the gateway attaches to every call, so a key is written once and never read back. The Worker manages them with its `GATEWAY_ADMIN_TOKEN` (`src/endpoints.ts`) and calls them through the gateway's own address, `https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/compat/chat/completions` with the token in `cf-aig-authorization` (`src/ai.ts`): the `AI` binding cannot reach custom providers. Matches with one are never rated (`rateable` in `src/server/ratings.ts`), and have no list price. All of these are the admin's only, behind Cloudflare Access (`accessGate`: `401` without a valid Access token, `403` while Access is not set up):
+
+- **`GET /api/admin/endpoints`**: `{ endpoints: Endpoint[] }`, by slug, where `Endpoint` is `{ slug, name, baseUrl, enabled, hasKey, created }`.
+- **`POST /api/admin/endpoints`** `{ slug, name, baseUrl, key?, enabled? }`: `201` with the `Endpoint`. `slug` is 1 to 40 of `a-z`, `0-9` and `-`; `baseUrl` is an https address with no user, query or fragment, up to the path before `/chat/completions`; `key`, if given, is sent upstream as `Authorization: Bearer <key>`. `409` if the slug is taken.
+- **`GET /api/admin/endpoints/:slug`**, **`PATCH /api/admin/endpoints/:slug`** `{ name?, baseUrl?, enabled?, key? }` (`key: null` removes it; a slug cannot change), **`DELETE /api/admin/endpoints/:slug`**.
+
+Changes take a few seconds to reach calls (seen live: up to about half a minute), so a match started straight after a change may still see the old setting. Cloudflare's refusals come back as `502` with its message, never with the request.
 
 ## How a match runs
 

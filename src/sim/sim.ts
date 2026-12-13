@@ -1018,7 +1018,7 @@ export class Match {
       release: () => (isBot && u.towing ? once('release', true) : 0),
       flash: (id) => {
         const v = this.byId.get(id);
-        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !once('flash', id)) return -1;
+        if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
       // A base's own orders, from its blueprints.

@@ -27,8 +27,10 @@ export const LIMITS = {
   maxSeed: 0xffffffff,
 };
 import { MODEL_ID } from '../../../src/harness/adapters/gateway';
-/** The catalogue names with a built-in list price. */
-export const KNOWN_MODELS = Object.keys(PRICES).filter((m) => m.includes('/'));
+/** The models the form offers first, and fills in by default (a faction takes the second, the commentator the first). */
+const FEATURED = ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5'];
+/** The catalogue names with a built-in list price: the featured ones, then the rest of the catalogue in order. */
+export const KNOWN_MODELS = [...FEATURED.filter((m) => PRICES[m]), ...Object.keys(PRICES).filter((m) => m.includes('/') && !FEATURED.includes(m)).sort()];
 
 const whole = (s: string): number | null => (/^\d{1,10}$/.test(s.trim()) ? Number(s.trim()) : null);
 const isModel = (f: FactionForm) => f.adapter !== 'scripted';
