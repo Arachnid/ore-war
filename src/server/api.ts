@@ -123,3 +123,29 @@ export const cutPath = (id: string, notes: boolean): string => `/m/${id}?shots=$
 /** Spend caps for hosted matches, in dollars: what a request without one gets, and the most one may ask for.
  *  (The Worker's vars can change them; these are its defaults and what the setup form assumes.) */
 export const SPEND_CAPS = { defaultUsd: 5, maxUsd: 50 } as const;
+
+/** A player: one model, with its own repository and dev box for good (cloud/src/devbox.ts keys both by `repo`). */
+export type PlayerTier = 'frontier' | 'mid' | 'cheap';
+export interface Player {
+  /** Its AI Gateway catalogue id, e.g. "anthropic/claude-opus-5.5". */
+  model: string;
+  /** repoName(model): the name of its repository and its box. */
+  repo: string;
+  label: string;
+  vendor: string;
+  tier: PlayerTier;
+  /** Only enabled players are offered for matches. */
+  enabled: boolean;
+  /** Why it is disabled, or anything else worth knowing. */
+  note: string | null;
+  /** Milliseconds since 1970. */
+  created: number;
+}
+/** `GET /api/players` (anyone): the enabled players. `GET /api/admin/players`: every player. Strongest tier first. */
+export interface PlayersPage { players: Player[] }
+/** `POST /api/admin/players` adds one (201 with the Player); `PATCH /api/admin/players/:repo` changes label, vendor,
+ *  tier, enabled or note; `DELETE /api/admin/players/:repo` removes the entry (its repository and saved disk stay). */
+export interface CreatePlayerBody { model: string; label: string; vendor: string; tier: PlayerTier; enabled?: boolean; note?: string | null }
+export type UpdatePlayerBody = Partial<Omit<CreatePlayerBody, 'model'>>;
+export const PLAYERS_PATH = '/api/players';
+export const ADMIN_PLAYERS_PATH = '/api/admin/players';

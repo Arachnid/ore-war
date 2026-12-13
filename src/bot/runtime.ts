@@ -2,6 +2,7 @@ export type HostFn = (...args: number[]) => number | void;
 export type HostCalls = Record<string, HostFn>;
 
 import { DEPTH_SIGNAL } from './meter';
+import { interpret } from './interp';
 import { RULES } from '../config';
 
 class BudgetExceeded extends Error {}
@@ -24,16 +25,50 @@ export interface InstanceSave {
   dead: string | null; reported: boolean; debt: number;
 }
 
+// Typed as a constructor here: the Workers type definitions declare it abstract, as Workers refuse to compile.
+const WasmModule = WebAssembly.Module as unknown as new (bytes: BufferSource) => WebAssembly.Module;
 const moduleCache = new WeakMap<Uint8Array, WebAssembly.Module>();
 export function moduleFor(wasm: Uint8Array): WebAssembly.Module {
   let m = moduleCache.get(wasm);
-  if (!m) { m = new WebAssembly.Module(wasm as BufferSource); moduleCache.set(wasm, m); }
+  if (!m) { m = new WasmModule(wasm as BufferSource); moduleCache.set(wasm, m); }
   return m;
 }
 
 export const START_BUDGET = 1_000_000;
 
-export interface InstanceOptions { /** Steps one call into the program may spend, counting library code, before it is stopped for good. */ runawaySteps?: number }
+/**
+ * Which engine runs bot programs. `native` is the WebAssembly engine built into Node and browsers; `interp` is the
+ * TypeScript interpreter in interp.ts, which runs where WebAssembly cannot be compiled at run time (Cloudflare
+ * Workers) and gives the same results step for step. `auto` (the default) uses the native engine where it can
+ * compile and the interpreter where it cannot. The environment variable ORE_WAR_WASM_ENGINE sets the default in Node.
+ */
+export type WasmEngine = 'native' | 'interp' | 'auto';
+const envEngine = (globalThis as any).process?.env?.ORE_WAR_WASM_ENGINE as WasmEngine | undefined;
+let defaultEngine: WasmEngine = envEngine === 'native' || envEngine === 'interp' ? envEngine : 'auto';
+let nativeWorks: boolean | undefined;
+/** Set the engine for programs started from now on; returns the one it replaces. */
+export function setWasmEngine(e: WasmEngine): WasmEngine { const old = defaultEngine; defaultEngine = e; return old; }
+export function wasmEngine(): WasmEngine { return defaultEngine; }
+/** Whether this runtime may compile WebAssembly from bytes it was handed (Workers refuse). */
+export function canCompileWasm(): boolean {
+  if (nativeWorks === undefined) {
+    // The smallest module: magic and version only.
+    try { new WasmModule(Uint8Array.from([0, 0x61, 0x73, 0x6d, 1, 0, 0, 0])); nativeWorks = true; } catch { nativeWorks = false; }
+  }
+  return nativeWorks;
+}
+function instantiate(wasm: Uint8Array, env: Record<string, unknown>, engine: WasmEngine): Record<string, any> {
+  const useNative = engine === 'native' || (engine === 'auto' && canCompileWasm());
+  if (useNative) return new WebAssembly.Instance(moduleFor(wasm), { env } as WebAssembly.Imports).exports as Record<string, any>;
+  return interpret(wasm, env);
+}
+
+export interface InstanceOptions {
+  /** Steps one call into the program may spend, counting library code, before it is stopped for good. */
+  runawaySteps?: number;
+  /** The engine to run it on; by default the one `setWasmEngine` chose. */
+  engine?: WasmEngine;
+}
 
 /**
  * One running program with its own 64 KB memory. Nothing the program does throws out of this
@@ -51,9 +86,13 @@ export class BotInstance {
   private all = 0; // every step since the host last called in, library code included
   private cap: number;
   private exports: Record<string, any> = {};
+  /** The engine this program runs on: `native` or `interp`. */
+  readonly engine: 'native' | 'interp';
 
   constructor(readonly wasm: Uint8Array, makeHost: (inst: BotInstance) => HostCalls, private entry = 'tick', opts: InstanceOptions = {}) {
     this.cap = opts.runawaySteps ?? RULES.runawaySteps;
+    const engine = opts.engine ?? defaultEngine;
+    this.engine = engine === 'native' || (engine === 'auto' && canCompileWasm()) ? 'native' : 'interp';
     const host = makeHost(this);
     const count = (n: number): number => {
       const k = n > 0 ? n : 1;
@@ -78,8 +117,7 @@ export class BotInstance {
     });
     this.limit = START_BUDGET;
     try {
-      const instance = new WebAssembly.Instance(moduleFor(wasm), { env } as WebAssembly.Imports);
-      this.exports = instance.exports as Record<string, any>;
+      this.exports = instantiate(wasm, env, this.engine);
     } catch (e) {
       this.dead = `start-up code failed: ${why(e)}`;
       return;

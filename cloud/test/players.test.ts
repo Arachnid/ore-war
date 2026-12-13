@@ -1,0 +1,84 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import type { Player, PlayersPage } from '../../src/server/api';
+import { parseCreatePlayer, parseUpdatePlayer } from '../src/players';
+import { BASE, app, asAdmin, cleanUp } from './helpers';
+
+afterEach(cleanUp);
+
+const call = async (method: string, path: string, body?: unknown, headers?: Record<string, string>): Promise<Response> =>
+  app.fetch(new Request(`${BASE}${path}`, { method, body: body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body), headers: { 'content-type': 'application/json', ...(headers ?? await asAdmin()) } }));
+const list = async (path: string): Promise<Player[]> => ((await (await call('GET', path)).json()) as PlayersPage).players;
+const NEW = { model: 'openai/gpt-6.1-terra', label: 'GPT-6.1 Terra', vendor: 'OpenAI', tier: 'cheap' };
+
+describe('players', () => {
+  it('starts with the seeded models, strongest tier first, and shows anyone only the enabled ones', async () => {
+    const all = await list('/api/admin/players');
+    expect(all).toHaveLength(15);
+    expect(all.map((p) => p.tier)).toEqual([...all.map((p) => p.tier)].sort((a, b) => ['frontier', 'mid', 'cheap'].indexOf(a) - ['frontier', 'mid', 'cheap'].indexOf(b)));
+    const opus = all.find((p) => p.model === 'anthropic/claude-opus-5.5')!;
+    expect(opus).toMatchObject({ repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null });
+    const glm = all.find((p) => p.model === 'z-ai/glm-5.3')!;
+    expect(glm.enabled).toBe(false);
+    expect(glm.note).toMatch(/OpenCode/);
+    const open = await list('/api/players');
+    expect(open).toHaveLength(14);
+    expect(open.some((p) => p.model === 'z-ai/glm-5.3')).toBe(false);
+    expect((await call('GET', '/api/players', undefined, {})).status).toBe(200);
+    expect((await call('POST', '/api/players', NEW)).status).toBe(405);
+  });
+
+  it('keeps every admin call behind Cloudflare Access', async () => {
+    for (const [method, path] of [['GET', '/api/admin/players'], ['POST', '/api/admin/players'], ['PATCH', '/api/admin/players/minimax-m4'], ['DELETE', '/api/admin/players/minimax-m4']]) {
+      expect((await call(method, path, method === 'GET' || method === 'DELETE' ? undefined : NEW, {})).status, `${method} ${path}`).toBe(401);
+    }
+    expect((await list('/api/players')).some((p) => p.repo === 'minimax-m4')).toBe(true);
+  });
+
+  it('adds, changes and removes a player, keyed by its repository name', async () => {
+    const made = await call('POST', '/api/admin/players', NEW);
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ ...NEW, repo: 'openai-gpt-6-1-terra', enabled: true, note: null });
+    expect((await call('POST', '/api/admin/players', NEW)).status).toBe(409);
+    // A different id that makes the same repository name would share a box.
+    const twin = await call('POST', '/api/admin/players', { ...NEW, model: 'openai/gpt-6-1-terra' });
+    expect(twin.status).toBe(409);
+    expect(((await twin.json()) as { error: string }).error).toMatch(/same repository name/);
+
+    const changed = await call('PATCH', '/api/admin/players/openai-gpt-6-1-terra', { enabled: false, note: 'held back' });
+    expect(changed.status).toBe(200);
+    expect(await changed.json()).toMatchObject({ enabled: false, note: 'held back' });
+    expect((await list('/api/players')).some((p) => p.repo === 'openai-gpt-6-1-terra')).toBe(false);
+    expect(await (await call('GET', '/api/admin/players/openai-gpt-6-1-terra')).json()).toMatchObject({ enabled: false });
+
+    expect((await call('DELETE', '/api/admin/players/openai-gpt-6-1-terra')).status).toBe(204);
+    expect((await call('DELETE', '/api/admin/players/openai-gpt-6-1-terra')).status).toBe(404);
+    expect((await call('PATCH', '/api/admin/players/openai-gpt-6-1-terra', { enabled: true })).status).toBe(404);
+    expect((await call('GET', '/api/admin/players/openai-gpt-6-1-terra')).status).toBe(404);
+    expect((await call('GET', '/api/admin/players/Not_A_Repo')).status).toBe(404);
+    expect((await call('PUT', '/api/admin/players/minimax-m4', {})).status).toBe(405);
+    expect((await call('PUT', '/api/admin/players', {})).status).toBe(405);
+  });
+
+  it('refuses a malformed player', async () => {
+    for (const [body, error] of [
+      [{ ...NEW, model: 'custom-mine/llama' }, /catalogue id/],
+      [{ ...NEW, model: 'no-slash' }, /catalogue id/],
+      [{ ...NEW, tier: 'legendary' }, /tier/],
+      [{ ...NEW, label: '' }, /label/],
+      [{ ...NEW, instructions: 'play aggressively' }, /unknown field "instructions"/],
+      [[], /JSON object/],
+    ] as const) {
+      const response = await call('POST', '/api/admin/players', body);
+      expect(response.status, JSON.stringify(body)).toBe(400);
+      expect(((await response.json()) as { error: string }).error).toMatch(error);
+    }
+    expect((await call('PATCH', '/api/admin/players/minimax-m4', {})).status).toBe(400);
+    expect((await call('PATCH', '/api/admin/players/minimax-m4', { enabled: 'yes' })).status).toBe(400);
+  });
+
+  it('parses bodies', () => {
+    expect(parseCreatePlayer({ ...NEW, enabled: false, note: ' x ' })).toEqual({ ...NEW, enabled: false, note: 'x' });
+    expect(parseUpdatePlayer({ label: 'L', vendor: 'V', tier: 'mid', note: null })).toEqual({ label: 'L', vendor: 'V', tier: 'mid', note: null });
+    expect(() => parseUpdatePlayer({ model: 'a/b' })).toThrow(/unknown field/);
+  });
+});
