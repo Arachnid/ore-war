@@ -9,8 +9,10 @@ import { UPDATE_PRIORITY } from 'pixi.js';
 import { replayDigest } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
+import { CutNotes } from './cut-notes';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
+import { AHEAD_SECONDS } from './sight';
 import { CELL } from './sprites';
 
 const STYLE = `
@@ -34,6 +36,8 @@ const STYLE = `
 const MAX_FRAME_MS = 250;
 /** A recording waits this long at most for a faction's view of the first frame before it starts regardless. */
 const START_WAIT_MS = 10_000;
+/** Faction views worked out before a recording starts, at most: the first frame of every shot, and what is left for the frames after. */
+const WARM_VIEWS = 600;
 const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 
 /** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. */
@@ -57,6 +61,11 @@ export class DirectorView {
   private applied = { ms: -1, playing: false };
   /** A recording is waiting to start, until this time at the latest. */
   private startBy: number | null = null;
+  /** Faction views for the shots of a recording are still being worked out (see `warm`). */
+  private warming = false;
+  /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
+  private notes: CutNotes;
+  private tick = () => this.frame();
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false) {
     const style = document.createElement('style');
@@ -83,27 +92,54 @@ export class DirectorView {
     this.label.id = 'cut-where'; this.label.className = 'mono';
     this.bar.append(this.playButton, restart, this.scrub, this.label);
     stage.append(this.card, this.caption, this.bar);
+    this.notes = new CutNotes(ctl, director.file, this.caption);
     if (record) {
       // Everything but the map goes; the map takes the page.
       document.body.classList.add('record');
       scene.app.resize();
     }
     // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
-    scene.app.ticker.add(() => this.frame(), undefined, UPDATE_PRIORITY.HIGH);
+    scene.app.ticker.add(this.tick, undefined, UPDATE_PRIORITY.HIGH);
     this.frame();
   }
 
   /** Start the cut. For a recording: as soon as the first frame's view (if it is a faction's) has been worked out. */
   start(): void {
-    if (this.record) this.startBy = performance.now() + START_WAIT_MS;
+    if (this.record) { this.startBy = performance.now() + START_WAIT_MS; this.warm(); }
     else this.director.play();
+  }
+
+  /** Ask now for each faction's view of the start of every shot that shows one, so that it is there when the
+   *  shot begins and the cut between two shots shows no frames of fog while the re-simulation answers. For a
+   *  shot that plays, as many frames as the viewer would ask ahead for at its speed, while WARM_VIEWS lasts. */
+  private warm(): void {
+    const asked = new Set<string>(), jobs: Promise<void>[] = [];
+    let left = WARM_VIEWS;
+    for (const shot of this.director.file.shots) {
+      const key = `${shot.view}:${shot.from}`;
+      if (typeof shot.view !== 'number' || asked.has(key)) continue;
+      asked.add(key);
+      const count = Math.max(1, Math.min(left, shot.to - shot.from + 1, Math.ceil(shot.speed * AHEAD_SECONDS)));
+      left -= count;
+      jobs.push(this.scene.sight.warm(shot.view, shot.from, count));
+    }
+    this.warming = jobs.length > 0;
+    void Promise.allSettled(jobs).then(() => { this.warming = false; });
+  }
+
+  /** Take the cut off the page, as when another is to play in its place. The viewer stays as it is. */
+  destroy(): void {
+    this.scene.app.ticker.remove(this.tick);
+    this.director.pause();
+    for (const el of [this.card, this.caption, this.bar]) el.remove();
+    this.notes.destroy();
   }
 
   /** Once per drawn frame: move the cut on by the time that has passed and make the viewer show it. */
   private frame(): void {
     const now = performance.now(), passed = now - this.lastFrameAt, was = this.director.playing;
     this.lastFrameAt = now;
-    if (this.startBy !== null && (!this.scene.sight.now().waiting || now >= this.startBy)) { this.startBy = null; this.director.play(); }
+    if (this.startBy !== null && ((!this.warming && !this.scene.sight.now().waiting) || now >= this.startBy)) { this.startBy = null; this.director.play(); }
     // A recording keeps to the clock whatever a frame took, so that it ends when it should.
     else if (was) this.director.advance(this.record ? passed : Math.min(passed, MAX_FRAME_MS));
     const s = this.director.state;
@@ -165,6 +201,7 @@ export class DirectorView {
     this.bar.dataset.phase = s.phase;
     this.bar.dataset.shot = String(s.shot);
     this.bar.dataset.notes = s.notes.join(',');
+    this.notes.show(s.phase === 'title' ? [] : s.notes); // after the caption, which the card sits above
   }
 }
 

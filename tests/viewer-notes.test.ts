@@ -158,7 +158,7 @@ describe('viewer: notes', () => {
     const box = page.locator('#tl-menu input[data-notes]');
     expect(await box.isChecked()).toBe(true);
     await box.uncheck();
-    expect(await row.isHidden()).toBe(true);
+    await row.waitFor({ state: 'hidden' }); // at the next frame drawn
     expect(await arena('a.controller.notes.marks')).toBe(false);
     expect(await marks()).toBe(all);
     // filtering events leaves the notes' box alone, and the other way about
@@ -167,15 +167,15 @@ describe('viewer: notes', () => {
     expect(await arena('a.controller.state.timeline.hideKinds')).toEqual(['wake']);
     await page.locator('#tl-menu input[data-kind=wake]').check();
     await box.check();
-    expect(await row.isVisible()).toBe(true);
+    await row.waitFor({ state: 'visible' });
     expect(await marks()).toBe(all);
     expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
     await page.locator('#tl-filter').click();
     // a script can do the same
     await arena('a.controller.setNoteMarks(false)');
-    expect(await row.isHidden()).toBe(true);
+    await row.waitFor({ state: 'hidden' });
     await arena('a.controller.setNoteMarks(true)');
-    expect(await row.isVisible()).toBe(true);
+    await row.waitFor({ state: 'visible' });
   });
 
   it('choosing a note goes to its tick and marks its units and cells on the map', async () => {
