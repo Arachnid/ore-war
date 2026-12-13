@@ -174,6 +174,13 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **Tests:** the block mesher and the ink are tested without a browser; the browser tests of the 2D map all still pass, changed in one line (which reached into PixiJS for the fog layer), and one new test covers what is 3D: perspective, the ground under the pointer when dragging and zooming, and a unit drawn with its ring.
 - **Revisit if:** frame rate suffers on big maps with hundreds of units (share one instanced mesh per design), or the page's size matters (the viewer's script is about 190 kB gzipped with three.js in it).
 
+### A camera that turns and tilts (step 8)
+- **Chosen:** the camera's state gains `yaw` (degrees round the point it looks at; 0 looks north from the south, 90 looks east from the west; kept to -180..180) and `tilt` (degrees above the ground, 20 to 89, 58 to start). `setCamera(x, y, zoom)` keeps the angle and `setAngle(yaw, tilt)` keeps the point and zoom, so everything that moved the camera before still works and leaves the angle alone.
+- **Controls:** drag with the right button, or Shift and the left, to turn (across) and tilt (up and down); Q and E turn by 15 degrees, R and T tilt by 8; Shift+N puts north at the top again and fits the map. A link can open turned: `?yaw=45&tilt=35`.
+- **[call]** Tilt stops at 20 degrees: lower, and the far edge of the view runs off to the horizon, where the minimap's outline of the view and "fit" stop meaning much. It stops at 89 so that "up the page" is always defined.
+- **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
+- **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
+
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).
 - **A look never fails a call.** What does not fit is repaired, and the result lists the repairs. Input that is no look at all leaves the design with its default look and says so.
