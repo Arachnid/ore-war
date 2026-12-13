@@ -69,6 +69,30 @@ function page(source: string, fromLine: unknown, room: number): string | ToolRes
   return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
 }
 
+/** The most edits one edit_design call takes. */
+const MAX_EDITS = 20;
+
+/** A source with a list of exact replacements made in order: the result and how many places changed, or why an edit does not apply. */
+export function applyEdits(source: string, edits: unknown[], name: string): { source: string; count: number } | string {
+  let count = 0;
+  for (let i = 0; i < edits.length; i++) {
+    const e = edits[i] as { old_string?: unknown; new_string?: unknown; replace_all?: unknown } | null, at = `edit ${i + 1}: `;
+    if (!e || typeof e !== 'object' || typeof e.old_string !== 'string' || !e.old_string) return `${at}old_string must be a non-empty string`;
+    if (typeof e.new_string !== 'string') return `${at}new_string must be a string (empty to delete the text)`;
+    if (e.old_string === e.new_string) return `${at}old_string and new_string are the same`;
+    const parts = source.split(e.old_string), found = parts.length - 1;
+    if (!found) return `${at}old_string was not found in "${name}". It must match the saved source exactly, spaces and line breaks included; get_design shows the source.`;
+    if (found > 1 && e.replace_all !== true) {
+      let line = 1;
+      const lines = parts.slice(0, -1).map((p) => { line += p.split('\n').length - 1; const l = line; line += (e.old_string as string).split('\n').length - 1; return l; });
+      return `${at}old_string is found ${found} times in "${name}" (lines ${lines.slice(0, 8).join(', ')}${lines.length > 8 ? ', …' : ''}). Give more of the text around the one you mean, or set replace_all to change every one.`;
+    }
+    source = parts.join(e.new_string);
+    count += found;
+  }
+  return { source, count };
+}
+
 export class ToolExecutor {
   ended = false;
   /** Commands accepted during the current wake-up, in order. */
@@ -170,6 +194,14 @@ export class ToolExecutor {
     return { text: `${said}\nPicture (if you can see images): a close-up, then at map size facing two ways. Team colour shown: ${FACTION_COLOUR_NAMES[team % FACTION_COLOUR_NAMES.length]}${this.link ? '' : ', a stand-in until a match assigns yours'}.`, png };
   }
 
+  /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
+  private summary(d: SavedDesign): string {
+    const s = designStats(d.parts!);
+    const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
+    return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale;
+  }
+
   // ---------- the tools ----------
 
   private build(): Tool[] {
@@ -185,10 +217,23 @@ export class ToolExecutor {
           const d = this.lib.designs.get(a.name as string)!;
           if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
-          const s = designStats(d.parts);
-          const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
-          return ok(`saved "${d.name}": cost ${r.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
-            (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + '. Bots already built keep the old version until reflashed.' + stale + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+        },
+      },
+      {
+        def: { name: 'edit_design', description: `Change part of a saved design's source without sending the rest: each edit replaces old_string with new_string, then the result is compiled and saved under the same name, with its parts and look as they are. old_string must match the saved source exactly (spaces and line breaks included) and be found once, unless replace_all is true, which changes every place it is found. Edits are made in order and all of them or none: if one does not apply, or the result does not compile, the design stays as it was. Up to ${MAX_EDITS} edits a call.`,
+          schema: obj({ name: STR, edits: { type: 'array', minItems: 1, maxItems: MAX_EDITS, items: obj({ old_string: STR, new_string: STR, replace_all: { type: 'boolean' } }, ['old_string', 'new_string']) } }, ['name', 'edits']) },
+        run: async (a) => {
+          const d = typeof a.name === 'string' ? this.lib.designs.get(a.name) : undefined;
+          if (!d) return err(`no design named "${String(a.name)}" in your library. Saved: ${[...this.lib.designs.keys()].join(', ') || 'none'}`);
+          if (!Array.isArray(a.edits) || a.edits.length < 1 || a.edits.length > MAX_EDITS) return err(`edits must be a list of 1 to ${MAX_EDITS} edits, each { old_string, new_string }`);
+          const r = applyEdits(d.source, a.edits, d.name);
+          if (typeof r === 'string') return err(`not edited. ${r}`);
+          const s = await this.lib.save(d.name, d.kind, d.parts, r.source);
+          if (!s.ok) return err(`not saved: "${d.name}" is as it was.\n${s.error}`);
+          const now = this.lib.designs.get(d.name)!;
+          const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
+          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.`);
         },
       },
       {

@@ -4,8 +4,15 @@ on:
     branches: [master, poc]
   pull_request:
 jobs:
+  # The suite is CPU-bound and took ten minutes on one runner, so it is split over four. Each shard records
+  # its results and coverage in a blob; the coverage job below merges them and holds the thresholds.
   test:
+    name: test (${{ matrix.shard }}/4)
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -14,8 +21,40 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install --with-deps chromium
+      - run: npm run coverage:shard -- --shard=${{ matrix.shard }}/4
+      - uses: actions/upload-artifact@v4
+        with:
+          name: blob-${{ matrix.shard }}
+          path: .vitest/blob
+          include-hidden-files: true
+          retention-days: 1
+  coverage:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: blob-*
+          path: .vitest/blob
+          merge-multiple: true
+      # Runs no tests: reports every shard's results as one run, and fails below the coverage thresholds.
+      - run: npm run coverage:merge
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
       - run: npx tsc --noEmit
-      - run: npm run coverage
       # The hosted app's Worker and Durable Object, in the Workers runtime with local D1 and R2 (no account needed).
       - run: npm run typecheck:cloud
       - run: npm run test:cloud
