@@ -5,13 +5,11 @@
 // acting only through the controller. While the cut is paused the explorer is the viewer's own again.
 // A shots file is written by a model: its title and narration go on the page as text, never as HTML.
 // The elements and their styles are made here, so the page itself does not change.
-import { UPDATE_PRIORITY } from 'pixi.js';
 import { replayDigest } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import type { ReplayModel } from './model';
-import type { Scene } from './scene';
-import { CELL } from './sprites';
+import { CELL, type Scene } from './scene';
 
 const STYLE = `
   #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; gap: 10px; padding: 0 8%; text-align: center; background: rgba(14, 16, 19, 0.84); pointer-events: none; }
@@ -86,10 +84,10 @@ export class DirectorView {
     if (record) {
       // Everything but the map goes; the map takes the page.
       document.body.classList.add('record');
-      scene.app.resize();
+      scene.resize();
     }
     // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
-    scene.app.ticker.add(() => this.frame(), undefined, UPDATE_PRIORITY.HIGH);
+    scene.beforeFrame(() => this.frame());
     this.frame();
   }
 
@@ -140,7 +138,7 @@ export class DirectorView {
     if (playing) {
       // The controller plays at the shot's speed and the scene moves it on each frame; it is put where the
       // cut's own clock says it should be once that has happened, so the two cannot drift apart.
-      const rate = s.speed / TICKS_PER_SECOND, step = (this.scene.app.ticker.deltaMS / 1000) * s.speed;
+      const rate = s.speed / TICKS_PER_SECOND, step = (this.scene.deltaMS / 1000) * s.speed;
       if (ctl.state.speed !== rate) ctl.setSpeed(rate);
       if (!ctl.state.playing) { ctl.goTo(s.tick); ctl.play(); }
       ctl.time = s.time - step;
@@ -148,9 +146,9 @@ export class DirectorView {
       if (ctl.state.playing) ctl.pause();
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
     }
-    const { width, height } = this.scene.app.screen, map = this.model.map;
+    const { width, height } = this.scene.screen, map = this.model.map;
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
-    const cam = resolveCamera(s.camera, { width, height, cell: CELL }, map, unit), have = ctl.state.camera;
+    const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
 
     // Text from the shots file: as text.

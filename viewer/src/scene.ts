@@ -96,6 +96,9 @@ export class Scene {
   private canvas!: HTMLCanvasElement;
   private host!: HTMLElement;
   private frames: (() => void)[] = [];
+  private befores: (() => void)[] = [];
+  /** How long the frame being drawn follows the one before it, in milliseconds. */
+  deltaMS = 0;
   private sized = '';
 
   constructor(private model: ReplayModel, private ctl: Controller, readonly sight: SightFeed = new SightFeed(ctl)) {}
@@ -138,8 +141,10 @@ export class Scene {
     this.pointer();
     let last = performance.now();
     const frame = (now: number) => {
-      this.ctl.advance(now - last);
+      this.deltaMS = now - last;
       last = now;
+      for (const f of this.befores) f();
+      this.ctl.advance(this.deltaMS);
       this.resize();
       this.draw();
       for (const f of this.frames) f();
@@ -150,6 +155,8 @@ export class Scene {
     requestAnimationFrame(frame);
   }
 
+  /** Call `f` once for each frame, before the map moves the match on and draws it: for what decides what the frame shows. */
+  beforeFrame(f: () => void): void { this.befores.push(f); }
   /** Call `f` once for each frame drawn, after the map has put everything where it is for that frame. */
   onFrame(f: () => void): void { this.frames.push(f); }
 
@@ -179,10 +186,17 @@ export class Scene {
   }
 
   /** The zoom at which the whole map fits the view. */
-  fitZoom(): number {
-    const { width, height } = this.screen, m = this.model.map;
-    // The far edge of the map is drawn smaller than the near one, and the tilt squeezes its depth.
-    return Math.min(width / (m.width * CELL), height / (m.height * CELL * Math.sin((TILT * Math.PI) / 180))) * 0.9;
+  fitZoom(): number { return this.fitBox(this.model.map.width, this.model.map.height); }
+  /**
+   * The zoom at which a part of the map so many cells across and down fits the view when the camera looks at its
+   * middle, with a little room to spare. The camera is taken as it stands, from the south at 58 degrees: the near
+   * edge is the one drawn largest, so it is the near edge that has to fit, and the tilt squeezes the depth.
+   */
+  fitBox(cols: number, rows: number): number {
+    const { width, height } = this.screen, t = (TILT * Math.PI) / 180, room = 0.94;
+    const reach = height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL); // how far off the camera is at zoom 1, in cells
+    const near = (rows / 2) * Math.cos(t); // how much nearer the near edge is than the middle
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (cols * CELL * reach + width * room * near), (height * room * reach) / (rows * Math.sin(t) * CELL * reach + height * room * near)));
   }
 
   /** Where a point of the world is on the map's part of the page, in CSS pixels from its top left. */

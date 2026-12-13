@@ -109,7 +109,7 @@ const SAMPLER = `(() => { const wait = () => {
   const a = window.__arena;
   if (!a || !a.director) { requestAnimationFrame(wait); return; }
   window.__samples = [];
-  a.scene.app.ticker.add(() => {
+  a.scene.onFrame(() => {
     const s = a.director.director.state, c = a.controller.state, cap = document.getElementById('cut-caption'), card = document.getElementById('cut-title');
     window.__samples.push({ at: performance.now(), ms: s.ms, phase: s.phase, shot: s.shot, want: s.tick, tick: c.tick, playing: c.playing, speed: c.speed,
       cam: { ...c.camera }, view: c.view, selected: c.selected, inspector: c.inspector,
@@ -145,7 +145,7 @@ describe('viewer, director', () => {
     // Nothing but the map, the title card and (later) the caption.
     for (const id of ['top', 'transport', 'hud', 'cut-bar', 'inspector', 'viewnote', 'resim', 'agents', 'message']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
     expect(await page.locator('#map').boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
-    expect(await arena('[a.scene.app.screen.width, a.scene.app.screen.height]')).toEqual([1280, 800]);
+    expect(await arena('[a.scene.screen.width, a.scene.screen.height]')).toEqual([1280, 800]);
     await until('d.director.state.shot >= 1');
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-director.png') });
@@ -311,12 +311,14 @@ describe('viewer, director', () => {
     expect(await page.locator('#cut-title').isVisible()).toBe(false);
     expect(await page.locator('#cut-caption').innerText()).toBe('A corner of the map.');
     expect(await arena('d.director.state.phase')).toBe('shot');
-    const size = await arena<{ width: number; height: number }>('({ width: a.scene.app.screen.width, height: a.scene.app.screen.height })');
+    const size = await arena<{ width: number; height: number }>('({ width: a.scene.screen.width, height: a.scene.screen.height })');
     const rect = await cam();
     expect(rect).toMatchObject({ x: 10, y: 5 });
-    expect(rect.zoom).toBeCloseTo(Math.min(8, Math.min(size.width / (12 * 32), size.height / (6 * 32)) * 0.96));
+    // The map is seen at a tilt, which squeezes its depth: the zoom that fits is the scene's own, a little closer than a flat map's.
+    expect(rect.zoom).toBeCloseTo(await arena<number>('a.scene.fitBox(12, 6)'));
+    expect(rect.zoom).toBeGreaterThan(Math.min(size.width / (12 * 32), size.height / (6 * 32)) * 0.9);
     // The rectangle's corners are on the page, inside the map's part of it.
-    const corners = await arena<{ x: number; y: number }[]>('[a.scene.screenOf(3.5, 1.5), a.scene.screenOf(15.5, 7.5)]');
+    const corners = await arena<{ x: number; y: number }[]>('[a.scene.screenOf(3.5, 1.5), a.scene.screenOf(15.5, 7.5), a.scene.screenOf(3.5, 7.5), a.scene.screenOf(15.5, 1.5)]');
     const box = (await page.locator('#map').boundingBox())!;
     for (const p of corners) { expect(p.x).toBeGreaterThanOrEqual(box.x); expect(p.x).toBeLessThanOrEqual(box.x + box.width); expect(p.y).toBeGreaterThanOrEqual(box.y); expect(p.y).toBeLessThanOrEqual(box.y + box.height); }
     await go(1);
@@ -332,7 +334,7 @@ describe('viewer, director', () => {
     await go(4);
     await page.evaluate(`(() => {
       const a = window.__arena; window.__off = [];
-      a.scene.app.ticker.add(() => {
+      a.scene.onFrame(() => {
         const c = a.controller, t = c.state.tick, u = a.model.unit(t, ${mover.id}), n = a.model.unit(t + 1, ${mover.id}) || u, f = c.state.playing ? Math.max(0, Math.min(1, c.time - t)) : 0;
         window.__off.push({ tick: t, playing: c.state.playing, dx: c.state.camera.x - (u.x + (n.x - u.x) * f + 0.5), dy: c.state.camera.y - (u.y + (n.y - u.y) * f + 0.5) });
       });
