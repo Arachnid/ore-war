@@ -134,7 +134,9 @@ export const HARNESS = {
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
   // simulate_match in prep: full practice matches with nobody awake. runs is per prep session.
-  simulate: { runs: 12, defaultTicks: 3000, maxTicks: 6000, timelineRows: 12, samples: 6, logLines: 12 },
+  // updateEvery: the intervals its turn updates are kept at, in wake intervals, shortest first; recordChars: the room
+  // the updates get in the tool's answer (the shortest interval that fits is shown).
+  simulate: { runs: 12, defaultTicks: 3000, maxTicks: 6000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
