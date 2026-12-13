@@ -79,10 +79,13 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     pump();
   }
 
+  const door = runner.door.handler();
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://runner');
     const route = `${req.method} ${url.pathname}`;
     const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };
+    // A dev-box faction's `orewar` commands, during its turns.
+    if (url.pathname.startsWith('/door/')) { req.url = url.pathname.slice('/door'.length) + url.search; return door(req, res); }
     if (route === 'GET /health') return send(res, 200, { ok: true, phase: runner.phase, id: runner.id, tick: runner.tick } satisfies HealthReply);
     if (route === 'POST /match') {
       createMatch(req, res).catch((e) => { log(`internal error: ${String((e as Error)?.stack ?? e)}`); if (!res.headersSent) refuse(res, 500, 'internal error'); else res.end(); });

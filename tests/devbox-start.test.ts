@@ -1,0 +1,92 @@
+// The dev box's start script (cloud/devbox/start.sh), run here with a local repository, a local store for its disk
+// and a stand-in for OpenCode: a player's first box, then a later box on a fresh machine that gets the disk back.
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+
+const root = mkdtempSync(join(tmpdir(), 'devbox-start-'));
+afterAll(() => rmSync(root, { recursive: true, force: true }));
+const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+async function until(ok: () => boolean, what: string, ms = 30_000): Promise<void> {
+  const end = Date.now() + ms;
+  while (!ok()) {
+    if (Date.now() > end) throw new Error(`timed out waiting for ${what}`);
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+describe('a dev box starting', () => {
+  it('starts a new player on main, each match on its own branch, and keeps its disk from match to match', async () => {
+    const remote = join(root, 'remote.git'), home = join(root, 'home'), work = join(root, 'work'), src = join(root, 'game');
+    git('init', '-q', '--bare', '-b', 'main', remote);
+    mkdirSync(src);
+    symlinkSync(join(__dirname, '../src'), join(src, 'src'));
+    writeFileSync(join(src, 'AGENTS.md'), '# rules for agents\n');
+    let disk: Buffer | null = null;
+    const store = http.createServer((req, res) => {
+      const parts: Buffer[] = [];
+      req.on('data', (c) => parts.push(c));
+      req.on('end', () => {
+        if (req.method === 'PUT') { disk = Buffer.concat(parts); res.writeHead(201).end(); return; }
+        if (disk) res.writeHead(200).end(disk); else res.writeHead(404).end();
+      });
+    });
+    await new Promise<void>((ok) => store.listen(0, '127.0.0.1', ok));
+    const storeUrl = `http://127.0.0.1:${(store.address() as AddressInfo).port}/home.tgz`;
+
+    const boot = (branch: string): { box: ChildProcess; out: () => string; exited: Promise<number | null> } => {
+      mkdirSync(home, { recursive: true });
+      let out = '';
+      const box = spawn('sh', [join(__dirname, '../cloud/devbox/start.sh')], {
+        env: { PATH: `${join(__dirname, '../node_modules/.bin')}:${process.env.PATH}`, HOME: home, OREWAR_BRANCH: branch, OREWAR_REPO_URL: remote, OREWAR_STORE_URL: storeUrl, OREWAR_WORK: work, OREWAR_SRC: src, OREWAR_SERVE: 'sleep 60', GIT_CONFIG_NOSYSTEM: '1' },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      box.stdout!.on('data', (c) => (out += c));
+      box.stderr!.on('data', (c) => (out += c));
+      return { box, out: () => out, exited: new Promise((ok) => box.on('exit', ok)) };
+    };
+    const ready = async (b: ReturnType<typeof boot>, branch: string) => {
+      await until(() => existsSync(join(work, 'AGENTS.md')) || b.box.exitCode !== null, `the box (${b.out()})`);
+      expect(b.box.exitCode, b.out()).toBeNull();
+      await until(() => { try { return !!git('-C', remote, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`); } catch { return false; } }, branch);
+    };
+
+    try {
+      // A new player: the starter setup is pushed to main, and the match works on its own branch made from it.
+      const first = boot('match/1');
+      await ready(first, 'match/1');
+      expect(git('-C', remote, 'show', 'main:orewar.json')).toContain('"designs"');
+      expect(git('-C', work, 'branch', '--show-current')).toBe('match/1');
+      expect(git('-C', work, 'status', '--porcelain')).toBe(''); // AGENTS.md is the game's, not the player's
+      // The agent leaves things lying about, in its repository and in its home.
+      writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
+      writeFileSync(join(home, 'scratch.txt'), 'kept\n');
+      first.box.kill('SIGTERM');
+      expect(await first.exited).toBe(0);
+      expect(first.out()).toContain('saved the disk');
+      expect(disk).not.toBeNull();
+
+      // The next match, on a fresh machine: the disk comes back, the work left lying about is committed on the
+      // branch it was on, and this match starts on a new branch from main.
+      rmSync(work, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+      const second = boot('match/2');
+      await ready(second, 'match/2');
+      expect(second.out()).toContain('put back the disk');
+      expect(readFileSync(join(home, 'scratch.txt'), 'utf8')).toBe('kept\n');
+      expect(git('-C', remote, 'show', 'match/1:idea.ts')).toBe('unfinished');
+      expect(git('-C', work, 'branch', '--show-current')).toBe('match/2');
+      expect(existsSync(join(work, 'idea.ts'))).toBe(false);
+      expect(git('-C', work, 'rev-parse', 'HEAD')).toBe(git('-C', remote, 'rev-parse', 'main'));
+      second.box.kill('SIGTERM');
+      expect(await second.exited).toBe(0);
+    } finally {
+      store.close();
+    }
+  }, 90_000);
+});

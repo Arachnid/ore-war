@@ -424,7 +424,7 @@ describe('the admin endpoint editor', () => {
     await page.locator('#save').click();
     await expect.poll(() => page.locator('#save-state').innerText()).toBe('Saved Llama.');
     expect(api.endpointPatches).toEqual([{ name: 'Llama', key: null }]);
-    expect(await llama.locator('td').nth(1).innerText()).toBe('No');
+    await expect.poll(() => llama.locator('td').nth(1).innerText()).toBe('No'); // the list is fetched again after the save message shows
     await page.locator('#rows tr[data-slug="vllm"]').getByRole('button', { name: 'Turn off vLLM box' }).click();
     await expect.poll(() => page.locator('#rows tr[data-slug="vllm"]').getAttribute('class')).toBe('off');
     expect(api.endpointPatches[1]).toEqual({ enabled: false });

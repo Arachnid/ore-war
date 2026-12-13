@@ -17,6 +17,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
+import { bootBox, releaseBox, repoName } from './devbox';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -60,6 +61,10 @@ interface Commentary {
 const PART_CHARS = 400_000;   // a stored row stays well under the 2 MB row limit even when every character is 3 bytes
 const REPLAY_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 150_000;
+/** A dev box: the Container, the repository's clone, the starter setup for a new player, and OpenCode's server. */
+const BOX_START_MS = 240_000;
+/** How long after the match's hard stop a dev box stops itself, if the room has not stopped it by then. */
+const BOX_SPARE_MS = 10 * 60_000;
 const FINALIZE_ATTEMPTS = 3;
 const FILE_MAX_CHARS = 4_000_000;   // far more than a notes or shots file within its format's bounds can hold
 
@@ -120,6 +125,9 @@ export class MatchRoom extends DurableObject<Env> {
   async start(init: RoomInit): Promise<StartResult> {
     if (this.meta) return { ok: false, status: 409, error: 'this match already exists' };
     const { request } = init;
+    // A player has one box and one repository: it cannot be on both sides of a match.
+    const players = request.factions.filter((f) => f.adapter === 'devbox').map((f) => repoName(f.model ?? ''));
+    if (new Set(players).size < players.length) return { ok: false, status: 400, error: 'a dev-box player can play only one faction in a match' };
     this.meta = {
       id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs,
       map: request.map, seed: request.seed, tickCap: request.rules?.tickCap ?? null, public: init.public,
@@ -133,12 +141,25 @@ export class MatchRoom extends DurableObject<Env> {
     this.starting = true;
     await this.schedule();
     try {
+      // Dev-box factions: each gets its box (its repository checked out, OpenCode running) and starts from the
+      // setup on its repository's main branch. The box and the runner are told the same door token.
+      if (request.factions.some((f) => f.adapter === 'devbox')) {
+        await Promise.all(request.factions.map(async (f, i) => {
+          if (f.adapter !== 'devbox') return;
+          const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
+          // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
+          const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
+          const { url, branch, setup } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          f.box = { url, token, setup, branch };
+        }));
+      }
       await timeout(this.runner(init.id).start(request), START_TIMEOUT_MS, 'starting the runner');
     } catch (e) {
       this.starting = false;
       if (e instanceof RunnerError && e.status >= 400 && e.status < 500) {
         // The runner refused the request (unknown map, a base URL it will not call...). Nothing happened: forget the room.
         await this.runner(init.id).shutdown().catch(() => {});
+        await Promise.all(request.factions.map((f) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', init.id).catch(() => {}) : undefined)));
         this.meta = undefined;
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
@@ -556,6 +577,7 @@ export class MatchRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
+    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
   }
 
   // ---- The clock ----

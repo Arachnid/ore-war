@@ -3,6 +3,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { debriefPrompt } from '../src/devbox/debrief';
 import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -132,6 +133,41 @@ describe('agents outside the process', () => {
     const w = await throwing.wake(obs, fakeTools());
     expect(w.skipped).toBe('harness failed: crashed');
     expect(w.tokens).toEqual({ input: 0, output: 0 });
+  });
+
+  it('debriefs once the match is over, with the game closed, ending at its time limit or a stop', async () => {
+    const slot = door.slot();
+    const waits = harness(async (_p, signal) => { await new Promise((ok) => signal.addEventListener('abort', ok)); return { error: 'aborted' }; });
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: waits });
+    expect((await agent.debrief('over', 20)).late).toBe(true);
+    const stop = new AbortController();
+    const going = agent.debrief('over', 30_000, stop.signal);
+    stop.abort();
+    expect(await going).toMatchObject({ late: false, error: 'aborted' });
+    stop.abort();
+    expect((await agent.debrief('over', 30_000, stop.signal)).late).toBe(false); // already stopped: over at once
+    let game = '';
+    const done = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => { game = (await sh(slot, 'ping')).out; return { usage: { calls: 1 } as never }; }) });
+    expect(await done.debrief('over', 30_000)).toMatchObject({ late: false, usage: { calls: 1 } });
+    expect(game).toMatch(/not your turn/);
+    const throwing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => { throw new Error('crashed'); } } });
+    expect((await throwing.debrief('over', 30_000)).error).toBe('crashed');
+  });
+});
+
+describe('the debrief', () => {
+  const result = { ticks: 900, ranking: [1, 0], places: [1, 0], skippedWakeUps: 0 };
+  it('tells the agent how the match went and what to keep', () => {
+    const lost = debriefPrompt({ result, me: 0, names: ['red', 'blue'], branch: 'match/x', minutes: 5 });
+    expect(lost).toMatch(/after 900 ticks\. You placed 2nd of 2; blue won\./);
+    expect(lost).toContain('`match/x`');
+    expect(lost).toContain('NOTES.md');
+    expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
+    expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
+    expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);
+    expect(debriefPrompt({ result: { ...result, places: [0, 2, 2, 1], ranking: [0, 3, 1, 2], stopped: 'spend-cap' }, me: 1, names: ['a', 'b', 'c', 'd'], minutes: 5 })).toMatch(/3rd of 4 \(shared\); a won\. It was ended early: the spending limit/);
+    expect(debriefPrompt({ result: { ...result, stopped: 'stop-requested' }, me: 1, names: ['a', 'b'], minutes: 5 })).toMatch(/ended early\.$/m);
+    expect(debriefPrompt({ result: { ...result, places: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], ranking: [] }, me: 10, names: Array(12).fill('x'), minutes: 5 })).toMatch(/11th of 12/);
   });
 });
 

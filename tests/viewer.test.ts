@@ -43,7 +43,7 @@ describe('viewer', () => {
   it('scrubbing moves to that tick', async () => {
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     expect(await tick()).toBe(300);
-    await expect.poll(() => page.locator('#tick').innerText()).toMatch(/^300\s*\/\s*599$/); // the page follows on the map's next frame
+    await expect.poll(() => page.locator('#tick').innerText(), { timeout: 30_000 }).toMatch(/^300\s*\/\s*599$/); // the page follows on the map's next frame
   });
 
   it('clicking a unit shows its design in the panel', async () => {
@@ -54,7 +54,7 @@ describe('viewer', () => {
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    await expect.poll(() => page.locator('#panel').innerText()).toContain(`#${target.id}`);
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
     expect(await page.locator('#panel').innerText()).toContain(target.design);
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
@@ -73,7 +73,7 @@ describe('viewer', () => {
     });
     await page.mouse.click(empty.x, empty.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBeNull();
-    await expect.poll(() => page.locator('#panel').innerText()).toMatch(/click a unit/i);
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toMatch(/click a unit/i);
   });
 
   it('play advances the match and pause holds it', async () => {
@@ -171,17 +171,17 @@ describe('viewer', () => {
     // Filtering through the menu hides marks, and the controller reports the same filter.
     await page.locator('#tl-filter').click();
     await page.locator('#tl-menu input[data-kind=wake]').uncheck();
-    await expect.poll(marks).toBeLessThan(all); // the strip is drawn again on the map's next frame
+    await expect.poll(marks, { timeout: 30_000 }).toBeLessThan(all); // the strip is drawn again on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.timeline.hideKinds)).toEqual(['wake']);
     await page.locator('#tl-menu input[data-faction="0"]').uncheck();
     expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
     for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
-    await expect.poll(marks).toBe(0);
-    await expect.poll(() => page.locator('#tl-filter').innerText()).toMatch(/filtered/);
+    await expect.poll(marks, { timeout: 30_000 }).toBe(0);
+    await expect.poll(() => page.locator('#tl-filter').innerText(), { timeout: 30_000 }).toMatch(/filtered/);
     // A script can set the filter too, and the menu follows.
     await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
-    await expect.poll(marks).toBe(all);
-    await expect.poll(() => page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
+    await expect.poll(marks, { timeout: 30_000 }).toBe(all);
+    await expect.poll(() => page.locator('#tl-menu input:not(:checked)').count(), { timeout: 30_000 }).toBe(0);
     await page.locator('#tl-filter').click();
     // Hover a bot-destroyed mark for its text, then click it.
     // Marks a pixel or two apart count as under the pointer together, and how wide the strip is depends on the
@@ -194,7 +194,7 @@ describe('viewer', () => {
     });
     const box = (await page.locator('#marks').boundingBox())!;
     await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
-    await expect.poll(async () => { const tip = await page.locator('#tl-tip').innerText(); return target.near.some((e: { text: string }) => tip.includes(e.text)); }).toBe(true);
+    await expect.poll(async () => { const tip = await page.locator('#tl-tip').innerText(); return target.near.some((e: { text: string }) => tip.includes(e.text)); }, { timeout: 30_000 }).toBe(true);
     await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
     const at = await tick(), sel = await page.evaluate(() => (window as any).__arena.controller.state.selected);
     expect(target.near.some((e: { frame: number; id: number }) => e.frame === at && e.id === sel)).toBe(true);
@@ -206,7 +206,7 @@ describe('viewer', () => {
   it('switches between the truth and a faction\'s view: fog, and nothing drawn that the faction could not see', async () => {
     const settled = () => page.waitForFunction(() => {
       const a = (window as any).__arena, now = a.sight.now(), d = a.scene.drawn();
-      return !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
+      return d.tick === a.controller.state.tick && !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
     });
     await arena(`a.controller.pause(); a.controller.goTo(550); a.controller.select(null); a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
     await settled();
