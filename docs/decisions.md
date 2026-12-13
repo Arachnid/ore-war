@@ -41,6 +41,26 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **It spends money, so nothing runs it automatically,** and it was not run against live models when written: that waits for the owner's word. Its sheet is what the owner signs off before viewer work starts.
 - **Revisit if:** a prompt change to the Looks section is proposed (run it before and after), or a new model joins the roster.
 
+## 2026-12-13: M4 commentary
+
+Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per feature, merged on green. Calls made without the owner, all open to change:
+
+- **[call]** Narration is captions only (and a WebVTT file beside a video). Spoken narration needs a text-to-speech service and a key.
+- **[call]** Video is rendered from the command line (`arena render`), not on the hosted platform: a container that records a browser is a second, heavier image, and the cut already plays in the match page.
+- **[call]** Notes and shots are separate JSON files tied to a replay by the SHA-256 of its uncompressed bytes. A replay is never rewritten and `arena verify` does not read them. A file for another replay is refused.
+- **[call]** Validation is strict: text over its limit, a bad kind or a duplicate id refuses the file; only unknown fields and wrong order are fixed, with a warning.
+- **[call]** A counterfactual removes delivery, not sending: the sender still pays and the record still shows the signal. Agents are not asked again; their recorded commands are applied at their recorded ticks. At most 300 ticks.
+- **[call]** `Match.drop` is the one simulator hook this needed. It is null in play and outside the snapshot and the state hash.
+- **[call]** The commentator's default budgets: 200 tool calls, 150,000 output tokens, $15 (command line) or $5 by default and $15 at most (hosted). At most 60 notes and 40 shots. The prompt asks for 6 to 20 shots and 2 to 6 minutes but does not enforce it.
+- **[call]** An unfinished commentary still writes its valid notes and shots; the command exits 1 and only the report says it was unfinished.
+- **[call]** The title card adds its own reading time to a cut. A fixed camera centres on the middle of its cell. In a recording the inspector stays hidden, so `select` shows only the selection ring.
+- **[call]** Hosted: commentary is asked for when the match is made, with its own model and key (held in memory, never stored). The replay and result are saved before the commentary starts, so a failed commentary costs only itself. A match stopped by hand gets none. It cannot be asked for later, because the key is gone.
+- **[call]** Recording uses Playwright's screencast, which needs Playwright 1.59 or later; VP8, 25 frames a second, real time. The file can run up to a second past the cut.
+- **Revisit:** the analyst has its own transcript reader and first-contact rule, like the viewer's, because the runner image copies only `src/`; moving the shared parts into `src/` would remove the copy.
+- **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
+- **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
+- **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
@@ -185,23 +205,3 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **[call]** Only the map and the minimap change. The unit panel, event list, timeline, inspector and agent panel stay the truth; a hidden unit cannot be clicked, but one selected before the switch (or by a script) still shows its true details in the panel.
 - **[call]** A view more than 20 frames from the tick shown is not drawn (fog only, "re-simulating…"). During playback the viewer asks ahead in runs of up to 64 frames, and the worker puts requests before its background hash check (which waits until 250 ms have passed without one).
 - **Revisit:** shots, blasts and radio in the last few frames are filtered by the current frame's view, not the view at the frame they happened; the faction view's `frame`/`tick` in ghosts and deposits are simulator tick counts (as in the report), one more than the viewer's frame number.
-
-## 2026-12-13: M4 commentary
-
-Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per feature, merged on green. Calls made without the owner, all open to change:
-
-- **[call]** Narration is captions only (and a WebVTT file beside a video). Spoken narration needs a text-to-speech service and a key.
-- **[call]** Video is rendered from the command line (`arena render`), not on the hosted platform: a container that records a browser is a second, heavier image, and the cut already plays in the match page.
-- **[call]** Notes and shots are separate JSON files tied to a replay by the SHA-256 of its uncompressed bytes. A replay is never rewritten and `arena verify` does not read them. A file for another replay is refused.
-- **[call]** Validation is strict: text over its limit, a bad kind or a duplicate id refuses the file; only unknown fields and wrong order are fixed, with a warning.
-- **[call]** A counterfactual removes delivery, not sending: the sender still pays and the record still shows the signal. Agents are not asked again; their recorded commands are applied at their recorded ticks. At most 300 ticks.
-- **[call]** `Match.drop` is the one simulator hook this needed. It is null in play and outside the snapshot and the state hash.
-- **[call]** The commentator's default budgets: 200 tool calls, 150,000 output tokens, $15 (command line) or $5 by default and $15 at most (hosted). At most 60 notes and 40 shots. The prompt asks for 6 to 20 shots and 2 to 6 minutes but does not enforce it.
-- **[call]** An unfinished commentary still writes its valid notes and shots; the command exits 1 and only the report says it was unfinished.
-- **[call]** The title card adds its own reading time to a cut. A fixed camera centres on the middle of its cell. In a recording the inspector stays hidden, so `select` shows only the selection ring.
-- **[call]** Hosted: commentary is asked for when the match is made, with its own model and key (held in memory, never stored). The replay and result are saved before the commentary starts, so a failed commentary costs only itself. A match stopped by hand gets none. It cannot be asked for later, because the key is gone.
-- **[call]** Recording uses Playwright's screencast, which needs Playwright 1.59 or later; VP8, 25 frames a second, real time. The file can run up to a second past the cut.
-- **Revisit:** the analyst has its own transcript reader and first-contact rule, like the viewer's, because the runner image copies only `src/`; moving the shared parts into `src/` would remove the copy.
-- **Revisit:** shots faster than 25 ticks a second skip ticks in a video; a fast shot in a faction's view can outrun the re-simulation and show fog mid-shot.
-- **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
-- **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
