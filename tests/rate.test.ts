@@ -172,7 +172,7 @@ describe('playing a series', () => {
     const sweep = Array.from({ length: 20 }, (_x, i) => game(1, [400, 0], { killedAt: 300 + i }));
     const lost = sweep.map((g) => ({ ...g, result: -1 as const, hp: [0, 400] as [number, number] }));
     const es = [{ id: 'a#1', model: 'a', prep: 'a.json' }, { id: 'b#1', model: 'b', prep: 'b.json' }, { id: 'c#1', model: 'c', prep: 'c.json' }];
-    const s = summarise(es, [{ a: 'a#1', b: 'b#1', ...tally(sweep), games: sweep }, { a: 'c#1', b: 'a#1', ...tally(sweep), games: sweep }, { a: 'b#1', b: 'c#1', ...tally(lost), games: lost }], { maps: [small('m')], seeds: 10 });
+    const s = summarise(es, [{ a: 'a#1', b: 'b#1', ...tally(sweep), games: sweep }, { a: 'c#1', b: 'a#1', ...tally(sweep), games: sweep }, { a: 'b#1', b: 'c#1', ...tally(lost), games: lost }], { maps: ['m'], seeds: 10, firstSeed: 1, ticks: 6000, rules: {} });
     expect(s.models.map((m) => `${m.a} v ${m.b}: ${m.verdict} ${m.series.ahead}-${m.series.even}-${m.series.behind}`)).toEqual(['a v b: ahead 1-0-0', 'a v c: behind 0-0-1', 'b v c: behind 0-0-1']);
     expect(s.entries.find((e) => e.id === 'a#1')).toMatchObject({ n: 40, wins: 20, losses: 20, series: { ahead: 1, even: 0, behind: 1 } });
     const text = describeSeries(s);

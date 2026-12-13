@@ -13,6 +13,9 @@ export interface Env extends LimitVars {
   RUNNER: DurableObjectNamespace;
   ASSETS?: Fetcher;
 
+  /** The owner's secret. A request that sends it (`Authorization: Bearer <token>`) may do what only the owner may:
+   *  add or remove a rated series. Unset, nobody can. */
+  ADMIN_TOKEN?: string;
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */
   IP_HASH_SALT?: string;
   /** The asset served for `/m/:id` (the viewer) and for `/` (the standings). */

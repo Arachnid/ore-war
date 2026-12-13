@@ -1,4 +1,4 @@
-// arena prep | run | rate | view | verify | commentate | render
+// arena prep | run | rate | publish | view | verify | commentate | render
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -15,6 +15,7 @@ import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
 import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
+import { SERIES_LIMITS, parseSeries, seriesListPath, summaryOf, type CreateSeriesResponse } from './server/series';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
@@ -83,6 +84,10 @@ const USAGE = `Usage:
                                                                      play prepared setups against each other over many
                                                                      seeds, both sites and every map, with no model
                                                                      calls; writes series.json and series.md
+  arena publish <out/series.json> --to <https://site> [--token-env <NAME>]
+                                                                     add a played series to a hosted site, where its
+                                                                     pairs count towards the model ratings; the owner's
+                                                                     token is read from ADMIN_TOKEN (or the variable named)
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -333,6 +338,32 @@ async function rate(args: string[], flags: Record<string, string>, log: Log): Pr
   return 0;
 }
 
+/** Send a series file to a hosted site (`POST /api/series`), where its rated pairs count towards the model ratings. */
+async function publish(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const path = args[0];
+  if (!path || !flags.to) throw new UserError(USAGE);
+  if (!existsSync(path)) throw new UserError(`no such series file: ${path}`);
+  let site: URL;
+  try { site = new URL(flags.to); } catch { throw new UserError(`--to must be the address of the site, for example https://ore.example: ${flags.to}`); }
+  if (site.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(site.hostname)) throw new UserError('--to must be an https address: the owner\'s token goes with the request');
+  const text = readFileSync(path, 'utf8');
+  if (text.length > SERIES_LIMITS.bytes) throw new UserError(`${path} is larger than the ${SERIES_LIMITS.bytes} bytes a site takes`);
+  let series;
+  try { series = parseSeries(JSON.parse(text)); } catch (e) { throw new UserError(`${path} is not a series file: ${(e as Error).message}`); }
+  const rated = summaryOf(series).pairs.filter((p) => p.rated).length;
+  if (!rated) log(`note: no pair of this series counts towards the ratings (a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites, between setups of different models)`);
+  const env = flags['token-env'] || 'ADMIN_TOKEN';
+  const token = process.env[env];
+  if (!token) throw new UserError(`environment variable ${env} is not set. It should hold the site owner's token.`);
+  let response: Response;
+  try { response = await fetch(new URL(seriesListPath, site), { method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` }, body: JSON.stringify(series) }); }
+  catch (e) { throw new UserError(`could not reach ${site.origin}: ${(e as Error).message}`); }
+  const body = (await response.json().catch(() => ({}))) as Partial<CreateSeriesResponse> & { error?: string };
+  if (response.status !== 201 || !body.id) throw new UserError(`${site.origin} refused the series (${response.status}): ${String(body.error ?? 'no reason given').split(token).join('[token]')}`);
+  log(`published: ${series.pairs.length} pair(s), ${body.rated} counting towards the ratings  ->  ${new URL(body.url ?? seriesListPath, site).href}`);
+  return 0;
+}
+
 async function verify(args: string[], log: Log): Promise<number> {
   if (!args[0] || !existsSync(args[0])) throw new UserError(`no such replay file: ${args[0] ?? ''}`);
   let replay;
@@ -442,6 +473,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'run') return await run(rest, flags, log);
     if (cmd === 'prep') return await prep(rest, flags, log);
     if (cmd === 'rate') return await rate(rest, flags, log);
+    if (cmd === 'publish') return await publish(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);

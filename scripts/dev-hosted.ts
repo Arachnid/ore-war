@@ -25,7 +25,8 @@ import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/r
 import { BadRequest, validateCreate } from '../cloud/src/validate';
 import { notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
-import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage } from '../src/server/ratings';
+import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage } from '../src/server/ratings';
+import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -45,6 +46,9 @@ export interface HostedOptions {
   keepLinesEvents?: number;
   /** Milliseconds after a match ends before its events are dropped and `/live` answers 410. Default: 10 minutes. */
   liveTailMs?: number;
+  /** The owner's secret, as the Worker's ADMIN_TOKEN: who sends it may add and remove rated series. Default: the
+   *  environment's ADMIN_TOKEN; with none, nobody may. */
+  adminToken?: string;
   log?: (line: string) => void;
 }
 export interface Hosted { url: string; port: number; outDir: string; close(): Promise<void> }
@@ -108,6 +112,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
   const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
   const matches = new Map<string, Match>();
+  /** Rated series, as the Worker keeps them in D1 and R2. */
+  const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
+  const adminToken = o.adminToken ?? process.env.ADMIN_TOKEN ?? '';
   mkdirSync(outDir, { recursive: true });
 
   const json = (res: http.ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void => {
@@ -334,7 +341,44 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   }
 
   /** The ratings from the matches in memory, as the Worker works them out from D1. */
-  const ratings = () => rateAll([...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })));
+  const ratings = () => rateAll([
+    ...[...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })),
+    ...[...series.values()].flatMap((s) => seriesMatches(s.info.id, s.info.created, s.info.summary)),
+  ]);
+
+  /** Rated series: what the Worker's seriesApi does, in memory. */
+  async function seriesApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
+    const method = req.method ?? 'GET';
+    const owner = (): boolean => {
+      const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(adminToken);
+      return wanted.length > 0 && given.length === wanted.length && timingSafeEqual(given, wanted);
+    };
+    if (path === '/api/series') {
+      if (method === 'GET') return json(res, 200, { series: [...series.values()].map((s) => s.info).sort((a, b) => b.created - a.created).slice(0, 50) } satisfies SeriesListPage);
+      if (method !== 'POST') return fail(res, 405, 'method not allowed');
+      if (!owner()) { req.resume(); return fail(res, 403, 'adding a series needs the owner\'s token'); }
+      const body = await readBody(req, SERIES_LIMITS.bytes);
+      let file: SeriesFile;
+      try { file = parseSeries(body); } catch (e) { return fail(res, 400, (e as Error).message); }
+      const id = randomBytes(8).toString('hex'), summary = summaryOf(file);
+      series.set(id, { info: { id, created: Date.now(), summary, fileUrl: seriesFilePath(id) }, file });
+      return json(res, 201, { id, url: seriesPath(id), rated: summary.pairs.filter((p) => p.rated).length } satisfies CreateSeriesResponse);
+    }
+    const found = /^\/api\/series\/([^/]+)(\/[a-z]+)?$/.exec(path);
+    const s = found && SERIES_ID.test(found[1]) ? series.get(found[1]) : undefined;
+    if (!found || !s) return fail(res, 404, found ? 'no such series' : 'not found');
+    const action = found[2];
+    if (action === undefined && method === 'DELETE') {
+      if (!owner()) return fail(res, 403, 'removing a series needs the owner\'s token');
+      series.delete(s.info.id);
+      return json(res, 200, { ok: true });
+    }
+    if (method !== 'GET') return fail(res, 405, 'method not allowed');
+    if (action === undefined) return json(res, 200, s.info);
+    if (action === '/ratings') return json(res, 200, seriesRatingsPage(ratings(), s.info.id));
+    if (action === '/file') return json(res, 200, s.file);
+    fail(res, 404, 'not found');
+  }
 
   async function api(req: http.IncomingMessage, res: http.ServerResponse, path: string, query: URLSearchParams): Promise<void> {
     const method = req.method ?? 'GET';
@@ -343,6 +387,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
       return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
     }
+    if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(req, res, path);
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res);
       if (method === 'GET') return gallery(res);
