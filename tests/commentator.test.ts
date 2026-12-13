@@ -15,29 +15,13 @@ import { validateNotes, replayDigest as notesDigest } from '../src/commentary/no
 import { commentatorPrompt } from '../src/commentary/prompt';
 import { SHOT_LIMITS, cutMs, validateShots } from '../src/commentary/shots';
 import { HARNESS, RULES } from '../src/config';
-import type { Block, CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
+import type { Block, CompleteRequest } from '../src/harness/adapters/types';
 import { scrubber } from '../src/harness/match';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
+import { Scripted, say, use, type Step } from './fixtures/commentary-script';
 import { signalMatch } from './fixtures/signal-match';
 
-type Step = Block[] | Error | ((req: CompleteRequest) => Block[]);
-/** A model that plays a fixed list of replies, then says "done" for ever. */
-class Scripted implements ModelAdapter {
-  requests: CompleteRequest[] = [];
-  private n = 0;
-  constructor(private steps: Step[], private usage: Completion['usage'] = { input: 1000, output: 100, cacheRead: 600, cacheWrite: 100 }) {}
-  async complete(req: CompleteRequest): Promise<Completion> {
-    this.requests.push(structuredClone(req));
-    const step = this.steps[this.n++] ?? [{ type: 'text', text: 'done' }];
-    if (step instanceof Error) throw step;
-    const content = typeof step === 'function' ? step(req) : step;
-    return { content, stop: content.some((b) => b.type === 'tool_use') ? 'tool_use' : 'end', usage: this.usage };
-  }
-}
-let uid = 0;
-const use = (name: string, input: unknown = {}): Block => ({ type: 'tool_use', id: `t${++uid}`, name, input });
-const say = (text: string): Block => ({ type: 'text', text });
 /** Every tool result in a conversation, in order, as [text, isError]. */
 const results = (req: CompleteRequest): [string, boolean][] => req.messages.flatMap((m) => m.content.flatMap((b) => (b.type === 'tool_result' ? [[b.text, !!b.isError] as [string, boolean]] : [])));
 const lastText = (req: CompleteRequest): string => req.messages[req.messages.length - 1].content.flatMap((b) => (b.type === 'text' ? [b.text] : [])).join('\n');

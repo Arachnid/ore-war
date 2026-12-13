@@ -1,4 +1,5 @@
 // The gallery: finished matches, newest first, a page at a time; matches still running, when the API lists them.
+// A match whose commentary left a cut is marked, with a link that plays it.
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
@@ -6,8 +7,8 @@ import { $, cssColour, h } from './dom';
 import { matchDate, placeLabels, spendLabel, ticksLabel } from './format';
 
 const whenText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
-const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', failed: 'Failed' };
-const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running';
+const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
+const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';
 
 function card(m: MatchInfo): HTMLElement {
   const live = isLive(m);
@@ -17,6 +18,8 @@ function card(m: MatchInfo): HTMLElement {
   const what = h('div', { class: 'what' }, h('b', {}, String(m.map)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   if (date) what.append(h('time', { datetime: date.toISOString() }, whenText.format(date)));
+  const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
+  if (cut) what.append(h('span', { class: 'status cut', title: `A commentary by ${String(m.commentary!.model)}` }, 'Has a cut'));
   const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('i', { 'aria-hidden': 'true' }),
     h('span', { class: 'name' }, String(f.name)),
@@ -28,7 +31,9 @@ function card(m: MatchInfo): HTMLElement {
     h('dt', {}, 'Spend'), h('dd', { class: 'mono' }, spendLabel(m.spend)),
   );
   const watch = h('a', { class: 'button watch', href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${factions.map((f) => f.name).join(', ')}` }, 'Watch');
-  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id) }, what, sides, figures, watch));
+  const names = factions.map((f) => f.name).join(', ');
+  const watchCut = cut && h('a', { class: 'button cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
+  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, what, sides, figures, h('div', { class: 'links' }, watch, watchCut)));
 }
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');

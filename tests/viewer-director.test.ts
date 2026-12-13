@@ -64,6 +64,9 @@ beforeAll(async () => {
   ] };
   cuts.set('main.json', JSON.stringify(mainCut));
   cuts.set('tour.json', JSON.stringify(tourCut));
+  // The recording is given notes too (&notes=): a notes file for this replay, with nothing in it.
+  cuts.set('none.json', JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: '', notes: [] }));
+  cuts.set('wait.json', JSON.stringify({ ...head, title: 'Wait for it', shots: [{ from: 300, to: 300, speed: 0, camera: { fit: 'map' }, view: 1, narration: 'As blue knew it.' }] }));
   cuts.set('other.json', JSON.stringify({ ...mainCut, replay: 'cd'.repeat(32) }));
   cuts.set('bad.json', JSON.stringify({ ...mainCut, shots: [{ ...mainCut.shots[0], to: 5000, narration: 'x'.repeat(500) }, { ...mainCut.shots[1], view: 9, camera: { zoom: 2 } }] }));
   cuts.set('past.json', JSON.stringify({ ...mainCut, shots: [{ ...mainCut.shots[0], to: 5000 }, { ...mainCut.shots[1], view: 9 }] }));
@@ -297,6 +300,32 @@ describe('viewer, director', () => {
     await page.locator('#cut-restart').click();
     await until('d.director.playing && d.director.state.ms > 0');
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+  });
+
+  it('record=wait holds on the title card, the page bare, until __cutStart() is called; then the cut plays to its end', async () => {
+    await page.goto(`${url}?shots=cuts/wait.json&record=wait`);
+    await settled();
+    // Ready once the first frame is drawn as it will be: here, once blue's view of it has been worked out.
+    await page.waitForFunction(() => (window as any).__cut.ready === true);
+    expect(await arena('a.sight.now().waiting')).toBe(false);
+    await page.waitForTimeout(400);
+    await frames();
+    expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: false, shot: 0, ms: 0, total: 4000, ready: true });
+    expect(await arena('[d.record, d.director.playing, c.state.tick, c.state.view, c.state.playing]')).toEqual([true, false, 300, 1, false]);
+    for (const id of ['top', 'transport', 'hud', 'cut-bar', 'cut-caption']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
+    expect(await page.locator('#cut-title').innerText()).toBe('Wait for it\nhand');
+    expect(await page.locator('#map').boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
+    // Told to start, it starts at the start, and `ready` is gone: the cut is no longer waiting.
+    const started = Date.now();
+    await page.evaluate(() => (window as any).__cutStart());
+    await until('d.director.playing && d.director.state.ms > 0');
+    const cut = await page.evaluate(() => (window as any).__cut);
+    expect(cut).toEqual({ done: false, shot: 0, ms: cut.ms, total: 4000 });
+    expect(cut.ms).toBeLessThan(2000);
+    await page.waitForFunction(() => (window as any).__cut.done === true, undefined, { timeout: 30_000 });
+    expect(Date.now() - started).toBeGreaterThan(3900);
+    expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: true, shot: 0, ms: 4000, total: 4000 });
+    expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
   });
 
   it('resolves a rectangle, a unit that is gone, one not built yet and one on the move to a camera; play=1 starts at once', async () => {
