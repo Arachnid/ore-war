@@ -33,6 +33,9 @@ export const RULES = {
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
   flashPower: 40,  // watts drawn while flashing: 800 Wt for the whole of it, which a full level 1 battery and plant cover
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
+  // A forest cell ('^') blocks movement, sight and shots like a mountain until bots shoot it down with fireAt: 6 shots
+  // of either weapon level. Felled, it is open ground for the rest of the match.
+  forestHp: 30,
   memKeyframe: 500,
   hashInterval: 100,
 };

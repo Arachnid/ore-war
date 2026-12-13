@@ -266,6 +266,6 @@ describe('replays', () => {
   it('refuses a replay written before messages replaced per-bot data', () => {
     const w = new ReplayWriter();
     w.push({ k: 'header', version: 1, map: MAP, seed: 1, rules: RULES, parts: {}, factions: [] });
-    expect(() => parseReplay(w.bytes())).toThrow(/version 1.*only version 6/);
+    expect(() => parseReplay(w.bytes())).toThrow(/version 1.*reads versions 6 to 7 \(the rules have changed/);
   });
 });

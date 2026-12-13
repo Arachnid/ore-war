@@ -1,5 +1,5 @@
 import { gunzipSync, strFromU8 } from 'fflate';
-import { REPLAY_VERSION, type HeaderLine, type Replay, type ReplayLine } from './format';
+import { OLDEST_READABLE_VERSION, REPLAY_VERSION, type HeaderLine, type Replay, type ReplayLine } from './format';
 
 /** The lines of a replay file (gzipped or plain), in file order. Works in Node and in a browser. */
 export function parseReplayLines(bytes: Uint8Array): ReplayLine[] {
@@ -17,7 +17,8 @@ export function parseReplayLines(bytes: Uint8Array): ReplayLine[] {
 
 /** Refuse a header this program cannot read. */
 export function checkHeader(line: HeaderLine): HeaderLine {
-  if (line.version !== REPLAY_VERSION) throw new Error(`this replay is version ${line.version}; this program reads only version ${REPLAY_VERSION}` + (line.version < REPLAY_VERSION ? ' (the rules have changed since it was recorded, so it cannot be re-run)' : ''));
+  if (!(line.version >= OLDEST_READABLE_VERSION && line.version <= REPLAY_VERSION))
+    throw new Error(`this replay is version ${line.version}; this program reads versions ${OLDEST_READABLE_VERSION} to ${REPLAY_VERSION}` + (line.version < OLDEST_READABLE_VERSION ? ' (the rules have changed since it was recorded, so it cannot be re-run)' : ''));
   return line;
 }
 

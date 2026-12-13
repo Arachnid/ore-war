@@ -238,7 +238,7 @@ describe('reading lines', () => {
     expect(() => addLine(r, tinyHeader)).toThrow(/second header/);
     expect(() => addLine(r, { k: 'mystery' } as unknown as ReplayLine)).toThrow(/unknown line kind/);
     expect(() => addLine(r, null as unknown as ReplayLine)).toThrow(/unknown line kind/);
-    expect(() => emptyReplay({ ...tinyHeader, version: REPLAY_VERSION + 1 })).toThrow(/reads only version/);
+    expect(() => emptyReplay({ ...tinyHeader, version: REPLAY_VERSION + 1 })).toThrow(/reads versions \d+ to \d+$/);
     expect(() => replayFromLines([])).toThrow(/no header/);
     expect(replayFromLines([tickLine(0, []), tinyHeader]).ticks).toHaveLength(1);
   });
