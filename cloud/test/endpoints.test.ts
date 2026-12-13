@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { aiFetch, AI_URL, compatUrl } from '../src/ai';
 import { Endpoints, EndpointError, parseCreate, parseUpdate, type EndpointsEnv } from '../src/endpoints';
-import { ACCESS, BASE, app } from './helpers';
+import { BASE, app, asAdmin } from './helpers';
 
 const ENV: EndpointsEnv = { GATEWAY_ADMIN_TOKEN: 'gw-token-123', CLOUDFLARE_ACCOUNT_ID: 'acct1', SECRETS_STORE_ID: 'store1' };
 
@@ -153,12 +153,12 @@ describe('custom endpoints', () => {
 });
 
 describe('the admin API for custom endpoints', () => {
-  const call = (path: string, init: RequestInit = {}, owner = true) =>
-    app.fetch(new Request(`${BASE}${path}`, { ...init, headers: { 'content-type': 'application/json', ...(owner ? { authorization: `Bearer ${ACCESS}` } : {}) } }));
+  const call = async (path: string, init: RequestInit = {}, admin = true) =>
+    app.fetch(new Request(`${BASE}${path}`, { ...init, headers: { 'content-type': 'application/json', ...(admin ? await asAdmin() : {}) } }));
 
-  it('is the owner\'s only', async () => {
+  it('is the admin\'s only, signed in through Cloudflare Access', async () => {
     for (const [path, method] of [['/api/admin/endpoints', 'GET'], ['/api/admin/endpoints', 'POST'], ['/api/admin/endpoints/x', 'DELETE']] as const)
-      expect((await call(path, { method, ...(method === 'POST' ? { body: '{}' } : {}) }, false)).status).toBe(403);
+      expect((await call(path, { method, ...(method === 'POST' ? { body: '{}' } : {}) }, false)).status).toBe(401);
   });
 
   it('says so when the server has no token for it, and refuses bad addresses and methods', async () => {

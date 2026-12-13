@@ -1,13 +1,14 @@
 // Bindings and settings. Every limit is a var in wrangler.jsonc so the owner can change it without a code change;
 // limits.ts reads them.
 import type { AiEnv } from './ai';
+import type { AccessVars } from './admin';
 import type { EndpointsEnv } from './endpoints';
 import type { LimitVars } from './limits';
 import type { MatchRoom } from './room';
 
 export { limitsOf, type Limits } from './limits';
 
-export interface Env extends LimitVars, AiEnv, EndpointsEnv {
+export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv {
   DB: D1Database;
   REPLAYS: R2Bucket;
   ROOM: DurableObjectNamespace<MatchRoom>;

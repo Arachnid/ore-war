@@ -75,6 +75,35 @@ export interface GapMessage { type: 'gap'; from: number; line: number; replayUrl
  *  server has let go of a finished match's events the request is answered 410 instead: load the replay. */
 export type LiveMessage = RunnerEvent | GapMessage;
 
+/** A scheduled match. `starting`: a cron run has taken it and is starting it. */
+export type FixtureStatus = 'scheduled' | 'starting' | 'started' | 'failed' | 'cancelled';
+export interface Fixture {
+  id: string;
+  /** Milliseconds since 1970: when it was scheduled, and when it is to start. */
+  created: number; runAt: number;
+  status: FixtureStatus;
+  map: string;
+  tickCap: number | null;
+  factions: { name: string; adapter: AdapterName; model: string | null }[];
+  /** The commentator's model, when a commentary is asked for. */
+  commentary: string | null;
+  public: boolean;
+  /** The match it became, once started. */
+  matchId: string | null;
+  /** Why it did not start. */
+  error: string | null;
+}
+/** `GET /api/fixtures`: the scheduled matches still to come, soonest first (anyone may read it).
+ *  `GET /api/admin/fixtures`: those, then the latest that started, failed or were cancelled. */
+export interface FixturesPage { fixtures: Fixture[] }
+/** `POST /api/admin/fixtures` body: when to start, and the match as `POST /api/matches` takes it. Answers 201 with the Fixture.
+ *  Every /api/admin call must come through the server's Cloudflare Access application, which signs the admin in. */
+export interface CreateFixtureBody { runAt: number; match: CreateMatchBody }
+export const FIXTURES_PATH = '/api/fixtures';
+export const ADMIN_FIXTURES_PATH = '/api/admin/fixtures';
+/** `DELETE` cancels one that has not started: 204. */
+export const adminFixturePath = (id: string): string => `${ADMIN_FIXTURES_PATH}/${id}`;
+
 /** `POST /api/matches/:id/stop` with `Authorization: Bearer <stopToken>` answers 202 with this. */
 export interface StopReply { ok: true }
 export type ApiError = ErrorReply;
