@@ -9,11 +9,11 @@ export interface MapFile {
 }
 export interface MapIndex { maps: MapFile[] }
 
-export const GROUND = 0, ROCK = 1, WATER = 2;
+export const GROUND = 0, ROCK = 1, WATER = 2, FOREST = 3;
 
 export interface MapPreview {
   width: number; height: number;
-  /** One of GROUND, ROCK, WATER per cell, row by row. */
+  /** One of GROUND, ROCK, WATER, FOREST per cell, row by row. */
   cells: Uint8Array;
   deposits: { x: number; y: number; kind: string }[];
   sites: { x: number; y: number }[];
@@ -23,7 +23,7 @@ export function mapPreview(map: MapFile): MapPreview {
   const cells = new Uint8Array(map.width * map.height);
   for (let y = 0; y < map.height; y++) {
     const row = map.rows[y] ?? '';
-    for (let x = 0; x < map.width; x++) cells[y * map.width + x] = row[x] === '#' ? ROCK : row[x] === '~' ? WATER : GROUND;
+    for (let x = 0; x < map.width; x++) cells[y * map.width + x] = row[x] === '#' ? ROCK : row[x] === '~' ? WATER : row[x] === '^' ? FOREST : GROUND;
   }
   return { width: map.width, height: map.height, cells, deposits: map.deposits.map(({ x, y, kind }) => ({ x, y, kind })), sites: map.sites.map(({ x, y }) => ({ x, y })) };
 }
@@ -58,7 +58,7 @@ export function describeMap(map: MapFile): string {
 }
 
 const css = (c: number) => '#' + c.toString(16).padStart(6, '0');
-const TERRAIN = [css(0x2b3038), css(COLOURS.wall), css(COLOURS.water)];
+const TERRAIN = [css(0x2b3038), css(COLOURS.wall), css(COLOURS.water), css(COLOURS.forest)];
 
 /** Draws the preview at a whole number of pixels per cell, no wider or taller than `max`. */
 export function drawPreview(canvas: HTMLCanvasElement, p: MapPreview, max = 192): void {

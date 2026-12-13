@@ -257,7 +257,8 @@ export function firstContacts(model: ReplayModel): Omit<TimelineEvent, 'index'>[
 /** The first contacts made at one frame between factions not yet in `found`, which they are added to. */
 function contactsAt(model: ReplayModel, frame: number, found: Set<string>, sightOf: Map<string, number>): Omit<TimelineEvent, 'index'>[] {
   const map = model.map;
-  const clear = (x: number, y: number) => x >= 0 && y >= 0 && x < map.width && y < map.height && map.rows[y][x] !== '#';
+  const clear = (x: number, y: number) => x >= 0 && y >= 0 && x < map.width && y < map.height && map.rows[y][x] !== '#'
+    && (map.rows[y][x] !== '^' || model.tree(y * map.width + x, frame).hp <= 0); // a standing tree blocks sight as rock does
   const sight = (kind: number, partsDesign: number) => {
     const key = `${kind}:${partsDesign}`;
     let r = sightOf.get(key);
