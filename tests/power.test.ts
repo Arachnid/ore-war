@@ -18,7 +18,7 @@ describe('the numbers', () => {
     const w = peakWatts();
     expect(w.drive.slice(1)).toEqual([33.3, 50, 100]);
     expect(w.cpu.slice(1)).toEqual([12.5, 37.5, 125]);
-    expect(w.weapon.slice(1)).toEqual([200, 300]);
+    expect(w.weapon.slice(1)).toEqual([300, 300]);   // both levels do the same damage, so a shot costs the same
     expect(PLANT[1]).toBeLessThan(w.drive[1]);
     expect(PLANT[3]).toBeGreaterThan(w.drive[3]);
     expect(PLANT[3]).toBeLessThan(w.drive[3] + w.cpu[3]); // but not a fast drive and a big cpu together
@@ -128,10 +128,10 @@ describe('what the battery pays for', () => {
   });
   it('a full battery fires every tick until it is spent', async () => {
     const m = world(open(20, 12));
-    const gun = m.spawn(0, await addDesign(m, 0, SHOOT, { weapon: 1 }), 5, 6);
+    const gun = m.spawn(0, await addDesign(m, 0, SHOOT, { weapon: 1, battery: 2 }), 5, 6);
     m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 6, 6);
     const recs = run(m, 3);
     expect(recs.map((r) => r.shots.length)).toEqual([1, 1, 1]);
-    expect(m.chargeOf(gun)).toBeLessThan(BATTERY[1] - 3 * PARTS.weapon.energy[1] + 3 * PLANT[1] + 1);
+    expect(m.chargeOf(gun)).toBeLessThan(BATTERY[2] - 3 * PARTS.weapon.energy[1] + 3 * PLANT[1] + 1);
   });
 });
