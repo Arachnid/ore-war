@@ -57,6 +57,31 @@ Nothing is rebuilt per batch: the model (`ReplayModel.append`), the timeline (`T
 
 Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
 
+### Notes files (M4)
+
+A notes file (`<match>.notes.json`) is commentary on one match: a summary and a list of findings, each tied to a tick or a stretch of ticks and, if it has them, to factions, units and map cells. It is a file of its own beside the replay. The replay is never rewritten, and `arena verify` does not read notes. The format is in [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md), section 3.1, and the types are in `src/commentary/notes.ts`:
+
+```json
+{
+  "version": 1,
+  "replay": "9f2c…64 hex digits",
+  "author": "hand",
+  "summary": "Red starved blue of fuel and won on the tick cap.",
+  "notes": [
+    { "id": 1, "tick": 412, "endTick": 460, "kind": "deception", "title": "A forged recall",
+      "text": "Blue's scout repeats red's recall word and three red miners turn for home.",
+      "factions": [0, 1], "units": [9, 14], "cells": [{ "x": 20, "y": 14 }],
+      "evidence": ["tick 412: unit 9 sent 0x3a1f on channel 2"], "confidence": "seen" }
+  ]
+}
+```
+
+`kind` is one of `tactic`, `protocol`, `deception`, `diplomacy`, `economy`, `combat`, `bug`, `turning-point`, `other`; `confidence` is `seen` (read straight from the record), `inferred` or `guess`. `replay` names the match: the SHA-256, in hex, of the replay's uncompressed bytes, which is what `replayDigest(bytes)` gives for the file gzipped or not (from a shell, `gunzip -c match-1.replay.gz | sha256sum`). `validateNotes(json)` checks a file against the bounds (summary 2000 characters, title 80, text 1200, 16 cells, 300 characters for each piece of evidence, and the further limits in `NOTES_LIMITS`), gives a message for every fault, and hands back a copy with unknown fields dropped and the notes sorted by tick, then id.
+
+The viewer loads notes from `?notes=<url>` or from a file dropped on the page. It refuses a file, saying why over the map, if it fails validation or names another replay; notes already showing stay. Notes need a replay opened from its file, so a match being followed live takes none until it is over. Once loaded, the notes have a row of their own on the timeline under the events (a stretch for a note over a range of ticks, coloured by kind; **Events** has a box to hide the row), and **Notes** (or `n`) opens a panel on the left with the summary and every note: ticks, kind, confidence, title, text, evidence, and the factions, units and cells it names. Notes whose ticks cover the tick shown are marked **now**. Choosing a note, in the panel or on the timeline, pauses at its tick, moves the view to its units and cells, and marks them on the map (a ring round each unit, a box on each cell) until **Clear**; a note about one unit selects it too. Everything in a notes file was written by a model and is put on the page as text, never as HTML.
+
+A script reads `controller.notes` (`{file, chosen, marks, open}`) and calls `controller.chooseNotes(ids)` to mark notes on the map without moving time or the view, `controller.setNoteMarks(on)`, `controller.showNotes(on)` and `controller.useNotes(file | null)`; `__arena.notes` is the view (`viewer/src/notes-view.ts`): `take(text)` checks and loads a file's text, `choose(id)` does what a click does, `current()` lists the notes for the tick shown, `highlighted()` says what the map marks, and `status` and `refusal` say how the last load went.
+
 ### The app pages (M3)
 
 Two more pages are built beside the viewer, for the hosted app in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](docs/superpowers/specs/2026-12-13-m3-hosted.md). They are plain TypeScript and CSS in `viewer/src/app/`, and talk to the Worker API under `/api`.
@@ -73,6 +98,24 @@ To work on the pages alone, `tests/fake-api.ts` serves the built pages and the A
 ```sh
 npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
 ```
+
+### The replay analyst (M4)
+
+`src/commentary/analyst.ts` answers questions about a finished match as short plain text, for the commentator agent of [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md). No model is involved: every answer is read from the replay or worked out from it by re-simulation.
+
+```ts
+const a = new Analyst(parseReplay(bytes));
+a.summary();                                          // factions, result, counts, economy over time, first contacts, designs
+a.events({ from_tick: 400, to_tick: 600, type: 'died' });
+a.inspect({ tick: 412, unit: 31977, mem_from: 0x400 });   // variables and memory, by re-simulation
+a.counterfactual({ tick: 410, ticks: 100, remove: [{ tick: 412, sender: 31977, channel: 2 }] });
+```
+
+The questions: `summary`, `events`, `unitLife`, `mapAt` (a small text map with a legend and a table), `inspect`, `designs`, `source`, `radio`, `touches`, `wakes`, `wake`, `messages` and `counterfactual`. Each takes one plain object and returns a string. A tick is always the record of that tick, the state after it ran (the viewer's frame). Every bound is in `LIMITS`: no answer is longer than 8,000 characters, a list comes 40 rows at a time and ends with a line that says what to pass as `from` for the next part. A bad argument gets a one-line answer that starts `error: `.
+
+A counterfactual re-runs up to 300 ticks from a chosen tick with some transmissions or touch packets taken out (named by tick and sender, and a channel or a kind to narrow it), and says which units' positions, hit points, variables, memory or events differ from the record and from which tick. It is a second match in the same simulator, started from a snapshot of the re-simulation and run with the recorded binaries in the same WebAssembly sandbox; the agents' recorded commands are applied at their ticks, and the agents are not asked again. A removed signal is still sent and paid for, and is in the re-run's tick record; nobody receives it. The simulator's only part in this is `Match.drop`, a hook that is never set in play. With nothing removed the re-run reproduces the record, tick records and state hashes alike, which `tests/analyst.test.ts` checks.
+
+`ANALYST_TOOLS` lists the same questions as tools (`name`, `description`, `schema`, and `run(analyst, args)` giving `{ text, isError? }`), ready for an agent loop.
 
 ### Series
 
@@ -209,6 +252,8 @@ src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/commentary/      commentary on a finished match: the notes file format and its checks
+src/commentary/      the replay analyst: questions about a match answered as text, counterfactual re-runs
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS); follows a match in progress too (viewer/src/live.ts)

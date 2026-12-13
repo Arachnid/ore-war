@@ -6,6 +6,7 @@ import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
+import { NotesView } from './notes-view';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
 import { Scene } from './scene';
@@ -39,7 +40,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   let model: ReplayModel;
   try { model = new ReplayModel(parseReplay(bytes)); } catch (e) { askForFile(`That file could not be read: ${(e as Error).message}.`); return; }
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
-  await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes));
+  await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
 }
 
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
@@ -70,7 +71,8 @@ function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null 
   });
 }
 
-async function explore(model: ReplayModel, worker: () => WorkerResim, session?: LiveSession, stop: HTMLElement | null = null): Promise<void> {
+/** `bytes`: the replay file, when the match came from one (notes are checked against its digest). */
+async function explore(model: ReplayModel, worker: () => WorkerResim, session?: LiveSession, stop: HTMLElement | null = null, bytes?: Uint8Array): Promise<void> {
   message.hidden = true;
 
   const controller = new Controller(model.length, { x: model.map.width / 2, y: model.map.height / 2, zoom: 1 }, model.factions.length);
@@ -91,6 +93,9 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const feed = session?.feed ?? new AgentFeed(model.replay);
   const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
   scene.app.ticker.add(() => agents.flush());
+  // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
+  const notes = new NotesView(model, controller, scene, bytes ?? null);
+  if (params.get('notes')) void notes.fromUrl(params.get('notes')!);
 
   // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
@@ -113,7 +118,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   ui.flush();
   agents.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, sight: scene.sight, live: session ?? null, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, ready: true };
 }
 
 async function load(url: string): Promise<void> {

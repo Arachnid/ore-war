@@ -1,5 +1,4 @@
 // Drives the built viewer in a real browser.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -8,6 +7,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main, serveViewer } from '../src/cli';
+import { viewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: Server, browser: Browser, page: Page, url: string;
@@ -16,8 +16,7 @@ const errors: string[] = [];
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-view-'));
   expect(await main(['run', join(root, 'examples/scripted.json'), '--out', out, '--ticks', '600'], () => {})).toBe(0);
-  execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
-  server = await serveViewer(join(out, 'match-1.replay.gz'), 0);
+  server = await serveViewer(join(out, 'match-1.replay.gz'), 0, viewerDist());
   url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
   browser = await chromium.launch();
   page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
@@ -300,7 +299,7 @@ describe('viewer without a usable replay', () => {
     writeFileSync(bad, 'not a replay');
     const good = join(dir, 'good');
     expect(await main(['run', join(root, 'examples/scripted.json'), '--out', good, '--ticks', '120'], () => {})).toBe(0);
-    const other = await serveViewer(bad, 0);
+    const other = await serveViewer(bad, 0, viewerDist());
     const p = await browser.newPage();
     try {
       await p.goto(`http://127.0.0.1:${(other.address() as AddressInfo).port}/`);

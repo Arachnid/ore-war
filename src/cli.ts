@@ -178,7 +178,7 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   let failed = 0;
   for (const f of todo) {
     const key = keyOf(f);
-    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: false, budgets });
+    const agent = new LlmAgent(adapterFor(f, key), { system: systemPrompt({ mode: 'prep', budgets, rules: cfg.rules, instructions: f.instructions, examples: cfg.examples, oneShot: !!cfg.oneShot }), model: f.model!, vision: !!f.vision, budgets });
     log(`${f.name}: prep with ${f.model} (${P.toolCalls} tool calls, ${P.outputTokens} output tokens)…`);
     const file = await runPrep(agent, f.model!, { examples: cfg.examples, practice: { map: practice, rules: cfg.rules } });
     if (file.skipped && key) file.skipped = file.skipped.split(key).join('[key]'); // an endpoint may echo the key in its error
@@ -204,9 +204,8 @@ async function verify(args: string[], log: Log): Promise<number> {
 
 const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.json': 'application/json' };
 
-/** Serve the built viewer with one replay. Local use only: binds to this machine. */
-export function serveViewer(replayPath: string, port: number): Promise<http.Server> {
-  const dist = join(ROOT, 'viewer', 'dist');
+/** Serve the built viewer with one replay. Local use only: binds to this machine. `dist`: a build to serve; left out, viewer/dist, built if missing. */
+export function serveViewer(replayPath: string, port: number, dist = join(ROOT, 'viewer', 'dist')): Promise<http.Server> {
   if (!existsSync(join(dist, 'index.html'))) execFileSync('npx', ['vite', 'build', 'viewer'], { cwd: ROOT, stdio: 'inherit' });
   const server = http.createServer((req, res) => {
     const url = (req.url ?? '/').split('?')[0];
