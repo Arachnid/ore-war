@@ -19,7 +19,9 @@ export interface ObsData {
   /** Names of the other factions still in the match. */
   others?: string[];
 }
-export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData }
+/** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
+export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'radio' | 'captures' | 'dms' | 'notes'; text: string }
+export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
 interface Remembered { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; tick: number }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -113,18 +115,19 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
   const name = (i: number) => `${s.factions[i]?.name ?? '?'} (faction ${i})`;
-  const out: string[] = [];
+  const parts: ReportPart[] = [];
+  const put = (key: ReportPart['key'], text: string) => { parts.push({ key, text }); };
   const seen = view.sightings(m);
   const data: ObsData = { ore: base?.ore ?? 0, fuel: base?.fuel ?? 0, hp: base?.hp ?? 0, queue: f.queue.length, own: [], enemies: [] };
   data.map = { width: m.map.width, height: m.map.height };
   data.others = s.factions.filter((o, i) => i !== fi && o.alive && o.baseId).map((o) => o.name);
 
-  out.push(`=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up in ${m.rules.wakeInterval} ticks`}. ===`);
-  out.push(`Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
+  put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up in ${m.rules.wakeInterval} ticks`}. ===`);
+  put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
-    out.push(`Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.fuel} fuel, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
-    out.push(f.queue.length
+    put('base', `Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.fuel} fuel, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
+    put('queue', f.queue.length
       ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore`])])
       : 'Factory queue: empty');
   }
@@ -137,8 +140,8 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     if (u && base) linked.push([u.id, row.design, u.x, u.y, u.hp, u.fuel, u.ore, u.cargoFuel, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
     else lostContact.push([row.id, row.design, row.x, row.y, row.tick === s.tick ? 'in sight now' : `tick ${row.tick}`]);
   }
-  out.push(linked.length > 1 ? `Your linked units (${linked.length - 1}):\n${table(linked)}` : 'Your linked units: none');
-  if (lostContact.length > 1) out.push(`Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
+  put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}):\n${table(linked)}` : 'Your linked units: none');
+  if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
   const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
   const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y']];
@@ -149,11 +152,11 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
       data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp });
     } else if (v.kind === KIND.WRECK) wrecks.push([v.id, name(v.faction), v.x, v.y]);
   }
-  out.push(foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
-  if (wrecks.length > 1) out.push(`Wrecks in sight now:\n${table(wrecks)}`);
+  put('foes', foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
+  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now:\n${table(wrecks)}`);
 
   const deps = [...view.deposits.values()].sort((a, b) => a.y - b.y || a.x - b.x);
-  out.push(deps.length
+  put('deposits', deps.length
     ? 'Deposits known (amount as last seen):\n' + table([['x', 'y', 'kind', 'amount', 'seen'], ...deps.map((d) => [d.x, d.y, d.kind, d.amount, d.tick === s.tick ? 'now' : `tick ${d.tick}`])])
     : 'Deposits known: none yet');
 
@@ -161,7 +164,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   if (box) {
     const head = `Map: ${box.cells} of ${m.map.width * m.map.height} cells known (${box.cells - view.knownAtWake} new since the last wake-up), within x ${box.x0}..${box.x1}, y ${box.y0}..${box.y1}.`;
     const rows = knownRows(m, fi, box.x0, box.y0, box.x1, box.y1);
-    out.push(rows.join('\n').length <= HARNESS.mapInReportChars
+    put('map', rows.join('\n').length <= HARNESS.mapInReportChars
       ? `${head} Columns x ${box.x0}..${box.x1} left to right, y on the left; ${MAP_KEY}:\n${rows.join('\n')}`
       : `${head} It is too large to show here: read_map shows it, whole or in part.`);
   }
@@ -178,6 +181,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
       else events.push(`tick ${e.tick}: first sighting of unit ${e.id}, a bot of ${name(e.faction!)}, at (${e.x},${e.y}) by your unit ${e.by}`);
     }
     else if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
+    else if (e.type === 'scrapped') events.push(`tick ${e.tick}: unit ${e.id} scrapped at your base for ${e.amount} ore`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
     else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck or dry bot ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
@@ -185,19 +189,19 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   }
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
   if (hits) events.push(`your base took ${hits} damage`);
-  out.push(events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
+  put('events', events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
 
   const heard = f.heard.filter((h) => h.tick >= view.lastWake);
   const perCh = new Map<number, number>();
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
-  out.push(`Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
+  put('radio', `Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
-  if (f.captures.length) out.push(`Delivered wrecks and dry bots you can study: ${f.captures.map((c) => c.id).join(', ')}`);
+  if (f.captures.length) put('captures', `Delivered wrecks and dry bots you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
-  out.push(view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
-  out.push(`Your notes:\n${lib.notes || '(empty)'}`);
+  put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
+  put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
 
-  const obs: Observation = { tick: s.tick, text: out.join('\n\n'), data };
+  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts };
   if (opts.image) obs.png = drawMap(m, view, seen);
   const shown = view.inbox, since = view.lastWake, knownBefore = view.knownAtWake;
   view.knownAtWake = box?.cells ?? 0;

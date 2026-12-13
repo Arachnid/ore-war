@@ -78,6 +78,8 @@ export interface FakeApi {
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
+  /** A replay file served for every finished match; without one, a replay is a 501. */
+  replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches answers 400 with this message. */
@@ -96,7 +98,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -162,6 +164,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         api.tokens.delete(id);
         return send(res, 202, { ok: true });
       }
+      if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
