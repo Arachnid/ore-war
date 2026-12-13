@@ -24,6 +24,7 @@ npm run arena -- view out/scripted/match-1.replay.gz
 |---|---|
 | `arena run <config> [--out dir] [--ticks n] [--seed n] [--one-shot true\|false]` | Plays one match, or a series if the config has `"series": true`. One-shot (`"oneShot": true` in the config, or the flag) wakes each agent once, at tick 0. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
 | `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. The file also holds the session's `transcript` (what the model said, its reasoning summaries, every tool call and result, practice matches included) for people to read; matches ignore it. |
+| `arena rate <series.json> [--out dir] [--seeds n] [--ticks n] [--same-model true\|false]` | Plays prepared setups against each other over many seeds, both starting sites and every map listed, with no model calls. Writes `series.json` and `series.md`: a win rate with an interval, a margin and a verdict for every pair, and model against model. See [Rated series](#rated-series). |
 | `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
 | `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
 | `arena render <replay> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist dir]` | Records a cut of a match (a shots file) as a video, with its narration as WebVTT beside it. See "Video" below. |
@@ -205,6 +206,31 @@ From code: `runCommentary({ replay, adapter, model, budgets?, instructions?, sec
 A match ends when one base is left, or at the tick cap (`tickCap`, 4000 by default; a config or a request may ask for up to 9000). Late in a match the bases wear away (the collapse): from tick 2,400 (`collapse.start`) every base loses a hit point at even intervals, 80% of a full base by the cap (`collapse.lossPct`; every 5 ticks at the default cap), except the base of the one faction with more bots than any other within 4 cells of the centre of the map. A match that ends by tick 2,400 has no collapse. On `faultline` at 4,000 ticks the scripted baseline, which never goes to the centre, ended 11 of 12 games with a base destroyed (3 of 12 with the collapse off) and none in a draw. At the cap the surviving factions are placed by base hit points, and those with equal hit points by the damage their shots did to other factions' bases (a tiebreak that can only separate them with three or more factions, since in a duel it is the same number). Ore and fuel in store, bots and everything else they own count for nothing, and survivors equal on both draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
 
 A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: one for each faction placed below you. Without draws that is last place 0 and each place above it one more; a two-faction draw gives both 0. `summary.json` lists each match's `results` (place from 1, shared in a draw, and points) as well as the `ranking`, best first, with drawn factions in config order.
+
+### Rated series
+
+One match is a poor measure of a model: with the same two setups, the seed and the starting corner alone move a game from a base kill before tick 1,000 to a draw. But a setup that plays with nobody awake, the base program and blueprints a model leaves behind in prep, can be played against another as often as wanted for nothing. `arena rate` makes that the unit of comparison.
+
+```json
+{
+  "maps": ["../maps/faultline.json", "../maps/highlands.json"],
+  "seeds": 8,
+  "ticks": 6000,
+  "entries": [
+    { "model": "model-a", "preps": ["a/prep-1.json", "a/prep-2.json", "a/prep-3.json"] },
+    { "model": "model-b", "preps": ["b/prep-1.json", "b/prep-2.json"] },
+    { "model": "examples", "preps": ["examples"] }
+  ]
+}
+```
+
+- **The schedule.** Every pair of setups from different models plays every map, `seeds` seeds on each (default 8), each seed from both starting sites: 32 games a pair with two maps. Maps do not share seeds. `"seed"` is the first seed (default 1); `"ticks"` the length of every game (default: the tick cap); `"rules"` overrides rules as in a match config. On a four-site map the two setups take the first two sites.
+- **What a setup is.** A prep file's base program and that program's blueprints, as `arena prep` saved them. Nobody is woken, so nobody queues an opening by hand: a prep with no base program fields a base that builds nothing. The prep `"examples"` is the built-in example setup, a fixed opponent to measure every model against.
+- **Several preps per model.** One prep is one sample of what a model can do, so list two or three per model. Each is a setup of its own (`model-a#1`, `model-a#2`, …) and plays every setup of every other model. `"sameModel": true` also plays a model's own preps against each other, which shows how much they differ.
+- **The result.** For each pair: wins, draws and losses, the win rate with a draw counted as half and its 95% interval (Wilson), the mean margin in base hit points at the end with its interval, and a verdict. A pair names a setup as ahead only when the whole interval is on one side of 50%; otherwise it is "not separated". The same figures are pooled per setup and model against model. `series.json` also holds every game (map, seed, site, result, hit points, the tick a base fell), so any game can be played again: a series is deterministic.
+- **For ratings.** A pair's verdict is fit to count towards a model rating when it has at least 20 games over at least two maps, each from both sites; `arena rate` says so when a series falls short.
+
+`examples/rate.json` is a config to start from. The choices made here and why are in [`docs/decisions-rated-series.md`](docs/decisions-rated-series.md). Thirty-two 6,000-tick games take a few minutes a pair on one core.
 
 ### Maps
 

@@ -1,5 +1,6 @@
-// arena prep | run | view | verify | commentate | render
+// arena prep | run | rate | view | verify | commentate | render
 import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { basename, dirname, extname, join, resolve, sep } from 'node:path';
@@ -10,9 +11,10 @@ import { HARNESS, type Budgets, type CommentaryBudgets, type Rules } from './con
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
-import { readPrep, writePrep, type PrepFile } from './harness/library';
+import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep } from './harness/prep';
+import { SERIES, describeSeries, exampleEntry, playSeries, prepEntry, qualifies, type SeriesEntry } from './harness/rate';
 import { systemPrompt } from './harness/prompt';
 import { PRICES, addUsage, describeUsage, noUsage, usd, type Price } from './harness/spend';
 import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
@@ -53,11 +55,32 @@ export interface CommentatorConfig {
   instructions?: string;
 }
 
+/** What `arena rate` reads: setups to play against each other over a schedule of games, with no model called. */
+export interface RateConfig {
+  /** Map files, relative to the config. Two or more for a series whose verdicts can count towards ratings. */
+  maps: string[];
+  /** Seeds per map (default 8); each is played from both sites. */
+  seeds?: number;
+  /** The first seed (default 1). */
+  seed?: number;
+  /** Length of every game. Default: the rules' tick cap. */
+  ticks?: number;
+  rules?: Partial<Rules>; out?: string;
+  /** True: a model's own preps also play each other. Such pairs show how much one model's preps differ; they never count towards a rating. */
+  sameModel?: boolean;
+  /** Each model with its prep files, relative to the config. The prep `"examples"` is the built-in example setup. */
+  entries: { model: string; preps: string[] }[];
+}
+
 const USAGE = `Usage:
   arena run <config.json> [--out <dir>] [--ticks <n>] [--seed <n>] [--one-shot true|false]
                                                                      play a match, or a series if the config says so;
                                                                      one-shot wakes each agent once, at tick 0
   arena prep <config.json> [faction] [--out <dir>]                    run the prep session for each model (or one)
+  arena rate <series.json> [--out <dir>] [--seeds <n>] [--ticks <n>] [--same-model true|false]
+                                                                     play prepared setups against each other over many
+                                                                     seeds, both sites and every map, with no model
+                                                                     calls; writes series.json and series.md
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -231,6 +254,71 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   return failed ? 1 : 0;
 }
 
+/** A rated series (src/harness/rate.ts): every pair of setups from different models, over the whole schedule. */
+async function rate(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const path = args[0];
+  if (!path) throw new UserError(USAGE);
+  if (!existsSync(path)) throw new UserError(`no such config file: ${path}`);
+  let cfg: RateConfig;
+  try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
+  const dir = dirname(resolve(path));
+  if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
+  const maps = cfg.maps.map((m) => {
+    const file = resolve(dir, m);
+    if (!existsSync(file)) throw new UserError(`no such map file: ${file}`);
+    try { const map = JSON.parse(readFileSync(file, 'utf8')) as MapFile; loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
+  });
+  if (new Set(maps.map((m) => m.name)).size !== maps.length) throw new UserError('config: two maps have the same name');
+  const whole = (v: unknown, what: string, min: number): number | undefined => {
+    if (v === undefined) return undefined;
+    if (typeof v !== 'number' || !Number.isInteger(v) || v < min) throw new UserError(`config: ${what} must be a whole number, ${min} or more`);
+    return v;
+  };
+  const seeds = flags.seeds ? int(flags.seeds, '--seeds') : whole(cfg.seeds, '"seeds"', 1) ?? SERIES.seeds;
+  if (seeds < 1) throw new UserError('--seeds must be 1 or more');
+  const ticks = flags.ticks ? int(flags.ticks, '--ticks') : whole(cfg.ticks, '"ticks"', 1);
+  const firstSeed = whole(cfg.seed, '"seed"', 0) ?? 1;
+  const sameModel = flags['same-model'] !== undefined ? flags['same-model'] !== 'false' : !!cfg.sameModel;
+  if (!Array.isArray(cfg.entries) || !cfg.entries.length) throw new UserError('config: "entries" must list each model with its prep files: [{ "model": "...", "preps": ["prep-a.json"] }]');
+  const entries: SeriesEntry[] = [];
+  const models = new Set<string>();
+  for (const e of cfg.entries) {
+    if (!e || typeof e.model !== 'string' || !e.model) throw new UserError('config: every entry needs a model');
+    if (models.has(e.model)) throw new UserError(`config: two entries are for the model "${e.model}"; list all its preps in one`);
+    models.add(e.model);
+    if (!Array.isArray(e.preps) || !e.preps.length || e.preps.some((p) => typeof p !== 'string' || !p)) throw new UserError(`config: entry "${e.model}" needs "preps", a list of prep files`);
+    for (const [k, p] of e.preps.entries()) {
+      const id = `${e.model}#${k + 1}`;
+      if (p === 'examples') { entries.push({ ...exampleEntry(await Library.withExamples(), id), model: e.model }); continue; }
+      const file = resolve(dir, p);
+      if (!existsSync(file)) throw new UserError(`no such prep file: ${file}`);
+      const bytes = readFileSync(file);
+      let lib: Library;
+      try { lib = await Library.fromFile(JSON.parse(bytes.toString('utf8')) as PrepFile); } catch (err) { throw new UserError(`${file}: ${(err as Error).message}`); }
+      if (!lib.baseProgram) log(`${id} (${basename(file)}) has no base program: its base will build nothing`);
+      entries.push(prepEntry(lib, { id, model: e.model, prep: basename(file), hash: createHash('sha256').update(bytes).digest('hex') }));
+    }
+  }
+  if (entries.length < 2) throw new UserError('config: a series needs at least two setups');
+  const out = resolve(flags.out ?? (cfg.out ? resolve(dir, cfg.out) : join(dir, 'out')));
+  const options = { maps, seeds, firstSeed, rules: cfg.rules, ...(ticks === undefined ? {} : { ticks }), sameModel };
+  const pct = (x: number) => `${Math.round(x * 100)}%`;
+  let series;
+  try {
+    series = playSeries(entries, options, {
+      onPair: (p, k, of) => log(`pair ${k + 1} of ${of}: ${p.a} v ${p.b}: ${p.wins}-${p.draws}-${p.losses}, win rate ${pct(p.score)} (${pct(p.interval.lo)} to ${pct(p.interval.hi)}), margin ${p.margin.mean} hp: ${p.verdict === 'ahead' ? `${p.a} ahead` : p.verdict === 'behind' ? `${p.b} ahead` : 'not separated'}`),
+    });
+  } catch (e) { throw new UserError((e as Error).message); }
+  if (!series.pairs.length) throw new UserError('nothing to play: every setup is from the same model. Add another model, or set "sameModel": true to compare one model\'s preps.');
+  mkdirSync(out, { recursive: true });
+  writeFileSync(join(out, 'series.json'), JSON.stringify(series, null, 1));
+  writeFileSync(join(out, 'series.md'), describeSeries(series));
+  for (const m of series.models) log(`${m.a} v ${m.b}: ${m.wins}-${m.draws}-${m.losses} over ${m.n} games, win rate ${pct(m.score)} (${pct(m.interval.lo)} to ${pct(m.interval.hi)}); prep pairs ${m.series.ahead}-${m.series.even}-${m.series.behind}`);
+  if (series.pairs.some((p) => !qualifies(p))) log(`note: too few games or maps for a rating: a pair needs ${SERIES.minGames} games over ${SERIES.minMaps} maps, each from both sites`);
+  log(`series: ${series.pairs.length} pair(s), ${series.games} games each  ->  ${join(out, 'series.json')}, ${join(out, 'series.md')}`);
+  return 0;
+}
+
 async function verify(args: string[], log: Log): Promise<number> {
   if (!args[0] || !existsSync(args[0])) throw new UserError(`no such replay file: ${args[0] ?? ''}`);
   let replay;
@@ -339,6 +427,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
   try {
     if (cmd === 'run') return await run(rest, flags, log);
     if (cmd === 'prep') return await prep(rest, flags, log);
+    if (cmd === 'rate') return await rate(rest, flags, log);
     if (cmd === 'verify') return await verify(rest, log);
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);
