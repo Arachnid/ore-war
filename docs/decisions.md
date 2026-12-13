@@ -2,6 +2,25 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13 (practice that shows the stall; second one-shot match)
+
+Asked for by the owner after the first one-shot match, where both prepared setups stalled on fuel in a way their practice matches had not shown.
+
+### Practice matches run the match's length and say what went wrong
+- **Chosen:** `simulate_match` defaults to the config's `tickCap` (6,000 when it sets none; at most 9,000; it was 3,000 and 6,000). Its report gained: FACTORY IDLE (the longest stretch with nothing queued while the store held ore for the cheapest blueprint, and the total); FUEL STORE NEARLY EMPTY (ticks under 20, and the first); for the agent's own side, per design, the share of time with no power and how many bots stood in one cell 300 ticks or more with power, and where; and every deposit that ran out, with the tick. Prep files keep the session's transcript.
+- **Why:** the old report gave stores at twelve moments and nothing about what bots were doing. Replayed on the first match's setups, the new one says "idle with ore to spend for 4,765 of the match's 6,000 ticks".
+- **Not done:** why a bot stood still (blocked or waiting) is not reported; that needs the simulator to record refused moves.
+
+### The live one-shot example practises on the match map
+- **Chosen:** `examples/live-one-shot.json` sets `practiceMap` to `faultline`. The default practice map is unchanged.
+- **Why:** the built-in practice map is smaller and easier on fuel; setups tuned on it did not travel (the first match's blue setup loses to the examples on `faultline`).
+- **Revisit if:** prep is meant to be blind to the match map. Then the practice map should be made as large and as short of fuel as the real ones.
+
+### Second one-shot match
+- **Result:** blue destroyed red's base at tick 4,941; blue's base was never hit. 58 bots built and 43 destroyed (15 attackers and 10 strikers, against 5 and 1 in the first match). $6.32 in all, the match $0.32. The replay verifies.
+- **Prep:** both agents used all 12 practice matches, and both lowered the fuel they keep before building a fighter (600 and 700 down to 150 and 250), made fighters solar, and gave waiting groups a time limit.
+- **Open:** red ran short of nearby ore from tick 750 and fielded half as many bots. One match; check more seeds and swapped sites before reading it as a lean in the map.
+
 ## 2026-12-13 (one-shot live match)
 
 One one-shot match on master with solar in watts, base-run factories and practice matches in prep: two Claude Opus 5.5 factions (effort medium) on `faultline`, seed 7, 6,000 ticks, `examples/live-one-shot.json`. Findings only; nothing in the rules was changed.
