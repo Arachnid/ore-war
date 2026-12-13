@@ -61,6 +61,26 @@ describe('the runner\'s model endpoint', () => {
     expect(((await long.json()) as { error: { message: string } }).error.message.length).toBe(500);
   });
 
+  it('answers a request for a stream with the whole answer as one event', async () => {
+    const tool = { id: 't1', type: 'function', function: { name: 'scan', arguments: '{"r":3}' }, extra_content: { google: { thought_signature: 'sig' } } };
+    const { env, calls } = fakeAi({ id: 'c2', model: 'google/gemini-3.5-flash', created: 5, choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [tool] } }], usage: { prompt_tokens: 20, completion_tokens: 4 } });
+    const res = await ask(env, { model: 'google/gemini-3.5-flash', messages: [], stream: true, stream_options: { include_usage: true } });
+    expect(res.headers.get('content-type')).toBe('text/event-stream');
+    const events = (await res.text()).split('\n\n').filter(Boolean);
+    expect(events[1]).toBe('data: [DONE]');
+    expect(JSON.parse(events[0].slice('data: '.length))).toEqual({
+      id: 'c2', object: 'chat.completion.chunk', created: 5, model: 'google/gemini-3.5-flash',
+      choices: [{ index: 0, delta: { role: 'assistant', content: null, tool_calls: [{ index: 0, ...tool }] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 20, completion_tokens: 4 },
+    });
+    // The binding is asked for the whole answer: no stream.
+    expect(calls[0].input).toEqual({ messages: [] });
+    const plain = await (await ask(fakeAi().env, { model: 'm', messages: [], stream: true })).text();
+    expect(JSON.parse(plain.split('\n\n')[0].slice(6)).choices).toEqual([{ index: 0, delta: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }]);
+    const raw = await (await ask(fakeAi(new Response('{"choices":[]}')).env, { model: 'm', messages: [], stream: true })).text();
+    expect(JSON.parse(raw.split('\n\n')[0].slice(6)).choices).toEqual([]);
+  });
+
   it('refuses what it does not serve', async () => {
     const { env, calls } = fakeAi();
     expect((await ask(env, {}, {}, '/models', 'GET')).status).toBe(404);
@@ -68,7 +88,7 @@ describe('the runner\'s model endpoint', () => {
     expect((await ask(env, 'not json')).status).toBe(400);
     expect((await ask(env, { messages: [] })).status).toBe(400);
     expect((await ask(env, [1])).status).toBe(400);
-    expect((await ask(env, { model: 'openai/gpt-5.5', messages: [], stream: true })).status).toBe(400);
+    expect((await ask(env, { model: 'custom-x/m', messages: [], stream: true })).status).toBe(400);
     const none = await ask({}, { model: 'openai/gpt-5.5', messages: [] });
     expect([none.status, await none.json()]).toEqual([503, { error: { message: 'this Worker has no AI binding' } }]);
     expect(calls).toEqual([]);

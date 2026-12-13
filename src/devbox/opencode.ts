@@ -12,7 +12,7 @@ export interface OpenCodeOptions {
   directory: string;
   /** The model, as OpenCode's provider names it: for the gateway, `anthropic/claude-opus-5.5` and the like. */
   model: string;
-  /** Default `cloudflare-ai-gateway`. */
+  /** Default `orewar`: the chat-completions provider a dev box sets up for its own model (cloud/devbox/start.sh). */
   provider?: string;
   /** OPENCODE_SERVER_PASSWORD, when the server has one. */
   password?: string;
@@ -51,7 +51,7 @@ export class OpenCodeHarness implements OutsideHarness {
     this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
     const id = this.session;
     const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
-    const [providerID, modelID] = [this.o.provider ?? 'cloudflare-ai-gateway', this.o.model];
+    const [providerID, modelID] = [this.o.provider ?? 'orewar', this.o.model];
     const stop = () => { void this.call('POST', `/session/${id}/abort`).catch(() => undefined); };
     if (signal.aborted) return {};
     signal.addEventListener('abort', stop, { once: true });

@@ -2,10 +2,9 @@
 import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, DISK_MAX_BYTES, gatewayFetch, gitFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo, type DevBoxEnv } from '../src/devbox';
+import { artifactsSnapshot, bootBox, boxFetch, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import type { Env } from '../src/env';
 
-const ACCOUNT = 'acct123', TOKEN = 'cfat_worker-token';
-const env: DevBoxEnv = { CLOUDFLARE_ACCOUNT_ID: ACCOUNT, AI_GATEWAY_ID: 'default', GATEWAY_ADMIN_TOKEN: TOKEN };
 function recorder() {
   const seen: Request[] = [];
   const fetcher = (async (input: RequestInfo, init?: RequestInit) => { seen.push(new Request(input, init)); return new Response('ok'); }) as typeof fetch;
@@ -21,20 +20,15 @@ function fakeRepo(files: Map<string, string> | null): ArtifactsRepo {
 }
 
 describe('dev boxes', () => {
-  it('send model calls to this account\'s gateway with the Worker\'s token in place of the stand-in', async () => {
-    const { seen, fetcher } = recorder();
-    const res = await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default/compat/chat/completions`, { method: 'POST', headers: { 'cf-aig-authorization': 'Bearer set-by-the-worker', authorization: 'Bearer x' }, body: '{}' }), env, fetcher);
-    expect(res.status).toBe(200);
-    expect(seen[0].url).toBe(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default/compat/chat/completions`);
-    expect(seen[0].headers.get('cf-aig-authorization')).toBe(`Bearer ${TOKEN}`);
-    expect(seen[0].headers.get('authorization')).toBeNull();
-    expect(await seen[0].text()).toBe('{}');
-    // OpenCode's provider posts to the gateway's own address (the universal endpoint).
-    expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default`, { method: 'POST', body: '[]' }), env, fetcher)).status).toBe(200);
-    expect(seen[1].url).toBe(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default`);
-    expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/defaultish/x`), env, fetcher)).status).toBe(403);
-    expect((await gatewayFetch(new Request('https://gateway.ai.cloudflare.com/v1/someone-else/default/x'), env, fetcher)).status).toBe(403);
-    expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default/x`), {}, fetcher)).status).toBe(503);
+  it('make model calls with the Worker\'s AI binding, for their own model only, tagged with the match', async () => {
+    const calls: { model: string; options?: Record<string, unknown> }[] = [];
+    const env = { AI: { run: async (model: string, _input: unknown, options?: Record<string, unknown>) => { calls.push({ model, options }); return { choices: [] }; } } } as unknown as Env;
+    const cfg = { matchId: 'm1', repo: 'google-gemini-3-5-flash', model: 'google/gemini-3.5-flash' };
+    const ask = (model: string) => modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model, messages: [] }) }), env, cfg);
+    expect((await ask('google/gemini-3.5-flash')).status).toBe(200);
+    expect(calls).toEqual([{ model: 'google/gemini-3.5-flash', options: { gateway: { id: 'default', metadata: { app: 'ore-war', match: 'm1', player: 'google-gemini-3-5-flash', via: 'devbox' } } } }]);
+    expect((await ask('anthropic/claude-opus-5.5')).status).toBe(403);
+    expect(calls).toHaveLength(1);
   });
 
   it('reach the player\'s repository with a token added on the way out, and nothing else there', async () => {
@@ -92,7 +86,7 @@ describe('dev boxes', () => {
     const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); }, release: async (m: string) => { released.push(`${n} ${m}`); } }) } as unknown as DurableObjectNamespace;
     const box = await bootBox({ ARTIFACTS, DEVBOX }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
-    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
+    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
     expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
     expect(box.branch).toBe('match/m1');
     expect(box.setup.baseProgram).toBe('base');
