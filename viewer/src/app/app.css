@@ -149,6 +149,27 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .rules li::before { content: counter(rule); display: block; font: 800 40px/1 var(--display); margin-bottom: 6px; }
 .all { display: inline-block; padding: 14px 0; font-weight: 500; }
 
+/* a model */
+.profile { display: flex; flex-wrap: wrap; gap: 32px 56px; }
+.profile aside { flex: 1 1 280px; min-width: 0; }
+.profile .body { flex: 999 1 560px; min-width: 0; }
+.profile h1 { font-size: 52px; line-height: 0.98; overflow-wrap: anywhere; }
+.bigrating { font: 800 88px/1 var(--display); letter-spacing: -0.03em; margin: 16px 0 8px; }
+.bigrating mark { background: var(--accent); color: inherit; padding: 0 8px; }
+.facts { margin: 20px 0 0; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); }
+.facts div { display: flex; justify-content: space-between; gap: 12px; padding: 10px 0; }
+.facts div + div { border-top: 1px solid var(--edge); }
+.facts dd { margin: 0; font: 600 16px var(--mono); }
+.body section + section { margin-top: 40px; }
+.scroll { overflow-x: auto; }
+.graph { display: block; width: 100%; min-width: 560px; height: auto; }
+.graph text { font: 13px var(--mono); fill: var(--dim); }
+.results .delta { margin-left: auto; font-family: var(--mono); white-space: nowrap; }
+.results .up { color: var(--good); }
+.results .down { color: var(--bad); }
+.results li:first-child a { border-top: 1px solid var(--edge); }
+.results a > span:first-of-type { flex: 1; min-width: 0; }
+
 @media (max-width: 700px) {
   #top { padding: 16px 20px 0; }
   #onair { padding: 12px 20px; }
@@ -157,6 +178,8 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
   .hm { display: none; }
   .hero { font-size: 36px; }
   .motd h2 { font-size: 32px; }
+  .profile h1 { font-size: 40px; }
+  .bigrating { font-size: 72px; }
   .standings th, .standings td { padding: 12px 6px; }
   .standings .who { font-size: 18px; }
   .standings .rating { font-size: 18px; }

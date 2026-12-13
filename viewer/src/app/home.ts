@@ -12,7 +12,7 @@ const RESULTS = 5;
 function standingRow(m: ModelRating, i: number): HTMLElement {
   return h('tr', {},
     h('td', { class: 'pos' }, String(i + 1)),
-    h('th', { scope: 'row', class: 'who' }, String(m.model)),
+    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, String(m.model))),
     h('td', { class: 'num rating' }, String(m.rating), ' ', h('small', {}, `±${m.spread}`)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
     h('td', { class: 'num hm' }, String(m.matches)),
