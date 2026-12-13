@@ -44,9 +44,11 @@ async function start(bytes: Uint8Array): Promise<void> {
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
  *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had. */
 function follow(source: LiveSource, fallback?: string): void {
-  let opened = false, failures = 0;
+  let opened = false, failures = 0, connected = false;
+  source.onConnection((up) => { connected ||= up; });
   source.onError((_m, fatal) => {
-    if (opened || !fallback || (!fatal && ++failures < 2)) return;
+    // Only a stream that never came up at all is given up on: one that drops is being re-made.
+    if (opened || !fallback || connected || (!fatal && ++failures < 2)) return;
     // No stream, perhaps because the match is long over: its replay will do.
     opened = true;
     source.close();
