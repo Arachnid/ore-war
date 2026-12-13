@@ -20,14 +20,14 @@ import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
 import type { Grid } from '../../src/look/types';
 import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
+import { biomeOf, type BiomePalette } from './biomes';
+import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
 /** How wide the camera sees, in degrees: narrow, so that the far side of the map is not much smaller than the near. */
 const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
-const SUB = 2; // terrain blocks to a cell, each way
-const GROUND = 0x2b3038, ROCK = 0x78828e, ROCK_SIDE = 0x59616b, WATER = 0x1f4f7a, EARTH = 0x1c1f24;
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
 const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
 
@@ -81,8 +81,9 @@ export class Scene {
   private pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), 512);
   private shown3d = { building: [] as number[], pieces: 0 };
   private land!: Mesh;
-  private landColour!: Float32Array; // the terrain's colours with no fog on them
-  private landCell!: Uint32Array;    // the map cell each corner of the terrain belongs to
+  /** The ground and the scenery on it: each mesh with its colours with no fog on them and the map cell of each corner. */
+  private lands: { mesh: Mesh; colour: Float32Array; cellOf: Uint32Array }[] = [];
+  private biome!: BiomePalette;
   private fogOn = false;
   /** Marks on the ground, under the units; marks in the air among them; marks drawn over everything. */
   private under = new Ink(0.03, false, 1);
@@ -115,7 +116,8 @@ export class Scene {
     this.canvas = canvas;
     this.host = host;
     this.renderer = new WebGLRenderer({ canvas, antialias: true });
-    this.renderer.setClearColor(0x0e1013);
+    this.biome = biomeOf(this.model.map);
+    this.renderer.setClearColor(this.biome.clear);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again only when something has moved (see draw)
     const over = document.createElement('canvas');
@@ -125,8 +127,8 @@ export class Scene {
     this.hud = over.getContext('2d')!;
 
     const m = this.model.map, span = Math.hypot(m.width, m.height);
-    this.world.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(0xdfe9ff, 0x30343c, 0.75));
-    const sun = new DirectionalLight(0xfff2dc, 2.6);
+    this.world.add(new AmbientLight(0xffffff, 0.35), new HemisphereLight(this.biome.sky, this.biome.bounce, 0.75));
+    const sun = new DirectionalLight(this.biome.sun, 2.4);
     sun.position.set(m.width / 2 - span * 0.6, span * 0.55, m.height / 2 + span * 0.12); // low in the west: shadows fall to the east, where the camera can see them
     sun.target.position.set(m.width / 2, 0, m.height / 2);
     sun.castShadow = true;
@@ -261,23 +263,18 @@ export class Scene {
     return g.translate(-n / 2, 0, -n / 2).scale(0.62 / n, 0.62 / n, 0.62 / n);
   }
 
+  /** The ground (rock, water, open ground) and the scenery on it, in the map's biome. */
   private terrain(): Mesh {
-    const m = this.model.map, kind = (x: number, y: number) => m.rows[y][x];
-    const data = columns(m.width * SUB, m.height * SUB, (sx, sz) => {
-      const x = Math.floor(sx / SUB), y = Math.floor(sz / SUB), k = kind(x, y);
-      if (k === '#') {
-        const top = 0.5 + Math.round(hash(sx + 99, sz) * 3) * 0.14 + (hash(x, y + 41) > 0.6 ? 0.14 : 0);
-        return { h: (top + 0.3) * SUB, colour: shade(ROCK, Math.round((hash(sx + 5, sz + 9) - 0.5) * 22)), side: ROCK_SIDE };
-      }
-      if (k === '~') return { h: (0.3 - 0.14) * SUB, colour: shade(WATER, Math.round((hash(x + 7, y + 3) - 0.5) * 10) + (hash(sx + 31, sz + 17) > 0.8 ? 14 : 0)), side: EARTH };
-      // Open ground: a faint check by cell, so that distances can be read, and a little noise by block.
-      return { h: 0.3 * SUB, colour: shade(GROUND, ((x + y) & 1 ? -3 : 2) + Math.round((hash(sx, sz) - 0.5) * 7)), side: EARTH };
-    });
-    this.landColour = data.colour.slice();
-    this.landCell = data.column.map((c) => Math.floor(Math.floor(c / (m.width * SUB)) / SUB) * m.width + Math.floor((c % (m.width * SUB)) / SUB));
-    this.land = new Mesh(geometry(data).scale(1 / SUB, 1 / SUB, 1 / SUB).translate(0, -0.3, 0), this.lit);
-    this.land.receiveShadow = true;
-    this.land.castShadow = true;
+    const m = this.model.map;
+    const add = (data: CellMesh, scale: number, lift: number) => {
+      const mesh = new Mesh(geometry(data).scale(scale, scale, scale).translate(0, lift, 0), this.lit);
+      mesh.receiveShadow = true;
+      mesh.castShadow = true;
+      this.lands.push({ mesh, colour: data.colour.slice(), cellOf: data.cellOf });
+      return mesh;
+    };
+    this.land = add(groundMesh(m, this.biome), 1 / TSUB, -GROUND_TOP / TSUB);
+    this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0)); // the land is not moved as a whole, so its children are placed in the map's own units
     return this.land;
   }
 
@@ -457,12 +454,14 @@ export class Scene {
 
     // Fog is in the ground's own colours: nearly black where the faction has no map, dimmed where it cannot see now.
     this.fogOn = !truth;
-    const colour = this.land.geometry.attributes.color as BufferAttribute, out = colour.array as Float32Array;
-    for (let i = 0; i < this.landCell.length; i++) {
-      const c = this.landCell[i], k = truth ? 1 : !v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN;
-      out[i * 3] = this.landColour[i * 3] * k; out[i * 3 + 1] = this.landColour[i * 3 + 1] * k; out[i * 3 + 2] = this.landColour[i * 3 + 2] * k;
+    for (const land of this.lands) {
+      const colour = land.mesh.geometry.attributes.color as BufferAttribute, out = colour.array as Float32Array;
+      for (let i = 0; i < land.cellOf.length; i++) {
+        const c = land.cellOf[i], k = truth ? 1 : !v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN;
+        out[i * 3] = land.colour[i * 3] * k; out[i * 3 + 1] = land.colour[i * 3 + 1] * k; out[i * 3 + 2] = land.colour[i * 3 + 2] * k;
+      }
+      colour.needsUpdate = true;
     }
-    colour.needsUpdate = true;
   }
 
   /** What is on the map now, as data. */

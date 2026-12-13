@@ -150,7 +150,7 @@ print(f'{land} open cells, {len(seen)} reachable, {sum(r.count(MOUNTAIN) for r i
 assert land - len(seen) - len(blocked) <= 40, 'too much open ground is cut off'
 
 rows = [''.join(r) for r in grid]
-body = ['{', '  "name": "highlands",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
+body = ['{', '  "name": "highlands",', '  "biome": "frost",', f'  "width": {N},', f'  "height": {N},', '  "rows": [']
 body += [f'    "{r}"' + (',' if i < N - 1 else '') for i, r in enumerate(rows)]
 body += ['  ],', '  "deposits": [']
 body += ['    ' + json.dumps(dep) + (',' if i < len(deposits) - 1 else '') for i, dep in enumerate(deposits)]
