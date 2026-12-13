@@ -2,6 +2,7 @@
 // on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
 // wherever they left off.
 import { randomUUID } from 'node:crypto';
+import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
 import type { NotesFile } from '../commentary/notes';
 import type { ShotsFile } from '../commentary/shots';
@@ -181,6 +182,10 @@ export class Runner {
   private async run(match: ValidMatch, model: boolean): Promise<void> {
     const preps: (PrepFile | null)[] = match.factions.map(() => null);
     if (model) {
+      // A model will have programs compiled; load the compiler while its first call is out. A scripted match
+      // needs none: its programs are the examples, which the image holds compiled.
+      const began = Date.now();
+      void warmCompiler().then((ok) => this.log(ok ? `match ${this.id}: compiler ready after ${Date.now() - began} ms` : `match ${this.id}: the compiler could not be started`));
       const P = { ...HARNESS.prep, ...this.o.prep };
       const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: match.budgets.maxTokensPerCall, contextTokens: P.contextTokens };
       await Promise.all(match.factions.map(async (f, i) => {

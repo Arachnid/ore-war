@@ -1,4 +1,5 @@
 // The setup form: map, factions, limits; sends one MatchRequest and shows where to watch.
+import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
 import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';

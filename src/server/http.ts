@@ -3,7 +3,6 @@ import http from 'node:http';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { gatewayFromEnv } from '../harness/adapters/gateway';
-import { warmCompiler } from '../bot/compile';
 import { LIMITS, type ErrorReply, type HealthReply, type MatchAccepted, type RunnerEvent } from './protocol';
 import { Runner, type RunnerOptions } from './runner';
 import { RequestError, validateMatchRequest } from './validate';
@@ -133,8 +132,5 @@ export async function main(env: NodeJS.ProcessEnv = process.env, log: (line: str
   const s = await serve(port, { log, gateway }, env.HOST || '0.0.0.0');
   log(`ore war runner listening on port ${s.port}`);
   log(gateway ? `model calls go through AI Gateway "${gateway.gateway}"${gateway.url ? ` at ${gateway.url}` : ''}` : 'no AI Gateway is set: only scripted factions can play');
-  // The first match should not wait for the compiler to load. A match that starts sooner waits for this same load.
-  const began = Date.now();
-  void warmCompiler().then((ok) => log(ok ? `compiler ready after ${Date.now() - began} ms` : 'the compiler could not be started'));
   return s.server;
 }

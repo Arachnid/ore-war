@@ -333,7 +333,8 @@ describe('pages', () => {
     expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /');
     expect(await (await get('/m/assets/main-abc.js')).text()).toBe('asset /assets/main-abc.js');
-    expect(await (await get('/')).text()).toBe('asset /gallery');
+    expect(await (await get('/')).text()).toBe('asset /home');
+    expect(await (await get('/matches')).text()).toBe('asset /matches');
     expect(await (await get('/?match=abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/index.html?match=abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/new')).text()).toBe('asset /new');
