@@ -78,22 +78,24 @@ describe('movement', () => {
     run(m, 4);
     expect([a.x, b.x, c.x, blocker.x, e.x]).toEqual([3, 3, 2, 3, 9]);
   });
-  it('a bot with no fuel cannot move, and a solar panel trickles fuel back', async () => {
+  it('a bot with no fuel cannot move, and a solar panel puts nothing in a tank', async () => {
     const m = world(open(20, 12));
     const dry = m.spawn(0, await addDesign(m, 0, EAST), 3, 6);
     const sun = m.spawn(0, await addDesign(m, 0, IDLE, { solar: 1 }), 3, 8);
     dry.fuel = 0; sun.fuel = 0;
-    run(m, RULES.solarInterval * 3);
+    run(m, 30);
     expect(dry.x).toBe(3);
     expect(dry.fuel).toBe(0);
-    expect(sun.fuel).toBe(3);
+    expect(sun.fuel).toBe(0);
   });
-  it('a solar bot with an empty tank keeps walking at the slowest drive\'s full speed', async () => {
+  it('a solar bot with an empty tank keeps walking, slower than the slowest drive', async () => {
     const m = world(open(120, 8));
     const b = m.spawn(0, await addDesign(m, 0, EAST, { solar: 1 }), 2, 4);
     b.fuel = 0;
     run(m, 300);
-    expect(b.x - 2).toBeGreaterThanOrEqual(90);        // drive 1 moves every 3 ticks: 100 cells at most
+    // 20 W against 100 Wt a step: a step every 5 ticks, where the drive alone would manage one every 3.
+    expect(b.x - 2).toBeGreaterThanOrEqual(55);
+    expect(b.x - 2).toBeLessThanOrEqual(60);
   });
   it('a base with no fuel at all can dig itself out with one solar fuel miner', async () => {
     // Fuel 8 cells from the base. The miner starts empty, like anything a dry base builds.
@@ -114,8 +116,8 @@ describe('movement', () => {
     const d = await addDesign(m, 0, src, { solar: 1, cargo: 2, sensor: 2 });
     expect(m.apply([{ t: 'build', faction: 0, designId: d }])[0].ok).toBe(true);
     run(m, 500);
-    // 480 at one unit of sunlight per 5 ticks; the panel now gives one per 3.
-    expect(base.fuel).toBeGreaterThanOrEqual(600);
+    // The panel moves the miner (a step every 5 ticks); everything it brings home came out of the well.
+    expect(base.fuel).toBeGreaterThanOrEqual(400);
   });
   it('thinking burns fuel', async () => {
     const m = world(open(20, 12));
