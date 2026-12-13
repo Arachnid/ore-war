@@ -1,0 +1,106 @@
+// The Worker as the tests run it: the real router and room, and a fake runner bound where the Container would be.
+// The fake speaks the runner's HTTP API (so the real client, its stream parser and resume are under test) and
+// plays whatever events a test pushes into it.
+import { DurableObject } from 'cloudflare:workers';
+import type { D1Migration } from 'cloudflare:test';
+import type { Env } from '../src/env';
+import type { MatchRequest, RunnerEvent } from '../src/protocol';
+import type { RunnerTarget } from '../src/runner';
+
+export { default } from '../src/worker';
+export { MatchRoom } from '../src/room';
+
+export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; RUNNER: DurableObjectNamespace<FakeRunner> };
+
+type Pushed = { type: 'status' | 'lines' | 'error'; [field: string]: unknown };
+
+export interface FakeState {
+  request: MatchRequest | null; booted: boolean; up: boolean; stopped: boolean; halted: boolean;
+  connects: number[]; replays: number; events: number;
+}
+
+/** A map name picks how the fake answers `POST /match`: `no-such-map` is refused, `runner-down` breaks. */
+export class FakeRunner extends DurableObject implements RunnerTarget {
+  private log: RunnerEvent[] = [];
+  private streams = new Set<ReadableStreamDefaultController<Uint8Array>>();
+  private state: FakeState = { request: null, booted: false, up: false, stopped: false, halted: false, connects: [], replays: 0, events: 0 };
+  private firstSeq = 1; // the runner numbers its events from 1
+  private replayBroken = false;
+
+  // ---- What the Container's Durable Object offers ----
+  async boot(): Promise<void> { this.state.booted = this.state.up = true; }
+  async alive(): Promise<boolean> { return this.state.up; }
+  async halt(): Promise<void> { this.state.halted = true; this.down(); }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    if (!this.state.up) return new Response('not running', { status: 503 });
+    if (request.method === 'POST' && url.pathname === '/match') {
+      const body = (await request.json()) as MatchRequest;
+      if (body.map === 'no-such-map') return Response.json({ error: 'unknown map "no-such-map"' }, { status: 400 });
+      if (body.map === 'runner-down') return new Response('boom', { status: 500 });
+      this.state.request = body;
+      return Response.json({ id: 'runner-match' }, { status: 202 });
+    }
+    if (request.method === 'GET' && url.pathname === '/events') {
+      const from = Number(url.searchParams.get('from') ?? '0');
+      this.state.connects.push(from);
+      let mine: ReadableStreamDefaultController<Uint8Array>;
+      const stream = new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          mine = controller;
+          controller.enqueue(new TextEncoder().encode(': hello\n\n'));
+          for (const event of this.log) if (event.seq >= from) controller.enqueue(frame(event));
+          this.streams.add(controller);
+        },
+        cancel: () => { this.streams.delete(mine); },
+      });
+      return new Response(stream, { headers: { 'content-type': 'text/event-stream' } });
+    }
+    if (request.method === 'GET' && url.pathname === '/replay') {
+      this.state.replays++;
+      if (!this.state.request) return new Response('no match', { status: 404 });
+      if (this.replayBroken) return new Response('no replay', { status: 500 });
+      // Not a real gzip: the Worker treats the replay as opaque bytes. It names every line pushed so far.
+      const lines = this.log.flatMap((e) => (e.type === 'lines' ? e.lines : []));
+      return new Response(`REPLAY ${JSON.stringify(lines)}`, { headers: { 'content-type': 'application/gzip' } });
+    }
+    if (request.method === 'POST' && url.pathname === '/stop') {
+      this.state.stopped = true;
+      return Response.json({ ok: true });
+    }
+    if (url.pathname === '/health') return Response.json({ ok: true });
+    return new Response('not found', { status: 404 });
+  }
+
+  // ---- For the tests ----
+  /** Appends events (numbered in order) and sends them to whoever is listening. */
+  async push(events: Pushed[]): Promise<void> {
+    for (const event of events) {
+      const numbered = { ...event, seq: this.firstSeq + this.log.length } as RunnerEvent;
+      this.log.push(numbered);
+      for (const stream of this.streams) stream.enqueue(frame(numbered));
+    }
+    this.state.events = this.log.length;
+  }
+  /** Closes every open event stream, as a dropped connection would. The runner itself stays up. */
+  async dropStreams(): Promise<void> {
+    for (const stream of this.streams) stream.close();
+    this.streams.clear();
+  }
+  /** The Container dies. */
+  async crash(): Promise<void> { this.down(); }
+  async breakReplay(broken: boolean): Promise<void> { this.replayBroken = broken; }
+  async look(): Promise<FakeState> { return structuredClone(this.state); }
+
+  private down(): void {
+    this.state.up = false;
+    for (const stream of this.streams) { try { stream.close(); } catch { /* already closed */ } }
+    this.streams.clear();
+  }
+}
+
+function frame(event: RunnerEvent): Uint8Array {
+  const { seq, type, ...data } = event;
+  return new TextEncoder().encode(`id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+}

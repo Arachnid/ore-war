@@ -1,0 +1,513 @@
+// One Durable Object per match. It starts the runner, reads its event stream, keeps what late joiners need,
+// relays to watching browsers, and when the match ends saves the replay to R2 and the result to D1.
+//
+// What is kept, and where:
+//  - `meta` (one small JSON row): who plays, where the match is, limits. Never an API key or a base URL.
+//  - `events`: every `lines` event from the runner, the latest `status`, and `error` events, by sequence number.
+//    Bounded by ROOM_BUFFER_MAX_BYTES: past that the oldest `lines` go, and a joiner who needs them is sent a
+//    `gap` message pointing at the replay so far. Deleted LIVE_TAIL_S after the match is over (the replay is in R2
+//    by then); until then a watcher who lost its connection near the end can still be sent the tail.
+//  - In memory only: the API keys (to scrub them from anything relayed, should the runner ever leak one) and
+//    the stream reader. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
+import { DurableObject } from 'cloudflare:workers';
+import { limitsOf, type Env, type Limits } from './env';
+import type { Adapter, FactionSpend, GapMessage, MatchInfo, MatchRequest, MatchStatus, Phase, RunnerEvent, StatusEvent } from './protocol';
+import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
+
+export interface RoomInit {
+  id: string;
+  created: number;
+  request: MatchRequest & { seed: number };
+  public: boolean;
+}
+export type StartResult = { ok: true } | { ok: false; status: number; error: string };
+
+type RoomState = 'starting' | 'live' | 'finishing' | 'done' | 'failed';
+
+interface Meta {
+  id: string; created: number; deadline: number;
+  map: string; seed: number; tickCap: number | null; public: boolean;
+  factions: { name: string; adapter: Adapter; model: string | null }[];
+  state: RoomState; phase: Phase | 'starting';
+  tick: number; spend: FactionSpend[] | null; spendUsd: number | null;
+  lastSeq: number;            // the last sequence number handled; -1 before the first
+  lines: number;              // replay lines seen so far
+  bytes: number;              // size of the buffered events
+  trimmedSeq: number;         // the highest sequence number dropped from the buffer; -1 if none
+  places: number[] | null;    // from the replay's end line
+  error: string | null; finished: number | null; replayKey: string | null;
+  stopRequested: number | null;
+  outcome: 'done' | 'failed' | null; attempts: number;
+  purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
+}
+
+const PART_CHARS = 400_000;   // a stored row stays well under the 2 MB row limit even when every character is 3 bytes
+const REPLAY_TIMEOUT_MS = 60_000;
+const START_TIMEOUT_MS = 150_000;
+const FINALIZE_ATTEMPTS = 3;
+const REDACTED = '[redacted]';
+
+export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
+export const replayUrlOf = (id: string): string => `/api/matches/${id}/replay`;
+
+function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout>;
+  const late = new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error(`${what} timed out`)), ms); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
+const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 300);
+
+export class MatchRoom extends DurableObject<Env> {
+  private meta: Meta | undefined;
+  private readonly sql: SqlStorage;
+  private readonly limits: Limits;
+  private client: RunnerClient | undefined;
+  private secrets: string[] = [];
+  private starting = false;
+  private pumping = false;
+  private finalizing: Promise<void> | undefined;
+  private abort = new AbortController();
+  private readonly catching = new Set<WebSocket>();
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    this.limits = limitsOf(env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec('CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)');
+    this.sql.exec(`CREATE TABLE IF NOT EXISTS events (
+      seq INTEGER NOT NULL, part INTEGER NOT NULL, type TEXT NOT NULL, line0 INTEGER NOT NULL, bytes INTEGER NOT NULL, data TEXT NOT NULL,
+      PRIMARY KEY (seq, part))`);
+    const row = this.sql.exec<{ v: string }>("SELECT v FROM meta WHERE k = 'meta'").toArray()[0];
+    if (row) this.meta = JSON.parse(row.v) as Meta;
+    ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  /** The runner for this match. Tests may override it to hand the room a fake. */
+  protected runner(id: string): RunnerClient {
+    this.client ??= new HttpRunnerClient(this.env.RUNNER.get(this.env.RUNNER.idFromName(id)) as unknown as RunnerTarget);
+    return this.client;
+  }
+
+  private save(): void {
+    this.sql.exec("INSERT OR REPLACE INTO meta (k, v) VALUES ('meta', ?)", JSON.stringify(this.meta));
+  }
+
+  // ---- Calls from the Worker ----
+
+  /** Starts the runner and hands it the request. The request (with its keys) is used here and not kept. */
+  async start(init: RoomInit): Promise<StartResult> {
+    if (this.meta) return { ok: false, status: 409, error: 'this match already exists' };
+    const { request } = init;
+    this.meta = {
+      id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs,
+      map: request.map, seed: request.seed, tickCap: request.rules?.tickCap ?? null, public: init.public,
+      factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
+      state: 'starting', phase: 'starting', tick: 0, spend: null, spendUsd: null,
+      lastSeq: -1, lines: 0, bytes: 0, trimmedSeq: -1, places: null,
+      error: null, finished: null, replayKey: null, stopRequested: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
+    };
+    this.save();
+    this.secrets = request.factions.map((f) => f.apiKey ?? '').filter((k) => k.length >= 8);
+    this.starting = true;
+    await this.schedule();
+    try {
+      await timeout(this.runner(init.id).start(request), START_TIMEOUT_MS, 'starting the runner');
+    } catch (e) {
+      this.starting = false;
+      if (e instanceof RunnerError && e.status >= 400 && e.status < 500) {
+        // The runner refused the request (unknown map, a base URL it will not call...). Nothing happened: forget the room.
+        await this.runner(init.id).shutdown().catch(() => {});
+        this.meta = undefined;
+        this.secrets = [];
+        await this.ctx.storage.deleteAlarm();
+        await this.ctx.storage.deleteAll();
+        return { ok: false, status: 400, error: this.scrub(e.message) };
+      }
+      const error = `the runner did not start: ${this.scrub(messageOf(e))}`;
+      await this.finalize('failed', error);
+      return { ok: false, status: 502, error };
+    }
+    this.starting = false;
+    this.meta.state = 'live';
+    this.meta.phase = 'prep';
+    this.save();
+    this.ensurePump();
+    return { ok: true };
+  }
+
+  info(): MatchInfo | null {
+    const m = this.meta;
+    if (!m) return null;
+    const status: MatchStatus = m.state === 'starting' ? 'starting' : m.state === 'done' || m.state === 'failed' ? m.state : m.phase === 'running' ? 'running' : 'prep';
+    return {
+      id: m.id, status, created: m.created, finished: m.finished, map: m.map, seed: m.seed, ticks: m.tick, tickCap: m.tickCap,
+      factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
+      spend: m.spend, public: m.public,
+      replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayUrlOf(m.id) : null,
+      error: m.error,
+    };
+  }
+
+  /** Asks the match to end at the next wake-up. The replay stays valid and is saved as usual. */
+  async stop(): Promise<StartResult> {
+    const m = this.meta;
+    if (!m) return { ok: false, status: 404, error: 'no such match' };
+    if (m.state !== 'live') return { ok: false, status: 409, error: 'the match is not running' };
+    try {
+      await this.runner(m.id).stop();
+    } catch (e) {
+      return { ok: false, status: 502, error: `the runner did not take the stop: ${messageOf(e)}` };
+    }
+    if (m.stopRequested === null) {
+      m.stopRequested = Date.now();
+      this.save();
+    }
+    await this.schedule();
+    return { ok: true };
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const m = this.meta;
+    if (!m) return Response.json({ error: 'no such match' }, { status: 404 });
+    if (url.pathname === '/live') {
+      if (request.headers.get('upgrade')?.toLowerCase() !== 'websocket') return Response.json({ error: 'expected a WebSocket' }, { status: 426 });
+      const fromParam = url.searchParams.get('from');
+      const from = fromParam !== null && /^\d{1,15}$/.test(fromParam) ? Number(fromParam) : 0;
+      if (m.purged) return Response.json({ error: 'the match is over', replayUrl: m.replayKey ? replayUrlOf(m.id) : null }, { status: 410 });
+      const pair = new WebSocketPair();
+      this.ctx.acceptWebSocket(pair[1]);
+      this.ctx.waitUntil(this.catchUp(pair[1], from));
+      this.ensurePump();
+      return new Response(null, { status: 101, webSocket: pair[0] });
+    }
+    if (url.pathname === '/replay') {
+      if (m.state !== 'live' && m.state !== 'finishing') return Response.json({ error: 'the match is not live' }, { status: 409 });
+      try {
+        const response = await timeout(this.runner(m.id).replay(), REPLAY_TIMEOUT_MS, 'the replay');
+        if (!response.ok) return Response.json({ error: 'the runner has no replay yet' }, { status: 503 });
+        return new Response(response.body, { headers: { 'content-type': 'application/gzip', 'cache-control': 'no-store' } });
+      } catch {
+        return Response.json({ error: 'the runner is not reachable' }, { status: 503 });
+      }
+    }
+    return Response.json({ error: 'not found' }, { status: 404 });
+  }
+
+  // ---- Watchers ----
+
+  /** Sends a new watcher what the room has from `from` on, in pages so a long history is not built up in memory
+   *  at once. Until it has caught up the socket is skipped by the live relay; it reads those events from storage. */
+  private async catchUp(ws: WebSocket, from: number): Promise<void> {
+    this.catching.add(ws);
+    let next = from;
+    let gapFor = -1; // the trim a gap message was last sent for
+    try {
+      for (;;) {
+        const m = this.meta!;
+        if (next <= m.trimmedSeq && m.trimmedSeq > gapFor) {
+          // Lines this watcher asked for are no longer here. Say where the kept ones begin: the watcher takes the
+          // first `line` lines from the replay so far and carries on from the stream.
+          const first = this.sql.exec<{ seq: number; line0: number }>("SELECT seq, line0 FROM events WHERE type = 'lines' ORDER BY seq LIMIT 1").toArray()[0];
+          const gap: GapMessage = { type: 'gap', from: first ? first.seq : m.lastSeq + 1, line: first ? first.line0 : m.lines, replayUrl: replayUrlOf(m.id) };
+          ws.send(JSON.stringify(gap));
+          gapFor = m.trimmedSeq;
+        }
+        const seqs = this.sql.exec<{ seq: number }>('SELECT DISTINCT seq FROM events WHERE seq >= ? ORDER BY seq LIMIT 16', next).toArray();
+        for (const { seq } of seqs) {
+          ws.send(this.read(seq));
+          next = seq + 1;
+        }
+        if (seqs.length < 16) break; // caught up; no await between here and joining the live relay
+        await sleep(1);
+      }
+    } catch {
+      // The socket went away while catching up.
+    } finally {
+      this.catching.delete(ws);
+    }
+    if (this.meta?.state === 'done' || this.meta?.state === 'failed') this.close(ws);
+  }
+
+  private read(seq: number): string {
+    return this.sql.exec<{ data: string }>('SELECT data FROM events WHERE seq = ? ORDER BY part', seq).toArray().map((r) => r.data).join('');
+  }
+
+  private close(ws: WebSocket): void {
+    try { ws.close(1000, 'match over'); } catch { /* already closed */ }
+  }
+
+  private broadcast(data: string): void {
+    for (const ws of this.ctx.getWebSockets()) {
+      if (this.catching.has(ws)) continue;
+      try { ws.send(data); } catch { /* closing */ }
+    }
+  }
+
+  webSocketMessage(): void { /* watchers only listen; "ping" is answered without waking the room */ }
+  webSocketClose(ws: WebSocket): void { this.close(ws); }
+  webSocketError(ws: WebSocket): void { this.close(ws); }
+
+  // ---- The runner's stream ----
+
+  private scrub(text: string): string {
+    for (const secret of this.secrets) if (text.includes(secret)) text = text.split(secret).join(REDACTED);
+    return text;
+  }
+
+  /** Stores and relays one event. Returns false for one already seen. */
+  private handle(event: RunnerEvent): boolean {
+    const m = this.meta!;
+    if (event.seq <= m.lastSeq) return false;
+    const data = this.scrub(JSON.stringify(event));
+    const line0 = m.lines;
+    if (event.type === 'lines') {
+      m.lines += event.lines.length;
+      for (const line of event.lines as { k?: unknown; tick?: unknown; places?: unknown; ranking?: unknown; factions?: unknown }[]) {
+        if (line?.k === 'end') {
+          if (typeof line.tick === 'number') m.tick = line.tick;
+          m.places = placesOf(line);
+        } else if (line?.k === 'header' && Array.isArray(line.factions)) {
+          line.factions.forEach((f: { model?: unknown }, i: number) => {
+            if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = this.scrub(f.model).slice(0, 120);
+          });
+        }
+      }
+    } else if (event.type === 'status') {
+      m.phase = event.phase;
+      if (typeof event.tick === 'number') m.tick = Math.max(m.tick, event.tick);
+      if (typeof event.tickCap === 'number') m.tickCap = event.tickCap;
+      if (Array.isArray(event.spend)) m.spend = JSON.parse(this.scrub(JSON.stringify(event.spend))) as FactionSpend[];
+      if (typeof event.spendUsd === 'number') m.spendUsd = event.spendUsd;
+      if (event.result) {
+        if (typeof event.result.ticks === 'number') m.tick = Math.max(m.tick, event.result.ticks);
+        m.places = placesOf(event.result) ?? m.places;
+      }
+      this.dropStatus();
+    } else if (typeof event.message === 'string') {
+      m.error = this.scrub(event.message).slice(0, 300);
+    }
+    this.store(event.seq, event.type, line0, data);
+    m.lastSeq = event.seq;
+    this.trim();
+    this.save();
+    this.broadcast(data);
+    return true;
+  }
+
+  private store(seq: number, type: string, line0: number, data: string): void {
+    for (let part = 0, at = 0; at < data.length || part === 0; part++, at += PART_CHARS) {
+      const piece = data.slice(at, at + PART_CHARS);
+      this.sql.exec('INSERT OR REPLACE INTO events (seq, part, type, line0, bytes, data) VALUES (?, ?, ?, ?, ?, ?)', seq, part, type, line0, piece.length, piece);
+    }
+    this.meta!.bytes += data.length;
+  }
+
+  /** Only the latest status is worth keeping for a late joiner. */
+  private dropStatus(): void {
+    const old = this.sql.exec<{ n: number | null }>("SELECT SUM(bytes) AS n FROM events WHERE type = 'status'").toArray()[0]?.n ?? 0;
+    this.sql.exec("DELETE FROM events WHERE type = 'status'");
+    this.meta!.bytes -= old;
+  }
+
+  private trim(): void {
+    const m = this.meta!;
+    if (m.bytes <= this.limits.bufferMaxBytes) return;
+    const target = this.limits.bufferMaxBytes * 0.9;
+    while (m.bytes > target) {
+      const oldest = this.sql.exec<{ seq: number; n: number }>("SELECT seq, SUM(bytes) AS n FROM events WHERE type = 'lines' GROUP BY seq ORDER BY seq LIMIT 32").toArray();
+      if (oldest.length === 0) return;
+      for (const row of oldest) {
+        if (m.bytes <= target) break;
+        this.sql.exec('DELETE FROM events WHERE seq = ?', row.seq);
+        m.bytes -= row.n;
+        m.trimmedSeq = Math.max(m.trimmedSeq, row.seq);
+      }
+    }
+  }
+
+  private ensurePump(): void {
+    if (this.pumping || this.meta?.state !== 'live') return;
+    this.pumping = true;
+    this.ctx.waitUntil(this.pump().catch((e) => console.error(`room ${this.meta?.id}: reader stopped: ${this.scrub(messageOf(e))}`)).finally(() => { this.pumping = false; }));
+  }
+
+  /** Reads the runner's events until the match is over, reconnecting from the last sequence number seen. */
+  private async pump(): Promise<void> {
+    const m = this.meta!;
+    let failures = 0;
+    while (m.state === 'live') {
+      let progressed = false;
+      let reason = 'the event stream ended';
+      let gone = false;
+      try {
+        for await (const event of this.runner(m.id).events(m.lastSeq + 1, this.abort.signal)) {
+          if (m.state !== 'live') return;
+          if (this.handle(event)) progressed = true;
+          if (event.type === 'status' && (event.phase === 'done' || event.phase === 'failed')) {
+            await this.finalize(event.phase, event.phase === 'failed' ? (event.message ?? m.error ?? 'the match failed') : null);
+            return;
+          }
+        }
+      } catch (e) {
+        gone = e instanceof RunnerGone;
+        reason = messageOf(e);
+      }
+      if (m.state !== 'live') return;
+      failures = progressed ? 1 : failures + 1;
+      if (gone || failures > this.limits.runnerRetries) {
+        await this.finalize('failed', `lost the runner: ${this.scrub(reason)}`);
+        return;
+      }
+      await sleep(this.limits.runnerRetryMs * Math.min(failures, 5));
+    }
+  }
+
+  // ---- The end of a match ----
+
+  private finalize(outcome: 'done' | 'failed', error: string | null): Promise<void> {
+    this.finalizing ??= this.finish(outcome, error).finally(() => { this.finalizing = undefined; });
+    return this.finalizing;
+  }
+
+  private async finish(wanted: 'done' | 'failed', why: string | null): Promise<void> {
+    const m = this.meta;
+    if (!m || m.state === 'done' || m.state === 'failed') return;
+    if (m.state !== 'finishing') {
+      m.state = 'finishing';
+      m.outcome = wanted;
+      m.finished = Date.now();
+      if (why) m.error = this.scrub(why).slice(0, 300);
+    }
+    m.attempts++;
+    this.save();
+    this.abort.abort();
+    this.abort = new AbortController();
+    const runner = this.runner(m.id);
+    let outcome = m.outcome ?? wanted;
+
+    // The replay: complete when the match is done; whatever the runner still has when it failed.
+    if (!m.replayKey) {
+      try {
+        const response = await timeout(runner.replay(), REPLAY_TIMEOUT_MS, 'the replay');
+        if (!response.ok) throw new Error(`the runner answered ${response.status} for the replay`);
+        const bytes = await timeout(response.arrayBuffer(), REPLAY_TIMEOUT_MS, 'the replay');
+        if (bytes.byteLength === 0) throw new Error('the replay is empty');
+        await this.env.REPLAYS.put(replayKeyOf(m.id), bytes, {
+          httpMetadata: { contentType: 'application/gzip' },
+          customMetadata: { match: m.id, complete: String(outcome === 'done') },
+        });
+        m.replayKey = replayKeyOf(m.id);
+        this.save();
+      } catch (e) {
+        if (outcome === 'done' && m.attempts < FINALIZE_ATTEMPTS && !(e instanceof RunnerGone)) {
+          await this.ctx.storage.setAlarm(Date.now() + 5000); // try again from the alarm
+          return;
+        }
+        if (outcome === 'done') {
+          outcome = m.outcome = 'failed';
+          m.error = `the replay could not be saved: ${this.scrub(messageOf(e))}`;
+        }
+      }
+    }
+
+    try {
+      await this.env.DB.prepare('UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ? WHERE id = ?')
+        .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
+          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, m.id)
+        .run();
+    } catch (e) {
+      if (m.attempts < FINALIZE_ATTEMPTS + 3) {
+        await this.ctx.storage.setAlarm(Date.now() + 5000);
+        return;
+      }
+      console.error(`room ${m.id}: the result was not written: ${messageOf(e)}`);
+    }
+
+    // Tell the watchers, unless the runner's own last word already did.
+    if (outcome === 'failed' && m.phase !== 'failed') {
+      const last: StatusEvent = { seq: m.lastSeq + 1, type: 'status', phase: 'failed', tick: m.tick, message: m.error ?? 'the match failed' };
+      if (m.tickCap !== null) last.tickCap = m.tickCap;
+      if (m.spend !== null) last.spend = m.spend;
+      if (m.spendUsd !== null) last.spendUsd = m.spendUsd;
+      m.phase = 'failed';
+      this.dropStatus();
+      const data = JSON.stringify(last);
+      this.store(last.seq, 'status', m.lines, data);
+      m.lastSeq = last.seq;
+      this.broadcast(data);
+    }
+    if (outcome === 'done') m.error = null;
+    m.state = outcome;
+    m.purgeAt = Date.now() + this.limits.liveTailMs;
+    this.save();
+    this.secrets = [];
+    for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
+    await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
+    await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
+  }
+
+  // ---- The clock ----
+
+  private async schedule(): Promise<void> {
+    const m = this.meta;
+    if (!m || m.state === 'done' || m.state === 'failed') return;
+    const now = Date.now();
+    let at = now + this.limits.watchdogMs;
+    if (m.deadline > now) at = Math.min(at, m.deadline);
+    if (m.stopRequested !== null && m.stopRequested + this.limits.stopGraceMs > now) at = Math.min(at, m.stopRequested + this.limits.stopGraceMs);
+    await this.ctx.storage.setAlarm(at);
+  }
+
+  async alarm(): Promise<void> {
+    const m = this.meta;
+    if (!m) return;
+    const now = Date.now();
+    if (m.state === 'done' || m.state === 'failed') {
+      if (m.purged) return;
+      if (m.purgeAt !== null && now < m.purgeAt) {
+        await this.ctx.storage.setAlarm(m.purgeAt);
+        return;
+      }
+      this.sql.exec('DELETE FROM events');
+      m.bytes = 0;
+      m.purged = true;
+      this.save();
+      for (const ws of this.ctx.getWebSockets()) this.close(ws);
+      return;
+    }
+    if (m.state === 'finishing') {
+      await this.finalize(m.outcome ?? 'failed', m.error);
+      return;
+    }
+    if (m.state === 'starting') {
+      // The keys lived in the memory of the call that created the match. If that call is gone, so is the match.
+      if (!this.starting) await this.finalize('failed', 'the room restarted before the match began');
+      else await this.schedule();
+      return;
+    }
+    if (m.stopRequested !== null && now >= m.stopRequested + this.limits.stopGraceMs) {
+      await this.finalize('failed', now >= m.deadline ? 'the match passed its time limit' : 'the match did not stop when asked');
+      return;
+    }
+    if (now >= m.deadline && m.stopRequested === null) {
+      // Time is up: ask for a clean end first, so the replay is whole. The grace period above is the hard stop.
+      m.stopRequested = now;
+      this.save();
+      await this.runner(m.id).stop().catch(() => {});
+    }
+    this.ensurePump(); // after an eviction nothing is reading; pick the stream up where it left off
+    await this.schedule();
+  }
+}
+
+function placesOf(end: { places?: unknown; ranking?: unknown }): number[] | null {
+  if (Array.isArray(end.places) && end.places.every((p) => typeof p === 'number')) return end.places as number[];
+  if (Array.isArray(end.ranking) && end.ranking.every((p) => typeof p === 'number')) {
+    const out: number[] = [];
+    (end.ranking as number[]).forEach((faction, place) => { out[faction] = place; });
+    return out;
+  }
+  return null;
+}
