@@ -42,10 +42,10 @@ An agent works on Ore War the way an engineer works on a project: a persistent g
 - Network: deny by default. Allowed hosts, all through Worker outbound handlers: the model (AI Gateway, token injected and metered), the game (`game.internal`, to the MatchRoom), and Artifacts git. No general web access [call]: the box is for building bots, and web access would make results depend on what is online.
 - On start the box clones the player's repo at the default branch into `/work`.
 
-### 3. The harness: OpenCode (pending the owner's pick)
+### 3. The harness: OpenCode (owner's choice, 16:11 UTC)
 
-- **OpenCode [recommended]:** open source, talks to any model through its built-in `cloudflare-ai-gateway` provider, documented by Cloudflare for Sandbox, pre-integrated in Harbor, and its server mode (`opencode serve`) keeps one session across many prompts, which is what wake-ups need. We pin a release and use its default agent, tools and prompts; we turn off web fetch and set permissions to allow everything inside the box.
-- Alternatives on the decision card: Terminus-2 (Harbor's neutral terminal agent), mini-swe-agent (bash only), or each vendor's own CLI.
+- **OpenCode:** open source, talks to any model through its built-in `cloudflare-ai-gateway` provider, documented by Cloudflare for Sandbox, pre-integrated in Harbor, and its server mode (`opencode serve`) keeps one session across many prompts, which is what wake-ups need. We pin a release and use its default agent, tools and prompts; we turn off web fetch and set permissions to allow everything inside the box.
+- Alternatives considered: Terminus-2 and mini-swe-agent (work with the gateway only through LiteLLM's OpenAI-compatible mode), Pi (native gateway provider, but documented as one task per run), and each vendor's own CLI (one vendor's models each).
 - What we add to the harness is only text: the rulebook (as `AGENTS.md` in the repo working copy, regenerated from `src/harness/prompt.ts` each match, not committed) and the turn prompts.
 
 ### 4. Game commands: the `orewar` CLI
@@ -90,7 +90,6 @@ An agent works on Ore War the way an engineer works on a project: a persistent g
 
 ## Open questions for the owner
 
-1. Harness: OpenCode, or another option on the card?
-2. Should a player's repo persist across rated matches (the default here), or should rated series start each player from the starter repo so ratings compare models rather than accumulated code?
-3. No web access in the box: agree?
-4. Keep the built-in harness as the default for scripted and local runs (assumed yes), or move everything to the box eventually?
+1. Should a player's repo persist across rated matches (the default here), or should rated series start each player from the starter repo so ratings compare models rather than accumulated code?
+2. No web access in the box: agree?
+3. Keep the built-in harness as the default for scripted and local runs (assumed yes), or move everything to the box eventually?
