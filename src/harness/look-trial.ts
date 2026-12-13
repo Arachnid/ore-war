@@ -10,14 +10,14 @@ import { LOOKS } from './prompt';
 import type { Usage } from './spend';
 import { ToolExecutor } from './tools';
 
-const P = (over: Partial<Parts>): Parts => ({ drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1, ...over });
+const P = (over: Partial<Parts>): Parts => ({ drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1, ...over });
 export const TRIAL_UNITS: { name: string; about: string; parts: Parts }[] = [
   { name: 'skirmisher', about: 'light gun bot, one gun', parts: P({ weapon: 1, drive: 2 }) },
-  { name: 'heavy', about: 'big slow tank, twin-barrel gun', parts: P({ weapon: 2, armour: 2, tank: 2 }) },
+  { name: 'heavy', about: 'big slow tank, twin-barrel gun', parts: P({ weapon: 2, armour: 2, battery: 2 }) },
   { name: 'hauler', about: 'ore truck with an open cargo bin', parts: P({ cargo: 2 }) },
   { name: 'scout', about: 'small fast unarmed bot', parts: P({ drive: 3, sensor: 2 }) },
-  { name: 'relay', about: 'radio relay with a dish antenna and solar panels', parts: P({ antenna: 2, solar: 1 }) },
-  { name: 'tug', about: 'tow truck with a hitch at the rear', parts: P({ hitch: 1, tank: 2 }) },
+  { name: 'relay', about: 'radio relay with a dish antenna and a big power plant', parts: P({ antenna: 2, plant: 2 }) },
+  { name: 'tug', about: 'tow truck with a hitch at the rear', parts: P({ hitch: 1, battery: 2 }) },
 ];
 const SYSTEM = `You command a faction in Ore War, a top-down robot strategy game watched by spectators. This session is only about how your faction looks.\n\n# Looks\n\n${LOOKS}`;
 export const TRIAL_BRIEF = `Your library holds six bot designs, already programmed:\n${TRIAL_UNITS.map((u) => `- ${u.name}: ${u.about}`).join('\n')}\n\n` +

@@ -4,8 +4,8 @@ import { outcomeRules } from '../src/harness/prompt';
 import { IDLE, addDesign, logsOf, open, run, world } from './helpers';
 
 const rules = (o: Partial<Rules['siege']> = {}, tickCap = 30): Partial<Rules> => ({ tickCap, siege: { start: 10, maxPct: 300, ...o } });
-// Shoots the first base of another faction it sees, every tick.
-const SHOOT = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BASE && seenFaction(i) != faction()) { fire(seenId(i)); break; } }`;
+// Shoots the first base of another faction it sees, every tenth tick (so its battery keeps up).
+const SHOOT = `export function tick(): void { if (now() % 10 != 0) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BASE && seenFaction(i) != faction()) { fire(seenId(i)); break; } }`;
 
 describe('the percentage', () => {
   it('is 100 until the start, then rises evenly to the most at the cap', () => {
@@ -25,7 +25,7 @@ describe('shots at a base late in a match', () => {
   it('do the weapon\'s damage before the start and more after it; shots at bots never change', async () => {
     const m = world(open(20, 10), { rules: rules() });
     const gun = await addDesign(m, 0, SHOOT, { weapon: 2 });
-    const dmg = m.statsOf(m.spawn(0, gun, 16, 8, 500)).weaponDamage;   // beside faction 1's base at (18,8)
+    const dmg = m.statsOf(m.spawn(0, gun, 16, 8)).weaponDamage;   // beside faction 1's base at (18,8)
     const base = m.unit(m.state.factions[1].baseId)!;
     const hit = () => { const before = base.hp; const rec = m.tick(); return [before - base.hp, rec.shots[0]?.[2]]; };
     expect(hit()).toEqual([dmg, dmg]);
@@ -40,9 +40,9 @@ describe('shots at a base late in a match', () => {
     expect(m.state.factions[0].baseDamage).toBe(m.rules.base.hp - base.hp);
 
     const duel = world(open(20, 10), { rules: rules({ start: 2 }) });   // well into the siege by tick 6
-    const AT_BOT = SHOOT.replace('seenKind(i) == BASE', 'seenKind(i) == BOT');
-    duel.spawn(0, await addDesign(duel, 0, AT_BOT, { weapon: 2 }), 9, 5, 500);
-    const target = duel.spawn(1, await addDesign(duel, 1, IDLE, { armour: 3 }), 11, 5, 50);
+    const AT_BOT = SHOOT.replace('seenKind(i) == BASE', 'seenKind(i) == BOT').replace('now() % 10 != 0', 'now() != 6');
+    duel.spawn(0, await addDesign(duel, 0, AT_BOT, { weapon: 2 }), 9, 5);
+    const target = duel.spawn(1, await addDesign(duel, 1, IDLE, { armour: 3 }), 11, 5);
     run(duel, 6);
     expect(siegePct(duel.rules, duel.state.tick)).toBeGreaterThan(100);
     const before = target.hp;
@@ -53,10 +53,10 @@ describe('shots at a base late in a match', () => {
   it('programs read the start with siegeAt() and the percentage with siegePct()', async () => {
     const SRC = `export function tick(): void { if (now() == 0 || now() == 20) { logi(1, siegeAt()); logi(2, siegePct()); } }`;
     const on = world(open(20, 10), { rules: rules() });
-    const a = on.spawn(0, await addDesign(on, 0, SRC), 5, 5, 50);
+    const a = on.spawn(0, await addDesign(on, 0, SRC), 5, 5);
     expect(logsOf(run(on, 21), a.id)).toEqual(['1: 10', '2: 100', '1: 10', '2: 200']);
     const off = world(open(20, 10), { rules: rules({ maxPct: 100 }) });
-    const b = off.spawn(0, await addDesign(off, 0, SRC), 5, 5, 50);
+    const b = off.spawn(0, await addDesign(off, 0, SRC), 5, 5);
     expect(logsOf(run(off, 21), b.id)).toEqual(['1: -1', '2: 100', '1: -1', '2: 100']);
   });
 

@@ -64,6 +64,10 @@ beforeAll(async () => {
   ] };
   cuts.set('main.json', JSON.stringify(mainCut));
   cuts.set('tour.json', JSON.stringify(tourCut));
+  cuts.set('angles.json', JSON.stringify({ ...head, title: '', shots: [
+    { from: 50, to: 50, speed: 0, holdMs: 4000, camera: { fit: { x: 4, y: 2, width: 12, height: 6 } }, angle: { yaw: 90, tilt: 35, turn: 60 }, narration: '' },
+    still(50, { x: 10, y: 5, zoom: 2 }, 'The plain view again.'),
+  ] }));
   // The recording is given notes too (&notes=): a notes file for this replay, with nothing in it.
   cuts.set('none.json', JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: '', notes: [] }));
   cuts.set('wait.json', JSON.stringify({ ...head, title: 'Wait for it', shots: [{ from: 300, to: 300, speed: 0, camera: { fit: 'map' }, view: 1, narration: 'As blue knew it.' }] }));
@@ -191,7 +195,7 @@ describe('viewer, director', () => {
     expect(two.length).toBeGreaterThan(2);
     for (const s of two) {
       expect(s).toMatchObject({ card: null, caption: HOSTILE, tick: 300, playing: false, view: 1, selected: mover.id });
-      expect(s.cam).toEqual({ x: facts.unit.x + 0.5, y: facts.unit.y + 0.5, zoom: 2 });
+      expect(s.cam).toMatchObject({ x: facts.unit.x + 0.5, y: facts.unit.y + 0.5, zoom: 2 });
     }
     // Shot 3: back to ticks 100 to 139 at 40 a second, then held on 139; a fixed camera.
     const three = during('shot', 2);
@@ -253,7 +257,7 @@ describe('viewer, director', () => {
     // Paused, the viewer is the explorer: what the user does to it stays.
     await arena('c.setCamera(3, 4, 5)');
     await frames();
-    expect(await arena('c.state.camera')).toEqual({ x: 3, y: 4, zoom: 5 });
+    expect(await arena('c.state.camera')).toMatchObject({ x: 3, y: 4, zoom: 5 });
 
     // The scrubber goes to the start of a shot, paused as it was.
     const scrubTo = (shot: number) => page.locator('#cut-scrub').evaluate((el: HTMLInputElement, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, shot);
@@ -270,7 +274,7 @@ describe('viewer, director', () => {
     await scrubTo(2);
     await frames();
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, camera: c.state.camera })'))
-      .toEqual({ tick: 100, view: 'truth', selected: null, inspector: false, camera: { x: 10.5, y: 8.5, zoom: 1.5 } });
+      .toEqual({ tick: 100, view: 'truth', selected: null, inspector: false, camera: { x: 10.5, y: 8.5, zoom: 1.5, yaw: 0, tilt: 58 } });
     expect(await page.locator('#cut-scrub').evaluate((el: HTMLInputElement) => el.value)).toBe('2');
 
     // Play from there runs the shot's ticks; the scrubber works while playing, too.
@@ -328,6 +332,29 @@ describe('viewer, director', () => {
     expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
   });
 
+  it('puts the camera at a shot\'s angle, turns it through the shot, and fits a region as seen from there', async () => {
+    await page.goto(`${url}?shots=cuts/angles.json`);
+    await settled();
+    const cam = () => arena<{ x: number; y: number; zoom: number; yaw: number; tilt: number }>('c.state.camera');
+    await arena('d.director.seek(0)'); await frames();
+    const start = await cam();
+    expect(start).toMatchObject({ x: 10, y: 5, yaw: 90, tilt: 35 });
+    expect(start.zoom).toBeCloseTo(await arena<number>('a.scene.fitBox(12, 6)'));
+    // from the west, the region is 6 cells across the view and 12 deep: all four corners are still on the page
+    const box = (await page.locator('#map').boundingBox())!;
+    for (const p of await arena<{ x: number; y: number }[]>('[a.scene.screenOf(3.5, 1.5), a.scene.screenOf(15.5, 7.5), a.scene.screenOf(3.5, 7.5), a.scene.screenOf(15.5, 1.5)]')) {
+      expect(p.x).toBeGreaterThanOrEqual(box.x); expect(p.x).toBeLessThanOrEqual(box.x + box.width); expect(p.y).toBeGreaterThanOrEqual(box.y); expect(p.y).toBeLessThanOrEqual(box.y + box.height);
+    }
+    // half way through its four seconds it has gone half way round its turn; the point it looks at has not moved
+    await arena('d.director.seekMs(2000)'); await frames();
+    const mid = await cam();
+    expect(mid.yaw).toBeCloseTo(120);
+    expect(mid).toMatchObject({ x: 10, y: 5, tilt: 35 });
+    // a shot that gives no angle is the plain view, whatever the shot before it did
+    await arena('d.director.seek(1)'); await frames();
+    expect(await cam()).toEqual({ x: 10.5, y: 5.5, zoom: 2, yaw: 0, tilt: 58 });
+  });
+
   it('resolves a rectangle, a unit that is gone, one not built yet and one on the move to a camera; play=1 starts at once', async () => {
     await page.goto(`${url}?shots=cuts/tour.json&play=1`);
     await settled();
@@ -353,12 +380,12 @@ describe('viewer, director', () => {
     await go(1);
     expect(await arena('c.state.tick')).toBe(tourCut.shots[1].from);
     expect(await arena(`a.model.unit(c.state.tick, ${dead.id}) === undefined`)).toBe(true);
-    expect(await cam()).toEqual({ x: dead.x + 0.5, y: dead.y + 0.5, zoom: 3 });
+    expect(await cam()).toMatchObject({ x: dead.x + 0.5, y: dead.y + 0.5, zoom: 3 });
     await go(2);
     expect(await arena(`a.model.unit(c.state.tick, ${late.id}) === undefined`)).toBe(true);
-    expect(await cam()).toEqual({ x: late.x + 0.5, y: late.y + 0.5, zoom: 3 });
+    expect(await cam()).toMatchObject({ x: late.x + 0.5, y: late.y + 0.5, zoom: 3 });
     await go(3);
-    expect(await cam()).toEqual({ x: model.map.width / 2, y: model.map.height / 2, zoom: 1 });
+    expect(await cam()).toMatchObject({ x: model.map.width / 2, y: model.map.height / 2, zoom: 1 });
     // On the move: the unit stays at the centre of the map's part of the page while the shot plays.
     await go(4);
     await page.evaluate(`(() => {
@@ -376,7 +403,7 @@ describe('viewer, director', () => {
     for (const o of off) { expect(Math.abs(o.dx)).toBeLessThan(1e-6); expect(Math.abs(o.dy)).toBeLessThan(1e-6); }
     const start = model.unit(mover.from, mover.id)!, end = model.unit(mover.from + 59, mover.id)!;
     expect(start.x !== end.x || start.y !== end.y).toBe(true);
-    expect(await cam()).toEqual({ x: end.x + 0.5, y: end.y + 0.5, zoom: 2.5 });
+    expect(await cam()).toMatchObject({ x: end.x + 0.5, y: end.y + 0.5, zoom: 2.5 });
     expect(await arena('c.state.tick')).toBe(mover.from + 59);
   });
 

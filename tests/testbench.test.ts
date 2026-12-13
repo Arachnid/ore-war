@@ -6,7 +6,7 @@ async function lib(): Promise<BenchDesign[]> {
   const mk = async (name: string, source: string, parts = {}): Promise<BenchDesign> =>
     ({ name, kind: 'bot', parts: { ...BASIC, ...parts }, source, wasm: await wasmOf(source) });
   return [
-    await mk('walker', `export function tick(): void { move(E); }`, { drive: 3 }),
+    await mk('walker', `export function tick(): void { move(E); }`, { drive: 3, plant: 3 }),
     await mk('echo', `export function tick(): void { listen(3); if (radioCount() > 0) transmit(4, radioWord(0) + 1, 5); }`),
     await mk('talker', `export function tick(): void { logi(7, now()); }`),
     await mk('crasher', `export function tick(): void { const a = new StaticArray<i32>(2); a[now() + 9] = 1; }`),
@@ -160,10 +160,10 @@ describe('test bench', () => {
       const stuck = spawn("walker", 0, 3, 5);
       const home = base(1, 10, 2);
       deposit(15, 8, ORE, 30);
-      setFuel(stuck, 7);
+      setCharge(stuck, 7);
       step(3);
       check(unitX(stuck) == 3, "wall should block");
-      check(unitFuel(stuck) == 7, "blocked moves cost nothing");
+      check(unitCharge(stuck) >= 7 + 3 * 30 - 2, "blocked moves cost nothing");
       check(unitHp(home) > 0, "base exists");
     }`, await lib());
     expect(r.failures).toEqual([]);
@@ -172,7 +172,7 @@ describe('test bench', () => {
   it('stops a test whose bots use too much computing in total', async () => {
     const designs = await lib();
     const src = `let n: i32 = 0; export function tick(): void { while (true) { n++; } }`;
-    designs.push({ name: 'burner', kind: 'bot', parts: { ...BASIC, cpu: 3 }, source: src, wasm: await wasmOf(src) });
+    designs.push({ name: 'burner', kind: 'bot', parts: { ...BASIC, cpu: 2 }, source: src, wasm: await wasmOf(src) });
     const started = Date.now();
     const r = await runTest(`export function run(): void {
       world(30, 30);

@@ -1,7 +1,7 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designStats, RULES, type Rules } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
 import { practiceMap } from './practice';
 import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
@@ -21,7 +21,12 @@ export interface MatchLink {
   oneShot?: boolean;
 }
 /** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
-export interface Practice { map?: MapFile; rules?: Partial<Rules> }
+export interface Practice {
+  map?: MapFile; rules?: Partial<Rules>;
+  /** Other agents' setups that simulate_match can play against by name (a revision session: src/harness/revise.ts).
+   *  The agent never sees what is in them, only how a game against them went. */
+  rivals?: { name: string; side: (map: MapFile, site: number) => Omit<SimSide, 'name'> }[];
+}
 /** `png`: a picture to show with the text, to a model that takes images. */
 export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
 type Args = Record<string, unknown>;
@@ -207,7 +212,7 @@ export class ToolExecutor {
     const s = designStats(d.parts!);
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
-    return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+    return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
 
@@ -313,11 +318,11 @@ export class ToolExecutor {
         prepOnly: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup); or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
-            opponent: { type: 'string', enum: ['examples', 'mirror'] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
+            opponent: { type: 'string', enum: ['examples', 'rush', 'mirror', ...(this.practice.rivals ?? []).map((r) => r.name)] }, opponent_base: STR, opponent_blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             ticks: INT, seed: INT, site: { type: 'integer', minimum: 0, maximum: 1 }, updates_every: INT,
           }) },
         run: async (a) => {
@@ -355,7 +360,12 @@ export class ToolExecutor {
           } else if (a.opponent === 'rush') {
             const ex = await (this.examples ??= Library.withExamples());
             them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
-          } else return err('opponent must be "examples", "rush" or "mirror"');
+          } else {
+            const rival = this.practice.rivals?.find((r) => r.name === a.opponent);
+            // The fixed opponents are named in the order the tool lists them, "mirror" last.
+            if (!rival) return err(`opponent must be ${['examples', 'rush', ...(this.practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
+            them = { name: rival.name, ...rival.side(map, 1 - site) };
+          }
           const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
           if ('error' in r) return err(`not played. ${r.error}`);
           this.simulations++;
@@ -407,7 +417,7 @@ export class ToolExecutor {
           const id = this.idOf(d);
           for (let i = 0; i < (count as number); i++) { const bad = this.send({ t: 'build', faction: this.link!.faction, designId: id, ...x.cmd }); if (bad) return bad; }
           const f = this.link!.match.state.factions[this.link!.faction];
-          return ok(`queued ${count} × "${d.name}"${x.said} (${d.cost} ore each). Queue length is now ${f.queue.length}.`);
+          return ok(`queued ${count} × "${d.name}"${x.said} (${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''} each). Queue length is now ${f.queue.length}.`);
         },
       },
       {
@@ -446,14 +456,14 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'scrap', description: `Break up one of your bots that is next to your base. The base gets ${RULES.scrapPct}% of the bot's build cost back in ore, plus its cargo and the fuel in its tank. The bot is gone for good and leaves no wreck.`, schema: obj({ unit: INT }, ['unit']) },
+        def: { name: 'scrap', description: `Break up one of your bots that is next to your base. The base gets ${RULES.scrapPct}% of the bot's build cost back in ore, plus its cargo. The bot is gone for good and leaves no wreck.`, schema: obj({ unit: INT }, ['unit']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const { match, faction } = this.link!;
           const u = this.dockedBot(a.unit), base = match.unit(match.state.factions[faction].baseId);
           if (!u || !base) return err(NOT_DOCKED);
-          const ore = base.ore, fuel = base.fuel;
-          return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.fuel - fuel} fuel back to the base`);
+          const ore = base.ore, crystal = base.crystal;
+          return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.crystal - crystal} crystal back to the base`);
         },
       },
       {
@@ -507,7 +517,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck, or a dry bot, delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);

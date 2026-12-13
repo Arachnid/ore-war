@@ -280,6 +280,20 @@ describe('the writing tools', () => {
     expect(t.calls).toBe(17);
   });
 
+  it('takes a camera angle on a shot, lists it, and clears it with null', async () => {
+    const t = tools();
+    expect(await good(t, 'add_shot', { ...SHOT, angle: { yaw: 90, tilt: 30, turn: 40 } })).toContain('whole map, from yaw 90 tilt 30 turning 40; 2.0 s on screen');
+    expect(t.draft.shots[0].angle).toEqual({ yaw: 90, tilt: 30, turn: 40 });
+    expect(await good(t, 'edit_shot', { shot: 1, angle: { tilt: 80 } })).toContain('whole map, from yaw 0 tilt 80; ');
+    expect(await good(t, 'list_shots')).toContain('whole map, from yaw 0 tilt 80; ');
+    expect(await refused(t, 'edit_shot', { shot: 1, angle: { tilt: 5 } })).toContain('angle.tilt: must be from 20 (low over the ground) to 89 (straight down) degrees');
+    expect(t.draft.shots[0].angle).toEqual({ tilt: 80 });
+    expect(await good(t, 'edit_shot', { shot: 1, angle: null })).toContain('at 25/s; whole map; 2.0 s on screen');
+    expect(t.draft.shots[0].angle).toBeUndefined();
+    expect(t.draft.files().shots!.shots[0]).not.toHaveProperty('angle');
+    expect(await good(t, 'add_shot', { ...SHOT, angle: {} })).toContain('whole map; 2.0 s on screen'); // an angle that says nothing is the plain view
+  });
+
   it('holds a commentary to its number of notes and shots', async () => {
     const t = tools();
     for (let i = 0; i < HARNESS.commentary.notes; i++) t.draft.addNote({ ...NOTE, tick: i });
@@ -363,7 +377,7 @@ describe('the writing tools', () => {
     expect(await refused(t, 'add_shot', { ...SHOT, notes: [1, 4] })).toBe('error: notes: there is no note 4. Note ids: 1');
     expect(await refused(t, 'add_shot', { ...SHOT, position: 2 })).toBe('error: position must be a whole number from 1 to 1 (a place in the cut)');
     expect(await refused(t, 'add_shot', { from: 1, to: 2, speed: 1, narration: '' })).toBe('error: missing argument "camera"');
-    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, view, select, narration, notes, position$/);
+    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, angle, view, select, narration, notes, position$/);
     expect(t.draft.shots).toEqual([]);
     expect(await refused(tools(), 'add_shot', { ...SHOT, notes: [1] })).toBe('error: notes: there is no note 1. There are no notes yet: add the note first');
 

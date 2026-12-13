@@ -34,7 +34,7 @@ describe('replay model', () => {
     expect(base.program).toBe('base');
     const miner = units.find((u) => u.kind === 'bot' && u.design === 'miner')!;
     expect(miner.maxHp).toBe(20);
-    expect(miner.tank).toBe(60);
+    expect(miner.battery).toBe(600);
     expect(miner.parts!.cargo).toBe(2);
     expect(m.unit(399, miner.id)).toEqual(miner);
     expect(m.unit(0, 99999)).toBeUndefined();
@@ -49,7 +49,6 @@ describe('replay model', () => {
     expect(last[mined].initial).toBe(replay.header.map.deposits[mined].amount);
     // going back in time gives the earlier amount again
     expect(m.deposits(0)[mined].amount).toBe(first[mined].amount);
-    // Ore only: fuel wells refill, so their total can rise between frames.
     const total = (i: number) => m.deposits(i).filter((d) => d.kind === 'ore').reduce((a, d) => a + d.amount, 0);
     for (let i = 1; i < 400; i += 37) expect(total(i)).toBeLessThanOrEqual(total(i - 1));
   });
@@ -100,12 +99,6 @@ describe('replay model', () => {
     expect(m.eventText(patched)).toBe(`blue reflashed its ${blue.design} #${blue.id} in the field`);
   });
 
-  it('says in words when a dry bot is hauled in by another faction\'s base', () => {
-    const blue = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 1)!;
-    const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [{ type: 'consumed', id: blue.id, faction: 0, from: 1, x: blue.x, y: blue.y }] }) };
-    const m = new ReplayModel(edited);
-    expect(m.eventText(m.events.find((e) => e.type === 'consumed')!)).toBe(`red hauled in blue's dry ${blue.design} #${blue.id}`);
-  });
 
   it('collects the most recent log and trap lines of a unit', () => {
     const m = new ReplayModel(replay);
@@ -194,9 +187,27 @@ describe('controller', () => {
     c.select(null);
     expect(c.state.selected).toBeNull();
     c.setCamera(3, 4, 1000);
-    expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8 });
+    expect(c.state.camera).toEqual({ x: 3, y: 4, zoom: 8, yaw: 0, tilt: 58 });
     c.setCamera(3, 4, 0);
     expect(c.state.camera.zoom).toBe(0.1);
+  });
+
+  it('turns and tilts the camera: the angle wraps round, the tilt is held within limits, and moving keeps both', () => {
+    const c = make();
+    let changes = 0;
+    c.onChange(() => changes++);
+    c.setAngle(45, 30);
+    expect(c.state.camera).toEqual({ x: 24, y: 24, zoom: 1, yaw: 45, tilt: 30 });
+    expect(changes).toBe(1);
+    c.setCamera(5, 6, 2);
+    expect(c.state.camera).toEqual({ x: 5, y: 6, zoom: 2, yaw: 45, tilt: 30 });
+    c.setAngle(190);
+    expect(c.state.camera).toMatchObject({ yaw: -170, tilt: 30 });
+    c.setAngle(-190, 500);
+    expect(c.state.camera).toMatchObject({ yaw: 170, tilt: 89 });
+    c.setAngle(720, -5);
+    expect(c.state.camera).toMatchObject({ yaw: 0, tilt: 20 });
+    expect(new Controller(10, { x: 0, y: 0, zoom: 1, yaw: 90 }).state.camera).toEqual({ x: 0, y: 0, zoom: 1, yaw: 90, tilt: 58 });
   });
 
   it('a listener can stop listening', () => {

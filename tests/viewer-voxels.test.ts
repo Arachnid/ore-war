@@ -5,7 +5,7 @@ import { DEFAULT_LIVERY } from '../src/look/types';
 import { Ink } from '../viewer/src/ink';
 import { columns, gridMesh, linear, turretSeat } from '../viewer/src/voxels';
 
-const GUN = { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
+const GUN = { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 1, cargo: 0, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
 const quads = (m: { index: Uint32Array }) => m.index.length / 6;
 /** The faces of a mesh by the way they look: 'up', 'north', 'south', 'west', 'east'. */
 function faces(m: { normal: Float32Array }): Record<string, number> {

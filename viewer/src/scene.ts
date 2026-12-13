@@ -14,6 +14,7 @@ import {
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
+import { AIM_HOLD, AIM_RETURN, bearing, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
@@ -21,8 +22,8 @@ import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
-/** How far the camera is raised above the ground, and how wide it sees (degrees). */
-const TILT = 58, FOV = 24;
+/** How wide the camera sees, in degrees: narrow, so that the far side of the map is not much smaller than the near. */
+const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
 const SUB = 2; // terrain blocks to a cell, each way
 const GROUND = 0x2b3038, ROCK = 0x78828e, ROCK_SIDE = 0x59616b, WATER = 0x1f4f7a, EARTH = 0x1c1f24;
@@ -38,7 +39,8 @@ export interface Drawn {
   /** Radio rings drawn at the last frame drawn, by sender; and bearings heard by the viewing faction's base. */
   pulses: number[]; heard: number;
 }
-interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string }
+/** `turret`: the part that turns to aim, where it sits when it is still, and the bearing it points on now (radians). */
+interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string; turret: { mesh: Mesh; home: Vector3; bearing: number } | null }
 interface GhostModel { box: Group; x: number; y: number }
 
 function hash(x: number, y: number): number {
@@ -131,7 +133,7 @@ export class Scene {
 
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh);
     for (const d of this.model.map.deposits) {
-      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
+      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
       s.rotation.y = hash(d.x, d.y) * Math.PI * 2;
       s.castShadow = true;
@@ -176,13 +178,14 @@ export class Scene {
     this.place();
   }
 
-  /** Put the camera where the controller says: looking at a point on the ground, from the south and above. */
+  /** Put the camera where the controller says: looking at a point on the ground from above, from the south unless it has been turned. */
   private place(c: Camera = this.ctl.state.camera): void {
-    const t = (TILT * Math.PI) / 180, dist = this.screen.height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL * c.zoom);
-    this.eye.position.set(c.x, Math.sin(t) * dist, c.y + Math.cos(t) * dist);
+    const t = (c.tilt * Math.PI) / 180, yaw = (c.yaw * Math.PI) / 180, dist = this.screen.height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL * c.zoom);
+    this.eye.position.set(c.x - Math.sin(yaw) * Math.cos(t) * dist, Math.sin(t) * dist, c.y + Math.cos(yaw) * Math.cos(t) * dist);
+    this.eye.up.set(Math.sin(yaw), 0.001, -Math.cos(yaw)).normalize(); // so that looking straight down has a top of the screen too
     this.eye.lookAt(c.x, 0, c.y);
     this.eye.near = Math.max(0.05, dist * 0.05);
-    this.eye.far = dist * 6 + 50;
+    this.eye.far = dist * 12 + 100;
     this.eye.updateProjectionMatrix();
     this.eye.updateMatrixWorld();
   }
@@ -191,14 +194,16 @@ export class Scene {
   fitZoom(): number { return this.fitBox(this.model.map.width, this.model.map.height); }
   /**
    * The zoom at which a part of the map so many cells across and down fits the view when the camera looks at its
-   * middle, with a little room to spare. The camera is taken as it stands, from the south at 58 degrees: the near
-   * edge is the one drawn largest, so it is the near edge that has to fit, and the tilt squeezes the depth.
+   * middle, with a little room to spare. The camera is taken as it stands: turned, the part is wider or deeper
+   * across the view; tilted, its depth is squeezed, and its near edge is the one drawn largest, so it is the near
+   * edge that has to fit.
    */
   fitBox(cols: number, rows: number): number {
-    const { width, height } = this.screen, t = (TILT * Math.PI) / 180, room = 0.94;
+    const { width, height } = this.screen, c = this.ctl.state.camera, t = (c.tilt * Math.PI) / 180, yaw = (c.yaw * Math.PI) / 180, room = 0.94;
+    const across = Math.abs(cols * Math.cos(yaw)) + Math.abs(rows * Math.sin(yaw)), deep = Math.abs(cols * Math.sin(yaw)) + Math.abs(rows * Math.cos(yaw));
     const reach = height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL); // how far off the camera is at zoom 1, in cells
-    const near = (rows / 2) * Math.cos(t); // how much nearer the near edge is than the middle
-    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (cols * CELL * reach + width * room * near), (height * room * reach) / (rows * Math.sin(t) * CELL * reach + height * room * near)));
+    const near = (deep / 2) * Math.cos(t); // how much nearer the near edge is than the middle
+    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (across * CELL * reach + width * room * near), (height * room * reach) / (deep * Math.sin(t) * CELL * reach + height * room * near)));
   }
 
   /** Where a point of the world is on the map's part of the page, in CSS pixels from its top left. */
@@ -268,7 +273,7 @@ export class Scene {
 
   private pointer(): void {
     const el = this.canvas;
-    let down: { x: number; y: number; at: { x: number; y: number }; moved: boolean } | null = null;
+    let down: { x: number; y: number; at: { x: number; y: number }; moved: boolean; turn: { yaw: number; tilt: number } | null } | null = null;
     /** Move the camera so that a point of the ground is under a point of the page. */
     const hold = (at: { x: number; y: number }, px: number, py: number, zoom: number) => {
       const c = this.ctl.state.camera;
@@ -277,14 +282,17 @@ export class Scene {
       this.ctl.setCamera(c.x + at.x - now.x, c.y + at.y - now.y, zoom);
     };
     el.addEventListener('pointerdown', (e) => {
-      down = { x: e.clientX, y: e.clientY, at: this.cellAt(e.clientX, e.clientY), moved: false };
+      // The right button, or Shift with the left, turns and tilts the camera; the left alone moves the ground.
+      const c = this.ctl.state.camera, turn = e.button === 2 || e.shiftKey ? { yaw: c.yaw, tilt: c.tilt } : null;
+      down = { x: e.clientX, y: e.clientY, at: this.cellAt(e.clientX, e.clientY), moved: false, turn };
       el.setPointerCapture(e.pointerId);
     });
     el.addEventListener('pointermove', (e) => {
       if (!down) return;
       if (!down.moved && Math.hypot(e.clientX - down.x, e.clientY - down.y) < 4) return;
       down.moved = true;
-      hold(down.at, e.clientX, e.clientY, this.ctl.state.camera.zoom);
+      if (down.turn) this.ctl.setAngle(down.turn.yaw + (e.clientX - down.x) * 0.4, down.turn.tilt + (e.clientY - down.y) * 0.3);
+      else hold(down.at, e.clientX, e.clientY, this.ctl.state.camera.zoom);
     });
     el.addEventListener('pointerup', (e) => {
       const was = down;
@@ -293,6 +301,7 @@ export class Scene {
       this.ctl.select(this.pick(e.clientX, e.clientY));
     });
     el.addEventListener('pointercancel', () => { down = null; });
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => {
       e.preventDefault();
       const zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.ctl.state.camera.zoom * Math.exp(-e.deltaY * 0.0015)));
@@ -325,7 +334,7 @@ export class Scene {
   }
 
   /** The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north. */
-  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string } {
+  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null } {
     const style = this.model.factionStyle(u.faction, tick), isBase = u.kind === 'base', key = this.keyOf(u, tick);
     const look = isBase ? style.baseLook : this.model.lookOf(u.partsDesign);
     const hull = gridMesh(look, style.livery, style.team), k = (isBase ? BASE_SIZE : BOT_SIZE) / hull.w;
@@ -336,17 +345,18 @@ export class Scene {
       mesh.castShadow = true; mesh.receiveShadow = true;
       group.add(mesh);
       meshes.push(mesh);
+      return mesh;
     };
     add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2));
-    let height = hull.h;
+    let height = hull.h, turret: Mesh | null = null;
     const seat = turretSeat(look);
     if (seat && look.turret) {
       const t = gridMesh(look.turret, style.livery, style.team);
-      add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
+      turret = add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
       height = Math.max(height, seat.y + t.h);
     }
     group.scale.setScalar(k);
-    return { group, meshes, height: height * k, key };
+    return { group, meshes, height: height * k, key, turret };
   }
 
   private make(u: UnitView, tick: number): UnitModel {
@@ -354,7 +364,7 @@ export class Scene {
     turn.add(b.group);
     box.add(turn);
     this.world.add(box);
-    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key };
+    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key, turret: b.turret && { mesh: b.turret, home: b.turret.position.clone(), bearing: 0 } };
   }
 
   private sync(tick: number): void {
@@ -366,7 +376,7 @@ export class Scene {
       if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
-      const material = u.kind === 'bot' && u.fuel === 0 ? this.dim : this.lit; // out of fuel: dulled
+      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.lit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
@@ -460,6 +470,12 @@ export class Scene {
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
   }
 
+  /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
+  aimOf(id: number): number | null {
+    const t = this.units.get(id)?.turret;
+    return t ? ((((t.bearing * 180) / Math.PI) % 360) + 360) % 360 : null;
+  }
+
   /** Where the centre of a unit's cell was at a frame, in map cells; looks one frame back for a unit that has just died. */
   private where(id: number, frame: number): { x: number; y: number } | null {
     for (const f of [frame, frame - 1]) {
@@ -500,6 +516,22 @@ export class Scene {
         const turn = to ? ((to[9] - u.facing + 6) % 4) - 2 : 0;
         s.turn.rotation.y = -(u.facing + (turn === -2 ? 2 : turn) * frac) * quarter;
       }
+    }
+    // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
+    const fired = new Map<number, { frame: number; at: { x: number; y: number } }>();
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, to] of this.model.frame(f).shots) {
+      // It follows its target while the target lives, and stays on where it was once it is gone.
+      const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
+      if (at) fired.set(from, { frame: f, at });
+    }
+    for (const [id, s] of this.units) {
+      if (!s.turret) continue;
+      const front = -s.turn.rotation.y, shot = fired.get(id), age = shot ? time - shot.frame : 0;
+      const to = turretBearing(front, shot ? bearing({ x: s.box.position.x, y: s.box.position.z }, shot.at) : null, age), local = -(to - front);
+      const back = shot ? recoil(age) : 0;
+      s.turret.bearing = to;
+      s.turret.mesh.rotation.y = local;
+      s.turret.mesh.position.set(s.turret.home.x + Math.sin(local) * back, s.turret.home.y, s.turret.home.z + Math.cos(local) * back);
     }
     for (const g of this.ghosts.values()) g.box.scale.setScalar(big);
     // a towed wreck trails behind the bot that tows it
@@ -566,6 +598,8 @@ export class Scene {
         if (!a || !b || !shows(to)) continue;
         // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
         if (!shows(from)) { air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade); continue; }
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1; // a flash at the muzzle, half a cell out towards the target
+        if (age < 1) air.disc(a.x + ((b.x - a.x) / len) * 0.5, a.y + ((b.y - a.y) / len) * 0.5, (5 + 4 * age) * mp, 0xfff1a8, 0.9 * (1 - age));
         air.line(a.x, a.y, b.x, b.y, 3.5 * mp, colourOf(this.model.unit(f, from)?.faction ?? -1), 0.55 * fade);
         air.line(a.x, a.y, b.x, b.y, 1.2 * mp, 0xfff7d6, fade);
         air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade);
@@ -608,12 +642,13 @@ export class Scene {
     g.font = `700 ${Math.round(7 * k)}px ui-monospace, Menlo, Consolas, monospace`;
     g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round';
     const text = (s: string, x: number, y: number, fill: string) => { g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(s, x, y); g.fillStyle = fill; g.fillText(s, x, y); };
+    const yaw = (camera.yaw * Math.PI) / 180, near = { x: Math.sin(yaw), y: Math.cos(yaw) }; // the way along the ground towards the camera
     const inside = (p: { x: number; y: number }) => p.x > -50 && p.y > -50 && p.x < this.screen.width + 50 && p.y < this.screen.height + 50;
     for (const s of this.units.values()) {
       if (!s.box.visible) continue;
       const u = s.view, isBase = u.kind === 'base', b = s.box.position;
       const foot = this.project(b.x, 0, b.z), head = this.project(b.x, s.height * s.box.scale.x, b.z);
-      const below = this.project(b.x, 0, b.z + BOT_SIZE * 0.62 * s.box.scale.x).y; // just clear of its ring
+      const below = this.project(b.x - near.x * BOT_SIZE * 0.62 * s.box.scale.x, 0, b.z + near.y * BOT_SIZE * 0.62 * s.box.scale.x).y; // just clear of its ring
       if (!inside(foot)) continue;
       const w = (isBase ? 40 : 22) * k, top = head.y - 9 * k;
       if (isBase || u.hp < u.maxHp || u.id === selected) {
@@ -629,13 +664,13 @@ export class Scene {
         g.fill(); g.stroke();
       };
       if (u.ore > 0) badge(-11, -5, css(COLOURS.ore), false);
-      if (u.cargoFuel > 0) badge(11, -5, css(COLOURS.fuel), false);
+      if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
-      if (u.fuel === 0) badge(-4, -5, '#ef4444', true);
+      if (u.charge === 0) badge(-4, -5, '#ef4444', true);
       if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
-      const foot = this.project(s.x + 0.5, 0, s.y + 0.5 + 0.47 * big);
+      const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
       if (inside(foot)) text(`${id}?`, foot.x, foot.y + 1, css(GHOST));
     }
   }

@@ -2,6 +2,26 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-13: power and crystal replace fuel
+
+The owner asked to evaluate removing fuel and giving a second resource another job, then chose: power plus crystal; crystal is not renewable; batteries are measured in watt-ticks; no thinking at all on zero power. The evaluation (free scripted games on faultline, 12 per rule set, with a throwaway patch) is in the project's report "Ore War: replacing fuel": with fuel, 8 of 12 games ended with a base destroyed, at tick 4,780 on average, with 49 shots per 1,000 ticks and bots out of fuel 21% of the time; with self-powered bots, 11 of 12, tick 2,290, 154 shots, never out of energy.
+
+### Power: a plant and a battery on every bot
+- **Chosen:** fuel, tanks, the solar panel and its capacitor, refuelling, tank transfers and the base's fuel store are gone. Every bot has a `plant` (30/60/120 W, ore 0/20/50) and a `battery` (600/1,500/3,000 Wt, ore 5/15/30), both required at level 1 or above. The plant fills the battery each tick; moving (100 Wt a step), thinking (1 Wt per 160 steps), shooting (200/300 Wt), transmitting (25 Wt times ceil(p*p/48)) and flashing (40 W) draw on it. A bot is built with a full battery. A base needs no power.
+- **Why these numbers:** plants straddle what the drives draw at full speed (33/50/100 W), so a small plant cruises but cannot chase and shoot together, and a battery buys a burst: a full level 1 battery is two shots (a shot is 300 Wt at either weapon level, since both now do 5 damage), or six steps of sprint on a fast drive. Level 1 of the plant is free so the cheapest bot costs what it did. Radio and flashing were re-priced so that a level 1 battery can pay for them (at the old prices a full-range transmission or a flash cost more than it holds).
+- **No thinking on zero power (the owner's rule):** each tick a program gets the steps its battery can pay for, up to the cpu's budget, and none if it holds nothing. The old 25% "dry" rate is gone. The plant charges before the program runs, so a drained bot wakes with one tick's charge and recovers if it does little.
+- **Gone with fuel:** dry bots, and so towing a live bot to another base and the `consumed` event. Wrecks are still towed and captured. Replays are version 5; older ones are refused.
+- **Revisit:** all the numbers after live matches; whether a base should need power; whether an empty-battery bot should be easier to capture, now that it cannot be towed.
+
+### Crystal: a second resource that runs out
+- **Chosen:** fuel wells are crystal deposits, mined, carried and stored like ore, and gone when mined out (the owner's rule: not renewable). Only top part levels take crystal, with their ore, when a build starts: weapon 2 takes 60, armour 2 and 3 take 20 and 50, level 3 of the other parts 20 (`crystal` in `PARTS`). The factory waits while the store is short of either. A base starts with 150. Scrap and wrecks give no crystal back.
+- **Why:** scarcity moves from keeping bots alive to making them better. A side with no crystal can still build, move and shoot.
+- **Maps:** faultline has 300 in each home deposit and 1,200 in each pass; highlands and ridge-four keep their deposits at a tenth of the old fuel amounts.
+- **Examples:** the miner brings crystal on every fourth load, and on every load while the foreman calls NEED_CRYSTAL (its store is short of a raider's price). The raider no longer goes home.
+- **Revisit:** the prices (in the evaluation a weapon 2, armour 2 raider beat a weapon 1, armour 1 one at every crystal price tried, so the weapon numbers need a pass as well); whether crystal should also buy base repair.
+- **The examples after the change (free scripted games on faultline, base at 600 hit points):** every game ends with a base destroyed, far sooner than with fuel. Before the armour retune, 12 games a pairing with a 6,000 cap: foreman against foreman at a median tick of 1,536 (1,093 to 2,086), rush against rush 899 (547 to 1,267), the woken scripted baseline against itself 1,542, and the rush beat the foreman 8 to 4 (median 808). With the retuned armour and weapon 1, 16 games at a 4,000 cap: rush 7, foreman 9, median tick 751 (596 to 1,206); rush against rush 931 (716 to 1,441); foreman against foreman 1,617 (1,196 to 2,517). With fuel the rush won 12 or 13 of 16: the foreman's raiders now never run short or go home, and they shoot the nearest enemy, so the fighter was changed to shoot a bot in range before the base. The rush is no longer the stronger example, and matches are a third to a half as long as with fuel, so base hit points and the collapse's start (tick 2,400, later than every one of these games ended) want another look from the examples work.
+- **Example miners and crystal:** a miner fetches ore, and crystal on every fourth load or for 300 ticks after its base calls NEED_CRYSTAL. The foreman and the rusher call only when they hold the ore for the next armed bot and lack the crystal. The first version fetched crystal whenever no ore was known and on every third load, and the rusher's two miners brought 420 crystal and almost no ore by tick 200.
+
 ## 2026-12-13: part levels that were not choices
 
 From the critics' review, section 7. Only what is priced in ore or is a plain stat is touched here; fuel prices belong to the work replacing fuel. One entry per pull request.
@@ -25,6 +45,24 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Knock-on:** the examples cost more (raider 165 to 185, fighter 180 to 205). The rush still beats the foreman 12 to 4 on faultline (16 games, 4,000 ticks, median end tick 2,493), so base hit points stay at 600.
 - **Not settled by this:** on narrow ground fewer, tougher bots do better than on an open field, and anything charged per bot (a tank of fuel today) favours the top level. The fuel replacement may put a crystal price on armour 2 and 3; if it does, re-run the table.
 - **Revisit if:** agents all settle on one level again.
+
+### Weapon 1: 30 ore for 3 damage becomes 25 ore for 5 damage, still range 2
+- **Why it was never worth taking:** weapon 2 had more damage (5 against 3), more range (3 against 2) and less fuel a point of damage, for 30 ore more on a bot that costs about 170. It won 20 of 20 at equal ore at either size.
+- **Chosen:** the two levels hit alike, and level 2 buys reach. At equal ore weapon 1 wins 10 of 20 small fights (2 to 5 bots a side) to weapon 2's 8; massed (8 to 20 a side) weapon 2 wins 20 of 20, because its second rank can fire over its first. Against a base, which does not move, weapon 1 is the cheaper damage.
+- **Tried and dropped:** the critics' 20 ore with damage left at 3 (lost 0 to 20), 20 ore for 4 damage (2 to 16), 20 ore for 5 damage (won 18 to 2: too cheap). Slowing weapon 2 would have changed how long the rush example takes and needed a new rule; a price did not.
+- **Fuel a shot is not touched** (2 and 3): that is priced by the work replacing fuel. As it stands weapon 1 does 5 damage for 2 fuel against 5 for 3, so a rush built on weapon 1 gets half as much damage again from a tank. The replacement should charge the two the same energy a shot, or base hit points need another look with a weapon 1 rush.
+- **Revisit if:** massed weapon 2 turns out to be the only army anyone builds; then weapon 2's price (60) is the number to raise.
+
+### cpu 3 dropped
+- **Chosen:** the cpu part has two levels (5 ore for 2,000 steps a tick, 20 ore for 6,000). The third (45 ore, 20,000 steps) is gone, and a design that asks for it is refused with the usual message.
+- **Why:** 19 of 20 agent designs in the live matches used cpu 1; every example fits in 2,000 steps. The critics' choice was to drop it or give it a second use, and a second use would be a new rule in a rulebook the same review calls too long.
+- **Cost:** a prep file saved with a cpu 3 design no longer loads that design. None of the kept ones has one.
+- **Revisit if:** a program with real need for more than 6,000 steps a tick turns up (own path-finding over the whole map is the likely one); then bring the level back at a price that is a real trade.
+
+### Hitch: 15 ore becomes 5
+- **Why it went unused:** a wreck pays half its build cost in ore and its program to read, but only to a bot that happens to be beside it with a hitch. At 15 ore on every bot that might pass one, nobody paid.
+- **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
+- **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
 
 ## 2026-12-13: base hit points retuned against the rush
 
@@ -73,7 +111,7 @@ The owner asked for every recommendation of the critics' review (2026-12-13) exc
 - **Replaces the collapse** (merged a few hours earlier the same day): bases lost hit points late unless their faction held the centre of the map. The owner pointed out that this lets a side win by sitting in the middle and never going near a base, which ordinary games of this kind do not have, and chose this rule instead: destroying the base stays the only objective.
 - **Why:** the critics found that the cap rule rewards one chip and then turtling, and that live matches were decided by about tick 1,000 or not at all. With bases weakening, a defence that holds early can be broken late, and a lead in hit points can be overturned.
 - **What it does not do:** two sides that never shoot a base still draw at full hit points. The collapse ended those games; this rule deliberately does not.
-- **Measured:** scripted examples on `faultline`, 16 games of 4,000 ticks, bases of 600. Base destroyed, with the siege at 400% / 300% / off: foreman against foreman 9 / 5 / 0; rush against foreman 10 / 9 / 9; rush against rush 12 / 12 / 9. One draw in all of these (rush against rush, siege off).
+- **Measured:** first under fuel, scripted examples on `faultline`, 16 games of 4,000 ticks, bases of 600. Base destroyed, with the siege at 400% / 300% / off: foreman against foreman 9 / 5 / 0; rush against foreman 10 / 9 / 9; rush against rush 12 / 12 / 9. Then again after power and crystal replaced fuel (12 games each): every game ends with a base destroyed whether the siege is on or off (median ticks 1,688 / 751 / 1,024 for the three pairings), so the scripted examples no longer turtle and the siege only shortens the longest foreman games (latest kill 2,548 off, 2,542 at the default, 1,846 with a start of 1,000). It is kept, at tick 2,400, as a backstop for agents that turtle, which the live matches showed and the scripts do not; it is not what ends ordinary games.
 - **Revisit if:** late kills come too easily to whoever happens to have one fighter alive (lower `maxPct`), draws stay common between agents (then the series points for a draw are the next lever), or the fuel replacement changes how long a match should be.
 
 ### Rulebook: what the critics found missing
@@ -175,6 +213,27 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **[call]** Agent preview pictures stay with the software rasteriser: the same blocks and colours from a similar angle, not the same pixels as the match.
 - **Tests:** the block mesher and the ink are tested without a browser; the browser tests of the 2D map all still pass, changed in one line (which reached into PixiJS for the fog layer), and one new test covers what is 3D: perspective, the ground under the pointer when dragging and zooming, and a unit drawn with its ring.
 - **Revisit if:** frame rate suffers on big maps with hundreds of units (share one instanced mesh per design), or the page's size matters (the viewer's script is about 190 kB gzipped with three.js in it).
+
+### A camera that turns and tilts (step 8)
+- **Chosen:** the camera's state gains `yaw` (degrees round the point it looks at; 0 looks north from the south, 90 looks east from the west; kept to -180..180) and `tilt` (degrees above the ground, 20 to 89, 58 to start). `setCamera(x, y, zoom)` keeps the angle and `setAngle(yaw, tilt)` keeps the point and zoom, so everything that moved the camera before still works and leaves the angle alone.
+- **Controls:** drag with the right button, or Shift and the left, to turn (across) and tilt (up and down); Q and E turn by 15 degrees, R and T tilt by 8; Shift+N puts north at the top again and fits the map. A link can open turned: `?yaw=45&tilt=35`.
+- **[call]** Tilt stops at 20 degrees: lower, and the far edge of the view runs off to the horizon, where the minimap's outline of the view and "fit" stop meaning much. It stops at 89 so that "up the page" is always defined.
+- **[call]** Fit, the minimap's outline and the unit numbers follow the angle. Fog, rings and marks need nothing: they are in the scene.
+- **Not yet:** commentary shots still say only where to look and how close. Angles in shots (and a camera that moves through a shot) are the next step, since they change the shots file and what the commentator is told.
+
+### Camera angles in commentary shots
+- **Chosen:** a shot takes an optional `angle`: `{ yaw, tilt, turn }` in degrees, each optional. `yaw` and `tilt` are the viewer's own (0 and 58 when left out); `turn` is how far the camera goes round its point over the shot, at most 360 either way. It is on the shot, beside `camera`, and not inside it: `camera` says what to look at in four different ways, and the angle applies to all four alike.
+- **[call]** A shot with no angle is the plain view, whatever the shot before did, so a cut written before angles plays as it did, and the commentator never has to "put the camera back".
+- **[call]** A turn runs evenly over the shot's whole time on screen, hold and reading time included, so it never stops dead while a caption is still up. No easing, and no moving of the point looked at within a shot: one more thing for a model to get wrong, for little gain over two shots.
+- **[call]** "Fit" in a shot is worked out from where the camera stands at that moment, so a region stays in frame at any angle (and the zoom breathes a little as a fitted shot turns).
+- **Told to the commentator:** what each part does, three uses (low for a fight, nearly straight down to read positions, along a column on the move), to keep turns gentle and rare, and that most shots need none. The shots file's version stays 1: the field is optional and older files are unchanged.
+- **Revisit if:** cuts come back seasick (cap `turn` by the shot's length), or the commentator ignores angles altogether (show it a picture of a tilted view in its prompt).
+
+### Turrets that aim (step 9, first part)
+- **Chosen:** a turret turns to what its bot fires at, follows it for 6 ticks after the last shot, and eases back to the front over the next 5. Each shot kicks the turret back 1.4 blocks, easing home over a tick and a half, with a flash at the muzzle. Numbers in `viewer/src/motion.ts`.
+- **[call]** It is all worked out from the tick shown and the ticks before it, never from the frame drawn last, so playing, scrubbing and stepping backwards show the same thing. The price is that a turret snaps onto its target at the shot rather than swinging there first: the replay does not say a shot is coming, and looking ahead for one would show a bot's intent before it acted.
+- **[call]** A turret follows its target while the target is on the map, and stays on where it was once it is gone.
+- **Still to do in step 9:** glow for the `G` blocks, bots building in, wrecks breaking up.
 
 ### Looks in the agent's tools (step 3)
 - **Chosen:** `save_design` takes an optional `look` for a bot design; `set_look` changes a look alone; `set_livery` sets the faction's two colours and the base look. All three are in prep and in matches. Looks, livery and the base look are saved in the prep file (still version 1; the fields are optional, and a file from before looks loads as it did).

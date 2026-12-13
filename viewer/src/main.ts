@@ -149,7 +149,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const notes = new NotesView(model, controller, scene, bytes ?? null);
   if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);
 
-  // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1&inspect=1&view=0
+  // A link can open at a moment: ?t=1500&select=12&x=20&y=14&zoom=2&yaw=45&tilt=35&speed=4&play=1&inspect=1&view=0
   const num = (k: string) => (params.has(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
   // A match in progress opens at its newest tick and stays with it, unless the link says where to be.
   if (session) controller.follow(true);
@@ -158,6 +158,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   if (select !== undefined) controller.select(select);
   if (speed !== undefined && speed > 0) controller.setSpeed(speed);
   if (num('x') !== undefined || num('y') !== undefined || num('zoom') !== undefined) controller.setCamera(num('x') ?? cam.x, num('y') ?? cam.y, num('zoom') ?? cam.zoom);
+  if (num('yaw') !== undefined || num('tilt') !== undefined) controller.setAngle(num('yaw') ?? cam.yaw, num('tilt') ?? cam.tilt);
   // ?agent=0 opens the agent panel on faction 0; ?agent=dms on the direct messages.
   const agent = params.get('agent');
   if (agent === 'dms') controller.showAgent('dms');

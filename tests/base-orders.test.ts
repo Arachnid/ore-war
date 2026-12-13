@@ -73,7 +73,7 @@ describe('build() from a base program', () => {
     const ore = base.ore, cost = designCost(BASIC);
     const recs = run(m, 1);
     expect(logsOf(recs, base.id)).toEqual(['1: 1', '2: 0']);       // accepted; carried out after the programs ran
-    expect(m.state.factions[0].queue).toEqual([{ designId: ids[0], progress: 0, cost, started: false }]);
+    expect(m.state.factions[0].queue).toEqual([{ designId: ids[0], progress: 0, cost, crystal: 0, started: false }]);
     const more = run(m, Math.ceil(cost / RULES.buildRate) + 1);
     expect(logsOf(more, base.id)[0]).toBe('2: 1');
     expect(bots(m)).toHaveLength(1);
@@ -208,19 +208,19 @@ describe('reflash() from a base program', () => {
 });
 
 describe('scrap() from a base program', () => {
-  it('breaks up a docked bot of its own for ore, cargo and fuel, and nothing else', async () => {
+  it('breaks up a docked bot of its own for ore and cargo, and nothing else', async () => {
     const src = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) logi(seenId(i), scrap(seenId(i))); }`;
     const { m, ids, base } = await withBase(src, [[`export function tick(): void { move(E); }`]]);
     const far = m.spawn(0, ids[0], base.x + 4, base.y + 3), theirs = m.spawn(1, await addDesign(m, 1, IDLE), base.x, base.y + 1);
     const near = m.spawn(0, ids[0], base.x + 1, base.y);
-    near.ore = 7; near.cargoFuel = 3;
-    const ore = base.ore, fuel = base.fuel, tank = near.fuel;
+    near.ore = 7; near.cargoCrystal = 3;
+    const ore = base.ore, crystal = base.crystal;
     const recs = run(m, 1);
     expect(logsOf(recs, base.id)).toEqual([`${theirs.id}: 0`, `${near.id}: 1`, `${far.id}: 0`]);
     expect(m.unit(near.id)).toBeUndefined();
     expect(m.state.wrecks).toEqual([]);
     expect(base.ore).toBe(ore + Math.floor((designCost(BASIC) * RULES.scrapPct) / 100) + 7);
-    expect(base.fuel).toBe(fuel + tank + 3);
+    expect(base.crystal).toBe(crystal + 3);
     expect(recs[0].ev).toEqual([{ type: 'scrapped', id: near.id, faction: 0, x: base.x + 1, y: base.y }]);
     expect(m.state.factions[0].events.filter((e) => e.type === 'scrapped')).toHaveLength(1);
     expect(m.unit(far.id)).toBeDefined();
@@ -230,7 +230,7 @@ describe('scrap() from a base program', () => {
   it('lets go of what the scrapped bot was towing', async () => {
     const { m, ids, base } = await withBase(`export function tick(): void { if (scan() > 0) scrap(seenId(0)); }`, [[IDLE, { hitch: 1 }]]);
     const u = m.spawn(0, ids[0], base.x + 1, base.y);
-    m.state.wrecks.push({ id: 99, faction: 1, designId: ids[0], x: u.x, y: u.y, ore: 0, cargoFuel: 0, cost: 10, memory: new Uint8Array(4), carriedBy: u.id, partsDesign: ids[0], globals: [], firmware: ids[0] });
+    m.state.wrecks.push({ id: 99, faction: 1, designId: ids[0], x: u.x, y: u.y, ore: 0, cargoCrystal: 0, cost: 10, memory: new Uint8Array(4), carriedBy: u.id, partsDesign: ids[0], globals: [], firmware: ids[0] });
     u.towing = 99;
     run(m, 1);
     expect(m.unit(u.id)).toBeUndefined();
@@ -349,7 +349,7 @@ describe('the test bench and base orders', () => {
 describe('the foreman example', () => {
   const MAP: MapFile = {
     name: 'foreman', width: 32, height: 14, rows: Array.from({ length: 14 }, () => '.'.repeat(32)),
-    deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'fuel', amount: 400 }, { x: 26, y: 5, kind: 'fuel', amount: 400 }],
+    deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
     sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
   };
 

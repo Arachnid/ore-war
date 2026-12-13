@@ -1,4 +1,4 @@
-import { RULES, designCost, designStats, siegePct, siegeStart, txFuelCost, type Rules, type Stats } from '../config';
+import { RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
@@ -8,12 +8,12 @@ import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered,
 } from './types';
 
-const ORE = 4, FUEL = 5, TANK = 6;
+const ORE = 4, CRYSTAL = 5;
 const MEM = 65536;
 const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
 interface Acts {
-  move?: number; fire?: number; mine?: number; refuel?: number; tow?: number; release?: boolean; flash?: number;
+  move?: number; fire?: number; mine?: number; tow?: number; release?: boolean; flash?: number;
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
   // A base program's orders. Slots are positions in its faction's blueprints; a firmware slot of -1 is "its own".
   build?: [slot: number, firmware: number, message: Uint8Array]; cancel?: number;
@@ -105,8 +105,7 @@ export class Match {
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
-    // Every fuel deposit is a well; a map says how fast each refills, or the rules do.
-    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => (d.kind === 'fuel' ? { ...d, regen: d.regen ?? this.rules.fuelRegen, cap: d.cap ?? Math.max(d.amount, 1) } : { ...d })) };
+    this.map = { ...opts.map, deposits: opts.map.deposits.map((d) => ({ ...d })) };
     this.rng = new Rng(opts.seed);
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
@@ -128,7 +127,7 @@ export class Match {
     if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
     const base: Unit = {
       id: this.newId(), faction, kind: 'base', x, y, hp: this.rules.base.hp,
-      fuel: this.rules.base.startFuel, ore: this.rules.base.startOre, cargoFuel: 0,
+      crystal: this.rules.base.startCrystal, ore: this.rules.base.startOre, cargoCrystal: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
       partsDesign: -1, programDesign: -1, believed: -1, firmware: -1, did: 0, flashTarget: 0, flashCount: 0, cost: 0, reflashUntil: 0, linked: true, lastLinked: null,
     };
@@ -177,15 +176,15 @@ export class Match {
   statsOf(u: Unit): Stats { return this.stats.get(u.partsDesign)!; }
 
   /** Put a bot on the map directly. Used by the factory, the test bench and tests. */
-  spawn(faction: number, designId: number, x: number, y: number, fuel?: number, firmware?: number): Unit {
+  spawn(faction: number, designId: number, x: number, y: number, charge?: number, firmware?: number): Unit {
     const d = this.designs[designId];
     if (!d || d.kind !== 'bot' || !d.parts) throw new Error(`design ${designId} is not a bot design`);
     if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
     if (!this.stats.has(designId)) this.stats.set(designId, designStats(d.parts));
     const st = this.stats.get(designId)!;
     const u: Unit = {
-      id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, fuel: fuel ?? st.tank, ore: 0, cargoFuel: 0,
-      facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: 0,
+      id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, crystal: 0, ore: 0, cargoCrystal: 0,
+      facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: this.perWt(charge ?? st.battery),
       partsDesign: designId, programDesign: designId, believed: designId, did: 0, flashTarget: 0, flashCount: 0,
       firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
@@ -222,13 +221,13 @@ export class Match {
         if (typeof d === 'string') return { ok: false, error: d };
         const x = extras(c);
         if (typeof x === 'string') return { ok: false, error: x };
-        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), started: false, ...x });
+        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), crystal: designCrystal(d.parts!), started: false, ...x });
         return { ok: true };
       }
       if (c.t === 'cancel') {
         const item = f.queue[c.index];
         if (!item) return { ok: false, error: `no build at position ${c.index}` };
-        if (item.started) base.ore += item.cost;
+        if (item.started) { base.ore += item.cost; base.crystal += item.crystal; }
         f.queue.splice(c.index, 1);
         return { ok: true };
       }
@@ -267,8 +266,8 @@ export class Match {
   /** Break a docked bot up: part of its cost comes back as ore, with whatever it held. No wreck is left. */
   private scrapAtDock(u: Unit, base: Unit, ev: SimEvent[]): void {
     if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
-    const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, fuel = u.fuel + u.cargoFuel;
-    base.ore += ore; base.fuel += fuel;
+    const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, crystal = u.cargoCrystal;
+    base.ore += ore; base.crystal += crystal;
     this.state.factions[u.faction].events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
     ev.push({ type: 'scrapped', id: u.id, faction: u.faction, x: u.x, y: u.y });
     this.removeUnit(u);
@@ -313,12 +312,12 @@ export class Match {
       }
       if (x.cancel !== undefined) {
         const item = f.queue[x.cancel];
-        if (item) { if (item.started) base.ore += item.cost; f.queue.splice(x.cancel, 1); }
+        if (item) { if (item.started) { base.ore += item.cost; base.crystal += item.crystal; } f.queue.splice(x.cancel, 1); }
       }
       if (x.build && f.queue.length < R.baseQueueMax) {
         const [slot, fw, message] = x.build;
         const designId = f.blueprints[slot], fx = firmware(fw);
-        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
+        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), crystal: designCrystal(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
       }
     }
   }
@@ -333,10 +332,11 @@ export class Match {
 
     for (const u of s.units) if (u.cooldown > 0) u.cooldown--;
     this.runFactories(rec);
-    // Solar: a fixed wattage into the bot's own capacitor, and never into a tank.
+    // The plant: a fixed wattage into the bot's own battery, up to what it holds.
     for (const u of s.units) {
-      const watts = u.kind === 'bot' ? this.statsOf(u).solar : 0;
-      if (watts > 0) u.energy = Math.max(u.energy, Math.min(this.perWt(R.capacitor), u.energy + this.perWt(watts)));
+      if (u.kind !== 'bot') continue;
+      const st = this.statsOf(u);
+      u.energy = Math.min(this.perWt(st.battery), u.energy + this.perWt(st.plant));
     }
 
     // Programs. Actions are only queued here, so every program sees the same world.
@@ -352,8 +352,9 @@ export class Match {
         this.orders.delete(u.id);
       }
       const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
-      // With an empty tank a bot thinks at the dry rate, or as fast as its capacitor can pay for if that is faster.
-      const budget = u.kind === 'bot' && u.fuel <= 0 ? Math.max(Math.floor((full * R.dryStepsPct) / 100), Math.min(full, u.energy)) : full;
+      // A bot thinks only as far as its battery pays for: with nothing in it, not at all.
+      const budget = u.kind === 'bot' ? Math.min(full, u.energy) : full;
+      if (budget <= 0) continue;
       const r = inst.runTick(budget);
       rec.steps.push([u.id, r.steps]);
       if (r.trap) rec.traps.push([u.id, r.trap]);
@@ -367,8 +368,7 @@ export class Match {
     const act = (u: Unit) => this.acts.get(u.id)!;
 
     for (const u of acting) u.did = 0;
-    // A bot under tow does not move itself: it follows its tug into the cell the tug left.
-    this.resolveMoves(acting.filter((u) => act(u).move !== undefined && !this.towerOf(u.id)));
+    this.resolveMoves(acting.filter((u) => act(u).move !== undefined));
     // Mining.
     for (const u of acting) {
       const d = act(u).mine;
@@ -378,29 +378,11 @@ export class Match {
       const amt = Math.min(R.mineRate, dep.amount, this.cargoFree(u));
       if (amt <= 0) continue;
       dep.amount -= amt;
-      if (dep.kind === 'ore') u.ore += amt; else u.cargoFuel += amt;
+      if (dep.kind === 'ore') u.ore += amt; else u.cargoCrystal += amt;
       rec.deposits.push([dep.x, dep.y, dep.amount]);
-      if (dep.amount <= 0 && dep.kind === 'ore') s.deposits.splice(s.deposits.indexOf(dep), 1);
+      if (dep.amount <= 0) s.deposits.splice(s.deposits.indexOf(dep), 1);
     }
-    // Fuel wells refill, slowly, up to their cap. Worked out from the tick alone, so nothing is carried between ticks.
-    for (const dep of s.deposits) {
-      if (!dep.regen || dep.amount >= dep.cap!) continue;
-      const gain = Math.floor(((t + 1) * dep.regen) / 100) - Math.floor((t * dep.regen) / 100);
-      if (gain <= 0) continue;
-      dep.amount = Math.min(dep.cap!, dep.amount + gain);
-      const last = rec.deposits.findIndex((r) => r[0] === dep.x && r[1] === dep.y);
-      if (last >= 0) rec.deposits.splice(last, 1);
-      rec.deposits.push([dep.x, dep.y, dep.amount]);
-    }
-    // Refuelling and transfers.
-    for (const u of acting) {
-      const want = act(u).refuel;
-      if (want === undefined || u.kind !== 'bot' || want <= 0) continue;
-      const room = this.statsOf(u).tank - u.fuel;
-      const base = this.byId.get(s.factions[u.faction].baseId);
-      if (base && this.adjacent(u, base)) { const a = Math.min(want, room, base.fuel); base.fuel -= a; u.fuel += a; }
-      else { const a = Math.min(want, room, u.cargoFuel); u.cargoFuel -= a; u.fuel += a; }
-    }
+    // Transfers.
     for (const u of acting) {
       const tr = act(u).transfer;
       if (!tr) continue;
@@ -410,43 +392,25 @@ export class Match {
       if (kind === ORE) {
         const a = Math.min(want, u.ore, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
         u.ore -= a; v.ore += a;
-      } else if (kind === FUEL) {
-        const have = u.kind === 'base' ? u.fuel : u.cargoFuel;
+      } else if (kind === CRYSTAL) {
+        const have = u.kind === 'base' ? u.crystal : u.cargoCrystal;
         const a = Math.min(want, have, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
-        if (u.kind === 'base') u.fuel -= a; else u.cargoFuel -= a;
-        if (v.kind === 'base') v.fuel += a; else v.cargoFuel += a;
-      } else if (kind === TANK) {
-        const a = Math.min(want, u.fuel, v.kind === 'bot' ? this.statsOf(v).tank - v.fuel : Infinity);
-        u.fuel -= a; v.fuel += a;
+        if (u.kind === 'base') u.crystal -= a; else u.cargoCrystal -= a;
+        if (v.kind === 'base') v.crystal += a; else v.cargoCrystal += a;
       }
     }
-    // Towing: a wreck, or a bot out of fuel (and with no solar panel) in one of the 8 cells around. No chains: a bot under tow hitches
-    // nothing, and a bot that is towing something cannot itself be hitched.
+    // Towing a wreck in the bot's cell or one of the 8 around.
     for (const u of acting) {
       const id = act(u).tow;
-      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch || this.towerOf(u.id)) continue;
-      const v = this.byId.get(id);
-      if (v) {
-        if (v === u || v.kind !== 'bot' || v.fuel > 0 || this.statsOf(v).solar > 0 || v.towing || this.towerOf(v.id) || !this.adjacent(u, v)) continue;
-        u.towing = v.id;
-        continue;
-      }
+      if (id === undefined || u.kind !== 'bot' || u.towing || !this.statsOf(u).hitch) continue;
       const w = this.wreck(id);
       if (!w || w.carriedBy || Math.max(Math.abs(w.x - u.x), Math.abs(w.y - u.y)) > 1) continue;
       w.carriedBy = u.id; w.x = u.x; w.y = u.y; u.towing = w.id;
     }
     for (const u of acting) {
       if (!act(u).release || !u.towing || !this.here(u)) continue;
-      const id = u.towing, v = this.byId.get(id);
+      const id = u.towing;
       u.towing = 0;
-      if (v) {
-        // A bot let go beside a base of another faction than its own is taken in by it (the tug's own base
-        // first). Anywhere else, its own base included, it is simply left where it is.
-        const near = s.units.filter((b) => b.kind === 'base' && b.faction !== v.faction && (this.adjacent(u, b) || this.adjacent(v, b)));
-        const base = near.find((b) => b.faction === u.faction) ?? near[0];
-        if (base) this.consume(v, base, rec);
-        continue;
-      }
       const w = this.wreck(id);
       if (!w) continue;
       w.carriedBy = 0; w.x = u.x; w.y = u.y;
@@ -461,10 +425,10 @@ export class Match {
       if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
       const st = this.statsOf(u);
       const v = this.byId.get(id);
-      if (!v || v === u || st.weaponRange === 0 || !this.canPay(u, st.weaponFuel)) continue;
+      if (!v || v === u || st.weaponRange === 0 || !this.canPay(u, st.weaponEnergy)) continue;
       if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) continue;
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
-      this.draw(u, st.weaponFuel * R.stepsPerFuel);
+      this.draw(u, this.perWt(st.weaponEnergy));
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
@@ -486,9 +450,9 @@ export class Match {
       const range = u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange;
       if (range <= 0) continue;
       const power = Math.max(1, Math.min(x[2], range));
-      const cost = txFuelCost(power, R);
+      const cost = txCost(power, R);
       if (!this.canPay(u, cost)) continue;
-      this.draw(u, cost * R.stepsPerFuel);
+      this.draw(u, this.perWt(cost));
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
     }
@@ -509,12 +473,9 @@ export class Match {
       const f = s.factions[u.faction];
       if (u.kind === 'bot') {
         if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
-        // A bot destroyed under tow stays hitched, as a wreck, unless its tug went too.
-        const tug = this.towerOf(u.id);
-        const held = tug && tug.hp > 0 ? tug : undefined;
         s.wrecks.push({
-          id: u.id, faction: u.faction, designId: u.programDesign, x: held ? held.x : u.x, y: held ? held.y : u.y, ore: u.ore, cargoFuel: u.cargoFuel,
-          cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: held ? held.id : 0,
+          id: u.id, faction: u.faction, designId: u.programDesign, x: u.x, y: u.y, ore: u.ore, cargoCrystal: u.cargoCrystal,
+          cost: u.cost, memory: this.instances.get(u.id)?.memory().slice() ?? new Uint8Array(MEM), carriedBy: 0,
           partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], firmware: u.firmware,
         });
         rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
@@ -526,14 +487,14 @@ export class Match {
       this.removeUnit(u);
     }
     // Flashing. A bot that has kept at it beside the same bot for long enough overwrites that bot's program with
-    // the firmware it carries, and a bot of another faction changes sides with it. Parts, fuel and cargo stay.
+    // the firmware it carries, and a bot of another faction changes sides with it. Parts, charge and cargo stay.
     const flashed: { target: Unit; by: Unit; byLinked: boolean; faction: number; designId: number }[] = [];
     for (const u of s.units) {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
       const v = id === undefined ? undefined : this.byId.get(id);
-      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashFuel)) { u.flashTarget = 0; u.flashCount = 0; continue; }
-      this.draw(u, R.flashFuel * R.stepsPerFuel);
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      this.draw(u, this.perWt(R.flashPower));
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
       if (u.flashCount < R.flashTicks) continue;
@@ -606,7 +567,7 @@ export class Match {
     }
 
     for (const u of s.units)
-      rec.units.push([u.id, u.kind === 'base' ? 1 : 0, u.faction, u.x, u.y, u.hp, u.fuel, u.ore, u.cargoFuel, u.facing, u.towing, u.linked ? 1 : 0, u.programDesign, u.partsDesign, u.firmware]);
+      rec.units.push([u.id, u.kind === 'base' ? 1 : 0, u.faction, u.x, u.y, u.hp, u.kind === 'base' ? u.crystal : this.chargeOf(u), u.ore, u.cargoCrystal, u.facing, u.towing, u.linked ? 1 : 0, u.programDesign, u.partsDesign, u.firmware]);
     for (const w of s.wrecks) rec.wrecks.push([w.id, w.x, w.y, w.faction, w.carriedBy]);
     s.tick = t + 1;
     for (let fi = 0; fi < s.factions.length; fi++) this.remember(fi);
@@ -674,10 +635,10 @@ export class Match {
     }
     const inView = new Set<number>();
     for (const v of seen) {
-      if (v.kind !== KIND.ORE && v.kind !== KIND.FUEL) continue;
+      if (v.kind !== KIND.ORE && v.kind !== KIND.CRYSTAL) continue;
       const key = this.cell(v.x, v.y);
       inView.add(key);
-      mem.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'fuel', amount: v.hp, tick: s.tick });
+      mem.deposits.set(key, { x: v.x, y: v.y, kind: v.kind === KIND.ORE ? 'ore' : 'crystal', amount: v.hp, tick: s.tick });
     }
     // A remembered deposit whose cell is in plain view and empty has been mined out.
     for (const [key, d] of mem.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeenBy(fi, d.x, d.y)) mem.deposits.delete(key);
@@ -798,17 +759,14 @@ export class Match {
       const item = f.queue[0];
       if (!f.alive || !base || !item) return;
       if (!item.started) {
-        if (base.ore < item.cost) return;
-        base.ore -= item.cost; item.started = true;
+        if (base.ore < item.cost || base.crystal < item.crystal) return;
+        base.ore -= item.cost; base.crystal -= item.crystal; item.started = true;
       }
       item.progress += R.buildRate;
       if (item.progress < item.cost) return;
       const spot = this.spawnCells(base).find(([x, y]) => this.free(x, y));
       if (!spot) return;
-      const tank = designStats(this.designs[item.designId].parts!).tank;
-      const fuel = Math.min(tank, base.fuel);
-      base.fuel -= fuel;
-      const u = this.spawn(fi, item.designId, spot[0], spot[1], fuel, item.firmware);
+      const u = this.spawn(fi, item.designId, spot[0], spot[1], undefined, item.firmware);
       if (item.message) this.handTouch(u.id, base.id, item.message);
       f.queue.shift();
       f.events.push({ tick: s.tick, type: 'built', id: u.id, designId: item.designId });
@@ -817,33 +775,22 @@ export class Match {
   }
 
   /**
-   * Moves happen all at once. Every bot that asked to move and can (no cooldown, fuel for a step) aims at the
+   * Moves happen all at once. Every bot that asked to move and can (no cooldown, charge for a step) aims at the
    * next cell its way. It gets there if that cell is open land with no deposit, and is empty or being left by a
    * bot that itself gets where it is going: so a queue moves up as one, and a ring of four bots turns round.
    * Two bots of one faction meeting head-on pass each other; bots of different factions block each other.
    * When two or more aim at the same cell, the match's random source picks which of them may have it, so that no
-   * compass side and no unit id is favoured. Only moves that happen cost fuel and start a cooldown.
+   * compass side and no unit id is favoured. Only moves that happen cost energy and start a cooldown.
    */
   private resolveMoves(movers: Unit[]): void {
     const R = this.rules;
     const target = new Map<number, number>(); // bot id -> cell it aims at
     for (const u of movers) {
-      if (u.kind !== 'bot' || u.cooldown > 0 || !this.canPay(u, R.fuelPerMove)) continue;
+      if (u.kind !== 'bot' || u.cooldown > 0 || !this.canPay(u, R.moveEnergy)) continue;
       const d = this.acts.get(u.id)!.move!;
       const nx = u.x + DIRS[d][0], ny = u.y + DIRS[d][1];
       if (!this.land(nx, ny) || this.hasDeposit(nx, ny)) continue;
       target.set(u.id, this.cell(nx, ny));
-    }
-    // A dry bot under tow goes where its tug was, and nobody else may take that cell from it.
-    const hauled: Unit[] = [];
-    for (const u of movers) {
-      const v = target.has(u.id) && u.towing ? this.byId.get(u.towing) : undefined;
-      if (v) { hauled.push(v); target.set(v.id, this.cell(u.x, u.y)); }
-    }
-    if (hauled.length) {
-      const reserved = new Set(hauled.map((v) => target.get(v.id)!));
-      for (const u of movers) if (reserved.has(target.get(u.id)!)) target.delete(u.id);
-      movers = [...movers, ...hauled].sort((a, b) => a.id - b.id);
     }
     // Contests. Decided in order of the lowest id among the bots in each one, and that order is the same whichever
     // way the map is turned; within a contest, every bot is as likely as the others to win.
@@ -876,10 +823,9 @@ export class Match {
       const c = target.get(u.id)!;
       u.x = c % this.map.width; u.y = (c - u.x) / this.map.width;
       this.occ.set(c, u.id);
-      if (hauled.includes(u)) continue; // pulled, not driven: no fuel, no cooldown, same facing
       u.facing = this.acts.get(u.id)!.move!;
       u.did |= 1;
-      this.draw(u, R.fuelPerMove * R.stepsPerFuel);
+      this.draw(u, this.perWt(R.moveEnergy));
       u.cooldown = this.statsOf(u).moveEvery * (u.towing ? R.towSlowdown : 1);
       if (u.towing) { const w = this.wreck(u.towing); if (w) { w.x = u.x; w.y = u.y; } }
     }
@@ -890,29 +836,12 @@ export class Match {
     const s = this.state;
     const f = s.factions[base.faction];
     base.ore += Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore;
-    base.fuel += w.cargoFuel;
+    base.crystal += w.cargoCrystal;
     f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, memory: w.memory, globals: w.globals, tick: s.tick });
     // Only the receiving side hears about this. The wreck's original owner is told nothing.
     f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
     rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
     s.wrecks.splice(s.wrecks.indexOf(w), 1);
-  }
-
-  /** A dry bot towed to another faction's base is taken in as a wreck would be: scrap ore, its cargo and fuel, and
-   *  a capture of its program, memory and variables. Its owner is told just what a death would tell it. */
-  private consume(v: Unit, base: Unit, rec: TickRecord): void {
-    const s = this.state, inst = this.instances.get(v.id);
-    const f = s.factions[base.faction], owner = s.factions[v.faction];
-    base.ore += Math.floor((v.cost * this.rules.scrapPct) / 100) + v.ore;
-    base.fuel += v.fuel + v.cargoFuel;
-    f.captures.push({
-      id: v.id, fromFaction: v.faction, designId: v.programDesign, partsDesign: v.partsDesign, firmware: v.firmware,
-      memory: inst?.memory().slice() ?? new Uint8Array(MEM), globals: inst?.globals() ?? [], tick: s.tick,
-    });
-    f.events.push({ tick: s.tick, type: 'captured', id: v.id, designId: v.programDesign, fromFaction: v.faction });
-    if (v.linked && owner.alive) owner.events.push({ tick: s.tick, type: 'lost', id: v.id, x: v.x, y: v.y });
-    rec.ev.push({ type: 'consumed', id: v.id, faction: base.faction, from: v.faction, x: v.x, y: v.y });
-    this.removeUnit(v);
   }
 
   private start(d: Design, u: Unit): BotInstance {
@@ -939,7 +868,6 @@ export class Match {
     if (!this.wreck(u.id)) for (const t of this.state.units) if (t.towing === u.id) t.towing = 0;
   }
   /** The bot towing this unit, if any. */
-  private towerOf(id: number): Unit | undefined { return this.state.units.find((t) => t.towing === id && t.kind === 'bot'); }
   /** Still on the map: not taken in or destroyed earlier in this tick. */
   private here(u: Unit): boolean { return this.byId.get(u.id) === u; }
   private wreck(id: number): Wreck | undefined { return this.state.wrecks.find((w) => w.id === id); }
@@ -999,29 +927,21 @@ export class Match {
   private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
   private adjacent(a: { x: number; y: number }, b: { x: number; y: number }): boolean { return Math.max(Math.abs(a.x - b.x), Math.abs(a.y - b.y)) <= 1; }
   // ---------- energy ----------
-  // Every use of energy is priced in fuel (one fuel is R.fuelEnergy watt-ticks) and kept in program steps' worth, so
-  // that thinking is counted exactly. A solar panel's watts go into `energy` first; fuel is burnt, a whole unit at a
-  // time, only for what that does not cover.
+  // A bot's battery is kept in program steps' worth (one watt-tick is R.stepsPerWt of them), so that thinking is
+  // counted exactly. A base needs no power: it thinks, transmits and builds for nothing.
 
   /** Watt-ticks, in the units `energy` is kept in. */
-  private perWt(wt: number): number { return Math.floor((wt * this.rules.stepsPerFuel) / this.rules.fuelEnergy); }
-  /** Charge in the capacitor, in watt-ticks. */
-  chargeOf(u: Unit): number { return Math.floor((Math.max(0, u.energy) * this.rules.fuelEnergy) / this.rules.stepsPerFuel); }
-  /** Can it pay for something costing this much fuel, from its capacitor or, failing that, its tank? */
-  private canPay(u: Unit, fuel: number): boolean {
-    const cost = fuel * this.rules.stepsPerFuel;
-    return cost <= u.energy || (u.fuel > 0 && u.fuel >= Math.floor((cost - u.energy) / this.rules.stepsPerFuel));
-  }
-  /** Take energy. What the capacitor does not hold is burnt from the tank; with the tank empty too, the rest is let go. */
-  private draw(u: Unit, cost: number): void {
-    u.energy -= cost;
-    if (u.energy >= 0) return;
-    const burn = Math.min(u.fuel, Math.floor(-u.energy / this.rules.stepsPerFuel));
-    u.fuel -= burn; u.energy += burn * this.rules.stepsPerFuel;
-    if (u.fuel <= 0) u.energy = 0;
-  }
+  private perWt(wt: number): number { return wt * this.rules.stepsPerWt; }
+  /** Charge in the battery, in watt-ticks. */
+  /** Set a bot's charge, in watt-ticks, to at most what its battery holds. */
+  setCharge(u: Unit, wt: number): void { u.energy = this.perWt(Math.max(0, Math.min(wt, this.statsOf(u).battery))); }
+  chargeOf(u: Unit): number { return Math.floor(Math.max(0, u.energy) / this.rules.stepsPerWt); }
+  /** Does its battery hold this many watt-ticks? */
+  private canPay(u: Unit, wt: number): boolean { return u.kind === 'base' || this.perWt(wt) <= u.energy; }
+  /** Take energy, in steps' worth. A program that ran past what the battery held leaves it empty. */
+  private draw(u: Unit, cost: number): void { if (u.kind === 'bot') u.energy = Math.max(0, u.energy - cost); }
 
-  private cargoFree(u: Unit): number { return u.kind === 'bot' ? this.statsOf(u).cargo - u.ore - u.cargoFuel : 0; }
+  private cargoFree(u: Unit): number { return u.kind === 'bot' ? this.statsOf(u).cargo - u.ore - u.cargoCrystal : 0; }
 
   /** The host functions one unit's program can call. Reads see the live state; actions are queued. */
   private hostFor(u: Unit, inst: BotInstance): HostCalls {
@@ -1050,8 +970,8 @@ export class Match {
     const knows = (c: number): boolean => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c] === 1;
     return {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
-      posX: () => u.x, posY: () => u.y, hp: () => u.hp, fuel: () => u.fuel, charge: () => this.chargeOf(u),
-      cargoOre: () => u.ore, cargoFuel: () => u.cargoFuel, cargoFree: () => this.cargoFree(u),
+      posX: () => u.x, posY: () => u.y, hp: () => u.hp, charge: () => this.chargeOf(u), crystal: () => u.crystal,
+      cargoOre: () => u.ore, cargoCrystal: () => u.cargoCrystal, cargoFree: () => this.cargoFree(u),
       now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
@@ -1093,17 +1013,17 @@ export class Match {
       move: (d) => (isBot && dir(d) ? once('move', d) : 0),
       fire: (id) => (isBot && this.statsOf(u).weaponRange > 0 ? once('fire', id) : 0),
       mine: (d) => (isBot && dir(d) ? once('mine', d) : 0),
-      transfer: (id, kind, amount) => (kind === ORE || kind === FUEL || kind === TANK ? once('transfer', [id, kind, amount]) : 0),
-      refuel: (amount) => (isBot ? once('refuel', amount) : 0),
+      transfer: (id, kind, amount) => (kind === ORE || kind === CRYSTAL ? once('transfer', [id, kind, amount]) : 0),
       tow: (id) => (isBot && this.statsOf(u).hitch ? once('tow', id) : 0),
       release: () => (isBot && u.towing ? once('release', true) : 0),
       flash: (id) => {
         const v = this.byId.get(id);
-        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashFuel) || !once('flash', id)) return -1;
+        if (!isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
       // A base's own orders, from its blueprints.
       blueprints: () => (isBot ? 0 : s.factions[u.faction].blueprints.length),
+      blueprintCrystal: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCrystal(this.designs[id].parts!); },
       blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!); },
       queueLen: () => (isBot ? 0 : s.factions[u.faction].queue.length),
       seenSlot: (i) => {
@@ -1126,10 +1046,10 @@ export class Match {
       fleetLinked: (i) => (fleet[i]?.linked ? 1 : 0),
       fleetX: (i) => live(i)?.x ?? fleet[i]?.x ?? -1, fleetY: (i) => live(i)?.y ?? fleet[i]?.y ?? -1,
       fleetTick: (i) => fleet[i]?.tick ?? -1,
-      fleetHp: (i) => live(i)?.hp ?? -1, fleetFuel: (i) => live(i)?.fuel ?? -1,
-      fleetOre: (i) => live(i)?.ore ?? -1, fleetCargoFuel: (i) => live(i)?.cargoFuel ?? -1,
+      fleetHp: (i) => live(i)?.hp ?? -1, fleetCharge: (i) => { const b = live(i); return b ? this.chargeOf(b) : -1; },
+      fleetOre: (i) => live(i)?.ore ?? -1, fleetCargoCrystal: (i) => live(i)?.cargoCrystal ?? -1,
       deposits: () => {
-        known = isBot ? [] : [...mem().deposits.values()].map((d) => ({ kind: d.kind === 'ore' ? KIND.ORE : KIND.FUEL, id: d.tick, faction: -1, x: d.x, y: d.y, hp: d.amount, d2: dist2(u.x, u.y, d.x, d.y) }));
+        known = isBot ? [] : [...mem().deposits.values()].map((d) => ({ kind: d.kind === 'ore' ? KIND.ORE : KIND.CRYSTAL, id: d.tick, faction: -1, x: d.x, y: d.y, hp: d.amount, d2: dist2(u.x, u.y, d.x, d.y) }));
         // Nearest first, like scan; when it was seen plays no part in the order.
         const order = nearestFirst(u.x, u.y, this.map);
         known.sort((p, q) => order({ ...p, id: 0 }, { ...q, id: 0 }));

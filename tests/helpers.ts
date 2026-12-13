@@ -4,7 +4,7 @@ import { compileProgram } from '../src/bot/compile';
 import type { Parts, Rules } from '../src/config';
 import type { TickRecord, Unit } from '../src/sim/types';
 
-export const BASIC: Parts = { drive: 1, tank: 1, solar: 0, armour: 1, weapon: 0, cargo: 1, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
+export const BASIC: Parts = { drive: 1, plant: 1, battery: 1, armour: 1, weapon: 0, cargo: 1, hitch: 0, antenna: 1, sensor: 1, cpu: 1 };
 export const IDLE = `export function tick(): void {}`;
 
 const cache = new Map<string, Uint8Array>();
@@ -21,7 +21,7 @@ export async function wasmOf(source: string): Promise<Uint8Array> {
 export const open = (w: number, h: number): string[] => Array.from({ length: h }, () => '.'.repeat(w));
 
 export function world(rows: string[], o: {
-  deposits?: { x: number; y: number; kind: 'ore' | 'fuel'; amount: number; regen?: number; cap?: number }[];
+  deposits?: { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }[];
   sites?: { x: number; y: number }[]; rules?: Partial<Rules>; seed?: number;
 } = {}): Match {
   const sites = o.sites ?? [{ x: 1, y: 1 }, { x: rows[0].length - 2, y: rows.length - 2 }];

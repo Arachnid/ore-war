@@ -10,7 +10,7 @@ import { BASIC, wasmOf } from '../helpers';
 
 export const SIGNAL_MAP: MapFile = {
   name: 'signals', width: 24, height: 12, rows: Array.from({ length: 12 }, (_r, y) => (y === 2 ? '.'.repeat(10) + '#~' + '.'.repeat(12) : '.'.repeat(24))),
-  deposits: [{ x: 6, y: 9, kind: 'ore', amount: 50 }, { x: 15, y: 2, kind: 'fuel', amount: 80 }],
+  deposits: [{ x: 6, y: 9, kind: 'ore', amount: 50 }, { x: 15, y: 2, kind: 'crystal', amount: 80 }],
   sites: [{ x: 3, y: 5 }, { x: 20, y: 6 }],
 };
 // 60 ore and 20 hit points, which the analyst's tests count on (build ticks, stores, hit points): no armour, a bigger hold.

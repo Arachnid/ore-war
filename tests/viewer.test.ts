@@ -331,6 +331,83 @@ describe('viewer', () => {
     await arena(`a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
   });
 
+  it('the camera turns and tilts: by link, by the right button, by keys; and what it shows follows', async () => {
+    await arena(`a.controller.pause(); a.controller.goTo(300); a.controller.setView('truth'); a.controller.select(null); a.controller.setAngle(0, 58); a.controller.setCamera(20.5, 20.5, 2);`);
+    const of = (x: number, y: number) => arena<{ x: number; y: number }>(`return a.scene.screenOf(${x}, ${y});`);
+    const mid = await of(20, 20);
+    expect((await of(20, 15)).y).toBeLessThan(mid.y); // north is up the page
+    expect((await of(25, 20)).x).toBeGreaterThan(mid.x);
+    // from the west, looking east: east is up the page and north is to the left
+    await arena(`a.controller.setAngle(90);`);
+    expect((await of(20, 20)).x).toBeCloseTo(mid.x, 6);
+    expect((await of(20, 20)).y).toBeCloseTo(mid.y, 6);
+    expect((await of(25, 20)).y).toBeLessThan(mid.y);
+    expect((await of(20, 15)).x).toBeLessThan(mid.x);
+    expect((await arena<{ x: number; y: number }>(`return a.scene.cellAt(${(await of(23, 18)).x}, ${(await of(23, 18)).y});`)).x).toBeCloseTo(23.5, 3);
+    // straight down, the map is flat on the page again: a cell is as deep as it is wide
+    await arena(`a.controller.setAngle(0, 89);`);
+    expect((await of(20, 21)).y - mid.y).toBeCloseTo(64, -1);
+    await arena(`a.controller.setAngle(0, 30);`);
+    expect((await of(20, 21)).y - mid.y).toBeLessThan(40);
+    // the right button turns (across) and tilts (up and down); the ground point in the middle stays
+    await arena(`a.controller.setAngle(0, 58);`);
+    await page.mouse.move(mid.x + 50, mid.y);
+    await page.mouse.down({ button: 'right' }); await page.mouse.move(mid.x + 150, mid.y - 40, { steps: 4 }); await page.mouse.up({ button: 'right' });
+    let cam = await arena<{ x: number; y: number; yaw: number; tilt: number }>(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ x: 20.5, y: 20.5 });
+    expect(cam.yaw).toBeCloseTo(40, 0);
+    expect(cam.tilt).toBeCloseTo(46, 0);
+    expect(await arena(`return a.controller.state.selected;`)).toBeNull();
+    // keys: Q and E turn, R and T tilt, Shift+N puts north back at the top and fits the map
+    await page.keyboard.press('e'); await page.keyboard.press('e'); await page.keyboard.press('q'); await page.keyboard.press('r');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam.yaw).toBeCloseTo(55, 0);
+    expect(cam.tilt).toBeCloseTo(54, 0);
+    // the minimap's outline of the view has turned with it
+    const view = await arena<{ x: number; y: number }[]>(`return a.scene.viewOnGround();`);
+    expect(view[0].y).toBeLessThan(view[1].y - 1);
+    await page.keyboard.press('Shift+N');
+    cam = await arena(`return a.controller.state.camera;`);
+    expect(cam).toMatchObject({ yaw: 0, tilt: 58, x: 24, y: 24 });
+    // a link can open turned
+    const p = await browser.newPage({ viewport: { width: 900, height: 700 } });
+    await p.goto(url + '?t=100&x=10&y=12&zoom=2&yaw=-30&tilt=35');
+    await p.waitForFunction(() => (window as any).__arena?.ready === true);
+    expect(await p.evaluate(() => (window as any).__arena.controller.state.camera)).toEqual({ x: 10, y: 12, zoom: 2, yaw: -30, tilt: 35 });
+    await p.close();
+  });
+
+  it('a turret turns to what it fires at, holds there, and comes back to the front', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    // the first shot of the match from a unit that then holds its fire long enough to be seen coming back
+    const shot = await arena<{ frame: number; from: number; to: number; bearing: number; front: number } | null>(`
+      const m = a.model;
+      for (let f = 0; f < m.length - 20; f++) for (const [from, to] of m.frame(f).shots) {
+        let again = false;
+        for (let g = f + 1; g <= f + 12; g++) if (m.frame(g).shots.some((s) => s[0] === from)) again = true;
+        const u = m.unit(f, from), t = m.unit(f, to) || m.unit(f - 1, to), later = m.unit(f + 12, from);
+        if (again || !u || !t || !later) continue;
+        return { frame: f, from, to, bearing: ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360, front: later.facing * 90 };
+      }
+      return null;`);
+    expect(shot).not.toBeNull();
+    const aim = async (frame: number) => { await arena(`a.controller.goTo(${frame});`); await page.waitForTimeout(250); return arena<number | null>(`return a.scene.aimOf(${shot!.from});`); };
+    const apart = (x: number, y: number) => Math.abs(((x - y + 540) % 360) - 180);
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // three ticks on it is still on its target, wherever the two of them have got to (or on where the target fell)
+    const held = (await aim(shot!.frame + 3))!;
+    const now = await arena<number>(`const m = a.model, f = ${shot!.frame + 3}, u = m.unit(f, ${shot!.from}); let t = m.unit(f, ${shot!.to}); for (let g = ${shot!.frame}; !t; g--) t = m.unit(g, ${shot!.to});
+      return ((Math.atan2(t.x - u.x, u.y - t.y) * 180 / Math.PI) + 360) % 360;`);
+    expect(apart(held, now)).toBeLessThan(0.01);
+    expect(apart((await aim(shot!.frame + 12))!, shot!.front)).toBeLessThan(0.01);
+    // stepping back shows the same thing again: it is worked out from the tick, not from what was drawn before
+    expect(apart((await aim(shot!.frame))!, shot!.bearing)).toBeLessThan(0.01);
+    // a unit with no gun has no turret to point
+    const unarmed = await arena<number>(`return a.model.units(${shot!.frame}).find((u) => u.kind === 'bot' && u.parts.weapon === 0).id;`);
+    expect(await arena(`return a.scene.aimOf(${unarmed});`)).toBeNull();
+    expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {
