@@ -30,6 +30,7 @@ interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; run: (a:
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm']);
+const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
@@ -194,10 +195,17 @@ export class ToolExecutor {
     return { text: `${said}\nPicture (if you can see images): a close-up, then at map size facing two ways. Team colour shown: ${FACTION_COLOUR_NAMES[team % FACTION_COLOUR_NAMES.length]}${this.link ? '' : ', a stand-in until a match assigns yours'}.`, png };
   }
 
+  /** What is said of a base program just saved or changed, if the base has it: in prep nothing more is needed, in a match it has to be installed again. */
+  private installed(d: SavedDesign): string {
+    if (this.lib.baseProgram !== d.name) return '';
+    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
+  }
+
   /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
   private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
-    const stale = this.link && this.lib.blueprints.includes(d.name) ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.' : '';
+    const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
+      : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
     return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
@@ -216,7 +224,7 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}". Install it with set_base_program.` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
+          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
           return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
         },
@@ -234,7 +242,7 @@ export class ToolExecutor {
           if (!s.ok) return err(`not saved: "${d.name}" is as it was.\n${s.error}`);
           const now = this.lib.designs.get(d.name)!;
           const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
-          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.`);
+          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.${this.installed(now)}`);
         },
       },
       {
@@ -363,7 +371,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. The base holds each design as it is saved now: after saving a new version, call this again. During prep this only chooses the program and blueprints your base starts each match with.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'base');

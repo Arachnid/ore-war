@@ -37,6 +37,10 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Chosen:** `set_parts` takes a design name and only the parts to change (`{ "cargo": 2 }`); the rest keep their levels. Nothing is compiled: the program is kept as it is. The answer gives the old and new cost and the new figures. The look is read again, so a design that loses its weapon loses its turret. Offered in prep and in matches.
 - **Why partial:** the complaint was having to resend everything to change one level. A full parts list works too.
 
+### In prep the starting setup follows design names, and the agent is told
+- **Found:** 22 of 112 prep calls set the base program again after a save, which does nothing in prep: the starting base program and blueprints are kept as names, and a match or a practice match takes whatever is saved under those names.
+- **Chosen:** no change to behaviour. The prep rules now say so, `set_base_program`'s description says so, and a save, edit or parts change of a design in the starting setup answers that there is no need to call `set_base_program` again. In a match the old rule stands (the base holds the version it was given), and a re-saved base program now gets the same reminder a re-saved blueprint did.
+
 ## 2026-12-13: model ratings
 
 Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.
