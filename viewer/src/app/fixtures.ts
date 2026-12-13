@@ -48,6 +48,7 @@ export function buildFixture(form: FixtureForm, now: number, mapSites?: number):
   if (sides.length < LIMITS.minFactions) errors.sides = `A match needs at least ${LIMITS.minFactions} sides.`;
   else if (mapSites !== undefined && sides.length > mapSites) errors.sides = `This map has room for ${mapSites} sides.`;
   else if (sides.some((m) => m && badModel(m))) errors.sides = `Use each model's name in Cloudflare's catalogue, which has the provider first, for example ${example}.`;
+  else if (sides.some((m, i) => m && sides.indexOf(m) !== i)) errors.sides = 'A model plays one side: it has one dev box and one repository.';
   const commentary = form.commentary.trim();
   if (commentary && badModel(commentary)) errors.commentary = `Use the model's name in Cloudflare's catalogue, for example ${example}.`;
 
@@ -58,7 +59,7 @@ export function buildFixture(form: FixtureForm, now: number, mapSites?: number):
       map: form.map,
       factions: sides.map((model, i) => {
         const name = FACTION_COLOUR_NAMES[i] ?? `faction-${i + 1}`;
-        return model ? { name, adapter: 'gateway' as const, model } : { name, adapter: 'scripted' as const };
+        return model ? { name, adapter: 'devbox' as const, model } : { name, adapter: 'scripted' as const };
       }),
     },
   };

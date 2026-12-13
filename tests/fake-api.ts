@@ -23,7 +23,7 @@ function info(n: number, daysAgo: number, status: MatchInfo['status'], map: stri
   const usage = { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 };
   return {
     id: fakeId(n), status, created: at, finished: over ? at : null, map, seed, ticks, tickCap, public: true, rated: false,
-    factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'gateway' : 'scripted', model, place })),
+    factions: sides.map(([name, model, place]) => ({ name, adapter: model ? 'devbox' : 'scripted', model, place })),
     spend: spent ? sides.map(([name, model, , usd]) => ({ name, model: model ?? 'scripted', usage, usd })) : null,
     replayUrl: over ? `/api/matches/${fakeId(n)}/replay` : null, error: status === 'failed' ? 'the model could not be used' : null, commentary: null,
   };

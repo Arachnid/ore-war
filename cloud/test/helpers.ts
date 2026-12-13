@@ -30,7 +30,7 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
     map: 'faultline',
     rules: { tickCap: 300 },
     factions: [
-      { name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' },
+      { name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test' },
       { name: 'Blue', adapter: 'scripted' },
     ],
     ...over,

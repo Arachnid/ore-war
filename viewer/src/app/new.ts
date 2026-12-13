@@ -71,7 +71,7 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
   };
   const select = h('select', {},
     h('option', { value: 'scripted' }, 'Scripted bot (no model)'),
-    h('option', { value: 'gateway' }, 'A model'));
+    h('option', { value: 'devbox' }, 'A model, in its own dev box'));
   select.value = adapter;
   const vision = h('input', { type: 'checkbox', id: `${id}-vision`, 'data-f': 'vision', 'aria-describedby': `${id}-vision-hint` });
   const remove = h('button', { type: 'button', class: 'small remove' }, 'Remove');
@@ -79,10 +79,8 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
     h('div', { class: 'grid' },
       field('Name', 'name', h('input', { type: 'text', value: name, maxlength: LIMITS.nameChars, required: true, autocomplete: 'off' })),
       field('Played by', 'adapter', select),
-      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'Its name in Cloudflare\'s model catalogue, such as anthropic/claude-opus-5.5.'),
-      h('div', { class: 'field', 'data-wrap': 'vision' }, h('span', { class: 'label', 'aria-hidden': 'true' }, 'Vision'),
-        h('label', { class: 'check', for: vision.id }, vision, 'Send map images'),
-        h('p', { class: 'hint', id: `${id}-vision-hint` }, 'For models that read images. Costs more tokens.')),
+      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'Its name in Cloudflare\'s model catalogue, such as anthropic/claude-opus-5.5. It plays from its own repository and dev box, kept between matches; a model new here gets a setup turn first.'),
+      h('div', { class: 'field', 'data-wrap': 'vision', hidden: true }, vision),
     ), remove);
   select.addEventListener('change', () => { syncRow(row); updateEstimate(); });
   remove.addEventListener('click', () => {
@@ -99,10 +97,10 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
 function syncRow(row: HTMLFieldSetElement): void {
   const adapter = part<HTMLSelectElement>(row, 'adapter').value as Adapter;
   const wrap = (key: string) => row.querySelector<HTMLElement>(`[data-wrap="${key}"]`)!;
-  for (const key of ['model', 'vision']) wrap(key).hidden = adapter === 'scripted';
+  wrap('model').hidden = adapter === 'scripted';
   const model = part(row, 'model');
   model.setAttribute('list', 'known-models');
-  if (adapter === 'gateway' && !model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? '';
+  if (adapter === 'devbox' && !model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? '';
 }
 
 /** Renumbers the rows and holds their count to what the chosen map has room for. */
@@ -248,6 +246,6 @@ addButton.addEventListener('click', () => { const row = addFaction(); fitFaction
 form.addEventListener('input', updateEstimate);
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
 syncCommentary();
-addFaction('gateway'); addFaction('scripted');
+addFaction('devbox'); addFaction('scripted');
 fitFactions();
 void loadMaps();

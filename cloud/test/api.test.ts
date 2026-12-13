@@ -2,6 +2,7 @@ import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage as GalleryResponse, MatchInfo } from '../../src/server/api';
 import { BASE, app, CLOSING, E, END, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+import { TEST_COMMIT } from './worker';
 
 afterEach(cleanUp);
 
@@ -20,7 +21,8 @@ describe('a match from creation to the gallery', () => {
     const seen = await fake(made.id).look();
     expect(seen.booted).toBe(true);
     expect(seen.request).toMatchObject({ map: 'faultline', seed: 7, rules: { tickCap: 300 }, spendCapUsd: 5 });
-    expect(seen.request!.factions[0]).toEqual({ name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' });
+    // A model plays from its dev box: the runner is told where the box is, its door token and the setup to start from.
+    expect(seen.request!.factions[0]).toMatchObject({ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test', box: { branch: `match/${made.id}`, commit: TEST_COMMIT, setup: { baseProgram: 'base' } } });
     expect('public' in seen.request!).toBe(false);
 
     expect((await info(made.id)).status).toBe('prep');
@@ -40,7 +42,7 @@ describe('a match from creation to the gallery', () => {
       id: made.id, status: 'done', map: 'faultline', seed: 7, ticks: 120, tickCap: 300, spend: SPEND, public: true, error: null,
       replayUrl: `/api/matches/${made.id}/replay`,
       factions: [
-        { name: 'Red', adapter: 'gateway', model: 'claude-test-20261201', place: 1 },
+        { name: 'Red', adapter: 'devbox', model: 'claude-test-20261201', place: 1 },
         { name: 'Blue', adapter: 'scripted', model: 'scripted', place: 0 },
       ],
     });
@@ -269,10 +271,11 @@ describe('limits', () => {
       [{ factions: [] }, /factions/],
       [{ factions: [{ name: 'A', adapter: 'scripted' }, { name: 'A', adapter: 'scripted' }] }, /names must differ/],
       [{ factions: [{ name: 'A', adapter: 'telnet' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
-      [{ factions: [{ name: 'A', adapter: 'gateway' }, { name: 'B', adapter: 'scripted' }] }, /needs a model/],
+      [{ factions: [{ name: 'A', adapter: 'devbox' }, { name: 'B', adapter: 'scripted' }] }, /needs a model/],
+      [{ factions: [{ name: 'A', adapter: 'gateway', model: 'lab/m' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
       [{ factions: [{ name: 'A', adapter: 'anthropic', model: 'lab/m' }, { name: 'B', adapter: 'scripted' }] }, /adapter/],
-      [{ factions: [{ name: 'A', adapter: 'gateway', model: 'lab/m', apiKey: 'sk-x' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "apiKey"/],
-      [{ factions: [{ name: 'A', adapter: 'gateway', model: 'lab/m', baseUrl: 'https://api.example.com/v1' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "baseUrl"/],
+      [{ factions: [{ name: 'A', adapter: 'devbox', model: 'lab/m', apiKey: 'sk-x' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "apiKey"/],
+      [{ factions: [{ name: 'A', adapter: 'devbox', model: 'lab/m', baseUrl: 'https://api.example.com/v1' }, { name: 'B', adapter: 'scripted' }] }, /unknown field "baseUrl"/],
       [{ spendCapUsd: 51 }, /spendCapUsd: at most 50/],
       [{ spendCapUsd: -1 }, /spendCapUsd/],
       [{ seed: 1.5 }, /seed/],

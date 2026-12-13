@@ -57,6 +57,7 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
     const model = f.model.trim();
     if (!model) bad(`${at}.model`, `${who}: say which model plays, for example ${KNOWN_MODELS[0]}.`);
     else if (model.length > LIMITS.modelChars || !MODEL_ID.test(model)) bad(`${at}.model`, `${who}: use the model's name in Cloudflare's catalogue, which has the provider first, for example ${KNOWN_MODELS[0]}.`);
+    else if (f.adapter === 'devbox' && form.factions.slice(0, i).some((g) => g.adapter === 'devbox' && g.model.trim() === model)) bad(`${at}.model`, `${who}: ${model} already plays in this match; a model has one dev box and one repository, so it plays one side.`);
   });
 
   const ticks = whole(form.tickCap);
@@ -86,7 +87,7 @@ export function buildRequest(form: MatchForm): MatchRequest {
     const name = f.name.trim();
     if (!isModel(f)) return { name, adapter: 'scripted' };
     const out: FactionRequest = { name, adapter: f.adapter, model: f.model.trim() };
-    out.vision = f.vision;
+    if (f.adapter === 'gateway') out.vision = f.vision;
     return out;
   });
   const c = form.commentary;

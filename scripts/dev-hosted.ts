@@ -9,8 +9,9 @@
 // gone when this stops.
 //
 // What it is not: it has no rate limit, no accounts and no protection beyond listening on 127.0.0.1 only; nothing
-// here is meant to face the internet. Model factions need an AI Gateway in the environment (CLOUDFLARE_ACCOUNT_ID
-// and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
+// here is meant to face the internet. A model plays from its dev box, and there are none here: a dev-box faction
+// needs a stand-in box (`devBox`, an OpenCode server), as the end-to-end test gives it. A commentary needs an AI
+// Gateway in the environment (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -20,6 +21,7 @@ import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
+import { starterSetup } from '../src/harness/repo';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
@@ -42,6 +44,10 @@ export interface HostedOptions {
   outDir?: string;
   /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
   runnerEnv?: Record<string, string>;
+  /** Where dev-box factions play: one OpenCode server that every dev-box faction's box is, with the starter setup
+   *  and no repository. `token` is the door token each is told (default: a new one each). Without it, a dev-box
+   *  faction is refused. */
+  devBox?: { url: string; token?: string };
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -271,6 +277,11 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   async function createMatch(req: http.IncomingMessage, res: http.ServerResponse, admin: boolean): Promise<void> {
     const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
     if (!admin && spendsCredits(request)) return fail(res, 403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
+    for (const f of request.factions) {
+      if (f.adapter !== 'devbox') continue;
+      if (!o.devBox) return fail(res, 400, `faction "${f.name}": this server has no dev boxes`);
+      f.box = { url: o.devBox.url, token: o.devBox.token ?? randomBytes(18).toString('hex'), setup: starterSetup() };
+    }
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
     const target = new ChildRunner(runnerEnv, log);

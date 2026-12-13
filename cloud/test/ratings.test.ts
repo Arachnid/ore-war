@@ -5,8 +5,8 @@ import { E, cleanUp, create, get, info, post, push, until } from './helpers';
 
 afterEach(cleanUp);
 
-const OPUS = { name: 'Red', adapter: 'gateway', model: 'anthropic/opus' };
-const SONNET = { name: 'Blue', adapter: 'gateway', model: 'anthropic/sonnet' };
+const OPUS = { name: 'Red', adapter: 'devbox', model: 'anthropic/opus' };
+const SONNET = { name: 'Blue', adapter: 'devbox', model: 'anthropic/sonnet' };
 const SCRIPTED = { name: 'Grey', adapter: 'scripted' };
 type Faction = { name: string; model?: string };
 

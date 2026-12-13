@@ -95,7 +95,7 @@ describe('map picker data', () => {
 describe('setup form validation', () => {
   it('passes a scripted match and a model match', () => {
     expect(validate(form(), maps)).toEqual([]);
-    expect(validate(form({ seed: '42', factions: [faction({ adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }), faction({ name: 'blue', adapter: 'gateway', model: 'custom-my-lab/gpt-x' })] }), maps)).toEqual([]);
+    expect(validate(form({ seed: '42', factions: [faction({ adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }), faction({ name: 'blue', adapter: 'devbox', model: 'custom-my-lab/gpt-x' })] }), maps)).toEqual([]);
   });
   it('wants a known map', () => {
     expect(fields(form({ map: '' }))).toEqual(['map']);
@@ -116,16 +116,16 @@ describe('setup form validation', () => {
     expect(fields(form({ factions: [faction({ name: 'Team 1' }), faction({ name: 'team_2-b' })] }))).toEqual([]);
   });
   it('wants a model, by its catalogue name, for a model faction', () => {
-    expect(fields(form({ factions: [faction({ adapter: 'gateway' }), faction({ name: 'blue', adapter: 'gateway', model: ' ' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
-    expect(fields(form({ factions: [faction({ adapter: 'gateway', model: 'two words/x' }), faction({ name: 'blue', adapter: 'gateway', model: 'claude-opus-5-5' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
-    expect(validate(form({ factions: [faction({ adapter: 'gateway', model: 'gpt-x' }), faction({ name: 'blue' })] }), maps)[0].message).toContain(KNOWN_MODELS[0]);
+    expect(fields(form({ factions: [faction({ adapter: 'devbox' }), faction({ name: 'blue', adapter: 'devbox', model: ' ' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
+    expect(fields(form({ factions: [faction({ adapter: 'devbox', model: 'two words/x' }), faction({ name: 'blue', adapter: 'devbox', model: 'claude-opus-5-5' })] }))).toEqual(['factions.0.model', 'factions.1.model']);
+    expect(validate(form({ factions: [faction({ adapter: 'devbox', model: 'gpt-x' }), faction({ name: 'blue' })] }), maps)[0].message).toContain(KNOWN_MODELS[0]);
     expect(KNOWN_MODELS).toContain('anthropic/claude-opus-5.5');
     expect(KNOWN_MODELS.every((m) => m.includes('/'))).toBe(true); // the names kept for old replays are not offered
   });
   it('checks the limits', () => {
     for (const bad of ['', 'many', '99', '9001', '3000.5', '-5', '1e3']) expect(fields(form({ tickCap: bad })), bad).toEqual(['tickCap']);
     for (const ok of ['100', '9000', ' 6000 ']) expect(fields(form({ tickCap: ok })), ok).toEqual([]);
-    const model = [faction({ adapter: 'gateway', model: 'lab/m' }), faction({ name: 'blue' })];
+    const model = [faction({ adapter: 'devbox', model: 'lab/m' }), faction({ name: 'blue' })];
     for (const bad of ['', '0', '-1', '50.01', '5.555', 'five', '1e2']) expect(fields(form({ factions: model, spendCapUsd: bad })), bad).toEqual(['spendCapUsd']);
     for (const ok of ['0.5', '5', '50', '12.25']) expect(fields(form({ factions: model, spendCapUsd: ok })), ok).toEqual([]);
     expect(fields(form({ spendCapUsd: 'nonsense' }))).toEqual([]); // no model plays, so nothing is spent
@@ -164,22 +164,29 @@ describe('a commentary on the setup form', () => {
   });
 });
 
+describe('dev-box players in the form', () => {
+  it('refuse the same model on two sides: it has one box and one repository', () => {
+    const errs = validate(form({ factions: [faction({ adapter: 'devbox', model: 'lab/m' }), faction({ name: 'blue', adapter: 'devbox', model: ' lab/m ' })] }), maps);
+    expect(errs).toEqual([{ field: 'factions.1.model', message: 'Faction 2: lab/m already plays in this match; a model has one dev box and one repository, so it plays one side.' }]);
+  });
+});
+
 describe('building the request', () => {
   it('sends only what applies', () => {
     expect(buildRequest(form())).toEqual({ map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }] });
     const req = buildRequest(form({
       map: 'ridge-four', seed: ' 42 ', tickCap: ' 6000 ', spendCapUsd: '7.5',
       factions: [
-        faction({ name: ' red ', adapter: 'gateway', model: ' anthropic/claude-opus-5.5 ', vision: true }),
-        faction({ name: 'blue', adapter: 'gateway', model: 'openai/gpt-x' }),
+        faction({ name: ' red ', adapter: 'devbox', model: ' anthropic/claude-opus-5.5 ', vision: true }),
+        faction({ name: 'blue', adapter: 'devbox', model: 'openai/gpt-x' }),
         faction({ name: 'green', adapter: 'scripted', model: 'left over', vision: true }),
       ],
     }));
     expect(req).toEqual({
       map: 'ridge-four', seed: 42, rules: { tickCap: 6000 }, spendCapUsd: 7.5,
       factions: [
-        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: true },
-        { name: 'blue', adapter: 'gateway', model: 'openai/gpt-x', vision: false },
+        { name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' },
+        { name: 'blue', adapter: 'devbox', model: 'openai/gpt-x' },
         { name: 'green', adapter: 'scripted' },
       ],
     });
@@ -220,7 +227,7 @@ describe('the API client', () => {
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });
   it('posts the request as the body and nowhere else', async () => {
-    const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'lab/m' }, { name: 'blue', adapter: 'scripted' }] };
+    const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'devbox', model: 'lab/m' }, { name: 'blue', adapter: 'scripted' }] };
     let url = '', init: RequestInit = {};
     const res = await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); });
     expect(res).toEqual({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' });
@@ -270,7 +277,7 @@ describe('the stop token store', () => {
 });
 
 describe('a result in words', () => {
-  const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'gateway' : 'scripted', model, place }) as MatchInfo['factions'][number];
+  const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'devbox' : 'scripted', model, place }) as MatchInfo['factions'][number];
   it('names models, or factions when the models are the same', () => {
     expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
     expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
@@ -381,7 +388,7 @@ describe('the box score', () => {
 describe('admin fixtures', () => {
   const fx = (id: string, runAt: number, status: Fixture['status'] = 'scheduled', models: (string | null)[] = ['anthropic/claude-opus-5.5', null]): Fixture => ({
     id, created: 0, runAt, status, map: 'faultline', tickCap: null, commentary: null, public: true, matchId: null, error: null,
-    factions: models.map((model, i) => ({ name: `f${i}`, adapter: model ? 'gateway' : 'scripted', model })),
+    factions: models.map((model, i) => ({ name: `f${i}`, adapter: model ? 'devbox' : 'scripted', model })),
   });
   const local = (d: number, h: number): number => new Date(2026, 11, d, h).getTime();
   it('names a fixture by who plays', () => {
@@ -396,7 +403,7 @@ describe('admin fixtures', () => {
   });
   it('builds the request from the form', () => {
     const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ' anthropic/claude-opus-5.5 '] };
-    expect(buildFixture(form, now, 2)).toEqual({ body: { runAt: local(14, 18) + 1_800_000, match: { map: 'faultline', factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }] } } });
+    expect(buildFixture(form, now, 2)).toEqual({ body: { runAt: local(14, 18) + 1_800_000, match: { map: 'faultline', factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }] } } });
     expect(buildFixture({ ...form, ticks: ' 3000 ', commentary: 'anthropic/claude-sonnet-5.5' }, now)).toMatchObject({ body: { match: { rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } } } });
     const eight = buildFixture({ ...form, sides: Array<string>(8).fill('') }, now, 8);
     expect('body' in eight && eight.body.match.factions.map((f) => f.name)).toEqual(['red', 'blue', 'amber', 'green', 'purple', 'teal', 'faction-7', 'faction-8']);
@@ -410,6 +417,7 @@ describe('admin fixtures', () => {
     expect(errors({ when: '2026-12-13T11:00' })).toEqual({ when: 'That time has passed.' });
     expect(errors({ when: '2027-06-01T11:00' })).toEqual({ when: 'At most 90 days ahead.' });
     expect(errors({ map: '' })).toEqual({ map: 'Choose a map.' });
+    expect(errors({ sides: ['lab/m', 'lab/m'] })).toEqual({ sides: 'A model plays one side: it has one dev box and one repository.' });
     expect(Object.keys(errors({ ticks: '1.5' }))).toEqual(['ticks']);
     expect(Object.keys(errors({ ticks: '1' }))).toEqual(['ticks']);
     expect(Object.keys(errors({ ticks: '999999' }))).toEqual(['ticks']);

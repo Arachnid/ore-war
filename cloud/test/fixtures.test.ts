@@ -87,7 +87,7 @@ describe('scheduling', () => {
     });
     expect(later.id).toMatch(/^[a-z0-9]{16}$/);
     expect(later.created).toBeGreaterThanOrEqual(now);
-    expect(sooner.factions[0]).toEqual({ name: 'Red', adapter: 'gateway', model: 'anthropic/claude-test' });
+    expect(sooner.factions[0]).toEqual({ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test' });
     expect((await list()).map((f) => f.id)).toEqual([sooner.id, hidden.id, later.id]);
     const open = await get('/api/fixtures');
     expect(open.status).toBe(200);
@@ -111,7 +111,7 @@ describe('scheduling', () => {
     expect(await bad({ runAt: now })).toEqual([400, 'match: the match to play, as POST /api/matches takes it']);
     expect(await bad({ runAt: now, match: scripted({ factions: [{ name: 'Red', adapter: 'scripted' }] }) })).toEqual([400, 'factions: must be a list of 2 to 8']);
     expect(await bad({ runAt: now, match: scripted({ apiKey: 'sk-nope' }) })).toEqual([400, 'match: unknown field "apiKey"']);
-    expect((await call('POST', '/api/admin/fixtures', { runAt: now, match: scripted({ budgets: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`b${'x'.repeat(30)}${i}`, 100_000 + i])), factions: Array.from({ length: 8 }, (_, i) => ({ name: `${'F'.repeat(38)}${i}`, adapter: 'gateway', model: `anthropic/${'m'.repeat(100)}` })) }) })).status).toBe(201);
+    expect((await call('POST', '/api/admin/fixtures', { runAt: now, match: scripted({ budgets: Object.fromEntries(Array.from({ length: 30 }, (_, i) => [`b${'x'.repeat(30)}${i}`, 100_000 + i])), factions: Array.from({ length: 8 }, (_, i) => ({ name: `${'F'.repeat(38)}${i}`, adapter: 'devbox', model: `anthropic/${'m'.repeat(100)}` })) }) })).status).toBe(201);
     expect((await call('POST', '/api/admin/fixtures', `{"runAt":1,"match":"${'x'.repeat(5000)}"}`)).status).toBe(413);
     expect((await call('PUT', '/api/admin/fixtures', {})).status).toBe(405);
     expect((await call('POST', '/api/fixtures', {})).status).toBe(405);

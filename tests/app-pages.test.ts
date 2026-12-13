@@ -274,7 +274,7 @@ describe('the admin fixtures desk', () => {
   const at = (days: number, hour: number): number => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const fixture = (n: number, over: Partial<import('../src/server/api').Fixture> = {}): import('../src/server/api').Fixture => ({
     id: fakeId(900 + n), created: Date.now(), runAt: at(1, 14), status: 'scheduled', map: 'faultline', tickCap: null, public: true, matchId: null, error: null, commentary: null,
-    factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'gateway', model: 'anthropic/claude-sonnet-5.5' }], ...over,
+    factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }], ...over,
   });
   async function open(): Promise<void> {
     await page.goto(`${api.url}/admin`);
@@ -305,7 +305,7 @@ describe('the admin fixtures desk', () => {
 
   it('shows the fixtures by day, cancels one, and lists what became of the others', async () => {
     api.fixtures = [
-      fixture(1), fixture(2, { runAt: at(1, 9), factions: [{ name: 'red', adapter: 'scripted', model: null }, { name: 'blue', adapter: 'gateway', model: 'openai/gpt-5.5' }], tickCap: 3000, commentary: 'anthropic/claude-opus-5.5' }),
+      fixture(1), fixture(2, { runAt: at(1, 9), factions: [{ name: 'red', adapter: 'scripted', model: null }, { name: 'blue', adapter: 'devbox', model: 'openai/gpt-5.5' }], tickCap: 3000, commentary: 'anthropic/claude-opus-5.5' }),
       fixture(3, { runAt: at(2, 20), map: 'ridge-four', factions: ['red', 'blue', 'amber', 'green'].map((name) => ({ name, adapter: 'scripted' as const, model: null })) }),
       fixture(4, { runAt: at(-1, 12), status: 'started', matchId: fakeId(107) }),
       fixture(5, { runAt: at(-1, 15), status: 'failed', error: 'the runner did not start: <b>503</b>' }),
@@ -363,7 +363,7 @@ describe('the admin fixtures desk', () => {
     await expect.poll(() => page.locator('#add-state').innerText()).toContain('Scheduled for');
     expect(api.fixturePosts).toEqual([{
       runAt: when.getTime(),
-      match: { map: 'faultline', factions: [{ name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'scripted' }], rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } },
+      match: { map: 'faultline', factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'scripted' }], rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } },
     }]);
     expect(await page.locator('.day .fx').innerText()).toContain('claude-opus-5.5 v scripted');
     // The server's own refusal is shown as it is.
@@ -614,8 +614,9 @@ describe('new match form', () => {
     await openForm();
     const f = faction(2);
     for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isHidden(), key).toBe(true);
-    await f.locator('[data-f="adapter"]').selectOption('gateway');
-    for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isVisible(), key).toBe(true);
+    await f.locator('[data-f="adapter"]').selectOption('devbox');
+    expect(await f.locator('[data-f="model"]').isVisible()).toBe(true);
+    expect(await f.locator('[data-f="vision"]').isHidden()).toBe(true); // a dev box reads files, not map images
     expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
     // no model key or code is asked for anywhere: the site's gateway pays, and the admin is signed in by Cloudflare Access
     expect(await page.locator('input[type="password"]').count()).toBe(0);
@@ -626,7 +627,7 @@ describe('new match form', () => {
     await openForm();
     await faction(1).locator('[data-f="model"]').fill('');
     await faction(2).locator('[data-f="name"]').fill('red');
-    await faction(2).locator('[data-f="adapter"]').selectOption('gateway');
+    await faction(2).locator('[data-f="adapter"]').selectOption('devbox');
     await faction(2).locator('[data-f="model"]').fill('gpt-x');
     await page.locator('#tick-cap').fill('9001');
     await page.locator('#spend-cap').fill('0');
@@ -674,8 +675,7 @@ describe('new match form', () => {
     await page.locator('#maps input[value="ridge-four"]').check();
     await page.locator('#add-faction').click();
     await faction(1).locator('[data-f="model"]').fill('anthropic/claude-opus-5.5');
-    await faction(1).locator('[data-f="vision"]').check();
-    await faction(3).locator('[data-f="adapter"]').selectOption('gateway');
+    await faction(3).locator('[data-f="adapter"]').selectOption('devbox');
     await faction(3).locator('[data-f="model"]').fill('openai/gpt-x');
     await page.locator('#tick-cap').fill('6000');
     await page.locator('#spend-cap').fill('7.5');
@@ -686,9 +686,9 @@ describe('new match form', () => {
     expect(api.posts).toEqual([{
       map: 'ridge-four', seed: 42, rules: { tickCap: 6000 },
       factions: [
-        { name: 'red', adapter: 'gateway', model: 'anthropic/claude-opus-5.5', vision: true },
+        { name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' },
         { name: 'blue', adapter: 'scripted' },
-        { name: 'amber', adapter: 'gateway', model: 'openai/gpt-x', vision: false },
+        { name: 'amber', adapter: 'devbox', model: 'openai/gpt-x' },
       ],
       spendCapUsd: 7.5,
     }]);
@@ -744,7 +744,7 @@ describe('new match form', () => {
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('highlands');
     await page.keyboard.press('Tab');
     expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.f)).toBe('name');
-    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="model"]', '[data-f="vision"]']) {
+    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="model"]']) {
       expect(await page.locator(sel).first().evaluate((el) => { const id = el.id; return !!id && !!document.querySelector(`label[for="${id}"]`); }), sel).toBe(true);
     }
   });
