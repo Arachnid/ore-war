@@ -1,6 +1,5 @@
 // Live mode in a real browser, fed by the recorded-replay source (?live=): waiting through prep, following the
 // newest tick, scrubbing away and coming back, inspecting mid-match, and ending as the plain explorer.
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -12,6 +11,7 @@ import { parseReplay } from '../src/replay/reader';
 import { ReplayModel } from '../viewer/src/model';
 import { timelineEvents } from '../viewer/src/timeline';
 import { agentMatch } from './fixtures/agent-match';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 let server: http.Server, browser: Browser, page: Page, url: string, whole: ReplayModel;
@@ -25,7 +25,7 @@ beforeAll(async () => {
   writeFileSync(replay, bytes);
   whole = new ReplayModel(parseReplay(bytes));
   // Built into a folder of its own: other viewer tests build viewer/dist at the same time.
-  execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz' || path === '/api/matches/abc/replay') { res.writeHead(200); res.end(readFileSync(replay)); return; }

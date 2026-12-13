@@ -1,7 +1,6 @@
 // The hosted app end to end, on the local stand-in for the Worker (scripts/dev-hosted.ts): the real pages in a real
 // browser, the real API shapes, real runner processes. Set up a match, watch it live, stop it, find it in the
 // gallery, open its replay; and a model faction whose key must reach nothing but the model endpoint.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,6 +13,7 @@ import { startHosted, type Hosted } from '../scripts/dev-hosted';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { GalleryPage, MatchInfo } from '../src/server/api';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-fake-E2E-0123456789-must-not-leak';
@@ -39,7 +39,7 @@ async function standIn(delayMs: number) {
 
 beforeAll(async () => {
   const work = mkdtempSync(join(tmpdir(), 'ore-war-hosted-'));
-  execFileSync('npx', ['vite', 'build', 'viewer', '--outDir', join(work, 'dist'), '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(join(work, 'dist'));
   model = await standIn(400);
   // Few events are kept for late joiners, so one who joins mid-match is sent a `gap` and must fill it from the replay.
   hosted = await startHosted({ port: 0, dist: join(work, 'dist'), outDir: join(work, 'hosted'), allowPrivate: true, keepLinesEvents: 3, log: (l) => logs.push(l) });
