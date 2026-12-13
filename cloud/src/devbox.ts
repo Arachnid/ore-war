@@ -13,7 +13,7 @@
 // it stops itself at its deadline (a schedule set before it starts, which a hung request cannot hold off, unlike
 // `sleepAfter`); and a box that ignores the stop signal is killed a few minutes later.
 import { Container, type OutboundHandlerContext } from '@cloudflare/containers';
-import { prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
+import { COMMIT, checkPath, prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
 import type { PrepFile } from '../../src/harness/prep-file';
 import { AI_HOST, aiFetch, type CompletionUsage } from './ai';
 import type { Env } from './env';
@@ -39,7 +39,7 @@ export interface ArtifactsRepo {
   createToken(scope?: 'read' | 'write', ttl?: number): Promise<{ plaintext: string } | string>;
   info(): Promise<{ remote: string }>;
   readFile(o: { ref: string; path: string }): Promise<Blob | null>;
-  log?(o?: { ref?: string; limit?: number }): Promise<{ id?: string; hash?: string }[]>;
+  log?(o?: { ref?: string; limit?: number }): Promise<{ hash?: string; treeHash?: string }[]>;
 }
 export interface ArtifactsNamespace {
   get(name: string): Promise<ArtifactsRepo>;
@@ -50,6 +50,8 @@ export interface BoxUsage extends CompletionUsage { calls: number }
 const noUsage = (): BoxUsage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, cacheWrite: 0 });
 /** Where the runner reads it: http://box.internal/<player>/<match>/<USAGE_PATH>, answered here, not by the box. */
 export const USAGE_PATH = '/_orewar/usage';
+/** Where the runner reads the player's repository (repoRead), answered here, not by the box. */
+export const REPO_PATH = '/_orewar/repo';
 /** Sampling settings a harness may add on its own (OpenCode sends a temperature); some models refuse them, and every
  *  player gets its model's defaults. */
 const SAMPLING = ['temperature', 'top_p', 'top_k'];
@@ -232,6 +234,10 @@ export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Respon
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & BoxStub;
   if ((await box.config())?.matchId !== decodeURIComponent(m[2])) return refuse(409, 'that box is not playing this match');
   if (m[3] === USAGE_PATH) return Response.json(await box.usage(decodeURIComponent(m[2])));
+  if (m[3] === REPO_PATH) {
+    if (!env.ARTIFACTS) return refuse(503, 'repositories are not set up on this server');
+    return repoRead(url, await env.ARTIFACTS.get(decodeURIComponent(m[1])), matchBranch(decodeURIComponent(m[2])));
+  }
   return box.fetch(new Request(`http://box${m[3] ?? '/'}${url.search}`, request));
 }
 
@@ -240,8 +246,31 @@ export function artifactsSnapshot(repo: ArtifactsRepo, commit: string): RepoSnap
   return { commit, read: async (path) => { const b = await repo.readFile({ ref: commit, path }); return b ? b.text() : null; } };
 }
 
-/** What the room tells the runner about a dev-box faction. */
-export interface BootedBox { url: string; meter: string; branch: string; setup: PrepFile }
+/** The commit a branch is at, or null when it has none (or the binding cannot say). */
+export async function headOf(repo: ArtifactsRepo, ref: string): Promise<string | null> {
+  try { const [c] = (await repo.log?.({ ref, limit: 1 })) ?? []; return c?.hash && COMMIT.test(c.hash) ? c.hash : null; } catch { return null; }
+}
+
+/** How far back a commit may be on a match's branch and still be read for it. */
+export const BRANCH_DEPTH = 1000;
+
+/**
+ * The runner reading a player's repository during a match: GET ?commit=&path= answers the file at that commit, if the
+ * commit is on the match's branch (so it is pushed, and kept). 404 for a file not in that commit.
+ */
+export async function repoRead(url: URL, repo: ArtifactsRepo, branch: string): Promise<Response> {
+  const commit = url.searchParams.get('commit') ?? '', path = url.searchParams.get('path') ?? '';
+  if (!COMMIT.test(commit)) return refuse(400, 'commit must be a full commit id');
+  try { checkPath(path, 'path'); } catch (e) { return refuse(400, (e as Error).message); }
+  let onBranch = false;
+  try { onBranch = ((await repo.log?.({ ref: branch, limit: BRANCH_DEPTH })) ?? []).some((c) => c.hash === commit); } catch { /* not pushed yet */ }
+  if (!onBranch) return refuse(409, `commit ${commit.slice(0, 12)} is not on your branch ${branch}: push it first (orewar does, when it fills in the commit)`);
+  const b = await repo.readFile({ ref: commit, path });
+  return b ? new Response(await b.text()) : refuse(404, `${path} is not in commit ${commit.slice(0, 12)}`);
+}
+
+/** What the room tells the runner about a dev-box faction. `commit`: what its match branch started from. */
+export interface BootedBox { url: string; meter: string; repo: string; branch: string; commit: string; setup: PrepFile }
 
 /**
  * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
@@ -260,7 +289,10 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
   await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
   const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
-  return { url, meter: url + USAGE_PATH, branch, setup: await prepFromRepo(artifactsSnapshot(handle, 'main'), o.model) };
+  // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
+  const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));
+  if (!commit) throw new Error(`the repository of ${o.model} has no commit on ${branch} or main`);
+  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model) };
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. */

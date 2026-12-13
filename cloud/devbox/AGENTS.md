@@ -9,8 +9,11 @@ left them at your next match.
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
   livery. Each match starts from what is on `main`.
 - Each match you work on a branch of its own (`git branch --show-current`), made from `main`. Commit there freely.
-- During a match, `orewar save_design` puts a design into play for this match (the game compiles it). Keep the
-  repository in step with what you save.
+- Your designs live in this repository: each has an entry in `orewar.json` (kind, parts, look, source file) and a
+  source file. To put a new or changed design into play, commit it on your match branch and run
+  `orewar save_design --name <design>`: it checks that `orewar.json` and the source file are committed, pushes your
+  branch, and the game reads the design at that commit and compiles it. Uncommitted work cannot play, and every bot
+  records the commit and file it was built from. Then build or reflash with the design's name as usual.
 - When the match is over you get a debrief: then merge into `main` what you want to keep, update `NOTES.md` with what
   you learned, and push. Only what is pushed to `main` is where your next match starts.
 - There is no internet here apart from the game, your model and this repository.

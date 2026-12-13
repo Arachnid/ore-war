@@ -35,7 +35,8 @@ type RoomState = 'starting' | 'live' | 'finishing' | 'done' | 'failed';
 interface Meta {
   id: string; created: number; deadline: number;
   map: string; seed: number; tickCap: number | null; public: boolean;
-  factions: { name: string; adapter: Adapter; model: string | null }[];
+  /** `repo`: a dev-box faction's repository in this match: the branch it played on and the commit it started from. */
+  factions: { name: string; adapter: Adapter; model: string | null; repo?: { name: string; branch: string; commit: string } }[];
   state: RoomState; phase: StatusEvent['phase'] | 'starting';
   tick: number; spend: FactionSpend[] | null; spendUsd: number | null;
   lastSeq: number;            // the last sequence number handled; -1 before the first
@@ -149,8 +150,9 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, branch, setup } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
-          f.box = { url, token, setup, branch, meter };
+          const { url, meter, repo, branch, commit, setup } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          f.box = { url, token, setup, branch, meter, repo, commit };
+          this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
       }
       await timeout(this.runner(init.id).start(request), START_TIMEOUT_MS, 'starting the runner');

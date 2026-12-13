@@ -3,6 +3,11 @@
 import type { Parts, Rules } from '../config';
 import type { MapFile, Command, TickRecord } from '../sim/types';
 import type { Livery, Look } from '../look/types';
+import type { DesignOrigin } from '../harness/prep-file';
+export type { DesignOrigin } from '../harness/prep-file';
+
+/** A faction's repository in a match: the branch it played on, and the commit of main it started from. */
+export interface FactionRepo { branch: string; commit: string }
 
 /** 2: per-bot data is gone; a base tells its bots things by touch (build and reflash messages, the touch command).
  *  7: forests ('^' in the map, `trees` in tick records; `chops`, who shot which tree, from soon after: a replay
@@ -14,12 +19,14 @@ export const OLDEST_READABLE_VERSION = 6;
 
 export interface HeaderLine {
   k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
-  factions: { name: string; site: number; model: string; instructions?: string }[];
+  /** `repo`: for a faction whose setup came from its repository, the branch it played on and the commit it started from. */
+  factions: { name: string; site: number; model: string; instructions?: string; repo?: FactionRepo }[];
   /** True for a one-shot match: agents were woken at tick 0 only. */
   oneShot?: boolean;
 }
 /** `look`: how bots built from this design are drawn; left out, the default look for its parts. Not needed to re-run. */
-export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string; look?: Look }
+/** `origin`: the repository commit, file and blob hash the source was read from, for a design from a player's repository. */
+export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string; look?: Look; origin?: DesignOrigin }
 /**
  * How a faction is drawn from this tick on: its two colours, the team colour the game gave it (0xRRGGBB), and
  * the look of its base (left out: the default base). One per faction as the match starts, and one more each

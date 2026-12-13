@@ -6,6 +6,20 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
+import { COMMIT, RepoError, designFromRepo, type RepoSnapshot } from './repo';
+
+/** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
+export type RepoReader = (commit: string) => RepoSnapshot;
+
+/** Tools that change a design other than from the repository: not offered to a faction that plays from one. */
+const OFF_THE_RECORD = new Set(['edit_design', 'set_parts', 'set_look']);
+
+/** save_design for a faction whose designs come from its repository. */
+const SAVE_FROM_REPO: ToolDef = {
+  name: 'save_design',
+  description: 'Compile and save a design from your repository into your library for this match, replacing any design of that name: its entry in orewar.json (kind, parts, look, source file) and its source file, as they are at commit `commit` on your match branch. `orewar save_design --name <design>` fills in commit with your branch head, after checking that orewar.json and the source file have no uncommitted changes, and pushes the branch first: only committed, pushed work can play. The design records the commit, the file and its blob hash. Returns compile errors, or the ore cost.',
+  schema: { type: 'object', properties: { name: { type: 'string', description: 'the design\'s name in orewar.json' }, commit: { type: 'string', description: 'the full commit id to read it at (filled in by orewar)' } }, required: ['name', 'commit'] },
+};
 
 export interface DoorReply { status: number; text: string; isError?: boolean }
 
@@ -21,6 +35,8 @@ export class DoorSlot {
   calls = 0;
   /** Told when the turn is over from the game's side: the agent ended it, or its budget is spent. */
   private onOver: (() => void) | null = null;
+  /** Where its designs come from, for a faction that plays from its repository. */
+  repo: RepoReader | null = null;
 
   open(tools: Toolbox, limit: number, onOver?: () => void): void {
     this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null;
@@ -29,7 +45,10 @@ export class DoorSlot {
   close(): void { this.tools = null; this.onOver = null; }
   get isOpen(): boolean { return this.tools !== null; }
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
-  defs(): ToolDef[] { return this.lastDefs; }
+  defs(): ToolDef[] {
+    if (!this.repo) return this.lastDefs;
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d));
+  }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
     const tools = this.tools;
@@ -38,9 +57,26 @@ export class DoorSlot {
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
     this.calls++;
-    const r = await tools.call(name, input ?? {});
+    const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
     return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : ''), ...(r.isError ? { isError: true } : {}) };
+  }
+
+  /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
+  private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<{ text: string; isError?: boolean }> {
+    if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
+    if (name !== 'save_design') return tools.call(name, input);
+    const a = (input ?? {}) as Record<string, unknown>;
+    const extra = Object.keys(a).filter((k) => k !== 'name' && k !== 'commit');
+    if (extra.length) return { isError: true, text: `not saved: save_design takes only name and commit here (got ${extra.join(', ')}); everything else comes from orewar.json at that commit` };
+    if (typeof a.name !== 'string' || !a.name) return { isError: true, text: 'not saved: name the design' };
+    if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not saved: commit must be a full commit id (40 hex digits); `orewar save_design --name <design>` fills it in' };
+    let d;
+    try { d = await designFromRepo(repo(a.commit), a.name); } catch (e) {
+      return { isError: true, text: `not saved: ${e instanceof RepoError ? e.message : `the repository could not be read: ${(e as Error).message}`}` };
+    }
+    const r = await tools.call('save_design', { name: d.name, kind: d.kind, source: d.source, ...(d.kind === 'bot' ? { parts: d.parts, look: d.look ?? null } : {}) }, { origin: d.origin });
+    return r.isError ? r : { text: `${d.origin.path} at ${d.origin.commit.slice(0, 12)}: ${r.text}` };
   }
 }
 

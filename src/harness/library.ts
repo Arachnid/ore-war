@@ -9,10 +9,14 @@ import { repairLivery, repairLook } from '../look/repair';
 import { DEFAULT_LIVERY, type Livery, type Look } from '../look/types';
 
 /** `look`: how a bot design is drawn, null for the default look for its parts. A base program has none: the base's look belongs to the faction. */
-export interface SavedDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number; look: Look | null }
+export interface SavedDesign {
+  name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array; cost: number; look: Look | null;
+  /** Where it was read from, when it came out of a repository; dropped once it is changed by anything else. */
+  origin?: DesignOrigin;
+}
 
 export type { PrepFile } from './prep-file';
-import type { PrepFile } from './prep-file';
+import type { DesignOrigin, PrepFile } from './prep-file';
 
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,23}$/;
 
@@ -32,7 +36,7 @@ export class Library {
    * `look`: left out, the design keeps the look it has; null returns it to the default; anything else is read
    * forgivingly, and what had to be repaired comes back as warnings. A look never stops a design being saved.
    */
-  async save(name: unknown, kind: unknown, parts: unknown, source: unknown, look?: unknown): Promise<{ ok: true; cost: number; warnings: string[] } | { ok: false; error: string }> {
+  async save(name: unknown, kind: unknown, parts: unknown, source: unknown, look?: unknown, origin?: DesignOrigin): Promise<{ ok: true; cost: number; warnings: string[] } | { ok: false; error: string }> {
     if (typeof name !== 'string' || !NAME.test(name)) return { ok: false, error: 'name must be 1-24 letters, digits, "_" or "-", starting with a letter' };
     if (kind !== 'bot' && kind !== 'base') return { ok: false, error: 'kind must be "bot" or "base"' };
     if (typeof source !== 'string' || !source.trim()) return { ok: false, error: 'source must be the program text' };
@@ -47,7 +51,7 @@ export class Library {
     if (!p) { if (look !== undefined && look !== null) warnings = ['look: a base program has none; set the look of your base with set_livery']; }
     // A kept look is read again in case the new parts gained or lost a weapon, and with it the turret.
     else ({ look: kept, warnings } = repairLook(look === undefined ? this.designs.get(name)?.look : look, 'bot', p.weapon > 0));
-    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept });
+    this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept, ...(origin ? { origin: { ...origin } } : {}) });
     return { ok: true, cost, warnings };
   }
 
@@ -57,7 +61,8 @@ export class Library {
     if (!d) return { ok: false, error: `no design named "${String(name)}" in your library. Saved: ${[...this.designs.keys()].join(', ') || 'none'}` };
     if (!d.parts) return { ok: false, error: `"${d.name}" is a base program, which has no look; set the look of your base with set_livery` };
     const r = repairLook(look, 'bot', d.parts.weapon > 0);
-    this.designs.set(d.name, { ...d, look: r.look });
+    const { origin: _o, ...kept } = d; // no longer as the repository has it
+    this.designs.set(d.name, { ...kept, look: r.look });
     return { ok: true, warnings: r.warnings };
   }
 
@@ -78,7 +83,8 @@ export class Library {
     if (!changed.length) return { ok: true, changed, was: d.cost, warnings: [] };
     // The look is read again in case the design gained or lost a weapon, and with it the turret.
     const r = repairLook(d.look, 'bot', next.weapon > 0);
-    this.designs.set(d.name, { ...d, parts: next, cost: designCost(next), look: r.look });
+    const { origin: _o, ...kept } = d; // no longer as the repository has it
+    this.designs.set(d.name, { ...kept, parts: next, cost: designCost(next), look: r.look });
     return { ok: true, changed, was: d.cost, warnings: r.warnings };
   }
 
@@ -121,7 +127,7 @@ export class Library {
     if (!file || file.version !== 1 || !Array.isArray(file.designs)) throw new Error('not a prep file this version understands');
     const lib = new Library();
     for (const d of file.designs) {
-      const r = await lib.save(d.name, d.kind, d.parts, d.source, d.kind === 'bot' ? d.look : undefined);
+      const r = await lib.save(d.name, d.kind, d.parts, d.source, d.kind === 'bot' ? d.look : undefined, d.origin);
       if (!r.ok) throw new Error(`prep file: design "${d.name}" was rejected: ${r.error}`);
     }
     for (const t of file.tests ?? []) lib.tests.set(String(t.name), String(t.source));

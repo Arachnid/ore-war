@@ -7,7 +7,8 @@ import type { Parts } from '../config';
 import type { Livery, Look } from '../look/types';
 import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../look/examples';
 import { EXAMPLES } from './examples';
-import type { PrepFile } from './prep-file';
+import type { DesignOrigin, PrepFile } from './prep-file';
+export type { DesignOrigin } from './prep-file';
 
 /** The file at the top of a repository that says what is in it. */
 export const MANIFEST = 'orewar.json';
@@ -70,25 +71,15 @@ export function repoFiles(file: PrepFile): Map<string, string> {
  * when the prep file is loaded (Library.fromFile), as every prep file is. Throws RepoError, saying what to fix.
  */
 export async function prepFromRepo(snap: RepoSnapshot, model: string): Promise<PrepFile & { commit: string }> {
-  const text = await snap.read(MANIFEST);
-  if (text === null) throw new RepoError(`commit ${short(snap.commit)} has no ${MANIFEST} at the top of the repository`);
-  let m: RepoManifest;
-  try { m = JSON.parse(text) as RepoManifest; } catch (e) { throw new RepoError(`${MANIFEST} is not valid JSON: ${(e as Error).message}`); }
-  if (!m || typeof m !== 'object' || m.version !== 1) throw new RepoError(`${MANIFEST} must have "version": 1`);
-  if (!Array.isArray(m.designs)) throw new RepoError(`${MANIFEST} must list "designs"`);
+  const m = await manifestAt(snap);
   if (m.designs.length > HARNESS.maxDesigns) throw new RepoError(`${MANIFEST} lists ${m.designs.length} designs; at most ${HARNESS.maxDesigns}`);
+  const designs: PrepFile['designs'] = [];
+  for (const [i, d] of m.designs.entries()) designs.push(await readDesign(snap, d, d && typeof d === 'object' ? `design "${String(d.name)}"` : `${MANIFEST}: designs[${i}]`));
   const source = async (path: unknown, what: string): Promise<string> => {
     const body = await snap.read(checkPath(path, what));
     if (body === null) throw new RepoError(`${what}: ${String(path)} is not in commit ${short(snap.commit)}`);
     return body;
   };
-  const designs: PrepFile['designs'] = [];
-  for (const [i, d] of m.designs.entries()) {
-    if (!d || typeof d !== 'object') throw new RepoError(`${MANIFEST}: designs[${i}] must be an object`);
-    const what = `design "${String(d.name)}"`;
-    if (d.kind !== 'bot' && d.kind !== 'base') throw new RepoError(`${what}: kind must be "bot" or "base"`);
-    designs.push({ name: d.name, kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, source: await source(d.source, what), ...(d.look ? { look: d.look } : {}) });
-  }
   const tests: PrepFile['tests'] = [];
   for (const t of Array.isArray(m.tests) ? m.tests : []) tests.push({ name: String(t?.name), source: await source(t?.source, `test "${String(t?.name)}"`) });
   const notes = (await snap.read(checkPath(m.notes ?? NOTES, 'notes'))) ?? '';
@@ -100,6 +91,52 @@ export async function prepFromRepo(snap: RepoSnapshot, model: string): Promise<P
 }
 
 const short = (commit: string) => commit.slice(0, 12);
+
+/** A file's git blob hash (what `git hash-object` prints), so a source can be matched to the repository. */
+export async function blobHash(text: string): Promise<string> {
+  const body = new TextEncoder().encode(text);
+  const head = new TextEncoder().encode(`blob ${body.length}\0`);
+  const all = new Uint8Array(head.length + body.length);
+  all.set(head); all.set(body, head.length);
+  const digest = await crypto.subtle.digest('SHA-1', all);
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** A full commit id. */
+export const COMMIT = /^[0-9a-f]{40}$/;
+
+/**
+ * One design as the repository holds it at a commit: its entry in the manifest and its source file. Throws RepoError,
+ * saying what to fix.
+ */
+export async function designFromRepo(snap: RepoSnapshot, name: string): Promise<PrepFile['designs'][number] & { origin: DesignOrigin }> {
+  const m = await manifestAt(snap);
+  const d = m.designs.find((x) => x && x.name === name);
+  if (!d) throw new RepoError(`${MANIFEST} at ${short(snap.commit)} has no design named "${name}". It lists: ${m.designs.map((x) => x?.name).join(', ') || 'none'}. Add it there (name, kind, source, parts) and commit.`);
+  return readDesign(snap, d, `design "${name}"`);
+}
+
+async function manifestAt(snap: RepoSnapshot): Promise<RepoManifest> {
+  const text = await snap.read(MANIFEST);
+  if (text === null) throw new RepoError(`commit ${short(snap.commit)} has no ${MANIFEST} at the top of the repository`);
+  let m: RepoManifest;
+  try { m = JSON.parse(text) as RepoManifest; } catch (e) { throw new RepoError(`${MANIFEST} is not valid JSON: ${(e as Error).message}`); }
+  if (!m || typeof m !== 'object' || m.version !== 1) throw new RepoError(`${MANIFEST} must have "version": 1`);
+  if (!Array.isArray(m.designs)) throw new RepoError(`${MANIFEST} must list "designs"`);
+  return m;
+}
+
+async function readDesign(snap: RepoSnapshot, d: RepoManifest['designs'][number], what: string): Promise<PrepFile['designs'][number] & { origin: DesignOrigin }> {
+  if (!d || typeof d !== 'object') throw new RepoError(`${what} must be an object`);
+  if (d.kind !== 'bot' && d.kind !== 'base') throw new RepoError(`${what}: kind must be "bot" or "base"`);
+  const path = checkPath(d.source, what);
+  const source = await snap.read(path);
+  if (source === null) throw new RepoError(`${what}: ${path} is not in commit ${short(snap.commit)}`);
+  return {
+    name: d.name, kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, source, ...(d.look ? { look: d.look } : {}),
+    origin: { commit: snap.commit, path, blob: await blobHash(source) },
+  };
+}
 
 /**
  * The setup a new player's repository starts with: the example designs, their looks and livery, the example base

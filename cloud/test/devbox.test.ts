@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { artifactsSnapshot, bootBox, boxFetch, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -10,12 +10,14 @@ function recorder() {
   const fetcher = (async (input: RequestInfo, init?: RequestInit) => { seen.push(new Request(input, init)); return new Response('ok'); }) as typeof fetch;
   return { seen, fetcher };
 }
-/** A repository holding `files` on main. */
-function fakeRepo(files: Map<string, string> | null): ArtifactsRepo {
+const C1 = 'a'.repeat(40), C2 = 'b'.repeat(40);
+/** A repository holding `files` at every commit; `branches` gives each branch's commits, newest first. */
+function fakeRepo(files: Map<string, string> | null, branches: Record<string, string[]> = { main: [C1], 'match/m1': [C1] }): ArtifactsRepo {
   return {
     info: async () => ({ remote: 'https://acct.artifacts.cloudflare.net/git/players/m.git' }),
     createToken: async () => ({ plaintext: 'art_v2_secret?expires=1' }),
     readFile: async ({ path }) => (files?.has(path) ? new Blob([files.get(path)!]) : null),
+    log: async ({ ref, limit } = {}) => (branches[ref ?? 'main'] ?? []).slice(0, limit).map((hash) => ({ hash })),
   };
 }
 
@@ -108,7 +110,12 @@ describe('dev boxes', () => {
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
     expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
     expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
+    expect(box.repo).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/repo');
     expect(box.branch).toBe('match/m1');
+    // The setup is the commit the match's branch starts from, and each design says where in it it came from.
+    expect(box.commit).toBe(C1);
+    expect(box.setup.commit).toBe(C1);
+    expect(box.setup.designs[0].origin).toEqual({ commit: C1, path: expect.stringMatching(/^(bots|base)\/.+\.ts$/), blob: expect.stringMatching(/^[0-9a-f]{40}$/) });
     expect(box.setup.baseProgram).toBe('base');
     expect(box.setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1');
@@ -116,6 +123,19 @@ describe('dev boxes', () => {
     await releaseBox({}, 'x', 'm1');
     await expect(bootBox({}, { matchId: 'm1', model: 'x', token: 't', deadline: 1 })).rejects.toThrow(/not set up/);
     expect(await artifactsSnapshot(fakeRepo(files), 'main').read('nope')).toBeNull();
+  });
+
+  it('let the runner read the player\'s repository at a commit on the match\'s branch, and nothing else', async () => {
+    const files = new Map([['bots/a.ts', 'source a']]);
+    const repo = fakeRepo(files, { 'match/m1': [C2, C1], main: [C1] });
+    const read = (q: string) => repoRead(new URL(`http://box.internal/p/m1/_orewar/repo?${q}`), repo, 'match/m1');
+    const ok = await read(`commit=${C1}&path=bots/a.ts`);
+    expect([ok.status, await ok.text()]).toEqual([200, 'source a']);
+    expect((await read(`commit=${C2}&path=bots/none.ts`)).status).toBe(404);
+    const off = await read(`commit=${'c'.repeat(40)}&path=bots/a.ts`);
+    expect([off.status, await off.text()]).toEqual([409, expect.stringMatching(/not on your branch match\/m1: push it first/)]);
+    expect((await read('commit=main&path=bots/a.ts')).status).toBe(400);
+    expect((await read(`commit=${C1}&path=../etc/passwd`)).status).toBe(400);
   });
 });
 
