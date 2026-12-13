@@ -161,7 +161,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (e instanceof RunnerError && e.status >= 400 && e.status < 500) {
         // The runner refused the request (unknown map, a base URL it will not call...). Nothing happened: forget the room.
         await this.runner(init.id).shutdown().catch(() => {});
-        await Promise.all(request.factions.map((f) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', init.id).catch(() => {}) : undefined)));
+        await Promise.all(request.factions.map((f) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', init.id, false).catch(() => {}) : undefined)));
         this.meta = undefined;
         await this.ctx.storage.deleteAlarm();
         await this.ctx.storage.deleteAll();
@@ -582,7 +582,7 @@ export class MatchRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
-    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
+    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
   }
 
   // ---- The clock ----
