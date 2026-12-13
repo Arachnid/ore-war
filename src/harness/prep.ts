@@ -1,0 +1,21 @@
+import type { Agent } from './agent';
+import { Library, type PrepFile } from './library';
+import { ToolExecutor } from './tools';
+import type { Usage } from './spend';
+
+/** One prep session: the agent builds its library with no map and no opponent. The result is reused for every match. */
+export async function runPrep(agent: Agent, model: string, opts: { examples?: boolean } = {}): Promise<PrepFile & { skipped?: string }> {
+  let usage: Usage | undefined;
+  const scratch = opts.examples === false;
+  const lib = scratch ? new Library() : await Library.withExamples();
+  const tools = new ToolExecutor(lib);
+  tools.beginWake();
+  const text = (scratch
+    ? 'This is your prep session. Your library is empty: every design your faction will have is one you write here. Write, test and save your bots and a base program, write your notes, then call end_turn.'
+    : 'This is your prep session. Your library holds the example designs. Build and test what you want to start every match with, write your notes, then call end_turn.')
+    + ' This is the only preparation you get, and whatever you leave unused of this session\'s budget is lost.';
+  let skipped: string | undefined;
+  try { const rec = await agent.wake({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools); skipped = rec.skipped; usage = rec.usage; }
+  catch (e) { skipped = `agent failed: ${(e as Error).message}`; }
+  return { ...lib.toFile(model), ...(usage ? { usage } : {}), ...(skipped ? { skipped } : {}) };
+}

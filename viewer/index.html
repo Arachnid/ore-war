@@ -1,0 +1,115 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ore War</title>
+<style>
+  :root { --bg: #0e1013; --bar: #1a1e24; --edge: #323a45; --edge-hi: #48525f; --text: #e6eaf0; --dim: #9aa5b4; --accent: #ffd23f; color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
+  button { font: inherit; color: inherit; }
+  .mono { font-family: ui-monospace, Menlo, Consolas, monospace; }
+  #app { display: grid; grid-template-rows: auto 1fr auto auto; height: 100%; }
+
+  #top { display: flex; align-items: stretch; gap: 10px; padding: 6px 10px; background: linear-gradient(#232830, var(--bar)); border-bottom: 2px solid var(--edge); }
+  #brand { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); }
+  #brand b { letter-spacing: 0.14em; font-size: 14px; color: var(--accent); }
+  #brand span { color: var(--dim); font-size: 11px; }
+  #factions { display: flex; gap: 8px; flex: 1; min-width: 0; }
+  .faction { flex: 1; min-width: 0; max-width: 300px; text-align: left; background: #12151a; border: 1px solid var(--edge); border-left: 5px solid var(--c); border-radius: 3px; padding: 4px 8px; cursor: pointer; }
+  .faction:hover { border-color: var(--edge-hi); border-left-color: var(--c); }
+  .faction.out { opacity: 0.45; }
+  .faction.out .name { text-decoration: line-through; }
+  .faction .row { display: flex; align-items: baseline; gap: 6px; white-space: nowrap; overflow: hidden; }
+  .faction .name { font-weight: 700; }
+  .faction .model { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
+  .faction .place { margin-left: auto; color: var(--accent); font-weight: 700; }
+  .faction .stats { color: var(--dim); font-size: 11.5px; gap: 10px; }
+  .faction .stats b { color: var(--text); font-weight: 600; }
+  .bar { height: 5px; background: #000; border-radius: 2px; margin: 3px 0; overflow: hidden; }
+  .bar i { display: block; height: 100%; }
+
+  #stage { position: relative; min-height: 0; overflow: hidden; }
+  #map { position: absolute; inset: 0; width: 100%; height: 100%; display: block; cursor: crosshair; touch-action: none; }
+  #banner { position: absolute; top: 12px; left: 50%; transform: translateX(-50%); background: rgba(14, 16, 19, 0.88); border: 1px solid var(--accent); border-radius: 3px; padding: 6px 14px; font-weight: 600; pointer-events: none; }
+  #banner:empty { display: none; }
+  #message { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: var(--bg); }
+  #message[hidden] { display: none; }
+
+  #transport { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bar); border-top: 2px solid var(--edge); }
+  #transport button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; min-width: 34px; height: 28px; padding: 0 8px; cursor: pointer; }
+  #transport button:hover { background: #343c47; }
+  #transport button.on { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 700; }
+  #play { min-width: 64px !important; font-weight: 700; }
+  #timeline { position: relative; flex: 1; height: 28px; }
+  #marks { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+  #scrub { position: absolute; left: 0; top: 0; width: 100%; height: 100%; margin: 0; background: transparent; accent-color: var(--accent); }
+  #tick { min-width: 104px; text-align: right; }
+  #speeds { display: flex; gap: 3px; }
+
+  #hud { display: grid; grid-template-columns: 176px minmax(0, 1fr) minmax(220px, 300px); gap: 8px; height: 204px; padding: 8px 10px; background: linear-gradient(var(--bar), #14171c); border-top: 1px solid var(--edge); }
+  #hud > * { background: #101317; border: 1px solid var(--edge); border-radius: 3px; min-height: 0; }
+  #minimap { width: 176px; height: 178px; align-self: start; cursor: pointer; image-rendering: pixelated; }
+  #panel, #feed { overflow: auto; padding: 8px 10px; }
+  #panel h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; }
+  #panel h2 .swatch { width: 12px; height: 12px; background: var(--c); border: 1px solid #000; }
+  #panel h2 small { color: var(--dim); font-weight: 400; font-size: 12px; }
+  #panel .cols { display: grid; grid-template-columns: minmax(170px, 210px) minmax(230px, 1.2fr) minmax(0, 1fr); gap: 14px; }
+  #panel .parts { color: var(--dim); font-size: 12px; margin: -3px 0 6px; }
+  #panel h2 .source { margin: 0 0 0 auto; font-size: 12px; font-weight: 400; }
+  #panel h3, #feed h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  #panel dl { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; margin: 0; }
+  #panel dt { color: var(--dim); }
+  #panel dd { margin: 0; }
+  #panel ul, #feed ul { list-style: none; margin: 0; padding: 0; }
+  #panel li { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 12px; }
+  #panel li .t, #feed li .t { color: var(--dim); display: inline-block; min-width: 4.2em; }
+  #panel li.trap { color: #fca5a5; }
+  #panel .hint { color: var(--dim); max-width: 60ch; }
+  #panel .legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin-top: 8px; color: var(--dim); }
+  #panel .legend i { display: inline-block; width: 9px; height: 9px; margin-right: 5px; vertical-align: -1px; border: 1px solid #000; }
+  #panel button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 8px; cursor: pointer; margin-top: 6px; }
+  #feed li { padding: 1px 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #feed li:hover { color: var(--accent); }
+  #feed li i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--c); }
+
+  dialog { background: #12151a; color: var(--text); border: 1px solid var(--edge-hi); border-radius: 4px; padding: 0; width: min(900px, 92vw); max-height: 86vh; }
+  dialog::backdrop { background: rgba(0, 0, 0, 0.6); }
+  dialog header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; border-bottom: 1px solid var(--edge); font-weight: 600; }
+  dialog header button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 10px; cursor: pointer; }
+  dialog pre { margin: 0; padding: 12px; overflow: auto; max-height: calc(86vh - 46px); font: 12px/1.45 ui-monospace, Menlo, Consolas, monospace; tab-size: 2; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+</style>
+</head>
+<body>
+<div id="app">
+  <header id="top">
+    <div id="brand"><b>BOT ARENA</b><span id="mapname"></span></div>
+    <div id="factions"></div>
+  </header>
+  <main id="stage">
+    <canvas id="map"></canvas>
+    <div id="banner"></div>
+    <div id="message" hidden></div>
+  </main>
+  <div id="transport">
+    <button id="back" title="Back one tick (Left arrow)" aria-label="Back one tick">◀</button>
+    <button id="play" title="Play or pause (Space)">Play</button>
+    <button id="fwd" title="Forward one tick (Right arrow)" aria-label="Forward one tick">▶</button>
+    <div id="timeline"><canvas id="marks"></canvas><input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Tick"></div>
+    <div id="tick" class="mono">0 / 0</div>
+    <div id="speeds" role="group" aria-label="Speed"></div>
+    <button id="fit" title="Show the whole map">Fit</button>
+  </div>
+  <footer id="hud">
+    <canvas id="minimap" width="176" height="178" aria-label="Minimap"></canvas>
+    <section id="panel"></section>
+    <section id="feed"></section>
+  </footer>
+</div>
+<dialog id="source"><header><span id="source-title"></span><button id="source-close">Close</button></header><pre id="source-text"></pre></dialog>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

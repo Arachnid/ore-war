@@ -1,0 +1,12 @@
+{
+  "map": "../maps/ridge-four.json",
+  "seed": 7,
+  "out": "../out/scripted",
+  "rules": { "tickCap": 3000 },
+  "factions": [
+    { "name": "red", "adapter": "scripted" },
+    { "name": "blue", "adapter": "scripted" },
+    { "name": "amber", "adapter": "scripted" },
+    { "name": "green", "adapter": "scripted" }
+  ]
+}

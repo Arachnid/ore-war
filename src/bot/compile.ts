@@ -1,0 +1,95 @@
+import { Worker } from 'node:worker_threads';
+import { instrument } from './meter';
+import { BotInstance } from './runtime';
+import { BOT_PRELUDE, BOT_IMPORTS } from './prelude';
+import { HARNESS, RULES } from '../config';
+
+export type CompileResult = { ok: true; wasm: Uint8Array } | { ok: false; errors: string };
+
+export interface CompileTarget { prelude: string; imports: Set<string>; entry: string; entrySignature: string }
+export const BOT_TARGET: CompileTarget = { prelude: BOT_PRELUDE, imports: BOT_IMPORTS, entry: 'tick', entrySignature: 'export function tick(): void' };
+
+let queue: Promise<unknown> = Promise.resolve();
+
+export interface CompileOptions { /** How long the compiler may take before the source is rejected. */ timeoutMs?: number }
+
+/** Compile agent-written AssemblyScript to a metered WASM program, or explain why not. */
+export function compileProgram(source: string, target: CompileTarget = BOT_TARGET, opts: CompileOptions = {}): Promise<CompileResult> {
+  const key = target.entry + '\0' + source;
+  const hit = cache.get(key);
+  if (hit) return hit;
+  const job = queue.then(() => compileNow(source, target, opts.timeoutMs ?? HARNESS.compileTimeoutMs));
+  queue = job.catch(() => undefined);
+  // Compiling is deterministic, so the same text need only be compiled once per process.
+  if (cache.size >= 256) cache.delete(cache.keys().next().value!);
+  cache.set(key, job);
+  return job;
+}
+const cache = new Map<string, Promise<CompileResult>>();
+
+const FLAGS = ['bot.ts', '--runtime', 'minimal', '--exportRuntime', '-O1', '--debug', '--initialMemory', '1', '--maximumMemory', '1', '--disable', 'bulk-memory', '--outFile', 'bot.wasm'];
+
+interface AscReply { wasm?: Uint8Array; stderr: string; error: string | null; gaveUp?: string }
+let worker: Worker | null = null;
+let jobs = 0;
+
+/** Run the compiler in a worker thread that can be stopped. One job at a time (callers queue). */
+function runCompiler(text: string, timeoutMs: number): Promise<AscReply> {
+  return new Promise((done) => {
+    const w = worker ?? (worker = new Worker(new URL('./asc-worker.mjs', import.meta.url), { stdout: true, stderr: true, resourceLimits: { maxOldGenerationSizeMb: HARNESS.compileMemoryMb } }));
+    w.stdout.resume(); w.stderr.resume(); // the compiler's crash banner is not ours to print
+    w.ref();
+    const id = ++jobs;
+    const finish = (reply: AscReply, keep: boolean) => {
+      clearTimeout(timer);
+      w.off('message', onMessage); w.off('exit', onExit); w.off('error', onError);
+      if (keep) w.unref(); else { if (worker === w) worker = null; void w.terminate(); }
+      done(reply);
+    };
+    const onMessage = (m: AscReply & { id: number }) => { if (m.id === id) finish(m, true); };
+    const onExit = () => finish({ stderr: '', error: 'crashed', gaveUp: 'the compiler crashed on this source' }, false);
+    const onError = () => finish({ stderr: '', error: 'crashed', gaveUp: 'the compiler crashed or ran out of memory on this source' }, false);
+    const timer = setTimeout(() => finish({ stderr: '', error: 'timeout', gaveUp: `the compiler took longer than ${Math.round(timeoutMs / 1000)} s on this source` }, false), timeoutMs);
+    w.on('message', onMessage); w.once('exit', onExit); w.once('error', onError);
+    w.postMessage({ id, text, flags: FLAGS });
+  });
+}
+
+async function compileNow(source: string, target: CompileTarget, timeoutMs: number): Promise<CompileResult> {
+  if (typeof source !== 'string' || !source.trim()) return { ok: false, errors: 'source is empty' };
+  if (source.length > 200_000) return { ok: false, errors: 'source is too long' };
+  const { wasm, stderr, error, gaveUp } = await runCompiler(target.prelude + '\n' + source, timeoutMs);
+  if (gaveUp) return { ok: false, errors: `${gaveUp}, so it was rejected. This usually means generics or @inline functions that expand without end. Simplify the program.` };
+  if (error || !wasm) return { ok: false, errors: fixLines(stderr || error || 'compile failed') };
+
+  let metered: Uint8Array;
+  try { metered = instrument(wasm); } catch (e) { return { ok: false, errors: `program uses something the arena does not allow: ${(e as Error).message}` }; }
+  if (metered.length > RULES.programBytes) return { ok: false, errors: `compiled program is ${metered.length} bytes; the limit is ${RULES.programBytes}` };
+
+  const module = new WebAssembly.Module(metered as BufferSource);
+  const bad = WebAssembly.Module.imports(module).filter((i) => i.module !== 'env' || !target.imports.has(i.name));
+  if (bad.length) {
+    return { ok: false, errors: `program needs host functions the arena does not provide: ${bad.map((i) => `${i.module}.${i.name}`).join(', ')}. ` +
+      'There is no clock, no Math.random (use random()), no console and no I/O.' };
+  }
+  if (!WebAssembly.Module.exports(module).some((e) => e.name === target.entry && e.kind === 'function'))
+    return { ok: false, errors: `program must contain "${target.entrySignature}"` };
+  // Start-up (top-level initialisers) must finish within the start-up budget.
+  const probe = new BotInstance(metered, () => new Proxy({}, { get: () => () => 0 }) as any, target.entry);
+  if (probe.dead) return { ok: false, errors: `program fails during start-up (top-level code): ${probe.dead}` };
+  return { ok: true, wasm: metered };
+}
+
+/** The prelude occupies line 1, so shift reported line numbers back by one. */
+function fixLines(text: string): string {
+  const fixed = text
+    .replace(/\x1b\[[0-9;]*m/g, '')
+    .replace(/in bot\.ts\((\d+),/g, (_m, l) => `in bot.ts(${Number(l) - 1},`)
+    .replace(/^(\s*)(\d+)( │)/gm, (_m, sp, l, bar) => `${sp}${Number(l) - 1}${bar}`)
+    // Line 0 is the arena's own definitions, all on one long line: no use to the reader.
+    .split('\n').map((line) => (line.length > 200 ? line.slice(0, 80).trimEnd() + ' …' : line)).join('\n')
+    .replace(/in bot\.ts\(0,\d+\)/g, "in the arena's own definitions");
+  return /Duplicate identifier/.test(fixed)
+    ? fixed + '\nThe arena already defines these names, so a program cannot reuse them: N, E, S, W, BOT, BASE, WRECK, ORE, FUEL, TANK, and every host function. Pick another name.'
+    : fixed;
+}

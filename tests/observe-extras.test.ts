@@ -1,0 +1,107 @@
+import { describe, expect, it } from 'vitest';
+import { PNG } from 'pngjs';
+import { HARNESS } from '../src/config';
+import { COLOURS, FACTION_COLOURS } from '../src/palette';
+import { Library } from '../src/harness/library';
+import { FactionView, observe } from '../src/harness/observe';
+import { addDesign, BASIC, IDLE, open, world } from './helpers';
+
+const C = HARNESS.image.cell;
+function pixels(png: Uint8Array) {
+  const img = PNG.sync.read(Buffer.from(png));
+  return (px: number, py: number) => { const i = (py * img.width + px) * 4; return (img.data[i] << 16) | (img.data[i + 1] << 8) | img.data[i + 2]; };
+}
+const centre = (at: (x: number, y: number) => number, x: number, y: number) => at(x * C + (C >> 1), y * C + (C >> 1));
+
+async function scene() {
+  const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }], deposits: [{ x: 6, y: 2, kind: 'ore', amount: 40 }, { x: 2, y: 6, kind: 'fuel', amount: 40 }] });
+  const lib = await Library.withExamples();
+  const view = new FactionView(0);
+  const step = (n: number) => { for (let i = 0; i < n; i++) { m.tick(); view.track(m); } };
+  return { m, lib, view, step, see: (image = false) => observe(m, view, lib, { image }) };
+}
+
+describe('observation report: events, radio and wrecks', () => {
+  it('reports deliveries, totals damage to the base, counts radio per channel and lists wrecks to study', async () => {
+    const { m, step, see } = await scene();
+    step(1);
+    const f = m.state.factions[0], t = m.state.tick - 1; // what happens in a tick is stamped with that tick; the clock has moved on since
+    f.events.push({ tick: t, type: 'captured', id: 77, fromFaction: 1 });
+    f.events.push({ tick: t, type: 'base_hit', amount: 5 }, { tick: t, type: 'base_hit', amount: 7 });
+    f.heard.push({ tick: t, ch: 3, word: 1, bearing: 0, strength: 1 }, { tick: t, ch: 1, word: 2, bearing: 0, strength: 1 }, { tick: t, ch: 3, word: 3, bearing: 0, strength: 1 });
+    f.captures.push({ id: 77, fromFaction: 1, designId: 0, partsDesign: 0, firmware: 0, firmwareData: [], memory: new Uint8Array(4), globals: [], initData: [], tick: t });
+    const text = see().text;
+    expect(text).toContain(`tick ${t}: wreck or dry bot 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
+    expect(text).toContain('your base took 12 damage');
+    expect(text).toContain('Radio: 3 word(s) heard by your base since the last wake-up (channel 1: 1, channel 3: 2). See radio_log.');
+    expect(text).toContain('Delivered wrecks and dry bots you can study: 77');
+  });
+
+  it('reports each event once: the next wake-up starts from where the last one ended', async () => {
+    const { m, step, see } = await scene();
+    step(1);
+    m.state.factions[0].events.push({ tick: m.state.tick - 1, type: 'base_hit', amount: 3 });
+    expect(see().text).toContain('your base took 3 damage');
+    step(1);
+    const again = see().text;
+    expect(again).not.toContain('damage');
+    expect(again).toContain('Since the last wake-up: nothing to report');
+    expect(again).toContain('Radio: 0 word(s) heard by your base since the last wake-up.');
+  });
+
+  it('a faction without a base sees nothing', async () => {
+    const { m, view, step } = await scene();
+    step(1);
+    expect(view.sightings(m).length).toBeGreaterThan(0);
+    m.state.factions[0].alive = false;
+    expect(view.sightings(m)).toEqual([]);
+  });
+});
+
+describe('observation map image', () => {
+  it('draws deposits as diamonds, bright in sight and dim when only remembered', async () => {
+    const { m, view, step, see } = await scene();
+    step(1);
+    let at = pixels(see(true).png!);
+    expect(centre(at, 6, 2)).toBe(COLOURS.ore);
+    expect(centre(at, 2, 6)).toBe(COLOURS.fuel);
+    // a corner of the deposit's cell is ground, not part of the diamond
+    expect(at(6 * C, 2 * C + 1)).not.toBe(COLOURS.ore);
+    // A deposit remembered from an earlier tick is drawn blended with the ground under it.
+    const ground = centre(at, 7, 3);
+    for (const d of view.deposits.values()) d.tick = m.state.tick - 50;
+    at = pixels(see(true).png!);
+    const dim = centre(at, 6, 2);
+    expect(dim).not.toBe(COLOURS.ore);
+    expect(dim).not.toBe(ground);
+  });
+
+  it('draws an enemy bot in its faction colour and a wreck as a cross', async () => {
+    const { m, step, see } = await scene();
+    const theirs = await addDesign(m, 1, IDLE);
+    m.spawn(1, theirs, 4, 5);
+    const doomed = m.spawn(1, theirs, 6, 5);
+    doomed.hp = 0;
+    step(1);
+    expect(m.state.wrecks.length).toBe(1);
+    const at = pixels(see(true).png!);
+    expect(centre(at, 4, 5)).toBe(FACTION_COLOURS[1]);
+    const w = m.state.wrecks[0];
+    expect(at(w.x * C + 2, w.y * C + 2)).toBe(COLOURS.wreck);
+    expect(at(w.x * C + C - 3, w.y * C + 2)).toBe(COLOURS.wreck);
+    expect(at(w.x * C + C - 3, w.y * C + C - 3)).toBe(COLOURS.wreck);
+  });
+
+  it('draws an own bot out of contact as a hollow square at its last known position', async () => {
+    const { m, view, step, see } = await scene();
+    const mine = await addDesign(m, 0, IDLE, { ...BASIC, antenna: 1 });
+    const bot = m.spawn(0, mine, 20, 8);
+    step(1);
+    expect(bot.linked).toBe(false);
+    view.own.set(bot.id, { id: bot.id, design: 'x', linked: false, x: 15, y: 6, tick: 0 });
+    const at = pixels(see(true).png!);
+    expect(at(15 * C + 2, 6 * C + 2)).toBe(FACTION_COLOURS[0]);
+    expect(centre(at, 15, 6)).not.toBe(FACTION_COLOURS[0]);
+    expect(at(20 * C + 2, 8 * C + 2)).not.toBe(FACTION_COLOURS[0]);
+  });
+});

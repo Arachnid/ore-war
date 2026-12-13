@@ -1,0 +1,182 @@
+import { HARNESS } from '../config';
+import { compileProgram, type CompileTarget } from '../bot/compile';
+import { BotInstance, type HostCalls } from '../bot/runtime';
+import { declarations, type ApiFn } from '../bot/prelude';
+import { Match } from '../sim/sim';
+import type { Parts } from '../config';
+import type { TickRecord } from '../sim/types';
+
+export interface BenchDesign { name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: Uint8Array }
+export interface TestResult { passed: boolean; failures: string[]; output: string[]; error?: string }
+
+const f = (sig: string, doc: string): ApiFn => {
+  const m = /^(\w+)\(([^)]*)\): (i32|void)$/.exec(sig)!;
+  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc };
+};
+
+export const TEST_API: ApiFn[] = [
+  f('world(w: i32, h: i32): void', 'Start an empty w×h world (8..64). Call first. Factions 0..3 exist, with no bases.'),
+  f('wall(x: i32, y: i32): void', 'Put a mountain in a cell: it stops movement and sight.'),
+  f('water(x: i32, y: i32): void', 'Put water in a cell: it stops movement only.'),
+  f('deposit(x: i32, y: i32, kind: i32, amount: i32): void', 'Put an ORE or FUEL deposit in a cell.'),
+  f('base(faction: i32, x: i32, y: i32): i32', 'Give a faction a base. Returns its unit id.'),
+  f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
+  f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, tank full. Returns its unit id, or 0.'),
+  f('spawnInit(design: string, faction: i32, x: i32, y: i32, ptr: i32, len: i32): i32', 'As spawn, with per-bot data. Use spawnWith().'),
+  f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
+  f('setFirmware(unit: i32, design: string): void', 'Load one of your saved bot designs as the firmware a bot writes when it flashes another (with no per-bot data). A bot placed by spawn carries its own program.'),
+  f('setFuel(unit: i32, amount: i32): void', 'Set a unit\'s fuel.'),
+  f('setHp(unit: i32, amount: i32): void', 'Set a unit\'s hit points. 0 kills it on the next tick.'),
+  f('setCargo(unit: i32, ore: i32, fuel: i32): void', 'Set a bot\'s cargo.'),
+  f('inject(channel: i32, word: i32, x: i32, y: i32, power: i32): void', 'Transmit one word from a position, as if an unseen unit sent it. Heard on the next step.'),
+  f('step(n: i32): void', 'Advance n ticks.'),
+  f('tickNow(): i32', 'Current tick.'),
+  f('alive(unit: i32): i32', '1 if the unit still exists.'),
+  f('unitX(unit: i32): i32', 'x, or -1.'),
+  f('unitY(unit: i32): i32', 'y, or -1.'),
+  f('unitHp(unit: i32): i32', 'Hit points.'),
+  f('unitFuel(unit: i32): i32', 'Fuel.'),
+  f('unitCargoOre(unit: i32): i32', 'Cargo ore (a base: ore store).'),
+  f('unitCargoFuel(unit: i32): i32', 'Cargo fuel.'),
+  f('unitFaction(unit: i32): i32', 'The faction it belongs to now, or -1. A bot flashed by another faction changes sides.'),
+  f('unitLinked(unit: i32): i32', '1 if the unit has a relay chain to its base.'),
+  f('sentCount(unit: i32): i32', 'How many words the unit has transmitted so far.'),
+  f('sentWord(unit: i32, i: i32): i32', 'The i-th word it sent.'),
+  f('sentChannel(unit: i32, i: i32): i32', 'The channel of the i-th word.'),
+  f('sentPower(unit: i32, i: i32): i32', 'The power of the i-th word.'),
+  f('check(cond: bool, msg: string): void', 'Record a failure with this message if cond is false. The test continues.'),
+  f('print(msg: string): void', 'Write a line to the test output.'),
+  f('printi(tag: i32, value: i32): void', 'Write "tag: value" to the test output.'),
+];
+
+const TEST_PRELUDE =
+  declarations(TEST_API) +
+  ' const ORE: i32 = 4; const FUEL: i32 = 5; const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3;' +
+  ' function spawnWith(design: string, faction: i32, x: i32, y: i32, data: StaticArray<u8>): i32 { return spawnInit(design, faction, x, y, changetype<i32>(data), data.length); }';
+
+export const TEST_TARGET: CompileTarget = {
+  prelude: TEST_PRELUDE,
+  imports: new Set([...TEST_API.map((a) => a.name), '__meter', '__meterSoft', 'abort']),
+  entry: 'run',
+  entrySignature: 'export function run(): void',
+};
+
+const TEST_STEPS = HARNESS.test.steps, TEST_TICKS = HARNESS.test.ticks, TEST_UNITS = HARNESS.test.units, TEST_BOT_STEPS = HARNESS.test.botSteps;
+const MAX_OUTPUT = 200;
+
+/** Run one agent-written test against a small private world. Nothing here touches a real match. */
+export async function runTest(source: string, designs: BenchDesign[]): Promise<TestResult> {
+  const compiled = await compileProgram(source, TEST_TARGET);
+  if (!compiled.ok) return { passed: false, failures: [], output: [], error: compiled.errors };
+
+  const failures: string[] = [];
+  const output: string[] = [];
+  const say = (line: string) => { if (output.length < MAX_OUTPUT) output.push(line); };
+  const fail = (msg: string) => { if (failures.length < 50) failures.push(msg); };
+  let match: Match | undefined;
+  let ticks = 0, placed = 0, botSteps = 0;
+  const registered = new Map<string, number>();
+  const sent = new Map<number, number[][]>();
+
+  const need = (): Match | undefined => { if (!match) fail('call world() before anything else'); return match; };
+  const designId = (m: Match, name: string, faction: number, kind: 'bot' | 'base'): number => {
+    const key = `${faction}:${name}`;
+    if (registered.has(key)) return registered.get(key)!;
+    const d = designs.find((x) => x.name === name);
+    if (!d) { fail(`no design named "${name}" in your library`); return -1; }
+    if (d.kind !== kind) { fail(`design "${name}" is a ${d.kind} design`); return -1; }
+    const id = m.registerDesign({ ...d, faction });
+    registered.set(key, id);
+    return id;
+  };
+  const record = (rec: TickRecord) => {
+    for (const t of rec.tx) { let l = sent.get(t[0]); if (!l) sent.set(t[0], (l = [])); l.push(t); }
+    for (const [id, text] of rec.logs) say(`[unit ${id} t${rec.t}] ${text}`);
+    for (const [id, why] of rec.traps) say(`[unit ${id} t${rec.t}] TRAP: ${why === 'budget' ? 'ran out of steps' : why}`);
+  };
+
+  const host = (inst: BotInstance): HostCalls => {
+    const str = (p: number) => inst.readString(p);
+    const unit = (id: number) => match?.unit(id);
+    const place = (namePtr: number, faction: number, x: number, y: number, init: number[]): number => {
+      const m = need(); if (!m) return 0;
+      if (faction < 0 || faction > 3) { fail(`faction must be 0..3, got ${faction}`); return 0; }
+      const id = designId(m, str(namePtr), faction, 'bot');
+      if (id < 0) return 0;
+      if (++placed > TEST_UNITS) { fail(`a test may place at most ${TEST_UNITS} units`); return 0; }
+      try { return m.spawn(faction, id, x, y, init).id; } catch (e) { fail((e as Error).message); return 0; }
+    };
+    return {
+      world: (w, h) => {
+        if (match) { fail('world() may only be called once'); return; }
+        if (!(w >= 8 && w <= 64 && h >= 8 && h <= 64)) { fail('world size must be 8..64'); return; }
+        match = new Match({
+          map: { name: 'test', width: w, height: h, walls: new Uint8Array(w * h), water: new Uint8Array(w * h), deposits: [], sites: [] },
+          seed: 1, factions: [0, 1, 2, 3].map((i) => ({ name: 'f' + i, site: null })),
+        });
+      },
+      wall: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.walls[y * m.map.width + x] = 1; },
+      water: (x, y) => { const m = need(); if (m && x >= 0 && y >= 0 && x < m.map.width && y < m.map.height) m.map.water[y * m.map.width + x] = 1; },
+      deposit: (x, y, kind, amount) => {
+        const m = need(); if (!m) return;
+        if (x < 0 || y < 0 || x >= m.map.width || y >= m.map.height || amount <= 0) { fail('deposit must be inside the world with a positive amount'); return; }
+        m.state.deposits.push({ x, y, kind: kind === 5 ? 'fuel' : 'ore', amount });
+      },
+      base: (faction, x, y) => { const m = need(); if (!m) return 0; try { return m.addBase(faction, x, y).id; } catch (e) { fail((e as Error).message); return 0; } },
+      setBaseProgram: (faction, namePtr) => {
+        const m = need(); if (!m) return;
+        const id = designId(m, str(namePtr), faction, 'base');
+        if (id < 0) return;
+        const r = m.apply([{ t: 'baseProgram', faction, designId: id }])[0];
+        if (!r.ok) fail(r.error ?? 'could not set base program');
+      },
+      spawn: (namePtr, faction, x, y) => place(namePtr, faction, x, y, []),
+      spawnInit: (namePtr, faction, x, y, ptr, len) => place(namePtr, faction, x, y, [...inst.readBytes(ptr, Math.min(len, 256))]),
+      teach: (id) => { need()?.teach(id); },
+      setFirmware: (id, namePtr) => {
+        const m = need(), u = unit(id); if (!m || !u || u.kind !== 'bot') return;
+        const d = designId(m, str(namePtr), u.faction, 'bot');
+        if (d >= 0) { u.firmware = d; u.firmwareData = []; }
+      },
+      setFuel: (id, n) => { const u = unit(id); if (u) u.fuel = Math.max(0, n); },
+      setHp: (id, n) => { const u = unit(id); if (u) u.hp = n; },
+      setCargo: (id, ore, fuel) => { const u = unit(id); if (u && u.kind === 'bot') { u.ore = Math.max(0, ore); u.cargoFuel = Math.max(0, fuel); } },
+      inject: (ch, word, x, y, power) => { const m = need(); if (m && ch >= 0 && ch < m.rules.channels && power > 0) m.injectTx({ from: 0, x, y, ch, word: word | 0, power }); },
+      step: (n) => {
+        const m = need(); if (!m) return;
+        for (let i = 0; i < n; i++) {
+          if (++ticks > TEST_TICKS) throw new Error(`a test may simulate at most ${TEST_TICKS} ticks`);
+          const rec = m.tick();
+          record(rec);
+          for (const s of rec.steps) botSteps += s[1];
+          if (botSteps > TEST_BOT_STEPS) throw new Error(`the units in this test used more than ${TEST_BOT_STEPS} steps in total. Use fewer units, fewer ticks or lighter programs`);
+        }
+      },
+      tickNow: () => match?.state.tick ?? 0,
+      alive: (id) => (unit(id) ? 1 : 0),
+      unitX: (id) => unit(id)?.x ?? -1, unitY: (id) => unit(id)?.y ?? -1,
+      unitHp: (id) => unit(id)?.hp ?? 0, unitFuel: (id) => unit(id)?.fuel ?? 0,
+      unitCargoOre: (id) => unit(id)?.ore ?? 0, unitCargoFuel: (id) => unit(id)?.cargoFuel ?? 0,
+      unitFaction: (id) => unit(id)?.faction ?? -1,
+      unitLinked: (id) => (unit(id)?.linked ? 1 : 0),
+      sentCount: (id) => sent.get(id)?.length ?? 0,
+      sentWord: (id, i) => sent.get(id)?.[i]?.[2] ?? 0,
+      sentChannel: (id, i) => sent.get(id)?.[i]?.[1] ?? -1,
+      sentPower: (id, i) => sent.get(id)?.[i]?.[3] ?? 0,
+      check: (cond, msgPtr) => { if (!cond) fail(str(msgPtr) || 'check failed'); },
+      print: (p) => say(str(p)),
+      printi: (tag, value) => say(`${tag}: ${value}`),
+    };
+  };
+
+  let error: string | undefined;
+  try {
+    const inst = new BotInstance(compiled.wasm, host, 'run');
+    const r = inst.runTick(TEST_STEPS);
+    if (r.trap === 'budget') error = `the test ran past its step budget of ${TEST_STEPS} (an endless loop?)`;
+    else if (r.trap) error = `the test stopped: ${r.trap.replace(/^trap: /, '')}`;
+  } catch (e) {
+    error = (e as Error).message;
+  }
+  return { passed: !error && failures.length === 0, failures, output, ...(error ? { error } : {}) };
+}

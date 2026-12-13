@@ -1,0 +1,64 @@
+// The replay file: gzip of one JSON object per line. It records the truth of a match
+// and everything needed to re-run it. Shared by the harness, the verifier and the viewer.
+import type { Parts, Rules } from '../config';
+import type { MapFile, Command, TickRecord } from '../sim/types';
+
+export const REPLAY_VERSION = 1;
+
+export interface HeaderLine {
+  k: 'header'; version: number; map: MapFile; seed: number; rules: Rules; parts: unknown;
+  factions: { name: string; site: number; model: string; instructions?: string }[];
+}
+export interface DesignLine { k: 'design'; id: number; faction: number; name: string; kind: 'bot' | 'base'; parts: Parts | null; source: string; wasm: string }
+/** Commands applied to the simulator at the start of this tick, in order. These are the match's only inputs. */
+export interface CmdLine { k: 'cmd'; tick: number; commands: Command[] }
+/** What one agent saw, said and did at one wake-up. For spectators and analysis; not needed to re-run. */
+export interface WakeLine {
+  k: 'wake'; tick: number; faction: number;
+  observation: { text: string; image?: string };
+  transcript: unknown[]; commands: Command[]; dms: { to: number; text: string }[]; notes: string; skipped?: string;
+  /** Tokens this wake-up used, when a model was called. */
+  usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+}
+export type TickLine = { k: 'tick' } & TickRecord;
+export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** module-level variables, by name */ globals?: [string, string][] }
+export interface HashLine { k: 'hash'; t: number; h: string }
+/** `ranking`: faction numbers, best first (drawn factions in faction order). `places`: each faction's place, 0 best,
+ *  shared by factions that drew; replays written before draws existed lack it. */
+export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[] }
+export type ReplayLine = HeaderLine | DesignLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine;
+
+export interface Replay {
+  header: HeaderLine; designs: DesignLine[]; cmds: CmdLine[]; wakes: WakeLine[];
+  ticks: TickLine[]; mems: MemLine[]; hashes: HashLine[]; end?: EndLine;
+}
+
+export function b64encode(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i += 0x8000) s += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+  return btoa(s);
+}
+export function b64decode(text: string): Uint8Array {
+  const s = atob(text);
+  const out = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+  return out;
+}
+
+/** Each faction's place, 0 best. A replay from before draws existed has only its ranking, which had no ties. */
+export function placesOf(end: EndLine): number[] {
+  if (end.places) return end.places;
+  const out: number[] = [];
+  end.ranking.forEach((f, i) => (out[f] = i));
+  return out;
+}
+export const ordinal = (n: number): string => `${n}${['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : Math.min(n % 10, 4) % 4]}`;
+/** A faction's place for people: "1st", "3rd", and "1st=" when it is shared with another faction. */
+export function placeLabel(places: number[], faction: number): string {
+  const p = places[faction];
+  return ordinal(p + 1) + (places.some((q, i) => i !== faction && q === p) ? '=' : '');
+}
+/** Every faction, best first (drawn ones in faction order), as "<place> <name>". */
+export function standingsText(places: number[], name: (faction: number) => string): string[] {
+  return places.map((_p, i) => i).sort((a, b) => places[a] - places[b] || a - b).map((f) => `${placeLabel(places, f)} ${name(f)}`);
+}

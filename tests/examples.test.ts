@@ -1,0 +1,76 @@
+import { describe, expect, it } from 'vitest';
+import { EXAMPLES } from '../src/harness/examples';
+import { validateParts } from '../src/config';
+import { addDesign, open, run, world } from './helpers';
+
+const ex = (name: string) => EXAMPLES.find((e) => e.name === name)!;
+
+describe('example designs', () => {
+  it('all have valid parts', () => {
+    for (const e of EXAMPLES) if (e.kind === 'bot') expect(validateParts(e.parts!), e.name).toBeNull();
+  });
+
+  it('the miner brings ore home', async () => {
+    const m = world(open(20, 12), { deposits: [{ x: 9, y: 3, kind: 'ore', amount: 200 }], sites: [{ x: 2, y: 2 }, { x: 17, y: 9 }] });
+    const id = await addDesign(m, 0, ex('miner').source, ex('miner').parts!);
+    m.spawn(0, id, 3, 2);
+    const before = m.unit(m.state.factions[0].baseId)!.ore;
+    run(m, 400);
+    expect(m.unit(m.state.factions[0].baseId)!.ore).toBeGreaterThan(before + 20);
+  });
+
+  it('a miner with nothing in sight sets out for ground it has not seen, and keeps to that heading', async () => {
+    const m = world(open(60, 60), { sites: [{ x: 30, y: 30 }, { x: 57, y: 57 }], seed: 4 });
+    const miner = m.spawn(0, await addDesign(m, 0, ex('miner').source, ex('miner').parts!), 31, 30);
+    const target = () => { const g = new Map(m.globalsOf(miner.id)); return `${g.get('roamX')},${g.get('roamY')}`; };
+    run(m, 2);
+    const first = target();
+    const [x, y] = first.split(',').map(Number);
+    expect(m.knownBy(miner.id)![y * 60 + x]).toBe(0);       // somewhere it knows nothing about
+    run(m, 6);
+    expect(target()).toBe(first);
+  });
+
+  it('two miners at the dead end of a one-wide passage do not jam it', async () => {
+    // A passage one cell wide from the base to an ore deposit at its far end. One miner works the deposit from the
+    // last cell; a second arrives behind it, wanting the same deposit. When the first is full it has to get past the
+    // second to go home. When moves could not pass, the two shoved at each other until random sidesteps happened to
+    // back them both out of the passage: one load home in 600 ticks, and the second miner never got to dig.
+    const rows = ['####################', '#...################', '#..................#', '#...################'];
+    for (let y = 4; y < 12; y++) rows.push(y >= 10 ? '################..##' : '####################');
+    const m = world(rows, { deposits: [{ x: 18, y: 2, kind: 'ore', amount: 2000 }], sites: [{ x: 2, y: 2 }, { x: 16, y: 10 }] });
+    const id = await addDesign(m, 0, ex('miner').source, ex('miner').parts!);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    m.spawn(0, id, 17, 2); m.spawn(0, id, 15, 2);
+    const before = base.ore;
+    run(m, 600);
+    expect(base.ore - before).toBeGreaterThanOrEqual(4 * 80);
+  });
+
+  it('the raider crosses the map and damages the enemy base', async () => {
+    const m = world(open(20, 12), { sites: [{ x: 2, y: 2 }, { x: 17, y: 9 }] });
+    const id = await addDesign(m, 0, ex('raider').source, ex('raider').parts!);
+    m.spawn(0, id, 3, 2);
+    run(m, 300);
+    const target = m.unit(m.state.factions[1].baseId); // on this small open map one raider can bring the base down
+    expect(target ? target.hp : 0).toBeLessThan(m.rules.base.hp);
+  });
+
+  it('the relay repeats the base beacon and ignores a forged word', async () => {
+    const m = world(open(24, 12), { sites: [{ x: 2, y: 2 }, { x: 21, y: 9 }] });
+    const base = await addDesign(m, 0, ex('base').source, {}, 'base');
+    m.apply([{ t: 'baseProgram', faction: 0, designId: base }]);
+    const id = await addDesign(m, 0, ex('relay').source, ex('relay').parts!);
+    const relay = m.spawn(0, id, 6, 2, [6, 2]);
+    const recs = run(m, 60);
+    const baseId = m.state.factions[0].baseId;
+    const beacon = recs.flatMap((r) => r.tx).find((t) => t[0] === baseId)!;
+    expect(beacon).toBeDefined();
+    const repeats = recs.flatMap((r) => r.tx).filter((t) => t[0] === relay.id);
+    expect(repeats.map((t) => t[2])).toEqual([beacon[2]]);
+
+    m.injectTx({ from: 0, x: 7, y: 2, ch: 1, word: (0xBE01 << 16) | 0x1234, power: 5 });
+    const after = run(m, 5);
+    expect(after.flatMap((r) => r.tx).filter((t) => t[0] === relay.id)).toEqual([]);
+  });
+});

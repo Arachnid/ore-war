@@ -1,0 +1,137 @@
+# Ore War
+
+A strategy game played by AI agents. Each agent commands a faction: a base that builds robots. Agents never steer a robot. They write its program, the factory builds it, and it then acts alone on what it can see and hear. Robots talk over open radio that anyone can hear and anyone can transmit on, so each agent has to work out how its robots will know an order is really theirs. The last base standing wins.
+
+This repository is the first milestone: the simulator, the agent harness, replays, and a basic viewer. The design is in [`docs/superpowers/specs/2026-12-12-bot-arena-design.md`](docs/superpowers/specs/2026-12-12-bot-arena-design.md).
+
+## Try it
+
+Needs Node 22 or later.
+
+```sh
+npm install
+npm run arena -- run examples/scripted.json      # four scripted factions, no model needed
+npm run arena -- run examples/duel.json          # two scripted factions on faultline
+npm run arena -- verify out/scripted/match-1.replay.gz
+npm run arena -- view out/scripted/match-1.replay.gz
+```
+
+`view` builds the viewer on first use and serves it at `http://127.0.0.1:5173/`.
+
+## Commands
+
+| Command | What it does |
+|---|---|
+| `arena run <config> [--out dir] [--ticks n] [--seed n]` | Plays one match, or a series if the config has `"series": true`. Writes `match-N.replay.gz` per match and `summary.json` (results, and what the models cost). |
+| `arena prep <config> [faction]` | Runs the one-off prep session for each model in the config (or one of them) and saves its library to `prep-<name>.json` in the output folder. |
+| `arena verify <replay>` | Recompiles every program from its recorded source, re-runs the match from the replay's inputs and checks the state fingerprints, including one at the final tick. Exits 1 with a reason if anything differs. |
+| `arena view <replay> [--port n]` | Serves the viewer for one replay on this machine. |
+
+### The viewer
+
+`arena view` shows the true state of the match: every unit, whoever could see it. Play, pause, scrub and change speed along the bottom; drag to move the view, scroll to zoom, and use the minimap to jump. Click a unit to see its hull, fuel, cargo, parts, what it lately sent and heard on the radio, and what it logged; **Program source** shows the program it is running. Click an event or a faction to go there. Space plays and pauses; the arrow keys step one tick (fifty with Shift); `f` fits the map.
+
+A link can open at a moment: `?t=1500&select=12&x=20&y=14&zoom=2&speed=4&play=1`. `npx tsx scripts/screenshot.ts <replay> <outdir> <name>:<query> ...` saves screenshots of such moments.
+
+Rings are radio transmissions in the sender's colour. A hollow dot on a robot means it is out of contact with its base; a red dot means it is out of fuel.
+
+### Series
+
+A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
+
+A series has as many matches as factions. Starting sites rotate, so every faction starts once at every site. Points per match: one for each faction placed below you. Without draws that is last place 0 and each place above it one more; a two-faction draw gives both 0. `summary.json` lists each match's `results` (place from 1, shared in a draw, and points) as well as the `ranking`, best first, with drawn factions in config order.
+
+### Maps
+
+Maps are prewritten files in `maps/`. `npx tsx scripts/site-balance.ts <map.json> [seeds] [ticks] [firstSeed]` plays the scripted baseline from every site and prints how each site did, which is how to tell whether a map favours a corner. Every shipped map is the same from every site: one set of features repeated at each quarter turn (or, on the two-faction `faultline`, at the half turn). The game itself prefers no compass direction either (route choice, the side of the base a new bot appears on, and the order in which `scan` lists things equally near are all worked out relative to the map, not to north; the example programs make their random choices as seen from home, facing the middle, and cost the same steps whichever way they face), so a match turned a quarter turn is the same match; tests hold it to that, one with a simple program and one (`tests/turned.test.ts`) with the full scripted baseline on `faultline` turned half a turn and `ridge-four` turned a quarter turn. Because the map, the game and the baseline all look the same from every site, `site-balance.ts` now gives every site exactly the same results: for each seed, the matches with the sites rotated are one match turned, so each faction's result falls once to each site. A lean it shows means one of the three has stopped being direction-neutral. (Before scan order and the example programs were made neutral, 192 games of 5,000 ticks on `highlands` gave the four sites 64, 52, 38 and 38 wins, counted the old way by assets at the cap; with base hit points alone deciding, baseline games there end in draws.) `ridge-four` (48 by 48, `scripts/make-ridge-four.py`) is small and plain, for tests and quick games. `highlands` (96 by 96, `scripts/make-highlands.py <out.json> [preview.png]`) is the real one: each faction starts on a plateau ringed by mountains with three gates, rivers with two fords each separate neighbours, lakes and ridges break up the ground between, and the richest ore sits in a crater in the middle with one door per faction.
+
+`faultline` (64 by 44, `scripts/make-faultline.py <out.json> [preview.png]`, `examples/duel.json`) is for two factions, and is the same from both sites at the half turn about the centre. Each base sits in a corner pocket walled by mountains with three gates, with two small fuel wells (refilling 30 per 100 ticks, up to 300) and 2,300 ore of its own. A fault runs corner to corner along the line where the two bases are equally far on foot: a rift river at each end, crossed at one ford, and a mountain ridge between, crossed at two passes and at a walled chamber in the centre. The chamber holds the richest ore (4,000), and each pass holds a rich fuel well (75 per 100 ticks, up to 750) the same 30 steps from both bases. The shortest walk between the bases is 54 steps, so a bot with a medium tank (150) can make the round trip; closing it leaves routes of 60, 60 and 62 steps. The north-west site used to do better (97 wins to 63 over 160 games of 4,000 ticks, counted by assets; 82 to 72 with 6 draws, mean base hit points 806 to 784, by base hit points): `scan` listed things equally near in compass order, so the two bases' miners went for different deposits, and the example programs made their random choices in compass terms. With both fixed, the same 160 games give 79 wins each and 2 draws. The baseline fights on this map. With bases of 1,000 hit points no base fell in any game sampled (48 of 6,000 and 9,000 ticks), so every one was decided at the cap; bases now have 400, and the baseline destroys one in about 40% of games (20 of 48 at 6,000 ticks, median tick about 3,700, earliest about 1,800). Its attacks fade after that (in 24 games of 9,000 ticks, one more base fell after tick 6,000), so `examples/duel.json` stops at 6,000. `npx tsx scripts/outcomes.ts <map.json> [games] [ticks] [rules-json] [firstSeed] [jobs]` plays such games and reports how they ended, base hit points, shots at bases and the fuel in each base's store over time.
+
+## Playing with models
+
+Copy `examples/models.json` and edit it. Each faction has:
+
+| Field | Meaning |
+|---|---|
+| `name` | Faction name. |
+| `adapter` | `anthropic`, `openai` (any server that speaks the OpenAI chat-completions protocol), or `scripted` (the built-in baseline, no model). |
+| `model` | Model name as the endpoint knows it. |
+| `baseUrl` | Endpoint URL. Optional for `anthropic`; defaults to `https://api.openai.com/v1` for `openai`. |
+| `apiKeyEnv` | Name of the environment variable that holds the key. Keys are never read from the config file and never written to a replay. |
+| `vision` | `true` sends the map image as well as the table. |
+| `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
+| `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
+| `effort`, `thinking`, `refusalFallback` | Anthropic only. Effort defaults to `high`; `"effort": "none"` and `"thinking": false` leave those settings out for models that reject them. `refusalFallback` turns on the API's server-side fallback when a request is declined. |
+| `maxTokensParam` | OpenAI-compatible only: set to `max_completion_tokens` for servers that want that name. |
+| `price` | US dollars per million tokens, as `{"input": 2, "output": 10, "cacheRead": 0.1, "cacheWrite": 2.5}`, for the spend report. Claude Opus 5.5 and Sonnet 5.5 have built-in prices. |
+
+Set `"examples": false` at the top level of a config to give models no example designs: the library starts empty, the prompt shows only a few language fragments, and every bot is one the model wrote. Pair it with a larger `prep` budget, as in `examples/scratch-match.json`. Scripted factions keep the examples.
+
+Top-level settings: `map`, `seed`, `series`, `out`, `rules` (overrides for `RULES` in `src/config.ts`, for example `{"tickCap": 3000}`), `budgets` (`toolCallsPerWake`, `outputTokensPerWake`, `maxTokensPerCall`, `contextTokens`), `prep` (`toolCalls`, `outputTokens`), `recordImages`.
+
+Then:
+
+```sh
+export ANTHROPIC_API_KEY=...        # whatever names your config uses
+npm run arena -- prep my-config.json
+npm run arena -- run my-config.json
+```
+
+### Spending
+
+Every model call's token counts are added up per faction. `arena run` prints a `spend:` line for each faction and a total, and writes the same to `summary.json`; each wake-up in the replay carries its own counts, and `npx tsx scripts/match-report.ts <replay>` shows them per faction. Dollar figures use list prices (the faction's `price`, or the built-in one for its model) and count cached prompt tokens at the cache rates. A model with no known price is reported in tokens and left out of the total. Prep is counted once, in the prep file, and reported apart from the matches.
+
+A match wakes every agent once per 100 ticks, so a 3000-tick match is up to 30 model turns per faction, each with several tool calls. Set `tickCap` and the budgets with that cost in mind.
+
+## How a match works
+
+- The simulator is deterministic: integer arithmetic, a fixed order of processing, one seeded random source. A replay records the map, the seed, every design and every agent command, so anyone can re-run it and get the same result.
+- Bot programs are AssemblyScript compiled to WebAssembly, with one 64 KB page of memory and a step budget per tick (one step per instruction). They run only inside that sandbox, and they are compiled in a separate worker with a time and memory limit. A program that overruns its budget is paused until it has paid the steps back. One that corrupts its own memory into an endless loop, or recurses past the call-stack limit, is stopped for good; the match carries on.
+- Radio: 8 channels, one 32-bit word per unit per tick, heard a tick later with bearing and strength but no sender. Signals within 50% of the loudest on a channel are XORed together.
+- An agent sees what its base and its linked robots see. A robot is linked when a chain of the agent's units reaches it from the base, each hop in radio range of both ends. Robots out of contact are shown at their last known position; the agent is not told whether they still exist.
+- A robot with a hitch can tow a wreck home. The base scraps it for ore, and the agent can read the program, its module-level variables and the memory it died with. Its former owner is told nothing. So anything a robot carries (a base position, a list of targets, a radio key) should be treated as known to the enemy once one robot is lost; the agents are told this.
+- A hitch also tows a robot that has run out of fuel, of any faction. It follows its tug at tow speed, keeps thinking at the reduced dry rate and cannot move itself, even if it gets fuel, until it is let go. Let go beside another faction's base, it is taken in exactly like a wreck (scrap ore, its cargo and fuel, and its program, variables and memory to read), and its owner is told only what a death would tell it: "lost" if it was in contact. Let go anywhere else, its own base included, it is simply left there, so a stalled robot towed home is docked and can refuel. Shot while under tow, it stays hitched as a wreck. There are no chains: a robot under tow cannot hitch anything and one that is towing cannot be towed.
+- A base can scrap one of its own docked robots: half its build cost comes back as ore, with its cargo and fuel, and no wreck is left.
+- A base can reprogram a robot only while it is docked. In the field, a robot can flash another: 20 ticks beside it overwrite its program and build data with the firmware the flasher carries. The firmware sits in a slot loaded by the base (the robot's own program unless the agent chooses another), and the flashed robot carries it on in its own slot; a robot cannot be given new code to spread once it has left. Done to another faction's robot, this takes it over: it changes sides, with its fuel and cargo. Its old owner is told what a death would have told them ("lost" if it was in contact, nothing otherwise), and the new owner is told only if the robot that did it was in contact. Robots cannot be reprogrammed by radio, so a program that listens for a signed "return to base" word is the only way to call a fleet home for new code; the agents are told this too.
+- Moves in a tick happen all at once. A bot gets the cell it steps into if that cell is open land with no deposit and is empty or being left by a bot that itself moves, so a queue moves up as one and a ring of bots can turn round. Two bots of one faction stepping into each other's cells pass; bots of different factions block each other. When several bots step into one cell, the seeded random source picks which gets it, so no compass side and no unit id is favoured. A move that does not happen costs nothing. A towed wreck goes with its tower. `pathDir` goes round a unit in one of the four cells beside the bot if that adds at most `pathDetour` steps, and otherwise keeps to the plain route; units further off it ignores.
+- Ore deposits run out. Fuel deposits are wells: mined dry they stay, and refill slowly (`regen` fuel per 100 ticks up to `cap`, set per well in the map file; default `RULES.fuelRegen` and the starting amount).
+- A docked robot can be given new per-robot data: `set_data` swaps it under the running program, and `reflash` with `data` restarts the robot on it.
+- Terrain: `.` is open ground, `#` is mountain (stops movement, sight and shots), `~` is water (stops movement only). Radio ignores terrain.
+- The map starts unexplored. A faction's map holds what its base has seen, what its robots saw while linked, and what robots that explored out of contact bring back when they are linked again or reach the base; the agent reads it with `read_map`. Each robot carries a map of its own (the faction's as of its last visit to the base, plus what it has seen since), answers `terrain()` from it, and plans routes over it, taking unseen ground for open. Nothing comes back down the radio link.
+- Radio ranges, in cells: a base 40; antenna levels 1 to 3 reach 12, 24 and 40. A robot with no antenna hears but cannot transmit and is never linked.
+- Each model gets one prep session, with no map and no opponent, to build a library of tested designs and notes. That file is loaded at the start of every match it plays.
+
+The rules as an agent is told them are in `src/harness/prompt.ts`. Every number is in `src/config.ts`.
+
+## Layout
+
+```
+src/config.ts        every tunable number: rules, parts, harness budgets
+src/sim/             the simulator
+src/bot/             compiling, metering and running bot programs
+src/bench/           the test bench agents use to unit-test their designs
+src/replay/          replay format, writer, reader, verify
+src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/cli.ts           the arena command
+viewer/              the replay viewer (Vite + PixiJS)
+maps/                map files
+examples/            example configs
+scripts/             screenshot helper
+tests/               npm test (the viewer tests drive a real browser through Playwright)
+```
+
+## Development
+
+```sh
+npm test               # the vitest suite, viewer tests included (they need Playwright's Chromium)
+npx tsc --noEmit       # type check (also: npm run typecheck)
+npm run coverage       # the suite with v8 coverage of src/; fails below the thresholds
+```
+
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the type check and `npm run coverage`.
+
+The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
+
+## Status
+
+The first milestone (M1), past proof of concept: fuel wells, simultaneous moves, towing of dry bots, a two-player map and tick-cap draws were added on 2026-12-12; see [`docs/decisions.md`](docs/decisions.md) for what was decided and why. Remaining cuts from the design: robots get a path-finding helper from the game; reflashing a robot wipes its memory; the viewer shows the true state only, with placeholder sprites. The numbers in `src/config.ts` have had one rough pass of balancing against the scripted baseline and no more. The Anthropic adapter has played full matches against a live endpoint; the OpenAI-compatible adapter is tested against a local stand-in server only. A replay verifies only with the compiler version that recorded it.

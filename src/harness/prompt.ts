@@ -1,0 +1,161 @@
+// The system prompt: the rules as the simulator implements them, with every number read from config.
+import { HARNESS, PARTS, PART_NAMES, RULES, type Budgets, type Rules } from '../config';
+import { apiReference } from '../bot/prelude';
+import { START_BUDGET } from '../bot/runtime';
+import { TEST_API } from '../bench/testbench';
+import type { MapFile } from '../sim/types';
+import { EXAMPLES } from './examples';
+import { IMAGE_LEGEND } from './observe';
+
+export interface PromptOptions {
+  mode: 'prep' | 'match'; budgets: Budgets; rules?: Partial<Rules>;
+  map?: MapFile; faction?: number; names?: string[]; site?: number; vision?: boolean;
+  /** False: no example designs. The library starts empty and the prompt shows only language fragments. Default true. */
+  examples?: boolean;
+  /** Extra text for this faction alone, from whoever set up the match. Used to compare prompt variants. */
+  instructions?: string;
+}
+
+const partsTable = (): string => PART_NAMES.map((n) => {
+  const p = PARTS[n] as Record<string, unknown>;
+  const cols = Object.entries(p).filter(([k]) => k !== 'min' && k !== 'cost').map(([k, v]) => `${k} ${(v as number[]).join('/')}`);
+  return `- ${n}: levels ${p.min}..${(p.cost as number[]).length - 1}; ore cost ${(p.cost as number[]).join('/')}${cols.length ? '; ' + cols.join('; ') : ''}`;
+}).join('\n');
+
+const exampleTest = (design: string) => `export function run(): void {
+  world(16, 10);
+  const b = base(0, 2, 2);
+  deposit(6, 2, ORE, 100);
+  const m = spawn("${design}", 0, 3, 2);   // a design saved in your library
+  step(200);
+  check(alive(m) == 1, "${design} should survive");
+  check(unitCargoOre(b) > 400, "ore should reach the base");
+  printi(1, unitCargoOre(b));
+}`;
+
+/** Shown instead of the example designs: how the language looks, with no behaviour worth copying. It compiles. */
+export const LANGUAGE_NOTES = `let turns: i32 = 0;                          // module-level: keeps its value between ticks
+const recent = new StaticArray<i32>(8);       // fixed-size array: cheap
+function gap(ax: i32, ay: i32, bx: i32, by: i32): i32 { return max(abs(ax - bx), abs(ay - by)); }
+
+export function tick(): void {
+  turns++;
+  const n = scan();                           // then seenKind(i), seenX(i), ... for i < n
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) == ORE) recent[i & 7] = gap(posX(), posY(), seenX(i), seenY(i));
+  }
+  const word: u32 = (7 << 24) | ((turns as u32) & 0xFFFFFF);   // packing fields into one 32-bit word
+  if (initLen() > 0 && initByte(0) == 1) logi(1, word as i32);  // per-bot data from queue_build
+}`;
+
+export function systemPrompt(o: PromptOptions): string {
+  const R = { ...RULES, ...o.rules, base: { ...RULES.base, ...(o.rules?.base ?? {}) } };
+  const B = o.budgets;
+  const s: string[] = [];
+  s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points and nothing else: ore and fuel in store, bots and everything else you own do not count. Survivors with equal base hit points draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.
+
+# The world
+
+- A grid map, unexplored at the start. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. All moves in a tick happen together: a bot can step into a cell that another bot is leaving the same tick, so a queue moves up as one. Two bots of the same faction stepping into each other's cells pass each other; bots of different factions block each other. When two or more bots step into the same cell, one of them, chosen at random, gets it and the others stay where they are. A move that does not happen costs no fuel and no wait. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
+- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.
+- Ore builds things. Fuel runs things. Both are mined from deposits. Ore deposits run out and are gone. Fuel deposits are wells: mined dry, a well stays where it is and slowly refills (by default ${R.fuelRegen} fuel per 100 ticks, up to what it held at the start; some maps give their wells other rates). So fuel never runs out for good, but how much you can burn depends on how many wells you can hold and keep mining. Wells are worth fighting over.
+- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startFuel} fuel. It sees ${R.base.sight} cells, has a radio of range ${R.base.radioRange}, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick), for example to answer bots by radio.
+
+# Bots
+
+A design is a parts list plus a program. Parts, by level:
+${partsTable()}
+armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks per step. Solar gives 1 fuel every ${R.solarInterval} ticks.
+
+- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the ore when the build starts. A new bot appears next to the base, on the side facing the middle of the map when that cell is free, with its tank filled from the base's fuel store.
+- Fuel: ${R.fuelPerMove} per step moved; 1 per ${R.stepsPerFuel} program steps; weapon fuel per shot; a transmission of power p costs ceil(p*p/${R.txCostDivisor}), at least 1. A bot with an empty tank (a dry bot) cannot move, shoot or transmit and thinks at ${R.dryStepsPct}% speed. It can be refuelled through a TANK transfer, or towed.
+- Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and fuel share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it and refuel from its store.
+- Shooting needs range and a clear line. Shots in the same tick land together. Bases can be shot.
+- A destroyed bot leaves a wreck holding its cargo, its program and its memory at death. A bot with a hitch can tow a wreck (moving at 1/${R.towSlowdown} speed) and release it next to its own base. The base gets ${R.scrapPct}% of the wreck's build cost in ore plus its cargo, and you can then read the wreck's program source, its module-level variables and its memory with read_capture. Its former owner is told nothing: they cannot know whether a bot that went quiet was scrapped, captured and studied, or is merely out of range.
+- A hitch also tows a dry bot, of any faction, from one of the 8 cells around it: tow(its id). A bot with fuel in its tank cannot be hitched. Under tow it follows into the cell its tug left, at the same 1/${R.towSlowdown} speed, and keeps running its program at the dry rate; it cannot move itself, and stays hitched even if it gets fuel, until the tug releases it. It can still be shot, and a towed bot destroyed stays hitched as a wreck. No chains: a bot under tow cannot hitch anything, and a bot that is towing cannot be hitched. Released with the tug or the towed bot next to a base of another faction than the towed bot's own, it is taken in exactly as a wreck would be (that base's faction gets the scrap ore, its cargo and fuel, and a capture for read_capture of its program, variables, memory and data as they were). Its owner is told only what a death would tell them: "lost" if it was linked, and nothing otherwise. Released anywhere else, next to its own base included, it is just left there: a dry bot of yours towed home is docked, and can refuel from the base and carry on.
+- Scrapping: a bot next to your base can be broken up with scrap. The base gets ${R.scrapPct}% of its build cost back in ore, plus its cargo and the fuel in its tank, and no wreck is left. It is how to retire a design you no longer want, and what to do with a bot you took over and have no use for.
+- Flashing: a bot can overwrite another bot's program (flash). What it writes is its firmware: a program and per-bot data loaded into a slot by its base, when it is built (queue_build with firmware) or docked (reflash with firmware). Unless you say otherwise the slot holds the bot's own program and data. A bot can write only what its base loaded into it: it cannot be sent new code in the field, and a design you save later reaches the field only in a bot built or reflashed after that. To flash, it must stay in one of the 8 cells around the same bot for ${R.flashTicks} ticks in a row, at ${R.flashFuel} fuel a tick; if the two are ever not side by side the count starts again. The flashed bot runs the firmware from a clean start after ${R.reflashTicks} idle ticks, with the firmware's data as its per-bot data, and carries the same firmware in its own slot. It keeps its parts, fuel and cargo. So a boarder whose slot holds your miner turns what it catches into miners, not into more boarders. Done to one of your own bots, nothing else changes and nobody is told. Done to another faction's bot, the bot changes sides: from that tick it is a unit of the flasher's faction. It counts as theirs, its baseX() and baseY() are their base, and it can dock, refuel and be reflashed there. Its old owner is told exactly what a death would have told them: "lost" if the bot was linked at the time, and nothing at all if it was not. The new owner is told only if the bot that did it was linked; otherwise the prize appears in their report when it first comes into contact.
+
+# Sight and contact
+
+- A unit sees units, wrecks and deposits within its sensor radius, unless a mountain is in the way. Water stops movement but not sight, shots or radio; mountains stop movement, sight and shots, but not radio. Sight tells you a unit's faction and its unique id, truthfully.
+- The ground is learnt by seeing it. Your faction's map holds what your base has seen, what your bots saw while linked, and what a bot that explored out of contact brings back: its finds are added the moment it is linked again or reaches your base. That map is what you see (read_map) and what your base program's terrain() answers from.
+- A bot has a map of its own: what its faction knew when it was last beside its base, plus what it has seen since. Nothing reaches it over the radio link. Its terrain() answers UNKNOWN for a cell it has no knowledge of, and its pathDir() plans over the cells it knows and takes the rest for open ground, planning again as it sees more. So a bot sent across unexplored country finds its own way, by a longer road than one that knew the map; a scout with no antenna is worth something if it comes home; and a bot taken over from another faction brings its map with it.
+- A bot is "linked" when there is a chain of your units from your base to it, each hop within the radio range of both ends (the base's range is ${R.base.radioRange}; a bot's is its antenna's). This is automatic and costs nothing. A bot with no antenna is never linked: you will not see it, or anything it sees, once it leaves your base's sight. Antennas are how you find out what is happening; a relay with a long antenna parked between your base and your bots keeps a whole group in view. At a wake-up you see what your base and your linked bots see, and the report says when they first saw each unit of another faction (an enemy base's position is worth writing in your notes). Bots out of contact are listed at their last known position; you learn nothing of them until they are linked again.
+
+# Radio
+
+- ${R.channels} channels (0..${R.channels - 1}). A transmission is one 32-bit word at a chosen power; power is its range in cells, up to the antenna's range. One transmission per unit per tick. It is heard on the next tick.
+- A bot listens to one channel at a time. A base hears every channel and logs it (radio_log).
+- A receiver learns the word, the channel, the bearing (16 points) and the strength of the signal. It never learns who sent it. Anyone in range can listen and anyone can transmit, on any channel. If your bots obey words they hear, deciding which words are really yours is your problem to solve.
+- Strength at distance d is floor(1000*p*p/(1+d*d)). When several signals arrive on one channel in the same tick, every one at least ${R.mixThresholdPct}% as strong as the strongest is XORed into the word you receive, and bearing and strength are the strongest's. So a loud enough signal garbles another, and a much weaker one is not heard at all.
+- Touch is the private alternative: up to ${R.touchBytes} bytes to a unit in one of the 8 surrounding cells, delivered next tick with the sender's true id and faction.
+
+# Reaching a bot in the field, and losing one
+
+Once a bot has left your base, three things can change what it does. They differ in speed, reach and risk, and a plan needs to know which it is relying on.
+
+- Radio is instant and reaches every bot in range at once, for a little fuel. It carries words, not code: a bot does on hearing a word only what its program was already written to do. So radio is for orders your programs know how to take (come home, regroup, change target, fetch fuel), for bots reporting to each other and to the base (the base logs every word it hears, so radio_log is how a bot out of contact can still tell you something), and for warnings. It is public: anyone hears it, anyone can send on it, and a louder signal garbles yours. A fleet that obeys unsigned words belongs to whoever works out the words.
+- Flashing changes the program itself, but only by touch and slowly: a bot carrying the new program as firmware has to reach the other and stay beside it for ${R.flashTicks} ticks. Use it to bring a fix out to bots that cannot or should not come home, and to take other factions' bots and put them to work. The carrier has to have been loaded at your base after the program was written.
+- Docking is the third: a bot next to your base can be given any saved design with reflash, at once. A bot that will not come home cannot be reached this way, which is what the recall word is for.
+
+An opponent can take two different things from you.
+
+- From a wreck, or a bot of yours that ran dry, what the bot knew. Whoever tows a wreck (or a dry bot) home reads its full source, every variable, its memory, its build data and the firmware it carried, and you are not told. See "Assume your opponents will read every program you field" below.
+- From a live bot, the bot itself. A bot flashed by another faction is theirs, with its fuel and cargo. They learn nothing of your program by it, because flashing overwrites the program and wipes the memory, and you hear of it only if the bot was linked. Slow, unarmed bots working alone are the natural victims. A stranger that stays in a neighbouring cell is boarding you: step out of its reach and its count starts again, or shoot it, or board it first.
+
+# Programs
+
+Programs are written in AssemblyScript, a strict TypeScript subset compiled to WebAssembly. Export \`function tick(): void\`; it is called once per tick. Module-level variables keep their values between ticks. Memory is one 64 KB page. A program that recurses without end, or whose start-up code fails, stops for good: test before you build.
+
+- Types are i32, u32, bool, f64 and so on; no \`any\`, no union types, no closures capturing variables. Builtins such as abs, min and max work. StaticArray<i32> and plain integers are cheap; strings and growing arrays are expensive.
+- Each tick a program gets a step budget from its cpu part (one step per WebAssembly instruction). At the limit the tick ends where it stands and the bot does nothing more that tick; overspending inside a library call is carried into the next ticks. Rough costs: a loop over 8 seen things about 140 steps; allocating an object about 470; building a string about 1200; pathDir ${R.pathDirCost}. Code that runs once at start-up (module-level initialisers) has a separate allowance of ${START_BUDGET} steps.
+- Actions (move, fire, mine, transfer, refuel, tow, release, flash, transmit, touchSend) are requests: one of each kind per tick, carried out after every program has run. A return of 1 means the request was accepted, not that it succeeded.
+- Per-bot data: queue_build can give each bot up to 256 bytes, read with initByte(). Use it for posts, roles or keys. A docked bot can be given new data: set_data swaps it without touching the program or memory (a program that re-reads initByte() sees it next tick), and reflash with data restarts the bot, with the same design or another, on the new data. So one design can take many different orders without being rewritten.
+- Assume your opponents will read every program you field. Any wreck, and any bot that runs out of fuel, can be towed to another base, and its new owner then reads the full source, every variable, the whole memory and the build data, and you are not told. So whatever a bot carries, they will have: a base position or rally point written into the code or the data, the list of targets, a radio key and the scheme that uses it. Give a bot only what its job needs, keep what matters most out of bots that travel far, prefer what cannot be read off a wreck (baseX() and baseY() are answered by the game, not stored in your source), and plan for a key to leak: be able to change it. Read their wrecks in turn.
+- Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer); UNKNOWN=4 (from terrain). Helper: touchSendBytes(target: i32, data: StaticArray<u8>): i32.
+
+Bot API:
+${apiReference()}
+
+# Tests
+
+run_test runs a test program in a private world with your saved designs. It costs no ore and does not touch the match. Export \`function run(): void\`. A test may simulate up to ${HARNESS.test.ticks} ticks and place up to ${HARNESS.test.units} units. Bot log() and logi() lines appear in the test output (and in replays), never in a match report.
+
+Test API (constants ORE, FUEL, N, E, S, W; helper spawnWith(design, faction, x, y, data: StaticArray<u8>)):
+${apiReference(TEST_API)}
+
+Example test:
+${exampleTest(o.examples === false ? 'hauler' : 'miner')}
+
+${o.examples === false
+  ? `# Starting point\n\nYour library is empty. No bot, no base program and no radio scheme is supplied: your faction has exactly the designs you write. A base with no program still builds what you queue.\n\nThese fragments show shapes the compiler accepts. They are notes on the language, not a bot:\n\`\`\`ts\n${LANGUAGE_NOTES}\n\`\`\``
+  : `# Example designs\n\nThese are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
+
+# Your turn
+
+- Tools: save_design, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, set_data, scrap, read_map, radio_log, read_memory, read_capture, send_dm, end_turn.
+- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.
+- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.
+- A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them, or another bot flashes them in the field. You cannot reprogram a bot over the radio, and your program is the only thing a bot obeys. So give every program a way to be called home: listen for a word of yours that means "return to base" (signed, so that nobody else can send it), and have the base program able to send it. A fleet with no recall that jams or misbehaves stays that way until something reaches it.`);
+
+  if (o.mode === 'prep') {
+    s.push(`# This session: prep
+
+This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program (set_base_program chooses the one your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.`);
+  } else if (o.map) {
+    const names = o.names ?? [];
+    const site = o.map.sites[o.site ?? 0];
+    s.push(`# This match
+
+You are faction ${o.faction} (${names[o.faction ?? 0]}). Factions: ${names.map((n, i) => `${i} ${n}`).join(', ')}.
+Agents can send each other private direct messages with send_dm. Nothing said in them is enforced.
+Your library and notes are the ones you saved in prep.
+
+The map is ${o.map.width} by ${o.map.height}. You start knowing only the ground your base can see; the rest is unexplored. Each report says how much you know, and read_map shows it.
+Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
+You learn of deposits, like everything else, when your base or a linked bot sees them.${o.vision ? '\n\n' + IMAGE_LEGEND : ''}`);
+  }
+  if (o.instructions?.trim()) s.push(`Instructions from the organiser, given to you alone:\n${o.instructions.trim()}`);
+  return s.join('\n\n');
+}

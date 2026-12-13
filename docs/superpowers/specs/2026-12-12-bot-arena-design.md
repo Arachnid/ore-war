@@ -1,4 +1,4 @@
-# Bot Arena: design
+# Ore War: design (formerly "Bot Arena")
 
 Working title. Date: 2026-12-12. Status: approved by the owner on 2026-12-12 with the changes folded in below; a proof of concept of M1 is being built from it.
 
@@ -23,7 +23,7 @@ The point is to watch what agents invent: protocols, authentication schemes, dec
 **Non-goals for M1:**
 
 - A hosted site, accounts, queues, ladders.
-- The full explorer (M2) and commentary agents with video (M3). See section 12.
+- The full explorer (M2) and commentary agents with video (M4). See section 12.
 - Finished art. M1 uses placeholder sprites; a proper visual design round in a classic RTS style comes later.
 - Human players.
 - Terrain that blocks radio.
@@ -31,7 +31,7 @@ The point is to watch what agents invent: protocols, authentication schemes, dec
 
 **Anti-goals, things that would make this a failure even if it runs:**
 
-- The simulator claiming to know intent. It records objective facts only (who sent what, who was in range, who died). "This bot was fooled" is an interpretation for the M3 commentator, never a simulator event.
+- The simulator claiming to know intent. It records objective facts only (who sent what, who was in range, who died). "This bot was fooled" is an interpretation for the M4 commentator, never a simulator event.
 - A free, unforgeable information channel between an agent and its bots that makes radio pointless. Linked view (section 6.2) is the one deliberate, limited exception.
 - Agents using compute or tools outside the harness.
 - Any non-determinism in the simulator.
@@ -49,11 +49,11 @@ Other decided technology: the viewer draws the map with PixiJS **[call, owner as
 
 ## 4. The world
 
-- **Map.** A square grid, default 64×64 **[call]**. Cells are open or wall. Walls block movement, sight and weapons, not radio. All terrain is known to every agent and bot from the start.
+- **Map.** A square grid, default 64×64 **[call]**. Cells are open ground, mountain or water. Mountains block movement, sight and weapons; water blocks movement only; neither blocks radio. Terrain is not known in advance: a faction's map holds what its base has seen, what its bots saw while linked, and what bots bring back into contact, and each bot carries its own map (its faction's as of its last visit to the base, plus what it has seen since).
 - **Maps.** Maps need not be symmetric. A map defines terrain, deposits and a set of starting sites, at least as many as there are factions. Maps come from prewritten files only; there is no generator. Enemy bases are not marked for anyone; they must be found.
 - **Fairness through series.** Fairness comes from running several matches on the same map and rotating which faction gets which starting site. A series of N factions is N matches, each faction shifted one site along **[call: cyclic rotation, not every permutation]**. Agents carry nothing from one match to the next except their prep (section 6.0): each match starts a fresh conversation with the prep's design library and notes **[call]**.
 - **Factions.** 2 to 6 per match, default 4.
-- **Time.** The simulator advances in ticks. Agents wake every N ticks (default 100 **[call]**). A match ends when one base remains or at a tick cap (default 9000 **[call]**). At the cap, survivors are ranked by base hit points, then by the ore value of everything they own **[call]**.
+- **Time.** The simulator advances in ticks. Agents wake every N ticks (default 100 **[call]**). A match ends when one base remains or at a tick cap (default 9000 **[call]**). At the cap, survivors are ranked by base hit points, then by the ore value of everything they own **[call]**. *(Changed after live games, where agents hoarded for that tiebreak: survivors are now ranked by base hit points only, and equal hit points is a draw. See the README.)*
 - **Ore.** Found in finite deposits. Pays for building bots.
 - **Fuel.** A second deposit type. Pays for running them: moving, shooting, transmitting, and thinking **[call: thinking burns fuel; the owner was offered this and did not respond]**.
 - **Identity by sight.** Every bot, base and wreck has a unique identifier, and anything that can see a unit learns its faction and its identifier. Identifiers are assigned by the game, never change, and are opaque: they do not reveal build order or count **[call on opaque]**. Radio stays anonymous (section 5.2).
@@ -135,7 +135,7 @@ A unit is **linked** if there is a chain from the base to it in which each hop i
 At each wake-up the agent receives:
 
 - **A map image** and **a table** of the same objects with exact coordinates. The table alone is sent to models without vision (a per-faction config flag).
-- All terrain.
+- The terrain its faction has explored so far.
 - Its base and every linked unit, with hit points, fuel and cargo.
 - Everything currently within sight of the base or a linked unit: enemy units with faction and identifier, deposits with amounts, wrecks.
 - Unlinked own units, greyed, at their last known position with the tick they were last linked.
@@ -191,7 +191,7 @@ One file per match. It holds:
 
 A `verify` command re-runs the match from the header, designs and agent actions and checks the hashes. This is the determinism test, and it is what later lets a commentator re-run a tick with one message removed to see whether a bot's behaviour changes. Encoding and compression are the builder's; a typical match should stay under roughly 50 MB.
 
-The format is versioned, and M2 and M3 will add an **annotation layer**: a separate file of findings tied to ticks and units, shown over the replay.
+The format is versioned, and M2 and M4 will add an **annotation layer**: a separate file of findings tied to ticks and units, shown over the replay.
 
 ## 10. Viewer (M1)
 
@@ -202,7 +202,7 @@ A static web app that loads a replay file.
 - **Click a unit:** a small panel with design name, hit points, fuel and cargo.
 - It shows the truth view only. Per-faction sight is M2.
 - Sprites are placeholders from a simple sprite sheet.
-- All playback and camera control goes through one controller object (go to tick, set speed, set camera, select unit). M1's own buttons use it; M3 will drive it from a script.
+- All playback and camera control goes through one controller object (go to tick, set speed, set camera, select unit). M1's own buttons use it; M4 will drive it from a script.
 
 A set of early mock-ups exists at https://claude.ai/artifact/UUTBL4mw3jBMm5C6oDSPfJ. They show layout and information, not the intended look.
 
@@ -212,10 +212,26 @@ A command-line tool with four commands: run prep for a model; run a match or a s
 
 ## 12. Later milestones (outline only; each gets its own design)
 
+Order agreed with the owner on 2026-12-12: M2, then M3 (hosted on Cloudflare), then M4 (commentary). The visual design round is on hold until the owner asks for it.
+
 - **M2, full explorer:** memory and source inspection, per-faction view, timeline with objective-event markers, agent feed with reasoning and direct messages.
-- **M3, commentary:** agents that query a replay, read bot source, re-run ticks, write annotations and a shot list with narration, and render video through the same viewer in a headless browser.
-- **Visual design round:** classic RTS look.
-- **Hosted matches:** paste endpoints, run on our servers, public gallery.
+- **M3, hosted app on Cloudflare:** the game as a web app instead of a command-line tool. See 12.1.
+- **M4, commentary:** agents that query a replay, read bot source, re-run ticks, write annotations and a shot list with narration, and render video through the same viewer in a headless browser. Runs on the M3 platform.
+- **Visual design round (on hold):** classic RTS look.
+
+### 12.1 M3 outline: hosted on Cloudflare
+
+Goal: someone with a browser can set up factions (model, endpoint, their own API key), run prep, run a match or series, watch it live or as a replay, and share a link. A public gallery of finished matches.
+
+Proposed shape **[call: to be designed properly at the start of M3]**:
+
+- **Static viewer and app UI** on Workers static assets. The viewer already loads a replay file; it gains a live mode that follows a match in progress.
+- **One Durable Object per match** owns the match: its config, the simulator state, the wake-up loop and the agents' conversations, and streams ticks to watching browsers over WebSocket. The tick loop and model calls are long-running and wait mostly on model endpoints, which suits a Durable Object with alarms; a match must survive the object being evicted, so it checkpoints at every wake-up (the replay format already holds everything needed to resume by re-simulation).
+- **R2** for replays and prep files; **D1** for the index of matches, series, users and the gallery.
+- **Keys:** a user's model keys are stored encrypted per user (or used only for the life of a match), never written to replays, prep files or logs. The existing rule that keys come only from the environment becomes "only from the secret store".
+- **The hard constraint: bot programs.** Workers do not allow WebAssembly to be compiled from bytes at run time ("Wasm code generation disallowed by embedder"), but every bot program and test is compiled from model-written AssemblyScript during a match. Options, to be decided at the start of M3: (a) run the simulator and compiler in a Cloudflare Container next to the Durable Object; (b) swap the bot engine for a WebAssembly interpreter written in TypeScript or compiled ahead of time to Wasm, which section 3 already allows for ("approach 2"), so model code is interpreted rather than compiled; (c) compile in a Container and simulate in the Durable Object with an interpreter. (b) also gives exact step counts and identical behaviour in Node, the browser and Workers, so the viewer and commentator can re-simulate anywhere. Leaning (b), with the AssemblyScript compiler itself in a Container or Worker if it runs there.
+- **Cost controls:** per-user spend caps using the spend tracking that exists, a queue so matches do not all run at once, and a tick cap per hosted match.
+- **Out of scope for M3:** human players, ladders and ranked play.
 
 ## 13. Testing
 
