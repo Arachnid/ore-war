@@ -64,15 +64,15 @@ function go(x: i32, y: i32): void {
 }`;
 
 const MINER = `// Miner: works a deposit, carries the load home, repeats. It remembers the nearest ore and the
-// nearest fuel it has seen, and fetches fuel instead of ore while the base signals that its
-// fuel store is low. Away from home it tops up its own tank from the fuel it carries.
+// nearest crystal it has seen. Every fourth load is crystal, and every load while the base
+// signals that its crystal store is short of what the next build takes.
 ${SIGNING}
 ${MOVING}
-const NEED_FUEL: i32 = 0xF0;
+const NEED_CRYSTAL: i32 = 0xC0;
 let want: i32 = ORE; let wantUntil: i32 = 0;
-let oreX: i32 = -1; let oreY: i32 = -1; let fuelX: i32 = -1; let fuelY: i32 = -1;
+let oreX: i32 = -1; let oreY: i32 = -1; let cryX: i32 = -1; let cryY: i32 = -1;
 let roamX: i32 = -1; let roamY: i32 = -1;
-let askedAt: i32 = -10; let fuelWhenAsked: i32 = 0;
+let loads: i32 = 0;
 
 export function tick(): void {
   const bx = baseX(), by = baseY();
@@ -80,36 +80,32 @@ export function tick(): void {
   listen(CH);
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
-    if (p >= 0 && (p >> 8) == NEED_FUEL) { want = FUEL; wantUntil = now() + 300; }
+    if (p >= 0 && (p >> 8) == NEED_CRYSTAL) { want = CRYSTAL; wantUntil = now() + 300; }
   }
-  // Asked the base for fuel last tick and got none: its store is empty, and it cannot afford to say so.
-  if (askedAt == now() - 1 && fuel() <= fuelWhenAsked) { want = FUEL; wantUntil = now() + 300; }
   if (now() > wantUntil) want = ORE;
 
-  let baseId = 0; let sawOre = false; let sawFuel = false;
+  let baseId = 0; let sawOre = false; let sawCry = false;
   const n = scan();
   for (let i = 0; i < n; i++) {                       // nearest first
     const k = seenKind(i);
     if (k == BASE && seenFaction(i) == faction()) baseId = seenId(i);
     else if (k == ORE && !sawOre) { sawOre = true; oreX = seenX(i); oreY = seenY(i); }
-    else if (k == FUEL && !sawFuel) { sawFuel = true; fuelX = seenX(i); fuelY = seenY(i); }
+    else if (k == CRYSTAL && !sawCry) { sawCry = true; cryX = seenX(i); cryY = seenY(i); }
   }
   // A remembered deposit that should be in view and is not has been mined out.
   if (!sawOre && oreX >= 0 && within(oreX, oreY, 2)) oreX = -1;
-  if (!sawFuel && fuelX >= 0 && within(fuelX, fuelY, 2)) fuelX = -1;
+  if (!sawCry && cryX >= 0 && within(cryX, cryY, 2)) cryX = -1;
 
   const home = near(bx, by);
-  if (!home && cargoFuel() > 0 && fuel() < 40) refuel(60);          // from the hold
-  const thirsty = fuel() < 25;
-  const getFuel = (want == FUEL || thirsty) && fuelX >= 0;           // the base is low too: go to the source
-  let tx = getFuel ? fuelX : oreX, ty = getFuel ? fuelY : oreY;
-
-  const loaded = cargoOre() + cargoFuel();
-  if (cargoFree() == 0 || (loaded > 0 && tx < 0) || (thirsty && !getFuel && want != FUEL)) {
+  // Crystal when called for and on every fourth load; a load once begun is finished. Ore the rest of the time.
+  const getCry = cargoOre() == 0 && cryX >= 0 && (want == CRYSTAL || loads % 4 == 3 || cargoCrystal() > 0);
+  const tx = getCry ? cryX : oreX, ty = getCry ? cryY : oreY;
+  const loaded = cargoOre() + cargoCrystal();
+  if (cargoFree() == 0 || (loaded > 0 && tx < 0)) {
     if (home && baseId != 0) {
       if (cargoOre() > 0) transfer(baseId, ORE, cargoOre());
-      else if (cargoFuel() > 0) transfer(baseId, FUEL, cargoFuel());
-      if (fuel() < 45) { refuel(1000); askedAt = now(); fuelWhenAsked = fuel(); }   // from the base's store
+      else transfer(baseId, CRYSTAL, cargoCrystal());
+      if (cargoOre() == 0 || cargoCrystal() == 0) loads++;
     } else go(bx, by);
     return;
   }
@@ -158,8 +154,9 @@ export function tick(): void {
   }
 }`;
 
-const RAIDER = `// Raider: heads for the far corner of the map, shoots any enemy it sees, and comes home for
-// fuel, or when the base calls for help with a signed ALERT.
+const RAIDER = `// Raider: heads for the far corner of the map, shoots any enemy it sees, and comes home when
+// the base calls for help with a signed ALERT. Its plant makes less than moving and shooting
+// together take, so after the first few shots it fires as fast as the plant recharges it.
 ${SIGNING}
 ${MOVING}
 const ALERT: i32 = 0xA1;
@@ -179,18 +176,12 @@ export function tick(): void {
     const k = seenKind(i);
     if ((k == BOT || k == BASE) && seenFaction(i) != faction()) { enemy = seenId(i); ex = seenX(i); ey = seenY(i); break; }
   }
-  if (bx >= 0 && fuel() < 45) {                    // keep enough to get home
-    if (near(bx, by)) refuel(150); else go(bx, by);
-    if (enemy != 0) fire(enemy);
-    return;
-  }
   if (enemy != 0) {
     const dx = ex - posX(), dy = ey - posY();
     if (dx * dx + dy * dy <= 9) fire(enemy); else go(ex, ey);
     return;
   }
   if (bx >= 0 && now() < alertUntil) { if (!near(bx, by)) go(bx, by); return; }
-  if (bx >= 0 && near(bx, by) && fuel() < 120) { refuel(1000); return; }
   let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
   if (bx < 0 || within(tx, ty, 3) || roamX >= 0) {
     // Nothing at the far corner: wander.
@@ -205,10 +196,9 @@ export function tick(): void {
   go(tx, ty);
 }`;
 
-const BASE = `// Base program: a signed beacon every 100 ticks, a signed ALERT while an enemy bot is in sight,
-// and a signed NEED_FUEL call while the fuel store is low (miners answer it by fetching fuel).
+const BASE = `// Base program: a signed beacon every 100 ticks, and a signed ALERT while an enemy bot is in sight.
 ${SIGNING}
-const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_FUEL: u32 = 0xF0;
+const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1;
 let seq: u32 = 0;
 function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
 
@@ -220,16 +210,15 @@ export function tick(): void {
       if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
     }
   }
-  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
 const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
 // It expects the blueprints miner, relay, raider in that order (slots 0, 1, 2): two miners to start, two more
-// as ore comes in, then raiders while ore and fuel allow, and another miner now and then to make up losses.
+// as ore comes in, then raiders while ore and crystal allow, and another miner now and then to make up losses.
 // It also does everything the plain base program does on the radio.
 ${SIGNING}
-const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_FUEL: u32 = 0xF0;
+const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const RAIDER: i32 = 2;
 let seq: u32 = 0;
 let miners: i32 = 0; let raiders: i32 = 0; let lastMiner: i32 = 0;
@@ -242,7 +231,7 @@ function factory(): void {
     if (ore >= blueprintCost(MINER) && buildBot(MINER) == 1) { miners++; lastMiner = now(); }
     return;
   }
-  if (ore >= blueprintCost(RAIDER) && fuel() >= 400 && buildBot(RAIDER) == 1) raiders++;
+  if (ore >= blueprintCost(RAIDER) && crystal() >= blueprintCrystal(RAIDER) && buildBot(RAIDER) == 1) raiders++;
 }
 
 export function tick(): void {
@@ -254,33 +243,30 @@ export function tick(): void {
       if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
     }
   }
-  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
+  // Short of crystal for the next raider: miners that hear this fetch crystal instead of ore for a while.
+  if (t % 60 == 20 && blueprints() > RAIDER && cargoOre() >= blueprintCost(RAIDER) && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL, 12); return; }
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
-const FIGHTER = `// Fighter: the bot of a rush. It fills its tank at home, drives to the point opposite its own base (on a map with
+const FIGHTER = `// Fighter: the bot of a rush. It drives to the point opposite its own base (on a map with
 // half-turn symmetry that is the enemy base), and shoots what it meets: the base first, then the nearest bot.
-// It never comes home: every unit of fuel goes on the way out or on a shot.
+// It never comes home. Its plant covers the drive; shots come out of the battery, then as fast as the plant refills it.
 ${MOVING}
-const FULL: i32 = 120;                 // of the 150 a level-2 tank holds: set out with at least this much
-let ready: bool = false;
 let roamX: i32 = -1; let roamY: i32 = -1;
 
 export function tick(): void {
   const bx = baseX(), by = baseY();
-  let shoot = 0; let baseSeen = false; let ex = 0; let ey = 0;
+  let shoot = 0; let botShot = false; let baseSeen = false; let ex = 0; let ey = 0;
   const n = scan();
   for (let i = 0; i < n; i++) {                       // nearest first
     const k = seenKind(i);
     if ((k != BOT && k != BASE) || seenFaction(i) == faction()) continue;
     const dx = seenX(i) - posX(), dy = seenY(i) - posY();
     const inRange = dx * dx + dy * dy <= 9;
-    if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange) shoot = seenId(i); }
-    else if (shoot == 0 && inRange) shoot = seenId(i);
+    if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange && shoot == 0) shoot = seenId(i); }
+    else if (inRange && !botShot) { botShot = true; shoot = seenId(i); }
   }
   if (shoot != 0) { fire(shoot); return; }
-  if (!ready && bx >= 0 && near(bx, by) && fuel() < FULL) { refuel(1000); return; }
-  ready = true;
   if (baseSeen) { go(ex, ey); return; }
   let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
   if (bx < 0 || within(tx, ty, 2) || roamX >= 0) {
@@ -292,10 +278,10 @@ export function tick(): void {
 }`;
 
 const RUSHER = `// Rusher: a base program that plays a rush with nobody awake. It expects the blueprints miner, fighter in that
-// order (slots 0, 1): two miners, then a fighter every time the stores can pay for one and fill its tank, and
-// another miner whenever ore stops coming in. The fighters go straight for the point opposite this base. It also calls for fuel on the radio as the plain base does.
+// order (slots 0, 1): two miners, then a fighter every time the stores can pay for one in ore and crystal, and
+// another miner whenever ore stops coming in. The fighters go straight for the point opposite this base. While it is short of crystal for the next fighter it calls NEED_CRYSTAL, which the miners answer by fetching crystal.
 ${SIGNING}
-const BEACON: u32 = 0xBE; const NEED_FUEL: u32 = 0xF0;
+const BEACON: u32 = 0xBE; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const FIGHTER: i32 = 1;
 const STALL: i32 = 240;               // ticks with no ore coming in before the miners are taken for lost
 let seq: u32 = 0;
@@ -316,26 +302,26 @@ function factory(): void {
   }
   // The last of the ore is kept for a miner unless ore is still coming in.
   const spare = ore - blueprintCost(FIGHTER);
-  if (spare >= 0 && (spare >= blueprintCost(MINER) || now() - lastGain < STALL / 2) && fuel() >= 150 && buildBot(FIGHTER) == 1) fighters++;
+  if (spare >= 0 && (spare >= blueprintCost(MINER) || now() - lastGain < STALL / 2) && crystal() >= blueprintCrystal(FIGHTER) && buildBot(FIGHTER) == 1) fighters++;
 }
 
 export function tick(): void {
   const t = now();
   if (t % 5 == 0) factory();
-  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
+  if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL, 12); return; }
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
 export const EXAMPLES: Example[] = [
-  { name: 'miner', kind: 'bot', about: 'Gathers ore and fuel and brings them home.',
-    parts: { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
+  { name: 'miner', kind: 'bot', about: 'Gathers ore, and crystal when the base calls for it, and brings them home.',
+    parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
   { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Give it the post as a message: [x, y].',
-    parts: { drive: 1, tank: 1, solar: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
-  { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns for fuel or on a signed alert.',
-    parts: { drive: 2, tank: 2, solar: 0, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
+    parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
+  { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns on a signed alert.',
+    parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',
-    parts: { drive: 2, tank: 2, solar: 0, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
+    parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon and enemy alert.', parts: null, source: BASE },
   { name: 'foreman', kind: 'base', about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
-  { name: 'rusher', kind: 'base', about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and fuel last.', parts: null, source: RUSHER },
+  { name: 'rusher', kind: 'base', about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and crystal last.', parts: null, source: RUSHER },
 ];

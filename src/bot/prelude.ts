@@ -18,15 +18,15 @@ export const BOT_API: ApiFn[] = [
   f('posX(): i32', 'Own x.'),
   f('posY(): i32', 'Own y.'),
   f('hp(): i32', 'Own hit points.'),
-  f('fuel(): i32', 'Fuel in the tank (for a base: fuel in store).'),
-  f('charge(): i32', 'Watt-ticks in the solar capacitor (0 with no panel). Used before any fuel is burnt.'),
+  f('charge(): i32', 'Watt-ticks in the battery (0 for a base, which needs no power).'),
+  f('crystal(): i32', 'Base only. Crystal in store (0 for a bot).'),
   f('cargoOre(): i32', 'Ore in the cargo hold (for a base: ore in store).'),
-  f('cargoFuel(): i32', 'Fuel in the cargo hold.'),
+  f('cargoCrystal(): i32', 'Crystal in the cargo hold.'),
   f('cargoFree(): i32', 'Free cargo space.'),
   f('now(): i32', 'Current tick.'),
   f('collapseAt(): i32', 'The tick from which bases wear away unless their faction holds the middle of the map, or -1 if this match has no collapse.'),
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
-  f('towing(): i32', 'Id of the wreck or dry bot this bot is towing, or 0.'),
+  f('towing(): i32', 'Id of the wreck this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),
   // map
   f('mapW(): i32', 'Map width.'),
@@ -37,7 +37,7 @@ export const BOT_API: ApiFn[] = [
   f('pathDir(x: i32, y: i32): i32', `First step (N/E/S/W) of a shortest path to (x,y) around the mountains, water, deposits and bases this bot knows of; cells it has no knowledge of count as open. Bots further off are ignored, but a unit in one of the four cells beside it is gone round if that adds at most ${RULES.pathDetour} steps; otherwise the step is the plain one, through that unit's cell, and the bot waits there (a friend coming the other way passes it). Of equally short routes, the most direct. -1 if already there, -2 if there is no way over the ground it knows. Costs ${RULES.pathDirCost} steps.`),
   // sight
   f('scan(): i32', 'Look around. Returns how many things are in sight, nearest first (of things equally near, the one more nearly towards the middle of the map first); read them with the seen* calls.'),
-  f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or FUEL.'),
+  f('seenKind(i: i32): i32', 'BOT, BASE, WRECK, ORE or CRYSTAL.'),
   f('seenId(i: i32): i32', 'Unique id (0 for deposits).'),
   f('seenFaction(i: i32): i32', 'Faction number (-1 for deposits).'),
   f('seenX(i: i32): i32', 'x.'),
@@ -59,24 +59,24 @@ export const BOT_API: ApiFn[] = [
   f('touchByte(i: i32, j: i32): i32', 'Byte j of packet i.'),
   f('touchSend(target: i32, ptr: i32, len: i32): i32', `Send up to ${RULES.touchBytes} bytes privately to a unit in one of the 8 surrounding cells; it arrives next tick. One per tick. Use touchSendBytes().`),
   // actions
-  f('moved(): i32', '1 if the move this bot asked for on the last tick it acted was carried out, else 0 (the drive was not ready, no fuel, the cell was a wall, water or a deposit, or another unit held or won it).'),
-  f('fired(): i32', '1 if the shot this bot asked for on the last tick it acted landed, else 0 (out of range, no clear line, no fuel, or the target was gone).'),
+  f('moved(): i32', '1 if the move this bot asked for on the last tick it acted was carried out, else 0 (the drive was not ready, too little in the battery, the cell was a wall, water or a deposit, or another unit held or won it).'),
+  f('fired(): i32', '1 if the shot this bot asked for on the last tick it acted landed, else 0 (out of range, no clear line, too little in the battery, or the target was gone).'),
   f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive. Returns 1 when the request is taken, which is not yet the step: read moved() next tick.'),
   f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line. Returns 1 when the request is taken; read fired() next tick to learn whether it landed.'),
   f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
-  f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or FUEL from cargo (into its cargo, or a base\'s store), or TANK fuel from your tank into its tank.'),
-  f('refuel(amount: i32): i32', 'Fill the tank: from your own base\'s store when next to it (and only from there), otherwise from your own cargo fuel.'),
-  f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
-  f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
-  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel * RULES.fuelEnergy} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or CRYSTAL from cargo (into its cargo, or a base\'s store). A base gives from its store.'),
+  f('tow(id: i32): i32', 'Hitch a wreck in your cell or one of the 8 around. Needs a hitch.'),
+  f('release(): i32', 'Let go of the wreck you tow. Next to a base it is taken in by it (your own first).'),
+  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, drawing ${RULES.flashPower} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
   // base only: the factory and the dock
   f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
   f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),
+  f('blueprintCrystal(slot: i32): i32', 'Base only. Crystal the design in a blueprint slot takes when its build starts, or -1 if there is none.'),
   f('queueLen(): i32', 'Base only. Builds in the factory queue, counting the one under way.'),
-  f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore is taken when the build starts. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
-  f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore already taken comes back. One per tick.'),
+  f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore and crystal are taken when the build starts, and the factory waits while the store is short of either. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
+  f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore and crystal already taken come back. One per tick.'),
   f('reflash(target: i32, slot: i32, firmware: i32, ptr: i32, len: i32): i32', 'Base only. Load a blueprint\'s program into one of your bots in the 8 cells around the base, as the reflash tool does: its memory is wiped and it is idle for a few ticks. firmware and the message are as for build. One per tick. Use reflashBot() or reflashBotWith().'),
-  f('scrap(target: i32): i32', `Base only. Break up one of your bots in the 8 cells around the base for ${RULES.scrapPct}% of its build cost in ore, plus its cargo and tank fuel. One per tick.`),
+  f('scrap(target: i32): i32', `Base only. Break up one of your bots in the 8 cells around the base for ${RULES.scrapPct}% of its build cost in ore, plus its cargo. One per tick.`),
   f('seenSlot(i: i32): i32', 'Base only. For a bot of yours in the last scan: the blueprint slot of the program your base believes it runs, or -1 if that is not one of the blueprints.'),
   // base only: the map as the agent's report has it
   f('survey(): i32', 'Base only. Like scan(), but through the eyes of the base and of every bot of yours in radio contact: everything your agent\'s report would list as in sight now, nearest to the base first. Returns how many; read them with the seen* calls (it replaces the last scan), and seenSlot for your own bots.'),
@@ -88,11 +88,11 @@ export const BOT_API: ApiFn[] = [
   f('fleetY(i: i32): i32', 'Base only. y of bot i, likewise.'),
   f('fleetTick(i: i32): i32', 'Base only. The tick bot i was last in contact or in sight.'),
   f('fleetHp(i: i32): i32', 'Base only. Hit points of bot i, or -1 if it is out of contact.'),
-  f('fleetFuel(i: i32): i32', 'Base only. Fuel in the tank of bot i, or -1 if it is out of contact.'),
+  f('fleetCharge(i: i32): i32', 'Base only. Watt-ticks in the battery of bot i, or -1 if it is out of contact.'),
   f('fleetOre(i: i32): i32', 'Base only. Ore in the cargo of bot i, or -1 if it is out of contact.'),
-  f('fleetCargoFuel(i: i32): i32', 'Base only. Fuel in the cargo of bot i, or -1 if it is out of contact.'),
+  f('fleetCargoCrystal(i: i32): i32', 'Base only. Crystal in the cargo of bot i, or -1 if it is out of contact.'),
   f('deposits(): i32', 'Base only. List the deposits your faction knows of, as your agent\'s report has them: each as last seen by the base or a bot in contact, nearest to the base first. One seen to be mined out is dropped. Returns how many; read them with the deposit* calls until you call deposits() again.'),
-  f('depositKind(i: i32): i32', 'Base only. ORE or FUEL.'),
+  f('depositKind(i: i32): i32', 'Base only. ORE or CRYSTAL.'),
   f('depositX(i: i32): i32', 'Base only. x of deposit i.'),
   f('depositY(i: i32): i32', 'Base only. y of deposit i.'),
   f('depositAmount(i: i32): i32', 'Base only. The amount in deposit i when it was last seen.'),
@@ -106,8 +106,7 @@ export const BOT_IMPORTS = new Set([...BOT_API.map((a) => a.name), ...INTERNAL])
 
 export const BOT_CONSTANTS =
   'const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3; ' +
-  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const FUEL: i32 = 5; const UNKNOWN: i32 = 4; ' +
-  'const TANK: i32 = 6; ';
+  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const CRYSTAL: i32 = 5; const UNKNOWN: i32 = 4; ';
 
 export function declarations(api: ApiFn[]): string {
   const decl = api.map((a) => `@external("env","${a.name}") declare function ${a.name}(${a.params.join(', ')}): ${a.ret};`).join(' ');

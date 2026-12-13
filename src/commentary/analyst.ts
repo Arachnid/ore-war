@@ -46,7 +46,7 @@ export const LIMITS = {
   rerun: 100, rerunMax: 300, removals: 16,
 } as const;
 
-export const EVENT_TYPES = ['built', 'died', 'eliminated', 'flashed', 'delivered', 'consumed', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
+export const EVENT_TYPES = ['built', 'died', 'eliminated', 'flashed', 'delivered', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
 
 type Args = Record<string, unknown>;
 /** A fault in the question: becomes an "error: " answer. */
@@ -56,7 +56,7 @@ const ERR = 'error: ';
 export const isError = (answer: string): boolean => answer.startsWith(ERR);
 
 // Columns of a tick record's unit row.
-const ID = 0, KIND = 1, FACTION = 2, X = 3, Y = 4, HP = 5, FUEL = 6, ORE = 7, CARGO_FUEL = 8, TOWING = 10, LINKED = 11, PROGRAM = 12, PARTS = 13, FIRMWARE = 14;
+const ID = 0, KIND = 1, FACTION = 2, X = 3, Y = 4, HP = 5, CHARGE = 6 /* a base: crystal in store */, ORE = 7, CARGO_CRYSTAL = 8, TOWING = 10, LINKED = 11, PROGRAM = 12, PARTS = 13, FIRMWARE = 14;
 
 const hex = (w: number, digits = 8): string => '0x' + (w >>> 0).toString(16).padStart(digits, '0');
 const word = (w: number): string => `${hex(w)} (${w | 0})`;
@@ -146,7 +146,6 @@ export class Analyst {
         else if (e.type === 'died') u.end = { tick: t, how: 'destroyed' };
         else if (e.type === 'eliminated') u.end = { tick: t, how: 'destroyed, which eliminated its faction' };
         else if (e.type === 'scrapped') u.end = { tick: t, how: 'scrapped at its base' };
-        else if (e.type === 'consumed') u.end = { tick: t, how: `towed dry to ${this.fname(e.faction)}'s base and taken in` };
         else if (e.type === 'delivered') u.hauled = { tick: t, by: e.faction ?? -1 };
       }
       count('shot', rec.shots.length); count('radio sent', rec.tx.length); count('radio heard', rec.rx.length);
@@ -247,14 +246,14 @@ export class Analyst {
       out.push(end ? `Result at tick ${end.tick}: ${standingsText(placesOf(end), (f) => this.fname(f)).join(', ')}${end.stopped ? ` (stopped early: ${clip(end.stopped, 120)})` : ''}.` : 'Result: none recorded (the replay has no end line).');
       out.push('Counts: ' + ([...this.counts].map(([k, v]) => `${k} ${v}`).join(', ') || 'nothing happened') + '.');
       if (this.n) {
-        out.push('Economy, per faction: bots alive / ore at base / fuel at base / base hit points ("out": no base).');
+        out.push('Economy, per faction: bots alive / ore at base / crystal at base / base hit points ("out": no base).');
         const steps = Math.min(LIMITS.curve, this.n), at = [...new Set(Array.from({ length: steps }, (_x, i) => (steps === 1 ? this.last : Math.round((i * this.last) / (steps - 1)))))];
         out.push('  tick'.padEnd(8) + fs.map((f) => clip(f.name, 18).padEnd(20)).join(''));
         for (const t of at) {
           const rows = this.ticks[t].units;
           out.push(`  ${String(t).padEnd(6)}` + fs.map((_f, i) => {
             const base = rows.find((r) => r[KIND] === 1 && r[FACTION] === i);
-            return (base ? `${rows.filter((r) => r[KIND] === 0 && r[FACTION] === i).length}/${base[ORE]}/${base[FUEL]}/${base[HP]}` : 'out').padEnd(20);
+            return (base ? `${rows.filter((r) => r[KIND] === 0 && r[FACTION] === i).length}/${base[ORE]}/${base[CHARGE]}/${base[HP]}` : 'out').padEnd(20);
           }).join('').trimEnd());
         }
       }
@@ -337,7 +336,6 @@ export class Analyst {
           case 'eliminated': text = `${f}'s base #${e.id} was destroyed: ${f} is eliminated`; break;
           case 'flashed': text = e.from !== undefined && e.from !== e.faction ? `${f} flashed ${this.fname(e.from)}'s #${e.id}${at}: it changed side and now runs ${this.design(e.designId ?? -1)}` : `${f} reflashed its own #${e.id} in the field${at} with ${this.design(e.designId ?? -1)}`; break;
           case 'delivered': text = `${f} hauled the wreck of ${who} into its base`; break;
-          case 'consumed': text = `${f} towed ${this.fname(e.from)}'s dry #${e.id} to its base and took it in`; break;
           case 'scrapped': text = `${f} scrapped ${who} at its base`; break;
           default: text = `${e.type}: ${json(e)}`;
         }
@@ -386,7 +384,7 @@ export class Analyst {
       out.push(`In the record from tick ${u.first} to tick ${u.last}${from !== u.first || to !== u.last ? `; what follows covers ticks ${from} to ${to}` : ''}.`);
       // One pass over its rows.
       const pts: [number, number, number][] = [], owners: string[] = [], programs: string[] = [], towed: string[] = [];
-      let prev: number[] | undefined, moved = 0, maxOre = [0, from], maxCargo = [0, from], minFuel = [Infinity, from], linked = 0, rows = 0;
+      let prev: number[] | undefined, moved = 0, maxOre = [0, from], maxCargo = [0, from], minCharge = [Infinity, from], linked = 0, rows = 0;
       for (let t = from; t <= to; t++) {
         const r = this.row(t, id);
         if (!r) continue;
@@ -396,8 +394,8 @@ export class Analyst {
         if (!prev || prev[PROGRAM] !== r[PROGRAM]) programs.push(`${this.design(r[PROGRAM])} from tick ${t}`);
         if (r[TOWING] && prev?.[TOWING] !== r[TOWING]) towed.push(`#${r[TOWING]} from tick ${t}`);
         if (r[ORE] > maxOre[0]) maxOre = [r[ORE], t];
-        if (r[CARGO_FUEL] > maxCargo[0]) maxCargo = [r[CARGO_FUEL], t];
-        if (r[FUEL] < minFuel[0]) minFuel = [r[FUEL], t];
+        if (r[CARGO_CRYSTAL] > maxCargo[0]) maxCargo = [r[CARGO_CRYSTAL], t];
+        if (r[CHARGE] < minCharge[0]) minCharge = [r[CHARGE], t];
         linked += r[LINKED];
         prev = r;
       }
@@ -412,9 +410,9 @@ export class Analyst {
         if ((pts.length - 1) % step) path.push(`${end[0]}: ${end[1]},${end[2]}`);
         out.push(`Path (tick: x,y; ${pts.length > path.length ? `every ${step} ticks` : 'every tick'}): ${path.join(' · ')}`);
         out.push(`Moved ${plural(moved, 'cell')} in ${plural(rows, 'tick')}; in radio contact with its base for ${linked} of them.`);
-        out.push(`Carried: most ore ${maxOre[0]}${maxOre[0] ? ` (tick ${maxOre[1]})` : ''}, most cargo fuel ${maxCargo[0]}${maxCargo[0] ? ` (tick ${maxCargo[1]})` : ''}; at tick ${to}: ore ${z[ORE]}, cargo fuel ${z[CARGO_FUEL]}. Tank: ${a0[FUEL]} at tick ${from}, lowest ${minFuel[0]} (tick ${minFuel[1]}), ${z[FUEL]} at tick ${to}.`);
+        out.push(`Carried: most ore ${maxOre[0]}${maxOre[0] ? ` (tick ${maxOre[1]})` : ''}, most cargo crystal ${maxCargo[0]}${maxCargo[0] ? ` (tick ${maxCargo[1]})` : ''}; at tick ${to}: ore ${z[ORE]}, cargo crystal ${z[CARGO_CRYSTAL]}. Battery (watt-ticks): ${a0[CHARGE]} at tick ${from}, lowest ${minCharge[0]} (tick ${minCharge[1]}), ${z[CHARGE]} at tick ${to}.`);
         if (towed.length) out.push(`Towed: ${few(towed)}.`);
-      } else out.push(`Stores: ore ${a0[ORE]} at tick ${from}, ${z[ORE]} at tick ${to}; fuel ${a0[FUEL]} at tick ${from}, ${z[FUEL]} at tick ${to}.`);
+      } else out.push(`Stores: ore ${a0[ORE]} at tick ${from}, ${z[ORE]} at tick ${to}; crystal ${a0[CHARGE]} at tick ${from}, ${z[CHARGE]} at tick ${to}.`);
       // What the tick records say it did and had done to it.
       let took = 0, tookN = 0, firstHit = -1, dealt = 0, dealtN = 0, sent = 0, heard = 0, tSent = 0, tGot = 0, logs = 0, traps: string[] = [];
       const by = new Set<number>(), at = new Set<number>();
@@ -440,7 +438,7 @@ export class Analyst {
     });
   }
 
-  private depositsAt(t: number): Map<string, { x: number; y: number; kind: 'ore' | 'fuel'; amount: number }> {
+  private depositsAt(t: number): Map<string, { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }> {
     const out = new Map(this.replay.header.map.deposits.map((d) => [`${d.x},${d.y}`, { x: d.x, y: d.y, kind: d.kind, amount: d.amount }]));
     for (let i = 0; i <= t; i++) for (const [x, y, amount] of this.ticks[i].deposits) {
       const d = out.get(`${x},${y}`);
@@ -468,12 +466,12 @@ export class Analyst {
       for (const u of rec.units) {
         if (!inside(u[X], u[Y])) continue;
         put(u[X], u[Y], String.fromCharCode((u[KIND] ? 65 : 97) + u[FACTION]));
-        units.push(`${this.label(u[ID], t)} at (${u[X]},${u[Y]}): hp ${u[HP]}, ${u[KIND] ? `ore ${u[ORE]}, fuel ${u[FUEL]}` : `tank ${u[FUEL]}, ore ${u[ORE]}, cargo fuel ${u[CARGO_FUEL]}${u[TOWING] ? `, towing #${u[TOWING]}` : ''}, ${u[LINKED] ? 'in contact' : 'out of contact'}, runs ${this.design(u[PROGRAM])}`}`);
+        units.push(`${this.label(u[ID], t)} at (${u[X]},${u[Y]}): hp ${u[HP]}, ${u[KIND] ? `ore ${u[ORE]}, crystal ${u[CHARGE]}` : `battery ${u[CHARGE]} Wt, ore ${u[ORE]}, cargo crystal ${u[CARGO_CRYSTAL]}${u[TOWING] ? `, towing #${u[TOWING]}` : ''}, ${u[LINKED] ? 'in contact' : 'out of contact'}, runs ${this.design(u[PROGRAM])}`}`);
       }
       const fs = this.replay.header.factions;
       const head = [`Tick ${t}, cells x ${x0} to ${x1} (left to right), y ${y0} to ${y1} (top to bottom):`,
         ...grid.map((row, i) => `${String(y0 + i).padStart(3)} ${row.join('')}`),
-        `Legend: . open, # mountain, ~ water, $ ore, % fuel well, x wreck; a base is a capital and a bot a small letter: ${fs.map((f, i) => `${String.fromCharCode(65 + i)}/${String.fromCharCode(97 + i)} ${clip(f.name, 20)}`).join(', ')}. A cell shows the last thing listed below that stands on it.`,
+        `Legend: . open, # mountain, ~ water, $ ore, % crystal, x wreck; a base is a capital and a bot a small letter: ${fs.map((f, i) => `${String.fromCharCode(65 + i)}/${String.fromCharCode(97 + i)} ${clip(f.name, 20)}`).join(', ')}. A cell shows the last thing listed below that stands on it.`,
         `In it: ${plural(units.length, 'unit')}, ${plural(table.length, 'other thing')}.`];
       return this.page(head.join('\n'), [...units, ...table], a, 'Nothing but ground.');
     });
@@ -726,7 +724,7 @@ export class Analyst {
         if (p[HP] !== q[HP]) mark(id, 'hit points', t);
         if (p[FACTION] !== q[FACTION]) mark(id, 'owner', t);
         if (p[PROGRAM] !== q[PROGRAM] || p[FIRMWARE] !== q[FIRMWARE]) mark(id, 'program', t);
-        if (p[FUEL] !== q[FUEL] || p[ORE] !== q[ORE] || p[CARGO_FUEL] !== q[CARGO_FUEL]) mark(id, 'fuel or cargo', t);
+        if (p[CHARGE] !== q[CHARGE] || p[ORE] !== q[ORE] || p[CARGO_CRYSTAL] !== q[CARGO_CRYSTAL]) mark(id, 'charge or cargo', t);
         if (p[TOWING] !== q[TOWING] || p[LINKED] !== q[LINKED]) mark(id, 'tow or radio contact', t);
       }
       compare(per(want.rx, 0), per(got.rx, 0), 'radio heard', t);
@@ -836,7 +834,7 @@ function tool(name: string, description: string, schema: ReturnType<typeof obj>,
 /** The analyst's questions as tools, in a fixed order: hand `name`, `description` and `schema` to a model, and
  *  answer its call with `run(analyst, input)`. */
 export const ANALYST_TOOLS: AnalystTool[] = [
-  tool('match_summary', 'The match at a glance: factions and models, result, length, how many of each kind of event, each faction\'s economy over time (bots, ore, fuel, base hit points), first contacts, designs. Start here.', obj({}), (x, a) => x.summary(a)),
+  tool('match_summary', 'The match at a glance: factions and models, result, length, how many of each kind of event, each faction\'s economy over time (bots, ore, crystal, base hit points), first contacts, designs. Start here.', obj({}), (x, a) => x.summary(a)),
   tool('list_events', `What happened in a range of ticks, oldest first. Types: ${EVENT_TYPES.join(', ')}. Without a type, all but log and shot.`,
     obj({ from_tick: FROM_TICK, to_tick: TO_TICK, type: { type: ['string', 'array'], items: { type: 'string', enum: EVENT_TYPES }, description: 'One type, or a list of types.' }, faction: A_FACTION, unit: A_UNIT, from: FROM }), (x, a) => x.events(a)),
   tool('unit_life', 'One unit from first to last: built when and as what, owner, program, a sampled path, what it carried, damage taken and dealt, signals, how it ended. from_tick and to_tick narrow it to a stretch.',

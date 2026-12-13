@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { receive, amplitude, type Tx } from '../src/sim/radio';
 import { world, open, addDesign, run, logsOf, IDLE } from './helpers';
-import { txFuelCost, designStats } from '../src/config';
+import { PARTS, txCost, designStats } from '../src/config';
 import { BASIC } from './helpers';
 
 const tx = (from: number, x: number, y: number, ch: number, word: number, power: number): Tx => ({ from, x, y, ch, word, power });
@@ -56,21 +56,24 @@ describe('radio reception', () => {
 describe('radio in a match', () => {
   const SEND = (ch: number, power: number) => `export function tick(): void { if (now() == 0) transmit(${ch}, 0x1234, ${power}); }`;
   const HEAR = (ch: number) => `export function tick(): void { listen(${ch}); for (let i = 0; i < radioCount(); i++) log(now().toString() + " " + radioChannel(i).toString() + " " + radioWord(i).toString() + " " + radioBearing(i).toString()); }`;
-  it('delivers next tick to bots tuned to the channel, and costs fuel by power', async () => {
+  it('delivers next tick to bots tuned to the channel, and costs energy by power', async () => {
     const m = world(open(30, 10));
     const s = m.spawn(0, await addDesign(m, 0, SEND(3, 5)), 10, 5);
     const big = m.spawn(0, await addDesign(m, 0, SEND(5, 13), { antenna: 3 }), 10, 7);
     const on = m.spawn(1, await addDesign(m, 1, HEAR(3)), 14, 5);
     const off = m.spawn(1, await addDesign(m, 1, HEAR(2)), 14, 4);
     const far = m.spawn(1, await addDesign(m, 1, HEAR(3)), 16, 5);
-    const f0 = s.fuel, b0 = big.fuel;
+    m.setCharge(s, 200); m.setCharge(big, 500);
+    const cost = (u: typeof s, from: number) => from + 2 * PARTS.plant.watts[1] - m.chargeOf(u); // two ticks of plant, less what the program took
     const recs = run(m, 2);
     expect(logsOf(recs, on.id)).toEqual([`1 3 ${0x1234} 12`]);
     expect(logsOf(recs, off.id)).toEqual([]);
     expect(logsOf(recs, far.id)).toEqual([]);
-    expect(f0 - s.fuel).toBe(txFuelCost(5));
-    expect(b0 - big.fuel).toBe(txFuelCost(13));
-    expect(txFuelCost(13)).toBeGreaterThan(txFuelCost(5));
+    expect(cost(s, 200) - txCost(5)).toBeGreaterThanOrEqual(0);
+    expect(cost(s, 200) - txCost(5)).toBeLessThan(5);
+    expect(cost(big, 500) - txCost(13)).toBeGreaterThanOrEqual(0);
+    expect(cost(big, 500) - txCost(13)).toBeLessThan(5);
+    expect(txCost(13)).toBeGreaterThan(txCost(5));
     expect(recs[0].tx).toContainEqual([s.id, 3, 0x1234, 5]);
     expect(recs[0].rx.some((r) => r[0] === on.id && r[2] === 0x1234)).toBe(true);
   });
@@ -80,7 +83,7 @@ describe('radio in a match', () => {
     const mute = m.spawn(0, await addDesign(m, 0, SEND(3, 5), { antenna: 0 }), 10, 3);
     const recs = run(m, 1);
     expect(recs[0].tx).toEqual([[s.id, 3, 0x1234, designStats(BASIC).txRange]]);
-    expect(mute.fuel).toBe(designStats(BASIC).tank);
+    expect(m.chargeOf(mute)).toBe(designStats(BASIC).battery - 1); // a few program steps, and no transmission
   });
   it('a base hears every channel and keeps a log for its agent', async () => {
     const m = world(open(30, 10));

@@ -84,8 +84,8 @@ Evidence is a list of short lines, each one fact a reader could look up, with it
 - Authentication: how a bot decides that an order is really from its own side (a key, a signature, a counter, touch only), and whether anyone tested or broke it.
 - Deception: forged or replayed words, jamming, decoys, bots taken over by flashing, false statements between agents. Say who was fooled and show that they were: the bot that obeyed, the agent that believed.
 - Diplomacy: offers, deals, threats and betrayals in the direct messages, and whether each side then did what it said.
-- Economy: who got ore and fuel flowing and when, wells won and lost, a stockpile nobody spent, a factory that stopped.
-- Combat: the fights that decided something, and why they went as they did (numbers, range, fuel, position, who saw whom first).
+- Economy: who got ore and crystal flowing and when, deposits won and lost, a stockpile nobody spent, a factory that stopped.
+- Combat: the fights that decided something, and why they went as they did (numbers, range, battery charge, position, who saw whom first).
 - Bugs: programs that trapped, ran out of steps, jammed in a queue, starved beside a full base or obeyed the wrong thing. Find the line.
 - Turning points: the few moments after which the result was no longer in doubt.
 
@@ -108,7 +108,7 @@ The cut is for someone who will watch for a few minutes and never open the explo
 - Camera: {"fit":"map"} for the whole map; {"fit":{"x","y","width","height"}} for a region; {"x","y","zoom"} to centre on a cell; {"follow": unit id, "zoom"} to stay with one bot. Zoom is ${SHOT_LIMITS.zoomMin} to ${SHOT_LIMITS.zoomMax}; around 1 shows a wide area, 2 to 4 a skirmish or a single bot.
 - angle says where the camera stands; leave it out for the plain view from the south. The map is in 3D: {"tilt": 30} comes down low for a fight or a base under attack, {"tilt": 80} looks almost straight down to read positions, {"yaw": 90} looks east along a column on the move. {"turn": 60} goes slowly round its point over the shot, which suits a still or a slow shot of one place; keep turns gentle (under about 30 degrees for each 5 seconds) and use them rarely. Most shots need no angle at all.
 - view draws the map as one faction saw it (its number) instead of the truth. Use it when the point is what a side could not see: the army it walked into, the well it never found. Say in the narration whose eyes these are.
-- select opens a unit's inspector (its fuel, cargo, radio and program) beside the map. Use it when the narration is about what one bot heard or was running.
+- select opens a unit's inspector (its charge, cargo, radio and program) beside the map. Use it when the narration is about what one bot heard or was running.
 - notes lists the ids of notes to show while the shot plays. Attach the note that the shot illustrates.
 - Narration is a caption of at most ${SHOT_LIMITS.narration} characters, shown for the length of the shot. Write it to be read in the time the shot lasts: a reader needs about ${MS_PER_CHARACTER} ms a character, so a ${Math.round(4000 / MS_PER_CHARACTER)}-character line needs 4 seconds. A shot whose ticks run out before its narration can be read waits on its last frame until it can (and no shot is shorter than ${SHOT_MIN_MS / 1000} seconds); add_shot tells you when that happens, so shorten the line, slow the shot or lengthen its stretch. Present tense, plain words, names not numbers where there is a name. Leave a shot's narration empty ("") if the picture needs no words.
 - add_shot puts a shot at the end, or at "position" (from 1). edit_shot changes or moves one, remove_shot takes one out, and list_shots shows every shot's length and where the running total stands. Check with the tools that a unit you follow or select is alive in the shot's ticks (unit_life) and that the cells you point the camera at are where the action is (map_at).

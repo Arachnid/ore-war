@@ -131,7 +131,7 @@ export class Scene {
 
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh);
     for (const d of this.model.map.deposits) {
-      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
+      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
       s.rotation.y = hash(d.x, d.y) * Math.PI * 2;
       s.castShadow = true;
@@ -373,7 +373,7 @@ export class Scene {
       if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
-      const material = u.kind === 'bot' && u.fuel === 0 ? this.dim : this.lit; // out of fuel: dulled
+      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.lit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
@@ -637,9 +637,9 @@ export class Scene {
         g.fill(); g.stroke();
       };
       if (u.ore > 0) badge(-11, -5, css(COLOURS.ore), false);
-      if (u.cargoFuel > 0) badge(11, -5, css(COLOURS.fuel), false);
+      if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
-      if (u.fuel === 0) badge(-4, -5, '#ef4444', true);
+      if (u.charge === 0) badge(-4, -5, '#ef4444', true);
       if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {

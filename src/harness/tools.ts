@@ -1,7 +1,7 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designStats, RULES, type Rules } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
 import { practiceMap } from './practice';
 import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
@@ -212,7 +212,7 @@ export class ToolExecutor {
     const s = designStats(d.parts!);
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
-    return `"${d.name}": cost ${d.cost} ore, ${s.hp} hp, tank ${s.tank}, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+    return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
 
@@ -417,7 +417,7 @@ export class ToolExecutor {
           const id = this.idOf(d);
           for (let i = 0; i < (count as number); i++) { const bad = this.send({ t: 'build', faction: this.link!.faction, designId: id, ...x.cmd }); if (bad) return bad; }
           const f = this.link!.match.state.factions[this.link!.faction];
-          return ok(`queued ${count} × "${d.name}"${x.said} (${d.cost} ore each). Queue length is now ${f.queue.length}.`);
+          return ok(`queued ${count} × "${d.name}"${x.said} (${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''} each). Queue length is now ${f.queue.length}.`);
         },
       },
       {
@@ -456,14 +456,14 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'scrap', description: `Break up one of your bots that is next to your base. The base gets ${RULES.scrapPct}% of the bot's build cost back in ore, plus its cargo and the fuel in its tank. The bot is gone for good and leaves no wreck.`, schema: obj({ unit: INT }, ['unit']) },
+        def: { name: 'scrap', description: `Break up one of your bots that is next to your base. The base gets ${RULES.scrapPct}% of the bot's build cost back in ore, plus its cargo. The bot is gone for good and leaves no wreck.`, schema: obj({ unit: INT }, ['unit']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const { match, faction } = this.link!;
           const u = this.dockedBot(a.unit), base = match.unit(match.state.factions[faction].baseId);
           if (!u || !base) return err(NOT_DOCKED);
-          const ore = base.ore, fuel = base.fuel;
-          return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.fuel - fuel} fuel back to the base`);
+          const ore = base.ore, crystal = base.crystal;
+          return this.send({ t: 'scrap', faction, unitId: u.id }) ?? ok(`unit ${u.id} scrapped: ${base.ore - ore} ore and ${base.crystal - crystal} crystal back to the base`);
         },
       },
       {
@@ -517,7 +517,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck, or a dry bot, delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);

@@ -11,7 +11,7 @@ describe('loadMap', () => {
     expect(m.width).toBe(48);
     expect(m.sites.length).toBeGreaterThanOrEqual(4);
     expect(m.deposits.some((d) => d.kind === 'ore')).toBe(true);
-    expect(m.deposits.some((d) => d.kind === 'fuel')).toBe(true);
+    expect(m.deposits.some((d) => d.kind === 'crystal')).toBe(true);
   });
   it.each(['ridge-four', 'highlands'])('the shipped map %s gives every starting site the same surroundings', (name) => {
     // A quarter turn about the centre takes site i to site i + 1 and leaves terrain and deposits where they were.

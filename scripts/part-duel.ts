@@ -3,14 +3,14 @@
 // usage: npx tsx scripts/part-duel.ts <parts-a-json> <parts-b-json> [ore=1500] [fights=20] [parts-patch-json={}]
 //   Parts left out of a design take FIGHTER below. parts-patch patches PARTS for the run, as scripts/outcomes.ts does:
 //   npx tsx scripts/part-duel.ts '{"weapon":1}' '{"weapon":2}' 1800 8 '{"weapon":{"cost":[0,20,60]}}'
-// Fuel is kept out of it (every bot gets the biggest tank, and no fight outlasts one): this measures ore prices only.
+// Energy is kept out of it as far as it can be (every bot gets the biggest plant and battery): this measures ore prices only.
 import { fileURLToPath } from 'node:url';
 import { PARTS, designCost, type Parts } from '../src/config';
 import { compileProgram } from '../src/bot/compile';
 import { loadMap } from '../src/sim/map';
 import { Match } from '../src/sim/sim';
 
-export const FIGHTER: Parts = { drive: 2, tank: 3, solar: 0, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 };
+export const FIGHTER: Parts = { drive: 2, plant: 3, battery: 3, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 };
 const W = 44, H = 30, TICKS = 600;
 
 const program = (range: number) => `
