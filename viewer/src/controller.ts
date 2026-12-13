@@ -1,13 +1,17 @@
 // Everything the viewer can be told to do. The on-screen controls call only this,
 // so a script (or later, a commentary agent) can drive the viewer the same way.
-import type { Inspection, ResimSource } from './resim-client';
+import type { FactionSight, Inspection, ResimSource } from './resim-client';
 
 import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
 
 export interface Camera { x: number; y: number; zoom: number } // x, y: the map cell at the centre of the view
+/** Whose eyes the map is drawn through: the truth, or one faction (by number) with fog over what it did not know. */
+export type MapView = 'truth' | number;
 export interface ViewState {
+  /** The truth, or one faction's view of the match. Independent of the agent panel's tab. */
+  view: MapView;
   tick: number; playing: boolean; speed: number; camera: Camera; selected: number | null;
   /** The memory and source inspector is open (on the selected unit). */
   inspector: boolean;
@@ -32,8 +36,9 @@ export class Controller {
   /** The agent feed panel. Replaced (never mutated) on each change, so a reader can tell a new request from an old one. */
   agent: AgentPanelState = { open: false, view: 0, focus: null };
 
-  constructor(readonly length: number, camera: Camera) {
-    this.state = { tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
+  /** `factions`: how many the replay has, so that setView can refuse one that is not there. */
+  constructor(readonly length: number, camera: Camera, readonly factions = Infinity) {
+    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
@@ -73,6 +78,26 @@ export class Controller {
     if (!this.resim) return Promise.reject(new Error('re-simulation is not available'));
     if (unitId === null) return Promise.resolve(null);
     return this.resim.inspect(Math.max(0, Math.min(this.last(), Math.round(frame))), unitId);
+  }
+
+  /** Draw the map as the truth, or as one faction knew it (see `factionView`). Anything else is ignored. */
+  setView(view: MapView): void {
+    if (view !== 'truth' && !(Number.isInteger(view) && view >= 0 && view < this.factions)) return;
+    if (view === this.state.view) return;
+    this.state.view = view;
+    this.changed();
+  }
+  /** Step through the views: truth, faction 0, faction 1, … and round again (the `v` key). */
+  cycleView(): void {
+    const v = this.state.view, next = v === 'truth' ? 0 : v + 1;
+    this.setView(Number.isFinite(this.factions) && next >= this.factions ? 'truth' : next);
+  }
+  /** What a faction knew and could see at a frame, re-simulated: by default the faction whose view is shown, now.
+   *  Null when the view is the truth and no faction is named. */
+  factionView(faction: MapView = this.state.view, frame: number = this.state.tick): Promise<FactionSight | null> {
+    if (!this.resim) return Promise.reject(new Error('re-simulation is not available'));
+    if (faction === 'truth') return Promise.resolve(null);
+    return this.resim.factionView(Math.max(0, Math.min(this.last(), Math.round(frame))), faction);
   }
 
   /** Give the controller the replay's timeline events (see timeline.ts), so it can list and jump to them. */

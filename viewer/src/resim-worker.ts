@@ -9,6 +9,11 @@ let engine: Resim | null = null;
 let checking = 0; // the tick the background check has reached
 const queue: Request[] = [];
 let busy = false;
+// Requests come first. While they keep coming (a faction's view during playback asks several times a second) the
+// background check waits, so that the engine is not thrown back and forth between the two places; the ticks
+// playback passes are checked as it goes. The check carries on once no request has come for QUIET ms.
+const QUIET = 250;
+let lastRequest = -Infinity;
 
 function post(r: Reply): void {
   const port = self as unknown as Worker;
@@ -22,6 +27,7 @@ function pump(): void {
     busy = false;
     const req = queue.shift();
     if (req) {
+      lastRequest = performance.now();
       if (req.op === 'load') {
         try {
           engine = new Resim(parseReplay(new Uint8Array(req.bytes)));
@@ -29,6 +35,9 @@ function pump(): void {
           post({ kind: 'result', id: req.id, ok: true, value: engine.status() });
         } catch (e) { post({ kind: 'result', id: req.id, ok: false, error: (e as Error).message }); }
       } else post(handle(engine, req));
+    } else if (engine && checking < engine.length && performance.now() - lastRequest < QUIET) {
+      setTimeout(pump, QUIET / 5); // look again shortly
+      return;
     } else if (engine && checking < engine.length) {
       checking = Math.min(engine.length, checking + SLICE);
       engine.seekTick(checking);

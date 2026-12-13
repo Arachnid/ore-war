@@ -200,6 +200,86 @@ describe('viewer', () => {
     expect(Math.abs((await tick()) - 300)).toBeLessThan(5);
   });
 
+  it('switches between the truth and a faction\'s view: fog, and nothing drawn that the faction could not see', async () => {
+    const arena = <T>(body: string) => page.evaluate(`(() => { const a = window.__arena; ${body} })()`) as Promise<T>;
+    const settled = () => page.waitForFunction(() => {
+      const a = (window as any).__arena, now = a.sight.now(), d = a.scene.drawn();
+      return !now.waiting && now.lag === 0 && d.view === a.controller.state.view && d.fog === (d.view !== 'truth');
+    });
+    await arena(`a.controller.pause(); a.controller.goTo(550); a.controller.select(null); a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
+    await settled();
+    const all = await arena<number[]>(`return a.model.units(550).map((u) => u.id).sort((x, y) => x - y);`);
+    let d = await arena<any>(`return a.scene.drawn();`);
+    expect(d).toMatchObject({ view: 'truth', fog: false, hiddenUnits: [], ghosts: [] });
+    expect(d.units).toEqual(all);
+
+    // Through the controller, as a commentary script would.
+    await arena(`a.controller.setView(0);`);
+    await settled();
+    await page.waitForTimeout(100);
+    d = await arena<any>(`return a.scene.drawn();`);
+    expect(d).toMatchObject({ view: 0, fog: true, waiting: false, lag: 0 });
+    // Units of other factions further from every unit of faction 0 than anything can see: they must not be drawn.
+    const facts = await arena<{ far: number[]; base: number; mine: number[]; depositsTruth: number; fogChild: boolean }>(`
+      const units = a.model.units(550), own = units.filter((u) => u.faction === 0);
+      const reach = Math.max(...own.map((u) => a.model.sight(u)));
+      return {
+        far: units.filter((u) => u.faction !== 0 && own.every((o) => Math.hypot(o.x - u.x, o.y - u.y) > reach)).map((u) => u.id),
+        base: own.find((u) => u.kind === 'base').id, mine: own.filter((u) => u.linked).map((u) => u.id),
+        depositsTruth: a.model.deposits(550).filter((x) => x.amount > 0).length,
+        fogChild: a.scene.app.stage.children[0].children.some((c) => c.label === 'fog' && c.visible),
+      };`);
+    expect(facts.far.length).toBeGreaterThan(3);
+    for (const id of facts.far) { expect(d.hiddenUnits).toContain(id); expect(d.units).not.toContain(id); }
+    expect(d.units).toContain(facts.base);
+    for (const id of facts.mine) expect(d.units).toContain(id);
+    expect([...d.units, ...d.hiddenUnits].sort((x: number, y: number) => x - y)).toEqual(all);
+    expect(facts.fogChild).toBe(true);
+    expect(d.deposits.length).toBeGreaterThan(0);
+    expect(d.deposits.length).toBeLessThan(facts.depositsTruth);
+    // It is the re-simulated view that is drawn.
+    const sight = await arena<any>(`return a.controller.factionView().then((s) => ({ units: s.units, ghosts: s.ghosts.map((g) => g.id), frame: s.frame, unknown: s.known.filter((k) => !k).length }));`);
+    expect(sight.frame).toBe(550);
+    expect(d.units).toEqual(sight.units);
+    expect(d.ghosts.map((g: any) => g.id)).toEqual(sight.ghosts);
+    expect(sight.unknown).toBeGreaterThan(100);
+    // A click where a hidden unit stands selects nothing.
+    const at = await arena<{ x: number; y: number }>(`const u = a.model.unit(550, ${facts.far[0]}); return a.scene.screenOf(u.x, u.y);`);
+    await page.mouse.click(at.x, at.y);
+    expect(await arena(`return a.controller.state.selected;`)).toBeNull();
+    const note = await page.locator('#viewnote').innerText();
+    expect(note).toMatch(/As red knew it/);
+    await page.screenshot({ path: join(root, 'out/viewer-faction-view.png') });
+
+    // The buttons and the key do the same, and leave the agent panel alone.
+    await page.locator('#views button[data-view="1"]').click();
+    expect(await arena(`return a.controller.state.view;`)).toBe(1);
+    await settled();
+    expect(await page.locator('#views button.on').innerText()).toMatch(/blue/);
+    expect(await page.locator('#viewnote').innerText()).toMatch(/As blue knew it/);
+    expect((await arena<any>(`return a.scene.drawn();`)).units).not.toEqual(d.units);
+    await page.keyboard.press('v');
+    expect(await arena(`return a.controller.state.view;`)).toBe(2);
+    expect(await arena(`return a.controller.agent.open;`)).toBe(false);
+    // Playing in a faction's view keeps up: the view drawn is never far from the tick shown.
+    await arena(`a.controller.setSpeed(4); a.controller.goTo(300); a.controller.play();`);
+    await page.waitForFunction(() => (window as any).__arena.controller.state.tick > 330);
+    await arena(`a.controller.pause(); a.controller.setSpeed(1);`);
+    await settled();
+    await page.locator('#views button[data-view="truth"]').click();
+    await settled();
+    d = await arena<any>(`return a.scene.drawn();`);
+    expect(d).toMatchObject({ view: 'truth', fog: false, hiddenUnits: [], ghosts: [] });
+    expect(await page.locator('#viewnote').isHidden()).toBe(true);
+
+    // A link can open in a faction's view; the agent panel's tab is its own choice.
+    await page.goto(`${url}?t=550&view=1&agent=0`);
+    await page.waitForFunction(() => (window as any).__arena?.ready === true);
+    expect(await arena(`return [a.controller.state.view, a.controller.agent.view, a.controller.agent.open];`)).toEqual([1, 0, true]);
+    await settled();
+    expect((await arena<any>(`return a.scene.drawn();`)).fog).toBe(true);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {

@@ -20,6 +20,10 @@
 //   r.inspect(frame, id): Inspection | null
 //                            one unit or wreck at a frame: its program and source, firmware, module-level
 //                            variables and 64 KB memory, with what changed since the frame before
+//   r.factionView(frame, faction): FactionSight
+//                            what one faction knew and could see at a frame (see faction.ts): cells known and in
+//                            sight, the units and wrecks in sight, its own bots out of contact where it last knew
+//                            them, deposits with the amounts it last saw
 //   r.status(): ResimStatus  hash checks so far (and any mismatch), snapshots kept
 //   r.verifyAll(): ResimStatus  run to the end, checking every hash
 //
@@ -40,11 +44,17 @@ import { loadMap } from '../sim/map';
 import { Match, type MatchSnapshot } from '../sim/sim';
 import { stateHash } from '../sim/hash';
 import type { Command, Unit } from '../sim/types';
+import { FactionView } from '../harness/observe';
+import { factionSight, restoreView, snapshotView, type FactionSight, type ViewSnapshot } from './faction';
 import { b64decode, type DesignLine, type Replay } from './format';
+
+export type { FactionSight };
 
 export interface ResimOptions {
   /** Ticks between snapshots; 0 keeps none (every backward seek runs from tick 0). Default 100. */
   snapshotEvery?: number;
+  /** Keep each faction's view (what its agent could be told) in step with the match, for `factionView`. Default true. */
+  views?: boolean;
 }
 export interface HashMismatch { tick: number; want: string; got: string }
 export interface ResimStatus {
@@ -94,9 +104,14 @@ export class Resim {
   private mismatches: HashMismatch[] = [];
   private snapshotProblem: string | null = null;
   private cache = new Map<string, Look | null>();
+  /** One per faction, tracked after every tick as the harness does; empty when views are off. */
+  private views: FactionView[] = [];
+  private viewSnaps = new Map<number, ViewSnapshot[]>(); // by tick, beside `snaps`
+  private tracking: boolean;
 
   constructor(readonly replay: Replay, opts: ResimOptions = {}) {
     this.length = replay.ticks.length;
+    this.tracking = opts.views ?? true;
     this.every = Math.max(0, Math.floor(opts.snapshotEvery ?? 100));
     for (const c of replay.cmds) { const l = this.cmds.get(c.tick) ?? []; l.push(c.commands); this.cmds.set(c.tick, l); }
     this.hashes = new Map(replay.hashes.map((x) => [x.t, x.h]));
@@ -104,7 +119,7 @@ export class Resim {
     this.designs.forEach((d, i) => { if (d.id !== i) throw new Error(`the replay's designs are not numbered 0 to ${this.designs.length - 1}`); });
     this.wasm = this.designs.map((d) => b64decode(d.wasm));
     this.fresh();
-    if (this.every) this.snaps.push(this.match.snapshot());
+    if (this.every) { this.snaps.push(this.match.snapshot()); this.viewSnaps.set(0, this.views.map(snapshotView)); }
   }
 
   get tick(): number { return this.match.state.tick; }
@@ -115,6 +130,7 @@ export class Resim {
     const h = this.replay.header;
     this.match = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules });
     this.designs.forEach((d, i) => this.match.registerDesign({ faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: this.wasm[i] }));
+    this.views = this.tracking ? h.factions.map((_f, i) => new FactionView(i)) : [];
   }
 
   /** Run one tick: its recorded commands, in order, then the tick itself. */
@@ -122,6 +138,7 @@ export class Resim {
     const m = this.match;
     for (const c of this.cmds.get(m.state.tick) ?? []) m.apply(c);
     m.tick();
+    for (const v of this.views) v.track(m);
     const t = m.state.tick;
     if (t > this.checkedTo) {
       this.checkedTo = t;
@@ -137,6 +154,7 @@ export class Resim {
       let i = this.snaps.length;
       while (i > 0 && this.snaps[i - 1].tick > t) i--;
       this.snaps.splice(i, 0, s);
+      this.viewSnaps.set(t, this.views.map(snapshotView));
     }
   }
 
@@ -151,8 +169,9 @@ export class Resim {
         try {
           if (!from) throw new Error('no snapshot');
           this.match.restore(from);
+          this.views = this.viewSnaps.get(from.tick)!.map((v, i) => restoreView(i, v));
         } catch (e) {
-          if (from) { this.snapshotProblem = `a snapshot could not be restored (${(e as Error).message}); seeking back now runs from the start`; this.snaps = []; this.every = 0; }
+          if (from) { this.snapshotProblem = `a snapshot could not be restored (${(e as Error).message}); seeking back now runs from the start`; this.snaps = []; this.viewSnaps.clear(); this.every = 0; }
           this.fresh();
         }
       }
@@ -163,6 +182,16 @@ export class Resim {
 
   /** The match as the viewer's frame `f` shows it: after tick f has run. */
   seekFrame(f: number): Match { return this.seekTick(Math.max(0, Math.min(this.length - 1, Math.floor(f))) + 1); }
+
+  /** What one faction knew and could see as frame `frame` shows it: its map, what is in sight of its base and linked
+   *  bots, its own bots out of contact at their last known position, and deposits as it last saw them. Built by the
+   *  harness's own FactionView, so it is what the agent's report at that tick would be drawn from. Moves the engine. */
+  factionView(frame: number, faction: number): FactionSight {
+    if (!this.tracking) throw new Error('this re-simulation was started without faction views');
+    if (!Number.isInteger(faction) || faction < 0 || faction >= this.replay.header.factions.length) throw new Error(`there is no faction ${faction}`);
+    const m = this.seekFrame(frame); // a seek back replaces the views, so they are read after it
+    return factionSight(m, this.views[faction]);
+  }
 
   /** Run to the end, checking every hash on the way. */
   verifyAll(): ResimStatus { this.seekTick(this.length); return this.status(); }
