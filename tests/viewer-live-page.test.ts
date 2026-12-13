@@ -29,6 +29,9 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz' || path === '/api/matches/abc/replay') { res.writeHead(200); res.end(readFileSync(replay)); return; }
+    // The hosted API's status for two matches: `abc` still running (but this server has no stream), `over` finished.
+    const status = path === '/api/matches/abc' ? 'running' : path === '/api/matches/over' ? 'done' : null;
+    if (status) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: path.slice(13), status, replayUrl: '/api/matches/abc/replay', error: null })); return; }
     const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
     if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
@@ -155,8 +158,8 @@ describe('viewer, live', () => {
     expect(errors).toEqual([]);
   });
 
-  it('?match= asks the API on the same origin, and falls back to the finished replay when there is no stream', async () => {
-    // This server has no WebSocket: the live stream cannot be had, as for a match long over.
+  it('a hosted match: asks the API on the same origin, and falls back to the replay when there is no stream', async () => {
+    // This server has no WebSocket: the live stream cannot be had, as when a match ended a moment ago and the server has let go of its events.
     const asked: string[] = [];
     page.on('websocket', (ws) => asked.push(ws.url()));
     await page.goto(`${url}?match=abc`);
@@ -166,5 +169,18 @@ describe('viewer, live', () => {
     expect(await arena('a.controller.live')).toBeNull();
     expect(await arena('a.model.length')).toBe(400);
     expect(await page.locator('#live').isVisible()).toBe(false);
+  });
+
+  it('a hosted match that is over opens on its replay without asking for a stream; one that does not exist says so', async () => {
+    const asked: string[] = [];
+    page.on('websocket', (ws) => asked.push(ws.url()));
+    await page.goto(`${url}?match=over`);
+    await until('a.ready === true');
+    expect(await arena('[a.live, a.model.length]')).toEqual([null, 400]);
+    expect(asked).toEqual([]);
+    await page.goto(`${url}?match=nothing`);
+    await page.waitForSelector('#message:not([hidden])');
+    expect(await page.locator('#message').innerText()).toBe('There is no match at this address.');
+    expect(asked).toEqual([]);
   });
 });

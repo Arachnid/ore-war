@@ -1,46 +1,43 @@
 // Small pure helpers for what the gallery shows.
-import type { MatchSummary, SpendJson } from './api';
+import type { FactionSpend, MatchInfo } from './api';
 
 export function ordinal(n: number): string {
   const t = n % 100, u = n % 10;
   return `${n}${t >= 11 && t <= 13 ? 'th' : u === 1 ? 'st' : u === 2 ? 'nd' : u === 3 ? 'rd' : 'th'}`;
 }
 
-/** "1st", or "1st=" when another faction shares the place (a draw). Empty when the faction has no place yet. */
+/** A place as the API gives it (0 best) in words: "1st", or "1st=" when another faction shares it (a draw).
+ *  Empty when the faction has no place yet. */
 export function placeLabel(place: number | null | undefined, all: readonly (number | null | undefined)[]): string {
-  if (typeof place !== 'number' || !Number.isInteger(place) || place < 1) return '';
-  return ordinal(place) + (all.filter((p) => p === place).length > 1 ? '=' : '');
+  if (typeof place !== 'number' || !Number.isInteger(place) || place < 0) return '';
+  return ordinal(place + 1) + (all.filter((p) => p === place).length > 1 ? '=' : '');
 }
 export const placeLabels = (places: readonly (number | null | undefined)[]): string[] => places.map((p) => placeLabel(p, places));
 
-/** Adds up a spend figure in any of the shapes the API may use. `partial`: some faction's cost is not known. */
-export function spendTotal(spend: SpendJson | undefined): { usd: number | null; partial: boolean } {
-  if (spend === undefined || spend === null) return { usd: null, partial: false };
-  if (typeof spend === 'number') return { usd: Number.isFinite(spend) ? spend : null, partial: false };
-  const parts = (Array.isArray(spend) ? spend : Object.values(spend)).map((v) => (v && typeof v === 'object' ? v.usd ?? null : v));
-  const known = parts.filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+/** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
+export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
+  const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
   if (!known.length) return { usd: null, partial: false };
-  return { usd: known.reduce((a, b) => a + b, 0), partial: known.length < parts.length };
+  return { usd: known.reduce((a, b) => a + b, 0), partial: known.length < spend!.length };
 }
 
 export function formatUsd(usd: number): string { return `$${usd.toFixed(2)}`; }
 /** "$1.23", "$1.23+" when some of it is unknown, "–" when none of it is known. */
-export function spendLabel(spend: SpendJson | undefined): string {
+export function spendLabel(spend: readonly FactionSpend[] | null | undefined): string {
   const t = spendTotal(spend);
   return t.usd === null ? '–' : formatUsd(t.usd) + (t.partial ? '+' : '');
 }
 
 /** The date a match is listed under: when it finished, or else when it was made. Null when neither parses. */
-export function matchDate(m: Pick<MatchSummary, 'created' | 'finished'>): Date | null {
+export function matchDate(m: Pick<MatchInfo, 'created' | 'finished'>): Date | null {
   for (const v of [m.finished, m.created]) {
-    if (v === undefined || v === null || v === '') continue;
-    const d = new Date(v);
-    if (!Number.isNaN(d.getTime())) return d;
+    const d = typeof v === 'number' ? new Date(v) : null;
+    if (d && !Number.isNaN(d.getTime())) return d;
   }
   return null;
 }
 
-export function ticksLabel(m: Pick<MatchSummary, 'ticks' | 'tickCap'>): string {
+export function ticksLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
   if (typeof m.ticks !== 'number') return '–';
   return m.ticks.toLocaleString('en-US') + (typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : '');
 }
