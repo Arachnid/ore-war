@@ -24,6 +24,13 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-13: setups kept in git repositories (dev box step 1)
+
+- **One source file per design for now.** A design names one `.ts` file in `orewar.json`, compiled as today with the arena's definitions in front. Imports between files would need the compiler to see the arena's definitions as a library, which is a change of its own; to revisit once agents work in their repositories.
+- **Layout written by `arena repo-init`:** `orewar.json`, `bots/<name>.ts`, `base/<name>.ts`, `tests/<name>.ts`, `NOTES.md`. Only the manifest's paths count, so players can reorganise.
+- **A repository inside another gets its own `.git`**, so `repo-init` never commits into the repository around it.
+- Spec: `docs/superpowers/specs/2026-12-13-agent-devbox.md`.
+
 ## 2026-12-13: base hit points after power and crystal
 
 ### 600 to 1,000

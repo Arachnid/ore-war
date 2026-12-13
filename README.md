@@ -264,6 +264,7 @@ Copy `examples/models.json` and edit it. Each faction has:
 | `apiKeyEnv` | With `baseUrl` only: the name of the environment variable that holds that server's key, if it wants one. Keys are never read from the config file and never written to a replay. |
 | `vision` | `true` sends the map image as well as the table. |
 | `prep` | Path of this model's prep file. Default: `prep-<name>.json` in the output folder. |
+| `repo`, `ref` | A git repository holding this faction's setup, relative to the config, and the commit to play (branch, tag or id; default `HEAD`). Used instead of a prep file. The game reads `orewar.json` and the sources at that commit and compiles them itself, so only committed work plays. `arena repo-init <dir> [--from prep.json]` writes the example setup, or a prep file's, into a new repository. |
 | `instructions` | Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants; recorded in the replay header. See `examples/ab-match.json`. |
 | `effort` | `low`, `medium` or `high`, sent as `reasoning_effort`. Left out by default: some models refuse it together with tools. |
 | `maxTokensParam` | With `baseUrl` only: `max_tokens` for servers that do not know `max_completion_tokens`. |

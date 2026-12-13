@@ -12,6 +12,7 @@ import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './har
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
+import { RepoError, gitSnapshot, prepFromRepo, writeRepo } from './harness/repo';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep, runRevision } from './harness/prep';
 import { revisionBrief } from './harness/revise';
@@ -36,6 +37,10 @@ export interface FactionConfig extends EndpointConfig {
   name: string;
   /** Prep file path, relative to the config. Default: <out>/prep-<name>.json */
   prep?: string;
+  /** A git repository holding the faction's setup (orewar.json), relative to the config. Used instead of a prep file. */
+  repo?: string;
+  /** The commit of `repo` to play: a branch, tag or commit id. Default HEAD. */
+  ref?: string;
   /** Extra system-prompt text for this faction alone, in prep and in matches. For comparing prompt variants. */
   instructions?: string;
   /** US dollars per million tokens, for the spend report. Known models have a built-in price. */
@@ -96,6 +101,9 @@ const USAGE = `Usage:
                                                                      pairs count towards the model ratings; signs in to
                                                                      the site's Cloudflare Access with the service token
                                                                      in ORE_WAR_ACCESS_CLIENT_ID and _SECRET
+  arena repo-init <dir> [--from <prep.json>]                          write a setup (the examples, or a prep file's) into a
+                                                                     git repository a faction can play with "repo" in
+                                                                     its config, and commit it
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
   arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
@@ -174,6 +182,24 @@ const MAX_PREPS = 9;
 const numbered = (path: string, k: number): string => { const ext = extname(path); return `${path.slice(0, path.length - ext.length)}-${k}${ext}`; };
 const prepPath = (f: FactionConfig, dir: string, out: string) => (f.prep ? resolve(dir, f.prep) : join(out, `prep-${f.name}.json`));
 
+/** A faction's setup read from a git repository; a repository the game cannot read is the user's error to fix. */
+async function repoPrep(dir: string, ref: string | undefined, model: string): Promise<PrepFile> {
+  try { return await prepFromRepo(gitSnapshot(dir, ref), model); } catch (e) {
+    if (e instanceof RepoError) throw new UserError(e.message);
+    throw e;
+  }
+}
+
+/** `arena repo-init <dir> [--from prep.json]`: a git repository holding the example setup, or a prep file's. */
+async function repoInit(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  if (!args[0]) throw new UserError('usage: arena repo-init <dir> [--from prep.json]');
+  const file = flags.from ? readPrep(resolve(flags.from)) : (await Library.withExamples()).toFile('examples');
+  mkdirSync(args[0], { recursive: true });
+  const commit = writeRepo(args[0], file, flags.from ? `Setup from ${basename(flags.from)}` : 'Example setup');
+  log(`wrote ${args[0]} at commit ${commit}`);
+  return 0;
+}
+
 async function run(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const { cfg, dir, map, rules, out, seed } = loaded(args[0], flags);
   const oneShot = flags['one-shot'] !== undefined ? flags['one-shot'] !== 'false' : !!cfg.oneShot;
@@ -185,13 +211,19 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     const adapter = adapterFor(f, `faction "${f.name}"`, gateway, secrets);
     const p = prepPath(f, dir, out);
     let prep: PrepFile | null = null;
-    if (existsSync(p)) prep = readPrep(p);
+    if (f.repo) { /* read below, once every faction is set up */ }
+    else if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
       name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
       makeAgent: (system) => new LlmAgent(adapter, { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });
+  for (const [i, f] of cfg.factions.entries()) {
+    if (!f.repo || f.adapter === 'scripted') continue;
+    factions[i].prep = await repoPrep(resolve(dir, f.repo), f.ref, f.model!);
+    log(`${f.name}: playing commit ${factions[i].prep!.commit} of ${f.repo}`);
+  }
   mkdirSync(out, { recursive: true });
   const names = factions.map((f) => f.name);
   const save = (k: number, r: MatchResult, sites: number[]) => {
@@ -549,6 +581,7 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
   try {
     if (cmd === 'run') return await run(rest, flags, log);
     if (cmd === 'prep') return await prep(rest, flags, log);
+    if (cmd === 'repo-init') return await repoInit(rest, flags, log);
     if (cmd === 'rate') return await rate(rest, flags, log);
     if (cmd === 'publish') return await publish(rest, flags, log);
     if (cmd === 'revise') return await revise(rest, flags, log);
