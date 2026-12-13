@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, MS_PER_CHARACTER, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -159,6 +159,47 @@ describe('validateShots', () => {
   });
 });
 
+describe('a shot\'s angle', () => {
+  it('is kept as written, each part optional, and left off a shot that gives none', () => {
+    const r = good(file([shot({ angle: { yaw: 90, tilt: 30, turn: -45 } }), shot({ angle: { tilt: 80 } }), shot({ angle: {} }), shot()]));
+    expect(r.file.shots.map((s) => s.angle)).toEqual([{ yaw: 90, tilt: 30, turn: -45 }, { tilt: 80 }, {}, undefined]);
+    expect(r.warnings).toEqual([]);
+    const extra = good(file([{ ...shot(), angle: { yaw: 10, roll: 5 } }]));
+    expect(extra.file.shots[0].angle).toEqual({ yaw: 10 });
+    expect(extra.warnings).toEqual(['shots[0].angle: unknown field "roll" dropped']);
+    for (const ok of [{ yaw: -180 }, { yaw: 180 }, { tilt: 20 }, { tilt: 89 }, { turn: 360 }, { turn: -360 }]) good(file([shot({ angle: ok })]));
+  });
+
+  it('is held to its limits, with a message that says what they are', () => {
+    const angle = (a: unknown) => errorsOf(file([{ ...shot(), angle: a }]));
+    for (const a of [null, 45, 'low', []]) expect(angle(a)).toEqual(['shots[0].angle: must be {yaw, tilt, turn}, each optional, in degrees']);
+    for (const yaw of [181, -200, '90', NaN]) expect(angle({ yaw })).toEqual(['shots[0].angle.yaw: must be from -180 to 180 degrees (0 looks north, 90 looks east)']);
+    for (const tilt of [19, 90, 0, '45']) expect(angle({ tilt })).toEqual(['shots[0].angle.tilt: must be from 20 (low over the ground) to 89 (straight down) degrees']);
+    for (const turn of [361, -400, 'round']) expect(angle({ turn })).toEqual(['shots[0].angle.turn: must be from -360 to 360 degrees over the shot']);
+    expect(angle({ yaw: 999, tilt: 5, turn: 999 })).toHaveLength(3);
+  });
+
+  it('the director says where the camera stands at each moment: a turn goes round evenly over the whole shot', () => {
+    const d = new Director({ version: 1, replay: SHA, author: 'hand', title: '', shots: [
+      shot({ narration: '' }),                                                                  // 2 s, no angle
+      shot({ narration: '', from: 5, to: 5, speed: 0, holdMs: 4000, angle: { yaw: 150, tilt: 30, turn: 60 } }), // a 4 s still that turns
+      shot({ narration: '', angle: { tilt: 80, turn: -90 } }),
+    ] });
+    expect(d.at(0)).toMatchObject({ yaw: SHOT_ANGLE.yaw, tilt: SHOT_ANGLE.tilt });
+    expect(d.at(1999)).toMatchObject({ yaw: 0, tilt: 58 });
+    expect(d.at(2000)).toMatchObject({ shot: 1, yaw: 150, tilt: 30 });
+    expect(d.at(3000).yaw).toBeCloseTo(165);
+    expect(d.at(4500).yaw).toBeCloseTo(-172.5); // past 180, it comes round to the other side
+    expect(d.at(5999.999).yaw).toBeCloseTo(-150, 3);
+    expect(d.at(6000)).toMatchObject({ shot: 2, yaw: 0, tilt: 80 });
+    expect(d.at(7000).yaw).toBeCloseTo(-45);
+    expect(d.at(8000)).toMatchObject({ phase: 'done', yaw: -90, tilt: 80 }); // it ends where the turn ends
+    // on a title card the first shot's angle is already up, not yet turning
+    const titled = new Director({ version: 1, replay: SHA, author: 'hand', title: 'T', shots: [shot({ angle: { yaw: 20, turn: 40 } })] });
+    expect(titled.at(0)).toMatchObject({ phase: 'title', yaw: 20, tilt: 58 });
+  });
+});
+
 describe('resolveCamera', () => {
   const view = { width: 960, height: 480, cell: 24 }, map = { width: 40, height: 20 };
   it('puts a fixed camera on the middle of its cell', () => {
@@ -215,7 +256,7 @@ describe('Director', () => {
     expect(d.playing).toBe(false);
     expect(d.state).toEqual({
       phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, moving: false, speed: 50,
-      camera: { fit: 'map' }, view: 'truth', select: null, title: 'The ridge', caption: '', notes: [1, 2], playing: false, done: false,
+      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', notes: [1, 2], playing: false, done: false,
     });
     // paused, time does not pass
     expect(d.advance(5000).ms).toBe(0);

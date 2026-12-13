@@ -88,9 +88,9 @@ describe('test bench: misuse is reported, not crashed on', () => {
     const r = await test(`
       world(10, 10);
       wall(-1, 0); wall(10, 0); water(0, 10); water(-3, -3);
-      deposit(3, 3, FUEL, 0);
+      deposit(3, 3, CRYSTAL, 0);
       deposit(30, 3, ORE, 10);
-      deposit(3, 3, FUEL, 10);`);
+      deposit(3, 3, CRYSTAL, 10);`);
     expect(r.failures).toEqual([
       'deposit must be inside the world with a positive amount',
       'deposit must be inside the world with a positive amount',
@@ -101,11 +101,11 @@ describe('test bench: misuse is reported, not crashed on', () => {
     const r = await test(`
       world(10, 10);
       const b = spawn("idle", 0, 3, 3);
-      setFuel(b, -5); check(unitFuel(b) == 0, "fuel clamps at 0");
-      setCargo(b, -1, 7); check(unitCargoOre(b) == 0, "ore clamps at 0"); check(unitCargoFuel(b) == 7, "cargo fuel set");
+      setCharge(b, -5); check(unitCharge(b) == 0, "charge clamps at 0"); setCharge(b, 99999); check(unitCharge(b) == 600, "charge clamps at what the battery holds");
+      setCargo(b, -1, 7); check(unitCargoOre(b) == 0, "ore clamps at 0"); check(unitCargoCrystal(b) == 7, "cargo crystal set");
       setHp(b, 3); check(unitHp(b) == 3, "hp set");
-      setFuel(9999, 5); setHp(9999, 5); setCargo(9999, 1, 1);
-      check(unitHp(9999) == 0 && unitFuel(9999) == 0 && unitCargoOre(9999) == 0 && unitCargoFuel(9999) == 0, "unknown units read as 0");
+      setCharge(9999, 5); setCrystal(9999, 5); setHp(9999, 5); setCargo(9999, 1, 1);
+      check(unitHp(9999) == 0 && unitCharge(9999) == 0 && unitCrystal(9999) == 0 && unitCargoOre(9999) == 0 && unitCargoCrystal(9999) == 0, "unknown units read as 0");
       check(unitLinked(9999) == 0, "unknown unit is not linked");
       check(sentCount(9999) == 0 && sentWord(9999, 0) == 0 && sentChannel(9999, 0) == -1 && sentPower(9999, 0) == 0, "nothing sent");
       const h = base(0, 7, 7);

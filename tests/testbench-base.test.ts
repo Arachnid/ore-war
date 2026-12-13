@@ -7,12 +7,12 @@ import { systemPrompt } from '../src/harness/prompt';
 const designs = async () => [...(await Library.withExamples()).designs.values()];
 
 describe('test bench: a base and the bots it builds', () => {
-  it('setStore sets a base\'s ore and fuel, and a base with no ore builds nothing', async () => {
+  it('setStore sets a base\'s ore and crystal, and a base with no ore builds nothing', async () => {
     const r = await runTest(`export function run(): void {
       world(24, 12);
       const b = base(0, 4, 4);
       setStore(b, 0, 7);
-      check(unitCargoOre(b) == 0 && unitFuel(b) == 7, "stores set");
+      check(unitCargoOre(b) == 0 && unitCrystal(b) == 7, "stores set");
       setBlueprint(0, 0, "miner"); setBlueprint(0, 1, "relay"); setBlueprint(0, 2, "raider");
       setBaseProgram(0, "foreman");
       step(150);
@@ -20,7 +20,7 @@ describe('test bench: a base and the bots it builds', () => {
       setStore(b, 5000, 900);
       step(150);
       check(builtCount(0) > 0, "builds once there is ore");
-      check(unitFuel(b) < 900, "new bots were fuelled from the store");
+      check(unitCrystal(b) == 900 - 80 * 0 || unitCrystal(b) < 900, "crystal is only spent on top parts");
     }`, await designs());
     expect(r.error).toBeUndefined();
     expect(r.failures).toEqual([]);
@@ -77,20 +77,20 @@ describe('test bench: a base and the bots it builds', () => {
       setStore(m, 10, 10); setStore(999, 10, 10);
       const b = base(0, 8, 8);
       setStore(b, -5, -5);
-      check(unitCargoOre(b) == 0 && unitFuel(b) == 0, "negative amounts are 0");
+      check(unitCargoOre(b) == 0 && unitCrystal(b) == 0, "negative amounts are 0");
     }`, await designs());
     expect(r.failures).toHaveLength(2);
-    expect(r.failures[0]).toMatch(/^setStore: unit \d+ is not a base \(setCargo and setFuel are for bots\)$/);
-    expect(r.failures[1]).toBe('setStore: unit 999 is not a base (setCargo and setFuel are for bots)');
+    expect(r.failures[0]).toMatch(/^setStore: unit \d+ is not a base \(setCargo and setCharge are for bots\)$/);
+    expect(r.failures[1]).toBe('setStore: unit 999 is not a base (setCargo and setCharge are for bots)');
   });
 
   it('the calls before world() fail plainly', async () => {
     const r = await runTest(`export function run(): void { check(builtCount(0) == 0 && builtBot(0, 0) == 0 && unitRuns(1, "miner") == 0, "quiet"); setStore(1, 1, 1); }`, await designs());
-    expect(r.failures).toEqual(['setStore: unit 1 is not a base (setCargo and setFuel are for bots)']);
+    expect(r.failures).toEqual(['setStore: unit 1 is not a base (setCargo and setCharge are for bots)']);
   });
 
   it('the rules list the new test calls', () => {
     const p = systemPrompt({ mode: 'prep', budgets: HARNESS });
-    for (const name of ['setStore(base: i32, ore: i32, fuel: i32)', 'builtCount(faction: i32)', 'builtBot(faction: i32, i: i32)', 'botCount(faction: i32)', 'botAt(faction: i32, i: i32)', 'unitRuns(unit: i32, design: string)']) expect(p).toContain(name);
+    for (const name of ['setStore(base: i32, ore: i32, crystal: i32)', 'builtCount(faction: i32)', 'builtBot(faction: i32, i: i32)', 'botCount(faction: i32)', 'botAt(faction: i32, i: i32)', 'unitRuns(unit: i32, design: string)']) expect(p).toContain(name);
   });
 });

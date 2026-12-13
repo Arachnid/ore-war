@@ -12,25 +12,24 @@ export const RULES = {
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
   programBytes: 65536,
-  // base hp, tuned against the rush example on faultline (scripts/outcomes.ts ... rush:foreman, 16 games of 6000 ticks): at 400
-  // the rush destroyed the foreman's base in 15, at a median tick of 477; at 600 in 13, median 1922; at 800 in 7; at 1000 in 2.
-  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startFuel: 1200 },
+  // base hp, tuned against the rush example on faultline with fuel (scripts/outcomes.ts): 400 to 600. Measured again with
+  // power and crystal in docs/decisions.md.
+  base: { hp: 600, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
   mineRate: 8,
-  fuelRegen: 25, // fuel a fuel well refills per 100 ticks, when its map does not say
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick
-  stepsPerFuel: 16000,
-  dryStepsPct: 25,
-  fuelEnergy: 100, // watt-ticks of energy in one unit of fuel: a part drawing 100 W burns one fuel a tick
-  capacitor: 600,  // watt-ticks a solar bot's capacitor holds. Solar power goes there and nowhere else: never into a tank
-  fuelPerMove: 1,
+  // Energy. Every bot has a plant that makes watts (W) and a battery that holds watt-ticks (Wt): a part drawing
+  // 100 W for one tick takes 100 Wt. Nothing else powers a bot, and a base needs no power.
+  stepsPerWt: 160,  // program steps one watt-tick pays for. A bot with nothing in its battery does not think at all
+  moveEnergy: 100,  // watt-ticks per step moved
+  txEnergy: 25,     // watt-ticks per unit of transmission cost (see txCost): 25 Wt at power 5, 850 at power 40
   towSlowdown: 2,
-  txCostDivisor: 48, // fuel = ceil(power^2 / divisor), minimum 1
+  txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
-  flashFuel: 1,   // fuel per tick of flashing
+  flashPower: 40,  // watts drawn while flashing: 800 Wt for the whole of it, which a full level 1 battery and plant cover
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   memKeyframe: 500,
   hashInterval: 100,
@@ -48,24 +47,28 @@ export function collapseOf(R: Rules): { start: number; every: number; total: num
 }
 
 export interface Parts {
-  drive: number; tank: number; solar: number; armour: number; weapon: number;
+  drive: number; plant: number; battery: number; armour: number; weapon: number;
   cargo: number; hitch: number; antenna: number; sensor: number; cpu: number;
 }
 
 // Index = level. `min` is the lowest level allowed.
+// `crystal` is what a level takes from the base's crystal store when the build starts, on top of its ore cost.
+// Only top levels take any: a faction with no crystal can still build, move and shoot.
 export const PARTS = {
-  drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
-  tank: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 60, 150, 300] },
-  solar: { min: 0, cost: [0, 40], watts: [0, 20] },
+  drive: { min: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
+  plant: { min: 1, cost: [0, 0, 20, 50], crystal: [0, 0, 0, 20], watts: [0, 30, 60, 120] },
+  battery: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], capacity: [0, 600, 1500, 3000] }, // watt-ticks
   // armour: levels 1 to 3 are tuned to be worth about the same on a fighter at equal ore (scripts/part-duel.ts); level 0 is for bots not meant to fight
-  armour: { min: 0, cost: [0, 30, 55, 85], hp: [20, 40, 50, 60] },
-  // weapon: the two levels hit alike; level 2 buys reach. Level 1 is even with it at equal ore in a small fight, level 2 wins when bots are massed (scripts/part-duel.ts)
-  weapon: { min: 0, cost: [0, 25, 60], range: [0, 2, 3], damage: [0, 5, 5], fuel: [0, 2, 3] },
-  cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
-  hitch: { min: 0, cost: [0, 15] },
-  antenna: { min: 0, cost: [0, 10, 25, 45], range: [0, 12, 24, 40] },
-  sensor: { min: 1, cost: [0, 5, 15, 30], radius: [0, 3, 5, 7] },
-  cpu: { min: 1, cost: [0, 5, 20, 45], steps: [0, 2000, 6000, 20000] },
+  armour: { min: 0, cost: [0, 30, 55, 85], crystal: [0, 0, 20, 50], hp: [20, 40, 50, 60] },
+  // weapon: the two levels hit alike; level 2 buys reach. Level 1 is even with it at equal ore in a small fight, level 2 wins when bots are massed (scripts/part-duel.ts).
+  // A shot takes the same energy at either level, since it does the same damage.
+  weapon: { min: 0, cost: [0, 25, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 300, 300] },
+  cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
+  hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
+  antenna: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },
+  sensor: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], radius: [0, 3, 5, 7] },
+  // cpu: two levels. A third (45 ore, 20000 steps) was dropped: the examples fit in 2000 steps and nothing needed more than 6000
+  cpu: { min: 1, cost: [0, 5, 20], crystal: [0, 0, 0], steps: [0, 2000, 6000] },
 } as const;
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];
@@ -89,21 +92,28 @@ export function designCost(p: Parts): number {
   return c;
 }
 
+/** Crystal a design takes from the base's store when its build starts. */
+export function designCrystal(p: Parts): number {
+  let c = 0;
+  for (const name of PART_NAMES) c += PARTS[name].crystal[p[name]];
+  return c;
+}
+
 export interface Stats {
-  moveEvery: number; tank: number; /** watts from the panel; 0 with none */ solar: number; hp: number;
-  weaponRange: number; weaponDamage: number; weaponFuel: number;
+  moveEvery: number; /** watts the plant makes */ plant: number; /** watt-ticks the battery holds */ battery: number; hp: number;
+  weaponRange: number; weaponDamage: number; /** watt-ticks per shot */ weaponEnergy: number;
   cargo: number; hitch: boolean; txRange: number; sight: number; steps: number;
 }
 
 export function designStats(p: Parts): Stats {
   return {
     moveEvery: PARTS.drive.moveEvery[p.drive],
-    tank: PARTS.tank.capacity[p.tank],
-    solar: PARTS.solar.watts[p.solar],
+    plant: PARTS.plant.watts[p.plant],
+    battery: PARTS.battery.capacity[p.battery],
     hp: PARTS.armour.hp[p.armour],
     weaponRange: PARTS.weapon.range[p.weapon],
     weaponDamage: PARTS.weapon.damage[p.weapon],
-    weaponFuel: PARTS.weapon.fuel[p.weapon],
+    weaponEnergy: PARTS.weapon.energy[p.weapon],
     cargo: PARTS.cargo.capacity[p.cargo],
     hitch: p.hitch > 0,
     txRange: PARTS.antenna.range[p.antenna],
@@ -112,18 +122,19 @@ export function designStats(p: Parts): Stats {
   };
 }
 
-export function txFuelCost(power: number, rules: Rules = RULES): number {
-  return Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
+/** Watt-ticks one transmission at this power (range in cells) takes. */
+export function txCost(power: number, rules: Rules = RULES): number {
+  return rules.txEnergy * Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
 }
 
 /** The most a part can draw, in watts, at each level: a drive stepping as often as it can, a cpu using every step,
- *  a weapon firing every tick. One fuel is `fuelEnergy` watt-ticks. */
+ *  a weapon firing every tick. */
 export function peakWatts(rules: Rules = RULES): { drive: number[]; cpu: number[]; weapon: number[] } {
-  const w = (fuel: number) => Math.round(fuel * rules.fuelEnergy * 10) / 10;
+  const r = (w: number) => Math.round(w * 10) / 10;
   return {
-    drive: PARTS.drive.moveEvery.map((n) => (n ? w(rules.fuelPerMove / n) : 0)),
-    cpu: PARTS.cpu.steps.map((n) => w(n / rules.stepsPerFuel)),
-    weapon: PARTS.weapon.fuel.map((n) => w(n)),
+    drive: PARTS.drive.moveEvery.map((n) => (n ? r(rules.moveEnergy / n) : 0)),
+    cpu: PARTS.cpu.steps.map((n) => r(n / rules.stepsPerWt)),
+    weapon: PARTS.weapon.energy.map((n) => r(n)),
   };
 }
 

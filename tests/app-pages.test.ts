@@ -360,9 +360,9 @@ describe('new match form', () => {
     expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four']);
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
     const card = page.locator('#maps label.map').first();
-    expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Fuel [\d,]+ in \d+ wells/);
+    expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Crystal [\d,]+ in \d+ deposits/);
     expect(await card.locator('canvas').getAttribute('aria-label')).toMatch(/^faultline: 64 × 44 cells, up to 2 factions/);
-    // the picture really is the map: rock, water, ore, fuel and a base colour are all on it
+    // the picture really is the map: rock, water, ore, crystal and a base colour are all on it
     const colours = await card.locator('canvas').evaluate((c: HTMLCanvasElement) => {
       const d = c.getContext('2d')!.getImageData(0, 0, c.width, c.height).data, seen = new Set<string>();
       for (let i = 0; i < d.length; i += 4) seen.add('#' + [d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, '0')).join(''));

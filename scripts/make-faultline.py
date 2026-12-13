@@ -3,8 +3,8 @@
 One set of features is painted and repeated at the half turn about the centre, so both starting sites have the
 same surroundings. A fault runs corner to corner across the map, along the line where the two bases are equally
 far away on foot. Its middle stretch is a mountain ridge, crossed at a chamber in the centre (the richest ore)
-and at two passes, each holding a rich fuel well; its two ends are a rift river, crossed at one ford each. Each
-faction starts in a corner pocket walled by mountains with three gates, with two small fuel wells and ore of its
+and at two passes, each holding a rich crystal deposit; its two ends are a rift river, crossed at one ford each. Each
+faction starts in a corner pocket walled by mountains with three gates, with two small crystal deposits and ore of its
 own; outside the pocket there is more ore on its own side and by the far ford.
 
 usage: python3 scripts/make-faultline.py <out.json> [preview.png]
@@ -65,7 +65,7 @@ paint(line([(54.5, -1.5), (45.5, 7.5)], 1.2, 0.35), WATER)       # the rift rive
 paint(line([(45.5, 7.5), (C[0], C[1])], 1.5, 0.35), MOUNTAIN)     # the ridge
 protect(line([(54.5, -1.5), (C[0], C[1])], 2.5))
 paint(line([(47.2, 3.5), (52.2, 8.5)], 1.2), LAND, True)          # the ford, across the river
-paint(line([(33.5, 12.5), (38.5, 17.5)], 1.7), LAND, True)        # the pass, with a fuel well in it
+paint(line([(33.5, 12.5), (38.5, 17.5)], 1.7), LAND, True)        # the pass, with crystal in it
 ring = [(C[0] + 4.4 * math.cos(a / 16 * math.pi), C[1] + 4.4 * math.sin(a / 16 * math.pi)) for a in range(33)]
 paint(line(ring, 1.0), MOUNTAIN)                                   # the chamber in the centre ...
 paint(disc(C[0], C[1], 3.3), LAND, True)
@@ -81,11 +81,11 @@ DEPOSITS = [
     # x, y, kind, amount, regen, cap
     (8, 11, 'ore', 1500, None, None),     # home ore, behind the base
     (16, 7, 'ore', 800, None, None),      # second home ore, by the north-east gate
-    (6, 18, 'fuel', 300, 30, 300),        # home well
-    (16, 19, 'fuel', 300, 30, 300),       # home well, by the south-east gate
+    (6, 18, 'crystal', 300, None, None),  # home crystal
+    (16, 19, 'crystal', 300, None, None), # home crystal, by the south-east gate
     (5, 39, 'ore', 1200, None, None),     # outside the south gate, on this side of the rift
     (44, 2, 'ore', 1000, None, None),     # by the north ford: on this side of the river, but nearer the other base
-    (34, 14, 'fuel', 500, 75, 750),       # in the north pass, as far on foot from one base as the other
+    (34, 14, 'crystal', 1200, None, None),       # in the north pass, as far on foot from one base as the other
     (31, 21, 'ore', 2000, None, None),    # the centre chamber: two cells, 4000 in all
 ]
 protect(disc(SITE[0], SITE[1], 3.5))
@@ -179,7 +179,7 @@ land = sum(r.count(LAND) for r in grid)
 print(f'{W}x{H}: {land} open cells, {len(seen)} reachable, {sum(r.count(MOUNTAIN) for r in grid)} mountain, {sum(r.count(WATER) for r in grid)} water')
 print(f'base to base: {path_len} steps; routes found by closing each in turn: {routes}; gates out of each pocket: {gates(s0, s1)}, {gates(s1, s0)}')
 for dep in deposits[::2]:
-    if dep['kind'] == 'fuel' or dep['amount'] >= 1000:
+    if dep['kind'] == 'crystal' or dep['amount'] >= 1000:
         n = [(dep['x'] + dx, dep['y'] + dy) for dx, dy in ((1, 0), (-1, 0), (0, 1), (0, -1))]
         d0 = min(seen.get(c, 999) for c in n); d1 = min(bfs(s1)[0].get(c, 999) for c in n)
         print(f'  {dep["kind"]} at {dep["x"]},{dep["y"]}: {d0} steps from base 0, {d1} from base 1')

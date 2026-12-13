@@ -14,6 +14,7 @@ import {
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
+import { AIM_HOLD, AIM_RETURN, bearing, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
@@ -38,7 +39,8 @@ export interface Drawn {
   /** Radio rings drawn at the last frame drawn, by sender; and bearings heard by the viewing faction's base. */
   pulses: number[]; heard: number;
 }
-interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string }
+/** `turret`: the part that turns to aim, where it sits when it is still, and the bearing it points on now (radians). */
+interface UnitModel { box: Group; turn: Group; meshes: Mesh[]; height: number; view: UnitView; key: string; turret: { mesh: Mesh; home: Vector3; bearing: number } | null }
 interface GhostModel { box: Group; x: number; y: number }
 
 function hash(x: number, y: number): number {
@@ -131,7 +133,7 @@ export class Scene {
 
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh);
     for (const d of this.model.map.deposits) {
-      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.fuel, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
+      const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
       s.rotation.y = hash(d.x, d.y) * Math.PI * 2;
       s.castShadow = true;
@@ -332,7 +334,7 @@ export class Scene {
   }
 
   /** The meshes of a unit as its faction has styled it now: its hull, and its turret if it has one. Pointing north. */
-  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string } {
+  private body(u: Pick<UnitView, 'kind' | 'faction' | 'partsDesign'>, tick: number, material: Material): { group: Group; meshes: Mesh[]; height: number; key: string; turret: Mesh | null } {
     const style = this.model.factionStyle(u.faction, tick), isBase = u.kind === 'base', key = this.keyOf(u, tick);
     const look = isBase ? style.baseLook : this.model.lookOf(u.partsDesign);
     const hull = gridMesh(look, style.livery, style.team), k = (isBase ? BASE_SIZE : BOT_SIZE) / hull.w;
@@ -343,17 +345,18 @@ export class Scene {
       mesh.castShadow = true; mesh.receiveShadow = true;
       group.add(mesh);
       meshes.push(mesh);
+      return mesh;
     };
     add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2));
-    let height = hull.h;
+    let height = hull.h, turret: Mesh | null = null;
     const seat = turretSeat(look);
     if (seat && look.turret) {
       const t = gridMesh(look.turret, style.livery, style.team);
-      add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
+      turret = add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
       height = Math.max(height, seat.y + t.h);
     }
     group.scale.setScalar(k);
-    return { group, meshes, height: height * k, key };
+    return { group, meshes, height: height * k, key, turret };
   }
 
   private make(u: UnitView, tick: number): UnitModel {
@@ -361,7 +364,7 @@ export class Scene {
     turn.add(b.group);
     box.add(turn);
     this.world.add(box);
-    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key };
+    return { box, turn, meshes: b.meshes, height: b.height, view: u, key: b.key, turret: b.turret && { mesh: b.turret, home: b.turret.position.clone(), bearing: 0 } };
   }
 
   private sync(tick: number): void {
@@ -373,7 +376,7 @@ export class Scene {
       if (s && s.key !== this.keyOf(u, tick)) { this.world.remove(s.box); s = undefined; } // reflashed, or restyled
       if (!s) { s = this.make(u, tick); this.units.set(u.id, s); }
       s.view = u;
-      const material = u.kind === 'bot' && u.fuel === 0 ? this.dim : this.lit; // out of fuel: dulled
+      const material = u.kind === 'bot' && u.charge === 0 ? this.dim : this.lit; // battery empty: dulled
       for (const mesh of s.meshes) mesh.material = material;
     }
     for (const [id, s] of this.units) if (!seen.has(id)) { this.world.remove(s.box); this.units.delete(id); }
@@ -467,6 +470,12 @@ export class Scene {
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
   }
 
+  /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
+  aimOf(id: number): number | null {
+    const t = this.units.get(id)?.turret;
+    return t ? ((((t.bearing * 180) / Math.PI) % 360) + 360) % 360 : null;
+  }
+
   /** Where the centre of a unit's cell was at a frame, in map cells; looks one frame back for a unit that has just died. */
   private where(id: number, frame: number): { x: number; y: number } | null {
     for (const f of [frame, frame - 1]) {
@@ -507,6 +516,22 @@ export class Scene {
         const turn = to ? ((to[9] - u.facing + 6) % 4) - 2 : 0;
         s.turn.rotation.y = -(u.facing + (turn === -2 ? 2 : turn) * frac) * quarter;
       }
+    }
+    // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
+    const fired = new Map<number, { frame: number; at: { x: number; y: number } }>();
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, to] of this.model.frame(f).shots) {
+      // It follows its target while the target lives, and stays on where it was once it is gone.
+      const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
+      if (at) fired.set(from, { frame: f, at });
+    }
+    for (const [id, s] of this.units) {
+      if (!s.turret) continue;
+      const front = -s.turn.rotation.y, shot = fired.get(id), age = shot ? time - shot.frame : 0;
+      const to = turretBearing(front, shot ? bearing({ x: s.box.position.x, y: s.box.position.z }, shot.at) : null, age), local = -(to - front);
+      const back = shot ? recoil(age) : 0;
+      s.turret.bearing = to;
+      s.turret.mesh.rotation.y = local;
+      s.turret.mesh.position.set(s.turret.home.x + Math.sin(local) * back, s.turret.home.y, s.turret.home.z + Math.cos(local) * back);
     }
     for (const g of this.ghosts.values()) g.box.scale.setScalar(big);
     // a towed wreck trails behind the bot that tows it
@@ -573,6 +598,8 @@ export class Scene {
         if (!a || !b || !shows(to)) continue;
         // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
         if (!shows(from)) { air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade); continue; }
+        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1; // a flash at the muzzle, half a cell out towards the target
+        if (age < 1) air.disc(a.x + ((b.x - a.x) / len) * 0.5, a.y + ((b.y - a.y) / len) * 0.5, (5 + 4 * age) * mp, 0xfff1a8, 0.9 * (1 - age));
         air.line(a.x, a.y, b.x, b.y, 3.5 * mp, colourOf(this.model.unit(f, from)?.faction ?? -1), 0.55 * fade);
         air.line(a.x, a.y, b.x, b.y, 1.2 * mp, 0xfff7d6, fade);
         air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade);
@@ -637,9 +664,9 @@ export class Scene {
         g.fill(); g.stroke();
       };
       if (u.ore > 0) badge(-11, -5, css(COLOURS.ore), false);
-      if (u.cargoFuel > 0) badge(11, -5, css(COLOURS.fuel), false);
+      if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
-      if (u.fuel === 0) badge(-4, -5, '#ef4444', true);
+      if (u.charge === 0) badge(-4, -5, '#ef4444', true);
       if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {

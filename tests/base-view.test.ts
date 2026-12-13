@@ -24,7 +24,7 @@ const ASKER = `export function tick(): void {
     const n = fleet(); logi(200, n);
     for (let i = 0; i < n; i++) {
       logi(fleetId(i), fleetLinked(i)); logi(fleetX(i) * 100 + fleetY(i), fleetTick(i));
-      logi(fleetHp(i), fleetFuel(i)); logi(fleetOre(i) * 100 + fleetCargoFuel(i), fleetSlot(i));
+      logi(fleetHp(i), fleetCharge(i)); logi(fleetOre(i) * 100 + fleetCargoCrystal(i), fleetSlot(i));
     }
   }
   if (t == 9) {
@@ -32,7 +32,7 @@ const ASKER = `export function tick(): void {
     for (let i = 0; i < n; i++) { logi(depositKind(i), depositAmount(i)); logi(depositX(i) * 100 + depositY(i), depositTick(i)); }
   }
   // Past the end of each list.
-  if (now() == 12) { logi(fleetId(9) + fleetLinked(9) + fleetSlot(9), fleetX(9) + fleetY(9) + fleetTick(9)); logi(fleetHp(9) + fleetFuel(9), fleetOre(9) + fleetCargoFuel(9)); logi(depositKind(9) + depositX(9) + depositY(9), depositAmount(9) + depositTick(9)); }
+  if (now() == 12) { logi(fleetId(9) + fleetLinked(9) + fleetSlot(9), fleetX(9) + fleetY(9) + fleetTick(9)); logi(fleetHp(9) + fleetCharge(9), fleetOre(9) + fleetCargoCrystal(9)); logi(depositKind(9) + depositX(9) + depositY(9), depositAmount(9) + depositTick(9)); }
 }`;
 // Stands still, and tries the base's calls itself once.
 const SCOUT = `export function tick(): void { if (now() == 2) logi(survey(), fleet() * 10 + deposits()); if (now() % 50 == 1) logi(8, now()); }`;
@@ -42,7 +42,7 @@ const WALKER = `export function tick(): void { if (now() > 60) move(E); if (now(
 async function scene() {
   const m = world(open(40, 9), {
     sites: [{ x: 3, y: 4 }, { x: 36, y: 4 }],
-    deposits: [{ x: 15, y: 2, kind: 'ore', amount: 500 }, { x: 5, y: 6, kind: 'fuel', amount: 300, regen: 0 }],
+    deposits: [{ x: 15, y: 2, kind: 'ore', amount: 500 }, { x: 5, y: 6, kind: 'crystal', amount: 300 }],
   });
   const scoutD = await addDesign(m, 0, SCOUT, { sensor: 2 }), walkerD = await addDesign(m, 0, WALKER);
   const prog = await addDesign(m, 0, ASKER, {}, 'base');
@@ -67,7 +67,7 @@ describe('what a base can ask about the map', () => {
     // The scout sees what the base cannot: a foe, and ore twelve cells from home. Nobody sees the scout itself: like
     // the report's table of units in sight, the survey has it only if another eye is on it (fleet() has it always).
     void scout;
-    expect(want.map((v) => [v.kind, v.id])).toEqual([[KIND.FUEL, 0], [KIND.BOT, walker.id], [KIND.ORE, 0], [KIND.BOT, foe.id]]);
+    expect(want.map((v) => [v.kind, v.id])).toEqual([[KIND.CRYSTAL, 0], [KIND.BOT, walker.id], [KIND.ORE, 0], [KIND.BOT, foe.id]]);
     until(4);
     const lines = said(3);
     expect(lines[0]).toEqual([100, want.length]);
@@ -85,8 +85,11 @@ describe('what a base can ask about the map', () => {
     const { m, scout, walker, until, said, view } = await scene();
     until(7);
     const [first, second] = [scout, walker].sort((a, b) => a.id - b.id);
-    const row = (u: typeof scout, slot: number) => [[u.id, 1], [u.x * 100 + u.y, 6], [u.hp, u.fuel], [u.ore * 100 + u.cargoFuel, slot]];
-    expect(said(6)).toEqual([[200, 2], ...row(first, first === walker ? 0 : 1), ...row(second, second === walker ? 0 : 1)]);
+    const row = (u: typeof scout, slot: number) => [[u.id, 1], [u.x * 100 + u.y, 6], [u.hp, m.chargeOf(u)], [u.ore * 100 + u.cargoCrystal, slot]];
+    // The charge is as the base read it at tick 6; a tick's thinking and charging later it is within a few watt-ticks.
+    const got = said(6), want = [[200, 2], ...row(first, first === walker ? 0 : 1), ...row(second, second === walker ? 0 : 1)];
+    for (const i of [3, 7]) { expect(Math.abs(got[i][1] - want[i][1])).toBeLessThanOrEqual(3); got[i][1] = want[i][1]; }
+    expect(got).toEqual(want);
 
     // The walker goes east, out of radio range and out of everyone's sight.
     until(207);
@@ -108,7 +111,7 @@ describe('what a base can ask about the map', () => {
   it('deposits() is what its faction remembers, nearest first, as last seen', async () => {
     const { m, base, scout, until, said, view } = await scene();
     until(10);
-    expect(said(9)).toEqual([[300, 2], [KIND.FUEL, 300], [506, 9], [KIND.ORE, 500], [1502, 9]]);
+    expect(said(9)).toEqual([[300, 2], [KIND.CRYSTAL, 300], [506, 9], [KIND.ORE, 500], [1502, 9]]);
     expect([...view.deposits.values()].map((d) => [d.x, d.y, d.amount, d.tick]).sort()).toEqual([[15, 2, 500, 10], [5, 6, 300, 10]]);   // the view is one tick on from what the base read
     // The scout is gone, and the ore is mined behind the faction's back: the base still has it as last seen.
     m.apply([{ t: 'scrap', faction: 0, unitId: scout.id }]);

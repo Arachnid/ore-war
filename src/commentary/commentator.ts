@@ -22,7 +22,7 @@ import { ANALYST_TOOLS, Analyst, type ToolAnswer } from './analyst';
 import { replayDigest } from './digest';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
-import { SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
+import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
 
@@ -78,7 +78,7 @@ const minutes = (ms: number): string => `${Math.floor(ms / 60000)} min ${Math.ro
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
 const NOTE_ARGS = ['tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence'] as const;
-const SHOT_ARGS = ['from', 'to', 'speed', 'holdMs', 'camera', 'view', 'select', 'narration', 'notes'] as const;
+const SHOT_ARGS = ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes'] as const;
 
 /**
  * The commentary being written: notes, shots, summary and title for one replay, and the operations on them.
@@ -207,7 +207,8 @@ export class Draft {
   private shotRow(s: Shot): string {
     const c = s.camera;
     const camera = 'follow' in c ? `following unit ${c.follow} at zoom ${c.zoom}` : 'fit' in c ? (c.fit === 'map' ? 'whole map' : `region (${c.fit.x},${c.fit.y}) ${c.fit.width}x${c.fit.height}`) : `cell (${c.x},${c.y}) at zoom ${c.zoom}`;
-    return `${s.speed > 0 ? `ticks ${s.from}-${s.to} at ${s.speed}/s` : `still on tick ${s.from}`}${s.holdMs ? `, hold ${secs(s.holdMs)}` : ''}; ${camera}`
+    const a = s.angle, angle = a && (a.yaw || a.tilt !== undefined || a.turn) ? `, from yaw ${a.yaw ?? SHOT_ANGLE.yaw} tilt ${a.tilt ?? SHOT_ANGLE.tilt}${a.turn ? ` turning ${a.turn}` : ''}` : '';
+    return `${s.speed > 0 ? `ticks ${s.from}-${s.to} at ${s.speed}/s` : `still on tick ${s.from}`}${s.holdMs ? `, hold ${secs(s.holdMs)}` : ''}; ${camera}${angle}`
       + (s.view !== undefined && s.view !== 'truth' ? `; as faction ${s.view} saw it` : '') + (s.select !== undefined ? `; unit ${s.select} selected` : '') + (s.notes?.length ? `; notes ${s.notes.join(', ')}` : '');
   }
   private total(): string {
@@ -363,6 +364,7 @@ const SHOT_PROPS = {
   speed: { type: 'number', description: `Ticks per second, ${SHOT_LIMITS.speedMin} to ${SHOT_LIMITS.speedMax}; 0 holds on "from" (a still).` },
   holdMs: { type: 'number', description: `Extra milliseconds on the last frame (or the still), at most ${SHOT_LIMITS.holdMs}.` },
   camera: { type: 'object', description: `One of {"fit":"map"}, {"fit":{"x","y","width","height"}} (a region in cells), {"x","y","zoom"} (a cell at the centre) or {"follow": unit id, "zoom"}. Zoom ${SHOT_LIMITS.zoomMin} to ${SHOT_LIMITS.zoomMax}.` },
+  angle: { type: 'object', description: `Where the camera stands, in degrees, each optional: {"yaw": -${SHOT_LIMITS.yawMax} to ${SHOT_LIMITS.yawMax} (0 looks north from the south, the default; 90 looks east), "tilt": ${SHOT_LIMITS.tiltMin} (low over the ground) to ${SHOT_LIMITS.tiltMax} (straight down), default ${SHOT_ANGLE.tilt}, "turn": degrees it goes round its point over the shot, at most ${SHOT_LIMITS.turnMax} either way}.` },
   view: { type: ['string', 'integer'], description: '"truth" (the default), or a faction\'s number to draw the map as that faction saw it.' },
   select: { type: 'integer', description: 'A unit whose inspector is open during the shot.' },
   narration: { type: 'string', description: `The caption, at most ${SHOT_LIMITS.narration} characters. "" for none.` },
@@ -381,7 +383,7 @@ export const DRAFT_TOOLS: DraftTool[] = [
   { name: 'add_shot', description: 'Add a shot to the cut: at the end, or at a position. Answers with how long it is on screen and how long the cut now is. Checked against the match: ticks, units, the faction of a view, note ids, and the length of the whole cut.',
     schema: obj({ ...SHOT_PROPS, position: described(INT, 'Where in the cut to put it, from 1; the shots from there on move down. Left out: at the end.') }, ['from', 'to', 'speed', 'camera', 'narration']), run: (d, a) => d.addShot(a) },
   { name: 'edit_shot', description: 'Change a shot, move it, or both: give its number, only the fields to change, and a position to move it to.',
-    schema: obj({ shot: SHOT_NUMBER, ...optional(SHOT_PROPS, ['holdMs', 'view', 'select', 'notes']), position: described(INT, 'The place to move it to, from 1.') }, ['shot']), run: (d, a) => d.editShot(a) },
+    schema: obj({ shot: SHOT_NUMBER, ...optional(SHOT_PROPS, ['holdMs', 'angle', 'view', 'select', 'notes']), position: described(INT, 'The place to move it to, from 1.') }, ['shot']), run: (d, a) => d.editShot(a) },
   { name: 'remove_shot', description: 'Take a shot out of the cut by its number.', schema: obj({ shot: SHOT_NUMBER }, ['shot']), run: (d, a) => d.removeShot(a) },
   { name: 'list_shots', description: 'The cut so far in playing order: when each shot starts and ends, how long it lasts, what it shows, and the total. With a shot number: that shot in full.', schema: obj({ shot: SHOT_NUMBER }), run: (d, a) => d.listShots(a) },
   { name: 'set_summary', description: `Set the summary of the notes: the match in a paragraph, at most ${NOTES_LIMITS.summary} characters. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setSummary(a) },
@@ -473,7 +475,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
       : `Carry on.\n\n${state}`;
     tools.newRound();
     const before = tools.calls;
-    const rec = await agent.wake({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools);
+    const rec = await agent.wake({ tick: 0, text, data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools);
     round++;
     transcript.push(...rec.transcript);
     o.onProgress?.({ round, toolCalls: tools.calls, outputTokens: meter.usage.output, usd: cost(), notes: draft.notes.length, shots: draft.shots.length });

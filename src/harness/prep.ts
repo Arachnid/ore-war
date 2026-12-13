@@ -19,7 +19,7 @@ export async function runPrep(agent: Agent, model: string, opts: { examples?: bo
 async function session(agent: Agent, model: string, lib: Library, tools: ToolExecutor, text: string): Promise<PrepFile & { skipped?: string }> {
   let usage: Usage | undefined;
   let skipped: string | undefined, transcript: unknown[] = [];
-  try { const rec = await agent.wake({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools); skipped = rec.skipped; usage = rec.usage; transcript = rec.transcript; }
+  try { const rec = await agent.wake({ tick: 0, text, data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } }, tools); skipped = rec.skipped; usage = rec.usage; transcript = rec.transcript; }
   catch (e) { skipped = `agent failed: ${(e as Error).message}`; }
   return { ...lib.toFile(model), ...(usage ? { usage } : {}), ...(transcript.length ? { transcript } : {}), ...(skipped ? { skipped } : {}) };
 }

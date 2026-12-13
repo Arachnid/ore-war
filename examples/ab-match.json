@@ -23,7 +23,7 @@
       "model": "anthropic/claude-sonnet-5.5",
       "vision": true,
       "effort": "medium",
-      "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and fuel are coming in steadily. Attack only when you clearly out-produce your target."
+      "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and crystal are coming in steadily. Attack only when you clearly out-produce your target."
     },
     {
       "name": "blue",
@@ -31,7 +31,7 @@
       "model": "anthropic/claude-opus-5.5",
       "vision": true,
       "effort": "medium",
-      "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and fuel are coming in steadily. Attack only when you clearly out-produce your target."
+      "instructions": "Build your economy before anything else. Put your first ore into miners and a relay, and build no combat robots until ore and crystal are coming in steadily. Attack only when you clearly out-produce your target."
     },
     {
       "name": "amber",

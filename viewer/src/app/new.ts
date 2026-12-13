@@ -36,7 +36,7 @@ function mapCard(map: MapFile, checked: boolean): HTMLElement {
       h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
       f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
       h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
-      h('dt', {}, 'Fuel'), h('dd', {}, `${n(f.fuel)} in ${f.fuelWells} wells`),
+      h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
     ),
   );
 }

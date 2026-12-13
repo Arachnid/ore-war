@@ -23,7 +23,7 @@ import type { Match } from '../src/sim/sim';
 import { BASIC, IDLE, addDesign, open, run, world } from './helpers';
 
 const BUDGETS: Budgets = { toolCallsPerWake: 6, outputTokensPerWake: 10_000, maxTokensPerCall: 2_000, contextTokens: 100_000 };
-const OBS = (text: string): Observation => ({ tick: 0, text, data: { ore: 0, fuel: 0, hp: 0, queue: 0, own: [], enemies: [] } });
+const OBS = (text: string): Observation => ({ tick: 0, text, data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } });
 const use = (name: string, input: unknown, id = 'c' + Math.random()): Block => ({ type: 'tool_use', id, name, input });
 const SMALL: MapFile = { name: 'small', width: 30, height: 12, rows: open(30, 12), deposits: [{ x: 6, y: 4, kind: 'ore', amount: 300 }, { x: 23, y: 7, kind: 'ore', amount: 300 }], sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] };
 
@@ -475,7 +475,7 @@ describe('observation', () => {
     expect(see().data.own.map((u) => u.id).sort()).toEqual([near.id, far.id].sort());
     expect((await tools.call('scrap', { unit: far.id })).isError).toBe(true);
     const r = await tools.call('scrap', { unit: near.id });
-    expect(r.text).toMatch(new RegExp(`unit ${near.id} scrapped: \\d+ ore and \\d+ fuel back to the base`));
+    expect(r.text).toMatch(new RegExp(`unit ${near.id} scrapped: \\d+ ore and \\d+ crystal back to the base`));
     step(1);
     const o = see();
     expect(o.data.own.map((u) => u.id)).toEqual([far.id]);
@@ -619,9 +619,8 @@ describe('system prompt', () => {
     expect(p).toContain('the bot changes sides');
     expect(p).not.toMatch(/keeps its faction|still counts as theirs/);
     expect(p).toContain('It carries words, not code');
-    expect(p).toContain('From a wreck, or a bot of yours that ran dry, what the bot knew');
-    expect(p).toContain('A hitch also tows a dry bot, of any faction');
-    expect(p).toContain('Its owner is told only what a death would tell them');
+    expect(p).toContain('From a wreck, what the bot knew');
+    expect(p).not.toMatch(/dry bot/);
     expect(p).toContain('From a live bot, the bot itself');
     expect(p).toContain('Assume your opponents will read every program you field');
     expect(p).toMatch(/Mountains block movement, sight and shots; water blocks movement only/);

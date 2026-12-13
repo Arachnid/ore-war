@@ -1,6 +1,6 @@
 // The practice map for simulate_match in prep. It is not a map any match is played on: prep is told nothing of
 // those. It has what every map has, so that a setup that plays it through has been tried on each kind of thing:
-// mountains to go round, water, ore near home and richer ore in the middle, fuel wells near home and a contested one.
+// mountains to go round, water, ore near home and richer ore in the middle, crystal near home and a richer deposit in the contested middle.
 import type { MapFile } from '../sim/types';
 
 const W = 48, H = 30;
@@ -14,12 +14,12 @@ export function practiceMap(): MapFile {
   for (let y = 11; y < 15; y++) both(23, y, '#');          // a spur shielding the middle
   for (let x = 20; x < 23; x++) both(x, 21, '~');          // a pond: sight crosses it, bots do not
   const deposits: MapFile['deposits'] = [];
-  const pair = (x: number, y: number, kind: 'ore' | 'fuel', amount: number, well?: { regen: number; cap: number }) => {
-    deposits.push({ x, y, kind, amount, ...well }, { x: W - 1 - x, y: H - 1 - y, kind, amount, ...well });
+  const pair = (x: number, y: number, kind: 'ore' | 'crystal', amount: number) => {
+    deposits.push({ x, y, kind, amount }, { x: W - 1 - x, y: H - 1 - y, kind, amount });
   };
   pair(10, 4, 'ore', 900); pair(3, 10, 'ore', 700); pair(12, 9, 'ore', 700);
-  pair(8, 9, 'fuel', 300, { regen: 30, cap: 300 }); pair(13, 3, 'fuel', 300, { regen: 30, cap: 300 });
+  pair(8, 9, 'crystal', 200); pair(13, 3, 'crystal', 200);
   pair(21, 6, 'ore', 1200); pair(20, 17, 'ore', 1500);
-  pair(23, 9, 'fuel', 600, { regen: 60, cap: 600 });
+  pair(23, 9, 'crystal', 800);
   return { name: 'practice', width: W, height: H, rows: g.map((r) => r.join('')), deposits, sites: [{ x: 6, y: 5 }, { x: W - 1 - 6, y: H - 1 - 5 }] };
 }

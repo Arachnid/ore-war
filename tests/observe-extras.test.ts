@@ -14,7 +14,7 @@ function pixels(png: Uint8Array) {
 const centre = (at: (x: number, y: number) => number, x: number, y: number) => at(x * C + (C >> 1), y * C + (C >> 1));
 
 async function scene() {
-  const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }], deposits: [{ x: 6, y: 2, kind: 'ore', amount: 40 }, { x: 2, y: 6, kind: 'fuel', amount: 40 }] });
+  const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }], deposits: [{ x: 6, y: 2, kind: 'ore', amount: 40 }, { x: 2, y: 6, kind: 'crystal', amount: 40 }] });
   const lib = await Library.withExamples();
   const view = new FactionView(0);
   const step = (n: number) => { for (let i = 0; i < n; i++) { m.tick(); view.track(m); } };
@@ -31,10 +31,10 @@ describe('observation report: events, radio and wrecks', () => {
     f.heard.push({ tick: t, ch: 3, word: 1, bearing: 0, strength: 1 }, { tick: t, ch: 1, word: 2, bearing: 0, strength: 1 }, { tick: t, ch: 3, word: 3, bearing: 0, strength: 1 });
     f.captures.push({ id: 77, fromFaction: 1, designId: 0, partsDesign: 0, firmware: 0, memory: new Uint8Array(4), globals: [], tick: t });
     const text = see().text;
-    expect(text).toContain(`tick ${t}: wreck or dry bot 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
+    expect(text).toContain(`tick ${t}: wreck 77 delivered to your base (built by f1 (faction 1)). Study it with read_capture.`);
     expect(text).toContain('your base took 12 damage');
     expect(text).toContain('Radio: 3 word(s) heard by your base since the last wake-up (channel 1: 1, channel 3: 2). See radio_log.');
-    expect(text).toContain('Delivered wrecks and dry bots you can study: 77');
+    expect(text).toContain('Delivered wrecks you can study: 77');
   });
 
   it('reports each event once: the next wake-up starts from where the last one ended', async () => {
@@ -64,7 +64,7 @@ describe('observation map image', () => {
     step(1);
     let at = pixels(see(true).png!);
     expect(centre(at, 6, 2)).toBe(COLOURS.ore);
-    expect(centre(at, 2, 6)).toBe(COLOURS.fuel);
+    expect(centre(at, 2, 6)).toBe(COLOURS.crystal);
     // a corner of the deposit's cell is ground, not part of the diamond
     expect(at(6 * C, 2 * C + 1)).not.toBe(COLOURS.ore);
     // A deposit remembered from an earlier tick is drawn blended with the ground under it.
