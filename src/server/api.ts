@@ -101,6 +101,8 @@ export interface FixturesPage { fixtures: Fixture[] }
 export interface CreateFixtureBody { runAt: number; match: CreateMatchBody }
 export const FIXTURES_PATH = '/api/fixtures';
 export const ADMIN_FIXTURES_PATH = '/api/admin/fixtures';
+/** `POST`: start a match with any factions and a commentary (the admin only; `POST /api/matches` takes scripted factions). */
+export const ADMIN_MATCHES_PATH = '/api/admin/matches';
 /** `DELETE` cancels one that has not started: 204. */
 export const adminFixturePath = (id: string): string => `${ADMIN_FIXTURES_PATH}/${id}`;
 

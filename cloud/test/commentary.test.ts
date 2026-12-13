@@ -207,7 +207,7 @@ describe('when the commentary goes wrong', () => {
     expect(done.commentary).toMatchObject({ state: 'failed', error: 'the runner said nothing of the commentary' });
 
     // And one that could not be started at all.
-    const response = await post('/api/matches', matchBody({ map: 'runner-down', commentary: COMMENTARY }));
+    const response = await post('/api/admin/matches', matchBody({ map: 'runner-down', commentary: COMMENTARY }));
     expect(response.status).toBe(502);
     const rows = (await E.DB.prepare("SELECT commentary FROM matches WHERE map = 'runner-down'").all<{ commentary: string }>()).results;
     expect(rows).toEqual([{ commentary: 'failed' }]);

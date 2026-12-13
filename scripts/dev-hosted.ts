@@ -19,15 +19,15 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { modelGate } from '../cloud/src/admin';
+import { spendsCredits } from '../cloud/src/admin';
 import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
+import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
 import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage } from '../src/server/ratings';
-import { SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
+import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -42,9 +42,6 @@ export interface HostedOptions {
   outDir?: string;
   /** Added to each runner's environment: a test names its stand-in gateway here (AI_GATEWAY_URL). */
   runnerEnv?: Record<string, string>;
-  /** The access code, as the Worker's ADMIN_TOKEN: a match with a model must carry it, and so must adding or removing
-   *  a rated series. Left out: the ADMIN_TOKEN variable; with neither, matches ask for none and nobody may change series. */
-  adminToken?: string;
   /** Keep at most this many `lines` events of a match for late joiners; one who needs older ones is sent a `gap`
    *  message, as MatchRoom does when its buffer is full. Default: keep them all. */
   keepLinesEvents?: number;
@@ -111,7 +108,7 @@ const sleep = (ms: number): Promise<void> => new Promise((ok) => setTimeout(ok, 
 
 export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   const dist = resolve(o.dist ?? join(ROOT, 'viewer', 'dist')), outDir = resolve(o.outDir ?? join(ROOT, 'out', 'hosted'));
-  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {}, adminToken = o.adminToken ?? process.env.ADMIN_TOKEN;
+  const log = o.log ?? (() => {}), limits = limitsOf(), runnerEnv = o.runnerEnv ?? {};
   const matches = new Map<string, Match>();
   /** Rated series, as the Worker keeps them in D1 and R2. */
   const series = new Map<string, { info: SeriesInfo; file: SeriesFile }>();
@@ -269,11 +266,11 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
   // ---- The API ----
 
-  async function createMatch(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+  /** `POST /api/matches` (scripted factions only) and `POST /api/admin/matches`, as the Worker's. There is no
+   *  Cloudflare Access in front of this machine, so its admin addresses are open to whoever can reach it. */
+  async function createMatch(req: http.IncomingMessage, res: http.ServerResponse, admin: boolean): Promise<void> {
     const { request, isPublic } = validateCreate(await readBody(req, limits.maxBodyBytes), limits);
-    // On this machine a model match is open unless an access code is set (ADMIN_TOKEN), as the Worker always wants.
-    const refused = modelGate(request, req.headers.authorization ?? null, adminToken, false);
-    if (refused) return fail(res, refused.status, refused.error);
+    if (!admin && spendsCredits(request)) return fail(res, 403, `a match with a model or a commentary spends this server's AI credits, so only the admin starts one (${ADMIN_MATCHES_PATH}, behind a Cloudflare Access sign-in); scripted factions can play here`);
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
     const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
     const target = new ChildRunner(runnerEnv, log);
@@ -352,14 +349,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   /** Rated series: what the Worker's seriesApi does, in memory. */
   async function seriesApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
     const method = req.method ?? 'GET';
-    const owner = (): boolean => {
-      const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(adminToken ?? '');
-      return wanted.length > 0 && given.length === wanted.length && timingSafeEqual(given, wanted);
-    };
-    if (path === '/api/series') {
-      if (method === 'GET') return json(res, 200, { series: [...series.values()].map((s) => s.info).sort((a, b) => b.created - a.created).slice(0, 50) } satisfies SeriesListPage);
+    if (path === ADMIN_SERIES_PATH) {
       if (method !== 'POST') return fail(res, 405, 'method not allowed');
-      if (!owner()) { req.resume(); return fail(res, 403, 'adding a series needs the owner\'s token'); }
       const body = await readBody(req, SERIES_LIMITS.bytes);
       let file: SeriesFile;
       try { file = parseSeries(body); } catch (e) { return fail(res, 400, (e as Error).message); }
@@ -367,15 +358,21 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       series.set(id, { info: { id, created: Date.now(), summary, fileUrl: seriesFilePath(id) }, file });
       return json(res, 201, { id, url: seriesPath(id), rated: summary.pairs.filter((p) => p.rated).length } satisfies CreateSeriesResponse);
     }
+    const removing = new RegExp(`^${ADMIN_SERIES_PATH}/([^/]+)$`).exec(path);
+    if (removing) {
+      if (method !== 'DELETE') return fail(res, 405, 'method not allowed');
+      if (!series.delete(removing[1])) return fail(res, 404, 'no such series');
+      return json(res, 200, { ok: true });
+    }
+    if (path === '/api/series') {
+      if (method === 'GET') return json(res, 200, { series: [...series.values()].map((s) => s.info).sort((a, b) => b.created - a.created).slice(0, 50) } satisfies SeriesListPage);
+      req.resume();
+      return fail(res, 405, method === 'POST' ? `a series is added by the admin, at ${ADMIN_SERIES_PATH}` : 'method not allowed');
+    }
     const found = /^\/api\/series\/([^/]+)(\/[a-z]+)?$/.exec(path);
     const s = found && SERIES_ID.test(found[1]) ? series.get(found[1]) : undefined;
     if (!found || !s) return fail(res, 404, found ? 'no such series' : 'not found');
     const action = found[2];
-    if (action === undefined && method === 'DELETE') {
-      if (!owner()) return fail(res, 403, 'removing a series needs the owner\'s token');
-      series.delete(s.info.id);
-      return json(res, 200, { ok: true });
-    }
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
     if (action === undefined) return json(res, 200, s.info);
     if (action === '/ratings') return json(res, 200, seriesRatingsPage(ratings(), s.info.id));
@@ -390,9 +387,13 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
       return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
     }
-    if (path === '/api/series' || path.startsWith('/api/series/')) return seriesApi(req, res, path);
+    if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
+    if (path === ADMIN_MATCHES_PATH) {
+      if (method === 'POST') return createMatch(req, res, true);
+      return fail(res, 405, 'method not allowed');
+    }
     if (path === '/api/matches') {
-      if (method === 'POST') return createMatch(req, res);
+      if (method === 'POST') return createMatch(req, res, false);
       if (method === 'GET') return gallery(res);
       return fail(res, 405, 'method not allowed');
     }

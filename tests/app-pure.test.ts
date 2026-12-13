@@ -228,11 +228,10 @@ describe('the API client', () => {
     expect(JSON.parse(init.body as string)).toEqual(req);
     expect(new Headers(init.headers).get('authorization')).toBeNull();
     await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
-    // The server's access code goes in the header, and nowhere else.
-    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, 'the-code');
-    expect(new Headers(init.headers).get('authorization')).toBe('Bearer the-code');
-    expect(url + String(init.body)).not.toContain('the-code');
-    await expect(createMatch(req, answer(401, { error: 'the access code is wrong' }))).rejects.toThrow('the access code is wrong');
+    // A match that spends goes to the admin address, which Access guards; a redirect means the admin is not signed in.
+    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, true);
+    expect([url, init.redirect, init.credentials]).toEqual(['/api/admin/matches', 'manual', 'same-origin']);
+    await expect(createMatch(req, async () => Response.redirect('https://team.cloudflareaccess.com/login', 302), true)).rejects.toThrow('Only the admin can do this. Sign in at /admin first, then try again.');
   });
   it('turns failures into messages that can be shown', async () => {
     const req: MatchRequest = { map: 'x', factions: [] };
