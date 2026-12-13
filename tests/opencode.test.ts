@@ -54,8 +54,9 @@ describe('OpenCode as the harness', () => {
     const prompt = fake.seen.find((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message'))!;
     expect(prompt.url).toContain('directory=%2Fwork');
     expect(prompt.auth).toBe(`Basic ${Buffer.from('opencode:pw').toString('base64')}`);
-    expect(prompt.body.model).toEqual({ providerID: 'cloudflare-ai-gateway', modelID: 'anthropic/claude-haiku-5.5' });
-    expect(r1.usage).toEqual({ calls: 2, input: 8, output: 12, cacheRead: 20, cacheWrite: 4 });
+    expect(prompt.body.model).toEqual({ providerID: 'orewar', modelID: 'anthropic/claude-haiku-5.5' });
+    // Every prompt token counts as input, cached or not (OpenCode counts the cached ones apart), so the price is right.
+    expect(r1.usage).toEqual({ calls: 2, input: 32, output: 12, cacheRead: 20, cacheWrite: 4 });
     expect(r1.error).toBeUndefined();
     const [said, results, ...rest] = r1.transcript as any[];
     expect(said.content.map((b: any) => b.type)).toEqual(['reasoning', 'tool_use', 'tool_use', 'tool_use', 'text']);
@@ -80,14 +81,38 @@ describe('OpenCode as the harness', () => {
     expect(await h.turn('again', stop.signal)).toEqual({});
   });
 
+  it('takes a turn\'s usage from the box\'s meter when there is one, which also counts a call stopped half way', async () => {
+    const fake = fakeOpenCode(async () => ({ parts: [step(3, 4)] }));
+    open = fake.server;
+    const url = await fake.listen();
+    const counts = [
+      { calls: 3, input: 300, output: 30, cacheRead: 200, cacheWrite: 0 },
+      { calls: 5, input: 500, output: 50, cacheRead: 300, cacheWrite: 1 },
+      { calls: 4, input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }, // went down: not believed
+    ];
+    let i = 0;
+    const real = fetch;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === 'http://meter/'
+      ? Response.json(counts[i++]) : real(input, init)) as typeof fetch;
+    const h = new OpenCodeHarness({ url, directory: '/w', model: 'm', meter: 'http://meter/', fetch: fetcher });
+    expect((await h.turn('a', new AbortController().signal)).usage).toEqual(counts[0]);
+    expect((await h.turn('b', new AbortController().signal)).usage).toEqual({ calls: 2, input: 200, output: 20, cacheRead: 100, cacheWrite: 1 });
+    // A meter that makes no sense leaves OpenCode's own count.
+    expect((await h.turn('c', new AbortController().signal)).usage).toEqual({ calls: 1, input: 15, output: 5, cacheRead: 10, cacheWrite: 2 });
+  });
+
   it('reports a model error or a server failure as the turn\'s error', async () => {
-    let fail = false;
-    const fake = fakeOpenCode(async () => (fail ? 'fail' : { parts: [], error: { message: 'Provider request failed with HTTP 401' } }));
+    let fail = false, shape = 0;
+    const errors = [{ message: 'Provider request failed with HTTP 401' }, { name: 'APIError', data: { message: 'Forbidden', statusCode: 403 } }, { name: 'UnknownError' }];
+    const fake = fakeOpenCode(async () => (fail ? 'fail' : { parts: [], error: errors[shape++] }));
     open = fake.server;
     const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm' });
     const r = await h.turn('go', new AbortController().signal);
     expect(r.error).toMatch(/401/);
     expect(JSON.stringify(r.transcript)).toContain('[error: Provider request failed');
+    // OpenCode's own shape: a name, and the message and status under data.
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('Forbidden (HTTP 403)');
+    expect((await h.turn('go', new AbortController().signal)).error).toBe('UnknownError');
     fail = true;
     expect((await h.turn('go', new AbortController().signal)).error).toMatch(/answered 500/);
   });

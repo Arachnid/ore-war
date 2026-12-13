@@ -4,7 +4,7 @@
 // on the cut's first frame; the recording is started, then the cut, and the recording is stopped when the page
 // says the cut is done. So the video has no loading in it and is as long as the cut, in real time.
 // Playwright is loaded only when a video is made: the rest of the command line works without it.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -14,7 +14,8 @@ import { fileURLToPath } from 'node:url';
 import { parseReplay } from '../replay/reader';
 import { replayDigest } from './digest';
 import { parseNotes } from './notes';
-import { cutMs, shotMs, shotStarts, validateShots, type ShotsFile } from './shots';
+import { muxAudio, soundtrack } from './voice';
+import { cutMs, lineMs, lineStarts, shotMs, shotStarts, spoken, validateShots, type ShotsFile } from './shots';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
@@ -36,9 +37,18 @@ function stamp(ms: number): string {
  */
 export function vtt(file: ShotsFile): string {
   const starts = shotStarts(file), cues: string[] = [];
+  const esc = (l: string) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
   file.shots.forEach((shot, i) => {
-    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean)
-      .map((l) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;'));
+    if (shot.lines?.length) {
+      // A shot that is spoken: a cue for each line, with its speaker as the cue's voice, for as long as it is said.
+      const at = lineStarts(shot);
+      shot.lines.forEach((line, j) => {
+        const who = file.cast?.[line.speaker]?.name.replace(/[\r\n>&<]/g, ' ').trim(), said = esc(spoken(line.text));
+        cues.push(`${i + 1}.${j + 1}\n${stamp(starts[i] + at[j])} --> ${stamp(starts[i] + at[j] + lineMs(line))}\n${who ? `<v ${who}>` : ''}${said}\n`);
+      });
+      return;
+    }
+    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean).map(esc);
     if (lines.length) cues.push(`${i + 1}\n${stamp(starts[i])} --> ${stamp(starts[i] + shotMs(shot))}\n${lines.join('\n')}\n`);
   });
   return ['WEBVTT\n', ...cues].join('\n');
@@ -103,6 +113,8 @@ export const RENDER = {
   loadMs: 60_000,
   /** How much longer than its length a cut may take to play before the recording is given up. */
   marginMs: 30_000,
+  /** Frames a second for a frame-by-frame recording (`fps`): at most this many. */
+  fpsMax: 60,
 };
 
 export interface RenderOptions {
@@ -112,13 +124,18 @@ export interface RenderOptions {
   /** Also make an H.264 MP4 here, with ffmpeg. */
   mp4?: string;
   width?: number; height?: number;
+  /** Record frame by frame at this many frames a second instead of in real time: the cut's clock is moved on by
+   *  hand between frames, so no frame is dropped or doubled however slowly the machine draws. Needs ffmpeg. */
+  fps?: number;
+  /** The folder of the cut's voiced lines (see voice.ts): their audio becomes the video's sound. Needs ffmpeg. */
+  voice?: string;
   /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
   dist?: string;
   loadMs?: number; marginMs?: number;
   /** For tests: the ffmpeg to run, and how Playwright is come by. */
   ffmpeg?: string; playwright?: () => Promise<Playwright>;
 }
-export interface RenderResult { out: string; vtt: string; mp4?: string; cutMs: number; recordMs: number; width: number; height: number }
+export interface RenderResult { out: string; vtt: string; mp4?: string; cutMs: number; recordMs: number; width: number; height: number; frames?: number }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 function read(path: string, what: string): Buffer {
@@ -171,8 +188,16 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     if (!Number.isInteger(v) || v < RENDER.minSize || v > RENDER.maxSize || v % 2) throw new RenderError(`${name} must be an even whole number from ${RENDER.minSize} to ${RENDER.maxSize}`);
   if (extname(out).toLowerCase() !== '.webm') throw new RenderError(`--out must be a .webm file (the recording is WebM; add --mp4 <file.mp4> for an MP4 as well): ${o.out}`);
   if (o.mp4 !== undefined && extname(o.mp4).toLowerCase() !== '.mp4') throw new RenderError(`--mp4 must be a .mp4 file: ${o.mp4}`);
+  if (o.fps !== undefined && (!Number.isInteger(o.fps) || o.fps < 1 || o.fps > RENDER.fpsMax)) throw new RenderError(`--fps must be a whole number from 1 to ${RENDER.fpsMax}`);
   const { file, files } = await checkCut(o, log);
   if (o.dist !== undefined && !existsSync(join(o.dist, 'index.html'))) throw new RenderError(`no viewer build in ${o.dist} (there is no index.html); leave --dist out to have one built`);
+  if (o.fps !== undefined && !haveFfmpeg(o.ffmpeg)) throw new RenderError('--fps records frame by frame and needs ffmpeg to make the video, and there is none on the PATH. Leave --fps out to record in real time.');
+  if (o.voice !== undefined) {
+    if (!haveFfmpeg(o.ffmpeg)) throw new RenderError('--voice needs ffmpeg to lay the voices on the video, and there is none on the PATH.');
+    const missing = file.shots.flatMap((s, i) => (s.lines ?? []).flatMap((l, j) => (!l.audio ? [`shot ${i + 1} line ${j + 1} has not been voiced (run arena voice)`] : !existsSync(join(o.voice!, l.audio)) ? [`shot ${i + 1} line ${j + 1}: no ${l.audio} in ${o.voice}`] : [])));
+    if (missing.length) throw faults(`--voice ${o.voice}: the cut's lines are not all there:`, missing);
+    if (!file.shots.some((s) => s.lines?.some((l) => l.audio))) throw new RenderError(`--voice ${o.voice}: the cut has no voiced lines`);
+  }
   if (o.mp4 !== undefined && !haveFfmpeg(o.ffmpeg)) throw new RenderError('--mp4 needs ffmpeg, and there is none on the PATH. Leave --mp4 out for the WebM alone.');
   let pw: Playwright;
   try { pw = await (o.playwright ?? loadPlaywright)(); }
@@ -188,7 +213,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: ROOT, stdio: 'inherit' });
     }
     server = await serveCut(dist, files);
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait`;
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait${o.fps !== undefined ? '&clock=hand' : ''}`;
     try { browser = await pw.chromium.launch(); }
     catch (e) { throw new RenderError(`Chromium could not be started: ${(e as Error).message.split('\n')[0]}\nInstall it with: npx playwright install chromium`); }
     const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
@@ -207,30 +232,109 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     log(`render: ${file.shots.length} shot(s), ${seconds(total)}, at ${width}x${height}`);
     await Promise.race([broken, page.goto(url)]);
     await until('ready', o.loadMs ?? RENDER.loadMs, `the viewer did not load the replay and the cut within ${seconds(o.loadMs ?? RENDER.loadMs)}`);
-    // The video begins here, on the cut's first frame (its title card, if it has a title), and then the cut does.
-    await page.screencast.start({ path: video, size: { width, height } });
-    const began = Date.now();
-    await page.evaluate('window.__cutStart()');
-    const margin = o.marginMs ?? RENDER.marginMs;
-    await until('done', total + margin, `the cut is ${seconds(total)} long and had not ended ${seconds(margin)} after that; the recording was given up`);
-    await page.screencast.stop();
-    const recordMs = Date.now() - began;
+    const margin = o.marginMs ?? RENDER.marginMs, mp4 = o.mp4 !== undefined ? resolve(o.mp4) : undefined;
+    let recordMs: number, frames: number | undefined;
+    if (o.fps === undefined) {
+      // The video begins here, on the cut's first frame (its title card, if it has a title), and then the cut does.
+      await page.screencast.start({ path: video, size: { width, height } });
+      const began = Date.now();
+      await page.evaluate('window.__cutStart()');
+      await until('done', total + margin, `the cut is ${seconds(total)} long and had not ended ${seconds(margin)} after that; the recording was given up`);
+      await page.screencast.stop();
+      recordMs = Date.now() - began;
+    } else {
+      const began = Date.now();
+      frames = await stepFrames(page, o.fps, total, margin, video, mp4, o.ffmpeg ?? 'ffmpeg', broken, log);
+      recordMs = Date.now() - began;
+    }
     await browser.close();
     browser = null;
     if (!existsSync(video) || !statSync(video).size) throw new RenderError('the browser recorded no video');
 
-    const captions = `${out}.vtt`, mp4 = o.mp4 !== undefined ? resolve(o.mp4) : undefined;
-    if (mp4) { mkdirSync(dirname(mp4), { recursive: true }); toMp4(video, mp4, o.ffmpeg); }
+    const captions = `${out}.vtt`;
+    if (mp4 && frames === undefined) { mkdirSync(dirname(mp4), { recursive: true }); toMp4(video, mp4, o.ffmpeg); }
+    let final = video;
+    if (o.voice !== undefined) {
+      // The voices, each line where the cut says it, as one track as long as the cut, put into each video.
+      const track = join(tmp, 'voices.wav'), ff = o.ffmpeg ?? 'ffmpeg';
+      try {
+        soundtrack(file, o.voice, track, ff);
+        final = join(tmp, 'voiced.webm');
+        muxAudio(video, track, final, ff);
+        if (mp4) { const silent = join(tmp, 'silent.mp4'); copyFileSync(mp4, silent); muxAudio(silent, track, mp4, ff); }
+      } catch (e) {
+        if (mp4) rmSync(mp4, { force: true });
+        throw new RenderError(`the voices could not be put on the video: ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 400) || (e as Error).message}`);
+      }
+      log(`render: voices laid on the video`);
+    }
     mkdirSync(dirname(out), { recursive: true });
-    copyFileSync(video, out);
+    copyFileSync(final, out);
     writeFileSync(captions, vtt(file));
-    log(`render: recorded ${seconds(recordMs)} of video  ->  ${out}`);
+    log(frames === undefined ? `render: recorded ${seconds(recordMs)} of video  ->  ${out}` : `render: ${frames} frames at ${o.fps} a second, in ${seconds(recordMs)}  ->  ${out}`);
     log(`render: narration  ->  ${captions}`);
     if (mp4) log(`render: MP4  ->  ${mp4}`);
-    return { out, vtt: captions, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height };
+    return { out, vtt: captions, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height, ...(frames !== undefined ? { frames } : {}) };
   } finally {
     await browser?.close().catch(() => {});
     server?.close();
     rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+type Page = Awaited<ReturnType<Awaited<ReturnType<Playwright['chromium']['launch']>>['newPage']>>;
+
+/** ffmpeg's arguments to make a video from JPEG frames on its input: a VP9 WebM at `webm`, and an H.264 MP4 at `mp4` too if asked. */
+export function frameEncodeArgs(fps: number, webm: string, mp4?: string): string[] {
+  return ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
+    '-c:v', 'libvpx-vp9', '-crf', '30', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p', webm,
+    ...(mp4 ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4] : [])];
+}
+
+/**
+ * Record a cut frame by frame: the page's cut clock is in hand (`clock=hand`), so each frame is drawn, captured,
+ * and only then is the cut moved on by one frame's time. The frames go to ffmpeg as they are taken. Gives the
+ * number of frames: the cut's length at `fps`, and one more for its last moment.
+ */
+async function stepFrames(page: Page, fps: number, total: number, margin: number, webm: string, mp4: string | undefined, ffmpeg: string, broken: Promise<never>, log: (line: string) => void): Promise<number> {
+  if (mp4) mkdirSync(dirname(mp4), { recursive: true });
+  const enc = spawn(ffmpeg, frameEncodeArgs(fps, webm, mp4), { stdio: ['pipe', 'ignore', 'pipe'] });
+  let stderr = '';
+  enc.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+  const ended = new Promise<number | null>((ok) => enc.on('close', ok));
+  const write = (bytes: Buffer) => new Promise<void>((ok, no) => enc.stdin.write(bytes, (e) => (e ? no(e) : ok())));
+  const fail = (why: string) => { enc.kill('SIGKILL'); if (mp4) rmSync(mp4, { force: true }); return new RenderError(why); };
+  try {
+    await Promise.race([broken, page.evaluate('window.__cutStart()')]);
+    // The cut starts on the first drawn frame after the faction views it needs are ready.
+    await Promise.race([broken, page.waitForFunction('window.__arena.director.director.playing || window.__cut.done', undefined, { timeout: 30_000, polling: 50 })]);
+    const step = 1000 / fps, most = Math.ceil(((total + margin) / 1000) * fps);
+    // Straight from the browser: Playwright's own screenshot waits for fonts and stability on every frame, and
+    // costs three times as much.
+    const cdp = await page.context().newCDPSession(page);
+    const shoot = async () => Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 92, optimizeForSpeed: true })).data, 'base64');
+    let n = 0;
+    for (;;) {
+      await write(await Promise.race([broken, shoot()]));
+      n++;
+      const done = await Promise.race([broken, page.evaluate((ms) => new Promise<boolean>((ok) => {
+        const w = window as unknown as { __cut: { done: boolean }; __arena: { director: { pass(ms: number): void } } };
+        if (w.__cut.done) return ok(true);
+        w.__arena.director.pass(ms);
+        // The next drawn frame shows it: the director applies its state before the scene draws.
+        requestAnimationFrame(() => ok(false));
+      }), step)]);
+      if (done) break;
+      if (n >= most) throw fail(`the cut is ${seconds(total)} long and had not ended after ${n} frames; the recording was given up`);
+      if (n % (fps * 2) === 0) log(`render: ${seconds((n / fps) * 1000)} of ${seconds(total)}`);
+    }
+    enc.stdin.end();
+    const code = await ended;
+    if (code !== 0) throw fail(`ffmpeg could not make the video: ${stderr.trim().slice(0, 400) || `it exited with ${code}`}`);
+    return n;
+  } catch (e) {
+    enc.kill('SIGKILL');
+    if (mp4) rmSync(mp4, { force: true });
+    throw e;
   }
 }

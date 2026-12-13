@@ -259,7 +259,7 @@ export class Runner {
   private boxFaction(f: ValidMatch['factions'][number], i: number, match: ValidMatch): FactionSetup {
     const box = f.box!, used = this.boxUsage[i]!;
     const slot = this.door.slot(box.token);
-    const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model! });
+    const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
     const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
     this.secrets.push(box.token);

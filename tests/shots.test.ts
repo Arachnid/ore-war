@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -256,7 +256,7 @@ describe('Director', () => {
     expect(d.playing).toBe(false);
     expect(d.state).toEqual({
       phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, moving: false, speed: 50,
-      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', notes: [1, 2], playing: false, done: false,
+      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], card: null, quote: null, callouts: [], hud: false, playing: false, done: false,
     });
     // paused, time does not pass
     expect(d.advance(5000).ms).toBe(0);
@@ -373,5 +373,77 @@ describe('replayDigest', () => {
   it('says so where there is no WebCrypto', async () => {
     vi.stubGlobal('crypto', undefined);
     try { await expect(replayDigest(strToU8(text))).rejects.toThrow(/SHA-256 is not available/); } finally { vi.unstubAllGlobals(); }
+  });
+});
+
+describe('spoken lines', () => {
+  const cast = [{ name: 'Jax', colour: '#FFD23F', voice: 'v-1' }, { name: 'Ada', role: 'analyst' }];
+  const said = (over: Partial<Shot> = {}): Shot => shot({ narration: '', lines: [{ speaker: 0, text: '[excited] And they are off!', ms: 2000 }, { speaker: 1, text: 'Too early.', notes: [3] }], ...over });
+
+  it('keeps the cast and the lines, and drops what is not in the format', () => {
+    const r = good(file([{ ...said(), lines: [{ speaker: 0, text: 'Go!', ms: 800, audio: 's01-l01.mp3', mood: 'x' }] }], { cast: [...cast, { name: 'Bo', hat: 1 }] }));
+    expect(r.file.cast).toEqual([{ name: 'Jax', colour: '#ffd23f', voice: 'v-1' }, { name: 'Ada', role: 'analyst' }, { name: 'Bo' }]);
+    expect(r.file.shots[0].lines).toEqual([{ speaker: 0, text: 'Go!', ms: 800, audio: 's01-l01.mp3' }]);
+    expect(r.warnings).toEqual(['cast[2]: unknown field "hat" dropped', 'shots[0].lines[0]: unknown field "mood" dropped']);
+    expect(good(file([shot()])).file).not.toHaveProperty('cast');
+  });
+
+  it('refuses lines with no one to say them, and a bad cast', () => {
+    expect(errorsOf(file([said()]))).toContain('shots[0].lines[0].speaker: the file has no cast, so no one can speak');
+    expect(errorsOf(file([said({ lines: [{ speaker: 2, text: 'Hi' }] })], { cast }))).toEqual(['shots[0].lines[0].speaker: there is no commentator 2 (the cast has 2)']);
+    expect(errorsOf(file([said({ lines: [{ speaker: 0, text: ' [sighs] ' }] })], { cast }))).toEqual(['shots[0].lines[0].text: has nothing to say']);
+    expect(errorsOf(file([said({ lines: [{ speaker: 0, text: 'x'.repeat(301) }] })], { cast }))).toEqual(['shots[0].lines[0].text: 301 characters; at most 300']);
+    expect(errorsOf(file([said({ lines: [{ speaker: 0, text: 'Hi', audio: '../x.mp3' }] })], { cast }))).toEqual(['shots[0].lines[0].audio: must be a plain file name ending .mp3, .wav, .ogg or .opus']);
+    expect(errorsOf(file([said({ lines: [{ speaker: 0, text: 'Hi', ms: 0 }] })], { cast }))).toEqual([`shots[0].lines[0].ms: must be more than 0 and at most ${SHOT_LIMITS.lineMs}`]);
+    expect(errorsOf(file([said({ lines: 'hi' as never })], { cast }))).toEqual([`shots[0].lines: must be a list of at most ${SHOT_LIMITS.lines} lines`]);
+    expect(errorsOf(file([shot()], { cast: [] }))).toEqual([`cast: must be a list of 1 to ${SHOT_LIMITS.cast} commentators`]);
+    expect(errorsOf(file([shot()], { cast: [{ name: ' ', colour: 'red', voice: 'a b' }] }))).toEqual(['cast[0].name: must not be empty', 'cast[0].colour: must be a colour as "#rrggbb"', 'cast[0].voice: must be a voice id (letters, digits, "-" and "_")']);
+  });
+
+  it('times a shot by its lines when they take longer than its ticks', () => {
+    const s = said();
+    expect(spoken('[excited]  And  they [laughs] are off! ')).toBe('And they are off!');
+    // Voiced: its audio's length. Not yet: 65 ms a character of what is said, at least 900 ms.
+    expect(lineMs(s.lines![0])).toBe(2000);
+    expect(lineMs(s.lines![1])).toBe(Math.max(LINE_TIMING.minMs, 'Too early.'.length * LINE_TIMING.msPerChar));
+    expect(lineStarts(s)).toEqual([300, 300 + 2000 + 250]);
+    expect(talkMs(s)).toBe(300 + 2000 + 250 + 900 + 400);
+    expect(shotMs(s)).toBe(talkMs(s)); // 100 ticks at 50 a second is 2 s: the lines are longer
+    expect(shotMs({ ...s, speed: 10 })).toBe(10_000);
+    expect(talkMs(shot())).toBe(0);
+  });
+
+  it('shows the line being said, with its speaker, and nothing before the first', () => {
+    const d = new Director(good(file([said()], { title: '', cast })).file);
+    expect(d.at(100)).toMatchObject({ caption: '', line: null });
+    expect(d.at(300)).toMatchObject({ caption: 'And they are off!', line: { index: 0, speaker: 0, name: 'Jax', colour: '#ffd23f' } });
+    // Between two lines the first stays up, so the caption does not blink.
+    expect(d.at(2400)).toMatchObject({ caption: 'And they are off!' });
+    expect(d.at(2550)).toMatchObject({ caption: 'Too early.', line: { index: 1, speaker: 1, name: 'Ada', colour: null } });
+  });
+});
+
+describe('graphics on a shot', () => {
+  const g = (over: Partial<Shot>) => shot({ card: { faction: 1 }, quote: { faction: 0, text: 'I will win.', source: 'wake-up at tick 5' }, callouts: [{ unit: 7, text: 'him' }, { cell: { x: 1, y: 2 }, text: 'here' }], hud: false, ...over });
+  it('keeps a card, a quote, callouts and a hidden scoreboard', () => {
+    const r = good(file([g({}), shot({ hud: true })]), { length: 100, factions: 2 });
+    expect(r.file.shots[0]).toMatchObject({ card: { faction: 1 }, quote: { faction: 0, text: 'I will win.', source: 'wake-up at tick 5' }, callouts: [{ unit: 7, text: 'him' }, { cell: { x: 1, y: 2 }, text: 'here' }], hud: false });
+    expect(r.file.shots[1]).not.toHaveProperty('hud'); // shown is the default
+  });
+  it('refuses what it cannot show', () => {
+    expect(errorsOf(file([g({ card: { faction: 2 } })]), { length: 100, factions: 2 })).toEqual(['shots[0].card.faction: there is no faction 2 (the replay has 2)']);
+    expect(errorsOf(file([g({ quote: { faction: 0, text: ' ', source: 'x'.repeat(61) } })]))).toEqual([`shots[0].quote.source: 61 characters; at most ${SHOT_LIMITS.source}`, 'shots[0].quote.text: must not be empty']);
+    expect(errorsOf(file([g({ callouts: [{ unit: 1, cell: { x: 1, y: 1 }, text: 'both' }] })]))).toEqual(['shots[0].callouts[0]: give a unit or a cell, not both']);
+    expect(errorsOf(file([g({ callouts: [{ cell: { x: -1, y: 1 }, text: 'x' }] })]))).toEqual(['shots[0].callouts[0].cell: must be {x, y}, a map cell']);
+    expect(errorsOf(file([g({ callouts: Array.from({ length: 5 }, () => ({ unit: 1, text: 'x' })) })]))).toEqual([`shots[0].callouts: must be a list of at most ${SHOT_LIMITS.callouts}`]);
+    expect(errorsOf(file([g({ hud: 'no' as never })]))).toEqual(['shots[0].hud: must be true or false']);
+  });
+  it('puts them up for their shot only, never on the title card', () => {
+    const d = new Director(good(file([g({}), shot()], { title: 'T' })).file);
+    expect(d.at(0)).toMatchObject({ phase: 'title', card: null, quote: null, callouts: [], hud: false });
+    const on = d.at(d.starts[0] + 10);
+    expect(on).toMatchObject({ card: { faction: 1 }, quote: { text: 'I will win.' }, hud: false });
+    expect(on.callouts).toHaveLength(2);
+    expect(d.at(d.starts[1] + 10)).toMatchObject({ card: null, quote: null, callouts: [], hud: true });
   });
 });

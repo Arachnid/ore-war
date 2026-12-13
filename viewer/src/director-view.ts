@@ -9,6 +9,7 @@
 import { replayDigest } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
+import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
 import type { ReplayModel } from './model';
 import { CELL, type Scene } from './scene';
@@ -24,6 +25,7 @@ const STYLE = `
   #cut-bar button:hover { background: #343c47; }
   #cut-bar input { width: 180px; margin: 0; accent-color: var(--accent); }
   #cut-bar span { color: var(--dim); font-size: 12px; min-width: 150px; }
+  #cut-caption .who { font-weight: 700; margin-right: 0.5em; }
   #cut-title[hidden], #cut-caption[hidden] { display: none; }
   body.record #app { grid-template-rows: 1fr; }
   body.record #top, body.record #transport, body.record #hud, body.record #cut-bar, body.record #banner, body.record #inspector,
@@ -49,6 +51,7 @@ export class DirectorView {
   private heading = document.createElement('h1');
   private byline = document.createElement('span');
   private caption = document.createElement('div');
+  private captionKey = '';
   private bar = document.createElement('div');
   private playButton = document.createElement('button');
   private scrub = document.createElement('input');
@@ -68,6 +71,8 @@ export class DirectorView {
   private warmed = false;
   /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
   private notes: CutNotes;
+  /** The scoreboard, faction cards, quote cards and callouts (cut-graphics.ts). */
+  private graphics: CutGraphics;
   private tick = () => this.frame();
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false) {
@@ -96,6 +101,7 @@ export class DirectorView {
     this.bar.append(this.playButton, restart, this.scrub, this.label);
     stage.append(this.card, this.caption, this.bar);
     this.notes = new CutNotes(ctl, director.file, this.caption);
+    this.graphics = new CutGraphics(model, scene, stage, (id, time) => this.unitAt(id, time));
     if (record) {
       // Everything but the map goes; the map takes the page.
       document.body.classList.add('record');
@@ -142,6 +148,7 @@ export class DirectorView {
     this.director.pause();
     for (const el of [this.card, this.caption, this.bar]) el.remove();
     this.notes.destroy();
+    this.graphics.destroy();
   }
 
   /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
@@ -159,6 +166,8 @@ export class DirectorView {
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
+    // Every frame: a callout follows its unit, and the camera may be turning.
+    this.graphics.show(s, s.time);
     publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
   }
 
@@ -210,7 +219,20 @@ export class DirectorView {
     // Text from the shots file: as text.
     if (this.heading.textContent !== s.title) { this.heading.textContent = s.title; this.byline.textContent = s.title ? this.director.file.author : ''; }
     this.card.hidden = !s.title;
-    if (this.caption.textContent !== s.caption) this.caption.textContent = s.caption;
+    // A line goes up with its speaker's name, in their colour. Names and lines are a model's text: as text.
+    const key = `${s.line ? `${s.line.name}|${s.line.colour}` : ''}|${s.caption}`;
+    if (this.captionKey !== key) {
+      this.captionKey = key;
+      this.caption.replaceChildren();
+      if (s.line?.name && s.caption) {
+        const who = document.createElement('span');
+        who.className = 'who';
+        who.textContent = s.line.name;
+        if (s.line.colour) who.style.color = s.line.colour;
+        this.caption.append(who);
+      }
+      this.caption.append(document.createTextNode(s.caption));
+    }
     this.caption.hidden = !s.caption;
     this.playButton.textContent = s.playing ? 'Pause' : 'Play';
     this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';

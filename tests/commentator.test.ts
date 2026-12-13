@@ -107,7 +107,7 @@ describe('a whole commentary', () => {
     expect(first.system).toContain('Factions: 0 red (scripted), 1 blue (scripted)');
     expect(first.system).toContain(`ticks 0 to ${last}`);
     expect(first.system).toMatch(/Instructions from the person who ordered this commentary:\nKeep it short\.$/);
-    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_title', 'finish']);
+    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_title', 'find_quote', 'finish']);
     expect(lastText(first)).toMatch(/Start with match_summary\.\n\nLeft: 200 tool calls, about 150000 output tokens, \$15\.00 of spend\. So far: 0 notes, 0 shots; summary not set, title not set\./);
   });
 
@@ -377,7 +377,9 @@ describe('the writing tools', () => {
     expect(await refused(t, 'add_shot', { ...SHOT, notes: [1, 4] })).toBe('error: notes: there is no note 4. Note ids: 1');
     expect(await refused(t, 'add_shot', { ...SHOT, position: 2 })).toBe('error: position must be a whole number from 1 to 1 (a place in the cut)');
     expect(await refused(t, 'add_shot', { from: 1, to: 2, speed: 1, narration: '' })).toBe('error: missing argument "camera"');
-    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, angle, view, select, narration, notes, position$/);
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'I never wrote this.', source: 'nowhere' } })).toBe("error: quote: those words are not in faction 0's record word for word (find_quote finds what it did write; quote it exactly, or a shorter stretch of it)");
+    expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: 9999, text: 'who' }, { cell: { x: 40, y: 1 }, text: 'where' }] })).toBe('error: callouts[0].unit: there is no unit 9999 in the record; callouts[1].cell: (40,1) is off the map, which is 24 by 12');
+    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, angle, view, select, narration, notes, card, quote, callouts, hud, position$/);
     expect(t.draft.shots).toEqual([]);
     expect(await refused(tools(), 'add_shot', { ...SHOT, notes: [1] })).toBe('error: notes: there is no note 1. There are no notes yet: add the note first');
 
@@ -508,6 +510,24 @@ describe('the writing tools', () => {
   });
 });
 
+describe('quotes', () => {
+  it('finds what a faction wrote, and takes a quote of it word for word', async () => {
+    const t = tools();
+    // A scripted faction writes no reasoning, but its programs are its own words: a line of one.
+    const design = replay.designs.find((d) => d.faction === 0 && d.source.split('\n').some((l) => /[A-Za-z]{4}/.test(l) && l.trim().length > 10))!;
+    const line = design.source.split('\n').map((l) => l.trim()).find((l) => /[A-Za-z]{4}/.test(l) && l.length > 10)!;
+    const word = line.match(/[A-Za-z]{4,}/)![0];
+    const found = (await t.call('find_quote', { faction: 0, words: [word] })).text;
+    expect(found).toContain(`program ${design.name}: "`);
+    expect((await t.call('find_quote', { faction: 0, words: ['no such words anywhere'] })).text).toBe('nothing faction 0 wrote has all of: no such words anywhere');
+    expect((await t.call('find_quote', { faction: 5, words: ['x'] })).text).toMatch(/^error: faction must be one of: 0 red, 1 blue$/);
+    expect((await t.call('find_quote', { faction: 0, words: [] })).text).toBe('error: words must be a list of one or more words');
+    const added = await t.call('add_shot', { from: 10, to: 60, speed: 25, camera: { fit: 'map' }, narration: '', quote: { faction: 0, text: line, source: `program ${design.name}` }, card: { faction: 1 }, hud: false });
+    expect(added.isError, added.text).toBeFalsy();
+    expect(t.draft.shots[0]).toMatchObject({ quote: { faction: 0, text: line }, card: { faction: 1 }, hud: false });
+  });
+});
+
 describe('the prompt', () => {
   const prompt = (r: Replay, extra: Partial<Parameters<typeof commentatorPrompt>[0]> = {}) => commentatorPrompt({ replay: r, budgets: COMMENTARY_BUDGETS, ...extra });
   it('says who the commentator is, what the game is, how to work and what the budgets are', () => {
@@ -594,6 +614,53 @@ describe('arena commentate', () => {
     try { return await run(); } finally { GATEWAY_VARS.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; }); }
   }
   const withKey = <T>(run: () => Promise<T>): Promise<T> => withEnv({ AI_GATEWAY_URL: gatewayUrl, CLOUDFLARE_API_TOKEN: KEY }, run);
+
+  it('arena script: writes the lines for the cast over a cut, and a report of the call, with no key in either', async () => {
+    const api = await fakeGateway([
+      [use('write_script', { lines: [{ shot: 1, speaker: 0, text: '[excited] Here they go!', notes: [] }, { shot: 1, speaker: 1, text: 'Red sends a word.', notes: [1] }, { shot: 1, speaker: 7, text: 'Who?', notes: [] }] })],
+      [use('write_script', { lines: [{ shot: 1, speaker: 0, text: '[excited] Here they go!', notes: [] }, { shot: 1, speaker: 1, text: 'Red sends a word.', notes: [1] }] })],
+    ]);
+    const { dir, replayPath, cfg } = setup(api.url);
+    const notesPath = join(dir, 'n.json'), shotsPath = join(dir, 's.json'), out = join(dir, 'spoken.json');
+    writeFileSync(notesPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: 'S', notes: [{ id: 1, ...NOTE }] }));
+    writeFileSync(shotsPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [SHOT] }));
+    try {
+      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out));
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain("writers' room: 2 line(s), 40 characters");
+      const spoken = JSON.parse(readFileSync(out, 'utf8'));
+      expect(spoken.cast.map((c: { name: string }) => c.name)).toEqual(HARNESS.commentary.cast.map((c) => c.name));
+      expect(spoken.shots[0].lines).toEqual([{ speaker: 0, text: '[excited] Here they go!', notes: [] }, { speaker: 1, text: 'Red sends a word.', notes: [1] }]);
+      expect(validateShots(spoken).ok).toBe(true);
+      const report = readFileSync(`${out}.writers.json`, 'utf8');
+      expect(JSON.parse(report)).toMatchObject({ model: 'anthropic/claude-opus-5.5', dropped: [] });
+      expect(report).not.toContain(KEY);
+      expect(r.out).not.toContain(KEY);
+      // The second request carried the faults of the first.
+      expect(JSON.stringify(api.calls[1].body.messages)).toContain('speaker must be 0 to 1');
+      // What it needs, and what it cannot use.
+      expect((await cli('script', replayPath)).out).toMatch(/^usage: arena script/);
+      expect((await cli('script', replayPath, '--notes', join(dir, 'none.json'), '--shots', shotsPath, '--config', cfg, '--out', out)).out).toBe(`no such notes file: ${join(dir, 'none.json')}`);
+      writeFileSync(join(dir, 'bad.json'), JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [{ ...SHOT, to: 99999 }] }));
+      expect((await cli('script', replayPath, '--notes', notesPath, '--shots', join(dir, 'bad.json'), '--config', cfg, '--out', out)).out).toContain('this cut cannot be used:');
+      writeFileSync(join(dir, 'nomodel.json'), JSON.stringify({}));
+      expect((await cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', join(dir, 'nomodel.json'), '--out', out)).out).toContain('config: "commentator" must name the model');
+    } finally { api.close(); }
+  });
+
+  it('arena script: says so when no script comes back', async () => {
+    const api = await fakeGateway([[say('No.')], [say('Still no.')]]);
+    const { dir, replayPath, cfg } = setup(api.url);
+    const notesPath = join(dir, 'n.json'), shotsPath = join(dir, 's.json'), out = join(dir, 'spoken.json');
+    writeFileSync(notesPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: 'S', notes: [{ id: 1, ...NOTE }] }));
+    writeFileSync(shotsPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [SHOT] }));
+    try {
+      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out));
+      expect(r.code).toBe(1);
+      expect(r.out).toContain(`writers' room: the model did not hand in a script  ->  ${out}.writers.json`);
+      expect(existsSync(out)).toBe(false);
+    } finally { api.close(); }
+  });
 
   it('writes notes, shots and a commentary report beside the replay, with no key in any of them', async () => {
     const api = await fakeGateway([

@@ -25,11 +25,11 @@ describe('the runner\'s model endpoint', () => {
     const { env, calls } = fakeAi();
     const messages = [{ role: 'system', content: [{ type: 'text', text: 'rules', cache_control: { type: 'ephemeral' } }] }, { role: 'user', content: 'go' }];
     const tools = [{ type: 'function', function: { name: 'scan', parameters: { type: 'object' } } }];
-    const res = await ask(env, { model: 'anthropic/claude-opus-5.5', messages, tools, max_completion_tokens: 900 }, { 'cf-aig-metadata': JSON.stringify({ app: 'ore-war', match: 'm1', faction: 'Red' }) });
+    const res = await ask(env, { model: 'openai/gpt-5.5', messages, tools, max_completion_tokens: 900 }, { 'cf-aig-metadata': JSON.stringify({ app: 'ore-war', match: 'm1', faction: 'Red' }) });
     expect(res.status).toBe(200);
     expect(await res.json()).toEqual(COMPLETION);
     // The model is the first argument, not part of the input; everything else goes on untouched.
-    expect(calls).toEqual([{ model: 'anthropic/claude-opus-5.5', input: { messages, tools, max_completion_tokens: 900 }, options: { gateway: { id: 'default', metadata: { app: 'ore-war', match: 'm1', faction: 'Red' } } } }]);
+    expect(calls).toEqual([{ model: 'openai/gpt-5.5', input: { messages, tools, max_completion_tokens: 900 }, options: { gateway: { id: 'default', metadata: { app: 'ore-war', match: 'm1', faction: 'Red' } } } }]);
   });
 
   it('uses the gateway it is told to, and drops tags it cannot use', async () => {
@@ -61,6 +61,56 @@ describe('the runner\'s model endpoint', () => {
     expect(((await long.json()) as { error: { message: string } }).error.message.length).toBe(500);
   });
 
+  it('answers a request for a stream with the whole answer as one event', async () => {
+    const tool = { id: 't1', type: 'function', function: { name: 'scan', arguments: '{"r":3}' }, extra_content: { google: { thought_signature: 'sig' } } };
+    const { env, calls } = fakeAi({ id: 'c2', model: 'google/gemini-3.5-flash', created: 5, choices: [{ index: 0, finish_reason: 'tool_calls', message: { role: 'assistant', content: null, tool_calls: [tool] } }], usage: { prompt_tokens: 20, completion_tokens: 4 } });
+    const res = await ask(env, { model: 'google/gemini-3.5-flash', messages: [], stream: true, stream_options: { include_usage: true } });
+    expect(res.headers.get('content-type')).toBe('text/event-stream');
+    const events = (await res.text()).split('\n\n').filter(Boolean);
+    expect(events[1]).toBe('data: [DONE]');
+    expect(JSON.parse(events[0].slice('data: '.length))).toEqual({
+      id: 'c2', object: 'chat.completion.chunk', created: 5, model: 'google/gemini-3.5-flash',
+      choices: [{ index: 0, delta: { role: 'assistant', content: null, tool_calls: [{ index: 0, ...tool }] }, finish_reason: 'tool_calls' }],
+      usage: { prompt_tokens: 20, completion_tokens: 4 },
+    });
+    // The binding is asked for the whole answer: no stream.
+    expect(calls[0].input).toEqual({ messages: [] });
+    const plain = await (await ask(fakeAi().env, { model: 'm', messages: [], stream: true })).text();
+    expect(JSON.parse(plain.split('\n\n')[0].slice(6)).choices).toEqual([{ index: 0, delta: { role: 'assistant', content: 'hello' }, finish_reason: 'stop' }]);
+    const raw = await (await ask(fakeAi(new Response('{"choices":[]}')).env, { model: 'm', messages: [], stream: true })).text();
+    expect(JSON.parse(raw.split('\n\n')[0].slice(6)).choices).toEqual([]);
+  });
+
+  it('sends Anthropic models to the gateway\'s own address, whole, with their cache marks on content parts', async () => {
+    const { env, calls } = fakeAi();
+    Object.assign(env, { GATEWAY_ADMIN_TOKEN: 'gw-token', CLOUDFLARE_ACCOUNT_ID: 'acct' });
+    const sent: Request[] = [];
+    const fetcher = (async (input: RequestInfo, init?: RequestInit) => { sent.push(new Request(input, init)); return Response.json(COMPLETION); }) as typeof fetch;
+    const mark = { type: 'ephemeral' };
+    const body = { model: 'anthropic/claude-haiku-5.5', stream: true, stream_options: { include_usage: true }, messages: [
+      { role: 'system', content: 'rules', cache_control: mark },
+      { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b' }], cache_control: mark },
+      { role: 'user', content: 'plain' },
+    ] };
+    const counted: unknown[] = [];
+    const res = await aiFetch(new Request(`${AI_URL}/chat/completions`, { method: 'POST', headers: { 'cf-aig-metadata': '{"match":"m1"}' }, body: JSON.stringify(body) }), env, fetcher, async (u) => { counted.push(u); });
+    expect(res.headers.get('content-type')).toBe('text/event-stream');
+    expect(await res.text()).toContain('"content":"hello"');
+    expect(calls).toEqual([]);
+    expect(sent[0].url).toBe('https://gateway.ai.cloudflare.com/v1/acct/default/compat/chat/completions');
+    expect(sent[0].headers.get('cf-aig-authorization')).toBe('Bearer gw-token');
+    expect(sent[0].headers.get('cf-aig-metadata')).toBe('{"match":"m1"}');
+    expect(await sent[0].json()).toEqual({ model: 'anthropic/claude-haiku-5.5', messages: [
+      { role: 'system', content: [{ type: 'text', text: 'rules', cache_control: mark }] },
+      { role: 'user', content: [{ type: 'text', text: 'a' }, { type: 'text', text: 'b', cache_control: mark }] },
+      { role: 'user', content: 'plain' },
+    ] });
+    expect(counted).toEqual([{ input: 9, output: 2, cacheRead: 0, cacheWrite: 0 }]);
+    // A refusal is passed on as it came.
+    const refused = await aiFetch(new Request(`${AI_URL}/chat/completions`, { method: 'POST', body: JSON.stringify(body) }), env, (async () => new Response('{"error":"no"}', { status: 400 })) as typeof fetch);
+    expect(refused.status).toBe(400);
+  });
+
   it('refuses what it does not serve', async () => {
     const { env, calls } = fakeAi();
     expect((await ask(env, {}, {}, '/models', 'GET')).status).toBe(404);
@@ -68,7 +118,8 @@ describe('the runner\'s model endpoint', () => {
     expect((await ask(env, 'not json')).status).toBe(400);
     expect((await ask(env, { messages: [] })).status).toBe(400);
     expect((await ask(env, [1])).status).toBe(400);
-    expect((await ask(env, { model: 'openai/gpt-5.5', messages: [], stream: true })).status).toBe(400);
+    expect((await ask(env, { model: 'custom-x/m', messages: [], stream: true })).status).toBe(503);
+    expect((await ask(env, { model: 'anthropic/claude-haiku-5.5', messages: [] })).status).toBe(503);
     const none = await ask({}, { model: 'openai/gpt-5.5', messages: [] });
     expect([none.status, await none.json()]).toEqual([503, { error: { message: 'this Worker has no AI binding' } }]);
     expect(calls).toEqual([]);

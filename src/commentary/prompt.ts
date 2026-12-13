@@ -14,6 +14,8 @@ export interface CommentatorPromptOptions {
   priced?: boolean;
   /** Extra text from whoever ordered the commentary. */
   instructions?: string;
+  /** The commentator can see its shots (look_at_shot). */
+  sees?: boolean;
 }
 
 const clip = (text: string, n: number): string => (text.length > n ? text.slice(0, n - 1) + '…' : text);
@@ -109,13 +111,18 @@ The cut is for someone who will watch for a few minutes and never open the explo
 - angle says where the camera stands; leave it out for the plain view from the south. The map is in 3D: {"tilt": 30} comes down low for a fight or a base under attack, {"tilt": 80} looks almost straight down to read positions, {"yaw": 90} looks east along a column on the move. {"turn": 60} goes slowly round its point over the shot, which suits a still or a slow shot of one place; keep turns gentle (under about 30 degrees for each 5 seconds) and use them rarely. Most shots need no angle at all.
 - view draws the map as one faction saw it (its number) instead of the truth. Use it when the point is what a side could not see: the army it walked into, the well it never found. Say in the narration whose eyes these are.
 - select opens a unit's inspector (its charge, cargo, radio and program) beside the map. Use it when the narration is about what one bot heard or was running.
+- Graphics. A scoreboard (each base's hit points, ore, crystal and bots) is up on every shot; hud false takes it off a shot that needs the whole picture. card {"faction"} puts a lower third introducing a faction (name, colour, model) over a shot: use one for each faction early on, on a shot of its base. quote {"faction", "text", "source"} puts a faction's own words on a card over the picture: a line of an agent's reasoning, a message it sent, a comment in its program. The agents' words are the best material you have; two or three well-chosen quotes, each held long enough to read and set against what then happened, make a cut. The text must be exactly what it wrote (find_quote finds passages by their words; you may quote a shorter stretch of one), and source says where it is from ("wake-up at tick 600", "message to Blue", "program raider"). callouts pin up to four short labels to units ({"unit", "text"}) or cells ({"cell", "text"}): "red's last guard", "the dry well". Use them where a viewer would not otherwise know what to look at.
 - notes lists the ids of notes to show while the shot plays. Attach the note that the shot illustrates.
 - Narration is a caption of at most ${SHOT_LIMITS.narration} characters, shown for the length of the shot. Write it to be read in the time the shot lasts: a reader needs about ${MS_PER_CHARACTER} ms a character, so a ${Math.round(4000 / MS_PER_CHARACTER)}-character line needs 4 seconds. A shot whose ticks run out before its narration can be read waits on its last frame until it can (and no shot is shorter than ${SHOT_MIN_MS / 1000} seconds); add_shot tells you when that happens, so shorten the line, slow the shot or lengthen its stretch. Present tense, plain words, names not numbers where there is a name. Leave a shot's narration empty ("") if the picture needs no words.
 - add_shot puts a shot at the end, or at "position" (from 1). edit_shot changes or moves one, remove_shot takes one out, and list_shots shows every shot's length and where the running total stands. Check with the tools that a unit you follow or select is alive in the shot's ticks (unit_life) and that the cells you point the camera at are where the action is (map_at).
 
 The narration and the notes must agree: say nothing in a caption that goes beyond what a note supports, and if a caption rests on a guess, word it as one.
 
-# Finishing
+${o.sees ? `# Seeing the cut
+
+look_at_shot shows you a shot as the recording will: the map from the camera you chose, the graphics and the caption. The tools tell you where things are; only a look tells you whether the picture works. Look at a shot when you have made it, and fix what is wrong: the action off the edge or too small to see, a callout or card over the thing that matters, a view so close the context is lost, an angle that hides a unit behind a cliff. Before finish, every shot must have been looked at as it now stands (a shot you change must be looked at again): that is your review of the whole cut, in order. A look costs about as much as a long tool answer; three or four for a shot you are fixing is fine.
+
+` : ''}# Finishing
 
 finish is accepted when there is a summary, a title, at least one note and at least one shot, and every note id a shot names exists; otherwise it says what is missing. After finish nothing more can be changed.
 

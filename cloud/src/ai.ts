@@ -11,7 +11,7 @@ export interface AiEnv {
   AI?: { run(model: string, input: Record<string, unknown>, options?: Record<string, unknown>): Promise<unknown> };
   /** The gateway the calls are logged and billed under. Left out: `default`. */
   AI_GATEWAY_ID?: string;
-  /** For custom endpoints ("custom-{slug}/{model}"), which the binding cannot reach: a token that may run the gateway,
+  /** For custom endpoints ("custom-{slug}/{model}") and Anthropic models, which the binding cannot serve: a token that may run the gateway,
    *  and the account. Without them such a model is refused. See endpoints.ts. */
   GATEWAY_ADMIN_TOKEN?: string;
   CLOUDFLARE_ACCOUNT_ID?: string;
@@ -20,10 +20,32 @@ export interface AiEnv {
 /** The gateway's own chat-completions address, the one route that reaches a custom provider. */
 export const compatUrl = (account: string, gateway: string): string => `https://gateway.ai.cloudflare.com/v1/${account}/${gateway}/compat/chat/completions`;
 
+/**
+ * Models called at the gateway's own chat-completions address rather than through the binding: custom endpoints,
+ * which the binding cannot reach, and Anthropic's. Through the binding an Anthropic model takes no system message (any
+ * request with one fails "7003: User Input Error", checked 2026-12-13) and gets no prompt cache.
+ */
+export const viaCompat = (model: string): boolean => model.startsWith('custom-') || model.startsWith('anthropic/');
+
+/** The gateway reads Anthropic's cache marks on a message's content parts, not on the message (where OpenCode puts
+ *  them): a marked message's last part carries its mark instead. */
+export function withCacheMarksInParts(body: Record<string, unknown>): Record<string, unknown> {
+  if (!Array.isArray(body.messages)) return body;
+  const messages = body.messages.map((m) => {
+    if (!isObject(m) || !('cache_control' in m)) return m;
+    const { cache_control: mark, ...rest } = m;
+    const content = typeof rest.content === 'string' ? [{ type: 'text', text: rest.content }] : Array.isArray(rest.content) ? [...rest.content] : null;
+    if (!content?.length || !isObject(content[content.length - 1])) return rest;
+    content[content.length - 1] = { ...(content[content.length - 1] as Record<string, unknown>), cache_control: mark };
+    return { ...rest, content };
+  });
+  return { ...body, messages };
+}
+
 /** A custom endpoint's call: to the gateway's own address with the Worker's token, which the gateway takes in its own
  *  header (`authorization` would be read as the provider's key; the provider's key is stored in the gateway). */
 async function customFetch(body: Record<string, unknown>, metadata: Record<string, string | number> | null, env: AiEnv, fetcher: typeof fetch): Promise<Response> {
-  if (!env.GATEWAY_ADMIN_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) return answer(503, 'custom endpoints are not set up on this server');
+  if (!env.GATEWAY_ADMIN_TOKEN || !env.CLOUDFLARE_ACCOUNT_ID) return answer(503, `${String(body.model).startsWith('custom-') ? 'custom endpoints' : 'Anthropic models'} are not set up on this server (they need GATEWAY_ADMIN_TOKEN)`);
   let res: Response;
   try {
     res = await fetcher(compatUrl(env.CLOUDFLARE_ACCOUNT_ID, env.AI_GATEWAY_ID || 'default'), {
@@ -53,21 +75,69 @@ function metadataOf(header: string | null): Record<string, string | number> | nu
   } catch { return null; }
 }
 
-export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch): Promise<Response> {
+/**
+ * A chat completion as a stream: a single chunk carrying the whole message (its text, its tool calls, the extra fields
+ * a model adds) with the finish reason and the usage, then [DONE]. What a streaming client reads it as is the same
+ * answer, all at once.
+ */
+export function asStream(completion: unknown): Response {
+  const c = isObject(completion) ? completion : {};
+  const choices = Array.isArray(c.choices) ? c.choices : [];
+  const chunk = {
+    id: c.id ?? 'completion', object: 'chat.completion.chunk', created: c.created ?? Math.floor(Date.now() / 1000), model: c.model,
+    choices: choices.map((ch, i) => {
+      const o = isObject(ch) ? ch : {};
+      const message = isObject(o.message) ? o.message : {};
+      const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.map((t, index) => ({ index, ...(isObject(t) ? t : {}) })) : undefined;
+      return { index: o.index ?? i, delta: { ...message, role: message.role ?? 'assistant', ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: o.finish_reason ?? 'stop' };
+    }),
+    ...(c.usage ? { usage: c.usage } : {}),
+  };
+  return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { 'content-type': 'text/event-stream', 'cache-control': 'no-store' } });
+}
+
+/** The token counts of a chat completion, as this app counts them: every prompt token in `input`, cached or not. */
+export interface CompletionUsage { input: number; output: number; cacheRead: number; cacheWrite: number }
+export function usageOf(completion: unknown): CompletionUsage | null {
+  const u = isObject(completion) && isObject(completion.usage) ? completion.usage : null;
+  if (!u) return null;
+  const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
+  const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {};
+  return { input: n(u.prompt_tokens), output: n(u.completion_tokens), cacheRead: n(details.cached_tokens), cacheWrite: n(details.cache_write_tokens) };
+}
+
+/** `counted`, if given, hears of each answer the binding gives, with its usage: a dev box's calls are metered here,
+ *  where they are made, rather than by the box's harness, which loses a call it is stopped in the middle of. */
+export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch, counted?: (usage: CompletionUsage | null) => Promise<void>): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/v1/chat/completions') return answer(404, 'only /v1/chat/completions is served here');
   if (request.method !== 'POST') return answer(405, 'use POST');
   let body: unknown;
   try { body = await request.json(); } catch { return answer(400, 'the body must be JSON'); }
   if (!isObject(body) || typeof body.model !== 'string' || !body.model) return answer(400, 'the body must name a model');
-  if (body.stream) return answer(400, 'streaming is not served here');
+  // A caller that asks for a stream (a dev box's OpenCode always does) gets the whole answer as one event of one.
+  const { stream, stream_options: _so, ...whole } = body;
   const metadata = metadataOf(request.headers.get('cf-aig-metadata'));
-  if (body.model.startsWith('custom-')) return customFetch(body, metadata, env, fetcher);
+  if (viaCompat(body.model)) {
+    // Asked for whole, like the binding, so a stream can be made of it and its usage read.
+    const res = await customFetch(withCacheMarksInParts(whole), metadata, env, fetcher);
+    if (!res.ok || (!stream && !counted)) return res;
+    let completion: unknown;
+    try { completion = await res.json(); } catch { return answer(502, 'the gateway did not answer JSON'); }
+    if (counted) await counted(usageOf(completion));
+    return stream ? asStream(completion) : Response.json(completion);
+  }
   if (!env.AI) return answer(503, 'this Worker has no AI binding');
-  const { model, ...input } = body;
+  const { model, ...input } = whole;
   try {
     const out = await env.AI.run(model as string, input, { gateway: { id: env.AI_GATEWAY_ID || 'default', ...(metadata ? { metadata } : {}) } });
-    return out instanceof Response ? out : Response.json(out);
+    if (!counted) {
+      if (stream) return asStream(out instanceof Response ? await out.json() : out);
+      return out instanceof Response ? out : Response.json(out);
+    }
+    const completion: unknown = out instanceof Response ? await out.json() : out;
+    await counted(usageOf(completion));
+    return stream ? asStream(completion) : Response.json(completion);
   } catch (e) {
     // The binding throws for a refusal by the gateway or the model's maker alike. What it says is for the runner's
     // log and the match's error; a bad request (the gateway's 7003, or a model it does not know) is not worth a retry.

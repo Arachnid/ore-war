@@ -43,7 +43,7 @@ describe('a dev box starting', () => {
       mkdirSync(home, { recursive: true });
       let out = '';
       const box = spawn('sh', [join(__dirname, '../cloud/devbox/start.sh')], {
-        env: { PATH: `${join(__dirname, '../node_modules/.bin')}:${process.env.PATH}`, HOME: home, OREWAR_BRANCH: branch, OREWAR_REPO_URL: remote, OREWAR_STORE_URL: storeUrl, OREWAR_WORK: work, OREWAR_SRC: src, OREWAR_SERVE: 'sleep 60', GIT_CONFIG_NOSYSTEM: '1' },
+        env: { PATH: `${join(__dirname, '../node_modules/.bin')}:${process.env.PATH}`, HOME: home, OREWAR_BRANCH: branch, OREWAR_REPO_URL: remote, OREWAR_STORE_URL: storeUrl, OREWAR_WORK: work, OREWAR_SRC: src, OREWAR_SERVE: 'sleep 60', GIT_CONFIG_NOSYSTEM: '1', OREWAR_MODEL: 'google/gemini-3.5-flash', OREWAR_OPENCODE_CONFIG: join(root, 'opencode.json') },
         stdio: ['ignore', 'pipe', 'pipe'],
       });
       box.stdout!.on('data', (c) => (out += c));
@@ -51,7 +51,8 @@ describe('a dev box starting', () => {
       return { box, out: () => out, exited: new Promise((ok) => box.on('exit', ok)) };
     };
     const ready = async (b: ReturnType<typeof boot>, branch: string) => {
-      await until(() => existsSync(join(work, 'AGENTS.md')) || b.box.exitCode !== null, `the box (${b.out()})`);
+      // Ready once it says so: a stop signal before then (before its trap is set) would kill it without saving.
+      await until(() => b.out().includes('box ready') || b.box.exitCode !== null, `the box (${b.out()})`);
       expect(b.box.exitCode, b.out()).toBeNull();
       await until(() => { try { return !!git('-C', remote, 'rev-parse', '-q', '--verify', `refs/heads/${branch}`); } catch { return false; } }, branch);
     };
@@ -63,6 +64,11 @@ describe('a dev box starting', () => {
       expect(git('-C', remote, 'show', 'main:orewar.json')).toContain('"designs"');
       expect(git('-C', work, 'branch', '--show-current')).toBe('match/1');
       expect(git('-C', work, 'status', '--porcelain')).toBe(''); // AGENTS.md is the game's, not the player's
+      // OpenCode is given the player's own model, served at ai.internal.
+      const cfg = JSON.parse(readFileSync(join(root, 'opencode.json'), 'utf8'));
+      expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');
+      expect(cfg.provider.orewar.options.baseURL).toBe('http://ai.internal/v1');
+      expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
       writeFileSync(join(home, 'scratch.txt'), 'kept\n');

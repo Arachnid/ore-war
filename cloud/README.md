@@ -40,7 +40,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`, `0005_fixtures.sql` the `fixtures` table and `0006_players.sql` the `players` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
 
 ### Automatic deploys
 
@@ -129,6 +129,16 @@ A fixture is a match request and a time. The Worker's cron (every minute, `trigg
 
 **`DELETE /api/admin/fixtures/:id`**: cancels one that has not started: `204`; `409` if it is no longer `scheduled`.
 
+### Players
+
+A player is one model, kept for good: its own Artifacts repository and dev box, both named `repoName(model)` (`src/devbox.ts`). Players get no play guidance, only the rules. The code is `src/players.ts`; the table is `players` (`0006_players.sql`, seeded with 15 models, one disabled; apply it before deploying the Worker that reads it). Why these models: `docs/decisions-players.md`.
+
+**`GET /api/players`**: `{ players: Player[] }`, the enabled players, frontier tier first. Anyone may read it. `GET /api/admin/players` lists every player.
+
+**`POST /api/admin/players`** with `{ model /* catalogue id */, label, vendor, tier /* frontier | mid | cheap */, enabled?, note? }`: `201` with the `Player` (`{ model, repo, label, vendor, tier, enabled, note, created }`). `409` if the model, or another model with the same repository name, is already a player.
+
+**`PATCH /api/admin/players/:repo`** changes `label`, `vendor`, `tier`, `enabled` or `note`; **`DELETE /api/admin/players/:repo`** removes the entry (`204`; its repository and saved disk stay).
+
 Every `/api/admin` call must come through Cloudflare Access (Zero Trust): `401` without a valid Access token for this application, `403` on a server where Access is not set up. To set it up:
 
 1. In the dashboard, **Zero Trust**, **Access**, **Applications**: create a **self-hosted** application on the Worker's hostname with two paths, `admin*` and `api/admin/*` (path-based, so the public pages and the live WebSocket stay open), and a policy that allows the admins' emails. A script can be let in with an Access service token.
@@ -216,11 +226,11 @@ Why not the alternatives: chunks in R2 would need the room to rebuild history fr
 
 A faction with `"adapter": "devbox"` is played by an agent in its own Container (`DevBox`, image `cloud/devbox/`): OpenCode, git and the `orewar` command line, working in the player's repository. One repository and one box per model, kept for good: the repository in the Artifacts namespace `players` (binding `ARTIFACTS`), made on first use (the box writes the starter setup into an empty one and pushes it to `main`); the box's disk (`/home/node` and `/work`) saved to R2 (`devbox/<player>/home.tgz`) whenever it stops and put back when it next starts. Each match starts from what is on `main`, and the box works on a branch of its own, `match/<id>`. When the match is over the runner gives each dev-box agent a debrief turn (5 minutes) to merge what it keeps into `main` and update its `NOTES.md`. A player plays one match at a time, and never on both sides.
 
-The box has no internet. The Worker answers four hosts for it (`src/devbox.ts`): `gateway.ai.cloudflare.com` (HTTPS, intercepted: model calls go to this account's gateway with the `GATEWAY_ADMIN_TOKEN` secret put in), `game.internal` (its `orewar` commands, to the runner's `/door`), `git.internal` (its repository, with a short-lived Artifacts token) and `store.internal` (its saved disk). The runner reaches the box's OpenCode at `http://box.internal/<player>/<match>/`. A dev-box match spends AI credits, so only the admin starts one, as with any model match.
+The box has no internet. The Worker answers four hosts for it (`src/devbox.ts`): `ai.internal` (its model calls, chat completions for its own model only, made with the Worker's `AI` binding as the runner's are; OpenCode streams, so a streaming request gets the whole answer as one event), `game.internal` (its `orewar` commands, to the runner's `/door`), `git.internal` (its repository, with a short-lived Artifacts token) and `store.internal` (its saved disk). The runner reaches the box's OpenCode at `http://box.internal/<player>/<match>/`. A dev-box match spends AI credits, so only the admin starts one, as with any model match.
 
 Nothing is left running and billing: the room stops a match's boxes when it ends (or fails to start); each box also stops itself at a deadline set before it starts (the match's hard stop plus 10 minutes), which a hung request cannot hold off (unlike `sleepAfter`, 30 minutes idle); and a box still up 5 minutes after it was told to stop is killed. The runner's Container has the same deadline.
 
-Deploying it needs nothing beyond the usual steps: the `DevBox` container and migration `v2` are in `wrangler.jsonc`, and `GATEWAY_ADMIN_TOKEN` must be set (it already is where custom endpoints work).
+Deploying it needs nothing beyond the usual steps: the `DevBox` container and migration `v2` are in `wrangler.jsonc`. The box holds no key and needs no secret.
 
 ## Local development
 

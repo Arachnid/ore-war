@@ -1,4 +1,4 @@
-// arena prep | run | rate | revise | publish | view | verify | commentate | render
+// arena prep | run | rate | revise | publish | view | verify | commentate | render | script | voice
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -7,6 +7,11 @@ import { basename, dirname, extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { COMMENTARY_BUDGETS, runCommentary } from './commentary/commentator';
 import { RenderError, render } from './commentary/render';
+import { validateShots, type ShotsFile } from './commentary/shots';
+import { Previewer, type Moment } from './commentary/preview';
+import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
+import { writeLines } from './commentary/writers';
+import { parseNotes } from './commentary/notes';
 import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
@@ -29,6 +34,7 @@ import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
 import { loadMap } from './sim/map';
+import { generateMap, parseRandomMapName } from './sim/mapgen';
 import type { MapFile } from './sim/types';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..');
@@ -64,6 +70,9 @@ export interface CommentatorConfig {
   budgets?: Partial<CommentaryBudgets>;
   /** Extra text for the commentator's prompt. --instructions adds to it. */
   instructions?: string;
+  /** Let the commentator see its shots (look_at_shot), and review every one before it finishes. Needs Playwright,
+   *  and a model that takes images. --look does the same. */
+  look?: boolean;
 }
 
 /** What `arena rate` reads: setups to play against each other over a schedule of games, with no model called. */
@@ -107,10 +116,12 @@ const USAGE = `Usage:
                                                                      its config, and commit it
   arena verify <replay.gz>                                           re-run a replay and check it matches
   arena view <replay.gz> [--port <n>]                                 open the viewer on a replay
-  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>]
+  arena commentate <replay.gz> --config <file> [--out <dir>] [--instructions <text>] [--look]
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
-  arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720]
+  arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>]
+  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>]
+  arena voice <shots.json> --out <dir> [--cast <cast.json>]
                [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
                                                                      narration as <file.webm>.vtt beside it`;
 
@@ -122,10 +133,9 @@ function loaded(path: string, flags: Record<string, string>) {
   let cfg: ArenaConfig;
   try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
   const dir = dirname(resolve(path));
-  if (typeof cfg.map !== 'string') throw new UserError('config: "map" must be the path of a map file');
+  if (typeof cfg.map !== 'string') throw new UserError('config: "map" must be the path of a map file or a random map\'s name, such as "random-2p-17"');
   const mapPath = resolve(dir, cfg.map);
-  if (!existsSync(mapPath)) throw new UserError(`no such map file: ${mapPath}`);
-  const map: MapFile = JSON.parse(readFileSync(mapPath, 'utf8'));
+  const map = readMapRef(dir, cfg.map, 'map');
   if (!Array.isArray(cfg.factions) || cfg.factions.length < 2) throw new UserError('config: a match needs at least two factions');
   const names = new Set<string>();
   for (const f of cfg.factions) {
@@ -283,8 +293,8 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   let practice: MapFile | undefined;
   if (cfg.practiceMap !== undefined) {
     const path = resolve(dir, String(cfg.practiceMap));
-    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
-    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+    practice = readMapRef(dir, String(cfg.practiceMap), 'practice map');
+    try { loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
   }
   mkdirSync(out, { recursive: true });
   // --count n: n independent sessions per model, saved as prep-<name>-1.json … -n.json. One prep is one sample of
@@ -314,6 +324,18 @@ async function prep(args: string[], flags: Record<string, string>, log: Log): Pr
   return failed ? 1 : 0;
 }
 
+/** A map named in a config: the path of a map file, or a random map's name ("random-2p-17", "random-4p-9-frost")
+ *  when no file of that name is there. Throws a UserError naming `what` if it is neither. */
+function readMapRef(dir: string, ref: string, what: string): MapFile {
+  const path = resolve(dir, ref);
+  if (!existsSync(path)) {
+    const random = parseRandomMapName(ref);
+    if (random) return generateMap(random);
+    throw new UserError(`no such ${what} file: ${path}`);
+  }
+  try { return JSON.parse(readFileSync(path, 'utf8')) as MapFile; } catch (e) { throw new UserError(`${what} ${path}: ${(e as Error).message}`); }
+}
+
 /** Reads a series config (`arena rate`, `arena revise`): its maps, and every setup with the prep file it came from. */
 async function loadedSeries(path: string | undefined, flags: Record<string, string>, log: Log) {
   if (!path) throw new UserError(USAGE);
@@ -323,9 +345,8 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
   const dir = dirname(resolve(path));
   if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
   const maps = cfg.maps.map((m) => {
-    const file = resolve(dir, m);
-    if (!existsSync(file)) throw new UserError(`no such map file: ${file}`);
-    try { const map = JSON.parse(readFileSync(file, 'utf8')) as MapFile; loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
+    const file = resolve(dir, m), map = readMapRef(dir, m, 'map');
+    try { loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
   });
   if (new Set(maps.map((m) => m.name)).size !== maps.length) throw new UserError('config: two maps have the same name');
   const whole = (v: unknown, what: string, min: number): number | undefined => {
@@ -421,8 +442,8 @@ async function revise(args: string[], flags: Record<string, string>, log: Log): 
   let practice: MapFile | undefined;
   if (cfg.practiceMap !== undefined) {
     const path = resolve(dir, String(cfg.practiceMap));
-    if (!existsSync(path)) throw new UserError(`no such practice map file: ${path}`);
-    try { practice = JSON.parse(readFileSync(path, 'utf8')) as MapFile; loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
+    practice = readMapRef(dir, String(cfg.practiceMap), 'practice map');
+    try { loadMap(practice, 2); } catch (e) { throw new UserError(`practice map ${path}: ${(e as Error).message}`); }
   }
   const P = { ...HARNESS.prep, ...cfg.prep };
   const budgets: Budgets = { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: cfg.budgets?.maxTokensPerCall ?? HARNESS.maxTokensPerCall, contextTokens: P.contextTokens };
@@ -495,7 +516,7 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   const c = cfg?.commentator;
   if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "gateway", "model": "anthropic/claude-opus-5.5" }');
   checkEndpoint(c, 'the commentator', false);
-  if (c.vision) throw new UserError('config: commentator: vision must be false (the commentator works from text alone)');
+  if (c.vision) throw new UserError('config: commentator: vision must be false: to let the commentator see its shots, set "look": true (or --look)');
   const budgets: Partial<CommentaryBudgets> = {};
   for (const [k, v] of Object.entries(cfg.budgets ?? {})) {
     if (!(k in COMMENTARY_BUDGETS)) throw new UserError(`config: budgets: unknown budget "${k}". Budgets: ${Object.keys(COMMENTARY_BUDGETS).join(', ')}`);
@@ -512,10 +533,17 @@ async function commentate(args: string[], flags: Record<string, string>, log: Lo
   const B = { ...COMMENTARY_BUDGETS, ...budgets }, price = c.price ?? PRICES[c.model!];
   const instructions = [cfg.instructions, flags.instructions].filter((t) => typeof t === 'string' && t.trim()).join('\n\n');
   say(`commentary by ${c.model}: up to ${B.toolCalls} tool calls, ${B.outputTokens} output tokens` + (price ? `, $${B.maxUsd}` : ' (no price is known for this model, so there is no spending limit)') + '…');
+  let previewer: Previewer | null = null;
+  if (cfg.look || flags.look !== undefined) {
+    say('commentary: the commentator can see its shots; building the viewer for it...');
+    try { previewer = await Previewer.open(bytes, { dist: flags.dist || undefined }); } catch (e) { throw new UserError(`the commentator's eyes need Playwright and a viewer build: ${(e as Error).message.split('\n')[0]}`); }
+  }
+  const look = previewer ? (file: ShotsFile, shot: number, moment: Moment) => previewer!.still(file, shot, moment) : undefined;
   const r = await runCommentary({
-    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets,
+    replay: bytes, adapter, model: c.model!, price, budgets, instructions, secrets, look,
     onProgress: (p) => say(`  round ${p.round}: ${p.toolCalls} tool calls, ${p.notes} note(s), ${p.shots} shot(s)` + (p.usd === null ? '' : `, $${p.usd.toFixed(2)}`)),
   });
+  await previewer?.close();
   const out = resolve(flags.out ?? dirname(path));
   mkdirSync(out, { recursive: true });
   // match-1.replay.gz -> match-1.notes.json, beside it or in --out
@@ -562,11 +590,68 @@ async function view(args: string[], flags: Record<string, string>, log: Log): Pr
 
 /** Record a cut as a video (src/commentary/render.ts). */
 async function renderCut(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
-  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--mp4 [file.mp4]] [--dist <dir>]');
+  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--mp4 [file.mp4]] [--dist <dir>]');
   const size = (name: string) => (flags[name] !== undefined ? int(flags[name], `--${name}`) : undefined);
   // --mp4 alone: beside the video, under the same name.
   const mp4 = flags.mp4 === undefined ? undefined : flags.mp4 || flags.out.replace(/\.webm$/i, '') + '.mp4';
-  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), dist: flags.dist }, log);
+  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, dist: flags.dist }, log);
+  return 0;
+}
+
+/** The writers' room (src/commentary/writers.ts): a model writes the cast's spoken lines over a finished cut. */
+async function script(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const [path] = args;
+  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--instructions <text>]';
+  if (!path || !flags.notes || !flags.shots || !flags.config || !flags.out) throw new UserError(usage);
+  const read = (p: string, what: string) => { if (!existsSync(p)) throw new UserError(`no such ${what} file: ${p}`); return readFileSync(p); };
+  const json = (p: string, what: string): unknown => { try { return JSON.parse(read(p, what).toString('utf8')); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${p} is not valid JSON: ${(e as Error).message}`); } };
+  let replay;
+  try { replay = parseReplay(new Uint8Array(read(path, 'replay'))); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${path} is not a replay: ${(e as Error).message}`); }
+  const notes = parseNotes(read(flags.notes, 'notes').toString('utf8'));
+  if (!notes.ok) throw new UserError([`${flags.notes}: these notes cannot be used:`, ...notes.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  const cast = flags.cast ? json(flags.cast, 'cast') : DEFAULT_CAST;
+  const shots = validateShots({ ...(json(flags.shots, 'shots') as object), cast }, { length: replay.ticks.length, factions: replay.header.factions.length });
+  if (!shots.ok) throw new UserError([`${flags.shots}: this cut cannot be used:`, ...shots.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  const cfg = json(flags.config, 'config') as CommentatorConfig, c = cfg?.commentator;
+  if (!c || typeof c !== 'object') throw new UserError('config: "commentator" must name the model: { "adapter": "gateway", "model": "anthropic/claude-opus-5.5" }');
+  checkEndpoint(c, 'the writers', false);
+  const secrets: string[] = [];
+  const adapter = adapterFor(c, 'writers', gatewayOf(), secrets), scrub = scrubber(secrets), say: Log = (line) => log(scrub(line));
+  const instructions = [cfg.instructions, flags.instructions].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+  say(`writers' room: ${c.model} writes the lines for ${shots.file.cast!.map((m) => m.name).join(' and ')}…`);
+  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions });
+  for (const d of r.dropped) say(`  dropped: ${d}`);
+  say(`writers' room: ${describeUsage(r.usage, r.usd)}`);
+  writeFileSync(`${flags.out}.writers.json`, JSON.stringify(scrub({ model: c.model, usage: r.usage, usd: r.usd, dropped: r.dropped, error: r.error, transcript: r.transcript }), null, 1));
+  if (!r.file) { say(`writers' room: ${r.error ?? 'no script'}  ->  ${flags.out}.writers.json`); return 1; }
+  writeFileSync(flags.out, JSON.stringify(r.file, null, 1));
+  const lines = r.file.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0), chars = r.file.shots.reduce((n, s) => n + (s.lines ?? []).reduce((m, l) => m + l.text.length, 0), 0);
+  say(`writers' room: ${lines} line(s), ${chars} characters  ->  ${flags.out}`);
+  return 0;
+}
+
+/** Voice a cut's lines (src/commentary/voice.ts): a clip for each line in `--out`, and the voiced shots file there. */
+async function voice(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
+  const [path] = args;
+  if (!path || !flags.out) throw new UserError('usage: arena voice <shots.json> --out <dir> [--cast <cast.json>]');
+  if (!existsSync(path)) throw new UserError(`no such shots file: ${path}`);
+  let json: Record<string, unknown>;
+  try { json = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
+  if (flags.cast) {
+    if (!existsSync(flags.cast)) throw new UserError(`no such cast file: ${flags.cast}`);
+    try { json = { ...json, cast: JSON.parse(readFileSync(flags.cast, 'utf8')) }; } catch (e) { throw new UserError(`${flags.cast} is not valid JSON: ${(e as Error).message}`); }
+  } else if (json && typeof json === 'object' && json.cast === undefined) json = { ...json, cast: DEFAULT_CAST };
+  const checked = validateShots(json);
+  if (!checked.ok) throw new UserError([`${path}: this shots file cannot be voiced:`, ...checked.errors.slice(0, 20).map((e) => `  ${e}`)].join('\n'));
+  if (!checked.file.shots.some((s) => s.lines?.length)) throw new UserError(`${path}: no shot has lines to speak`);
+  let g: GatewayConfig | null;
+  try { g = gatewayFromEnv(process.env); } catch (e) { throw new UserError((e as Error).message); }
+  if (!g?.accountId || !g.token) throw new UserError('arena voice speaks through Cloudflare AI Gateway: set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN');
+  const r = await voiceCut(checked.file, cloudflareTts(g), flags.out, { onLine: (p) => { if (p.made) log(`voice: shot ${p.shot + 1} line ${p.line + 1}`); } });
+  const out = join(flags.out, 'shots.json');
+  writeFileSync(out, JSON.stringify(r.file, null, 1));
+  // ElevenLabs v3 through the gateway: $0.10 for 1,000 characters (list price, 2026-12-13).
+  log(`voice: ${r.made} clip(s) made, ${r.kept} kept, ${r.characters} characters (about $${(r.characters / 10_000).toFixed(2)})  ->  ${out}`);
   return 0;
 }
 
@@ -590,6 +675,8 @@ export async function main(argv: string[], log: Log = console.log): Promise<numb
     if (cmd === 'view') return await view(rest, flags, log);
     if (cmd === 'commentate') return await commentate(rest, flags, log);
     if (cmd === 'render') return await renderCut(rest, flags, log);
+    if (cmd === 'voice') return await voice(rest, flags, log);
+    if (cmd === 'script') return await script(rest, flags, log);
     log(USAGE);
     return 1;
   } catch (e) {

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { RULES, type Budgets } from '../config';
 import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
+import { generateMap, parseRandomMapName } from '../sim/mapgen';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
 import type { PrepFile } from '../harness/prep-file';
@@ -51,13 +52,14 @@ function checkModel(f: Record<string, unknown>, what: string, who: string, o: Va
 /** Where a dev-box faction's harness is. Sent by the hosted app, which made the box; checked all the same. */
 function checkBox(b: unknown, what: string): DevBoxRef {
   if (!isObject(b)) return bad(`${what}: must be an object`);
-  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch'], what);
+  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch', 'meter'], what);
   if (typeof b.url !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.url)) return bad(`${what}.url: must be an http(s) address`);
   if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(b.token)) return bad(`${what}.token: must be 16 to 200 letters, digits, "_" or "-"`);
   if (!isObject(b.setup) || b.setup.version !== 1 || !Array.isArray(b.setup.designs)) return bad(`${what}.setup: must be a setup (a prep file)`);
   if (b.directory !== undefined && (typeof b.directory !== 'string' || !b.directory.startsWith('/'))) return bad(`${what}.directory: must be an absolute path`);
   if (b.branch !== undefined && (typeof b.branch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(b.branch))) return bad(`${what}.branch: must be a branch name`);
-  return { url: b.url, token: b.token, setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}) };
+  if (b.meter !== undefined && (typeof b.meter !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.meter))) return bad(`${what}.meter: must be an http(s) address`);
+  return { url: b.url, token: b.token, setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}), ...(b.meter ? { meter: b.meter as string } : {}) };
 }
 
 /** The commentator a request asks for, with every budget filled in and none above the server's. */
@@ -90,10 +92,11 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
 
   // The map is a name, never a path: only letters, digits, "-" and "_" get as far as the file system.
   const named = typeof body.map === 'string' ? /^([A-Za-z0-9][A-Za-z0-9_-]{0,63})(\.json)?$/.exec(body.map) : null;
-  if (!named) return bad('map: must be the name of a map in maps/, such as "faultline"');
+  if (!named) return bad('map: must be the name of a map in maps/, such as "faultline", or of a random map, such as "random-2p-17"');
   const mapPath = join(o.mapsDir, `${named[1]}.json`);
-  if (!existsSync(mapPath)) return bad(`map: there is no map called "${named[1]}"`);
-  const map = JSON.parse(readFileSync(mapPath, 'utf8')) as MapFile;
+  const random = parseRandomMapName(named[1]);
+  if (!random && !existsSync(mapPath)) return bad(`map: there is no map called "${named[1]}"`);
+  const map = random ? generateMap(random) : JSON.parse(readFileSync(mapPath, 'utf8')) as MapFile;
 
   const seed = body.seed === undefined ? Math.floor(Math.random() * 0x7fffffff) + 1 : body.seed;
   if (typeof seed !== 'number' || !Number.isInteger(seed) || seed < 0 || seed > 0xffffffff) return bad('seed: must be a whole number from 0 to 4294967295');

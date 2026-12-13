@@ -27,6 +27,32 @@ export interface Shot {
   select?: number;             // unit whose inspector is open
   narration: string;           // at most 400 characters; the caption for the length of the shot
   notes?: number[];            // ids of notes to show while the shot plays
+  lines?: Line[];              // spoken commentary, one after another from the start of the shot; see Line
+  card?: { faction: number };  // a lower-third card introducing a faction: its name, colour and model
+  quote?: Quote;               // a faction's own words on a card over the picture, checked against the record
+  callouts?: Callout[];        // short labels pinned to units or cells
+  hud?: boolean;               // false hides the scoreboard for this shot
+}
+/** Words a faction's agent or program wrote, quoted exactly. `source` says where: "wake-up at tick 600",
+ *  "message to Blue", "program raider". */
+export interface Quote { faction: number; text: string; source: string }
+/** A label on the picture, pinned to a unit (while it is on the map) or to a cell. */
+export interface Callout { unit?: number; cell?: { x: number; y: number }; text: string }
+/** One of the commentators who speak the lines of a cut. */
+export interface CastMember {
+  name: string;                // at most 40 characters; shown beside the caption
+  role?: string;               // at most 80, e.g. "play-by-play"
+  colour?: string;             // "#rrggbb", for the name
+  voice?: string;              // the text-to-speech voice that speaks for them (an ElevenLabs voice id)
+}
+/** A line of spoken commentary. Lines of a shot are spoken in order from the start of the shot, and the shot lasts
+ *  at least as long as they do. Words in square brackets are directions for the voice ("[laughs]") and are not shown. */
+export interface Line {
+  speaker: number;             // index into the file's cast
+  text: string;                // at most 300 characters
+  notes?: number[];            // ids of the notes it rests on
+  ms?: number;                 // how long its audio runs, once voiced; an estimate from its length until then
+  audio?: string;              // the file of its audio, once voiced: a plain file name ("s03-l01.mp3")
 }
 export interface ShotsFile {
   version: 1;
@@ -34,6 +60,7 @@ export interface ShotsFile {
   author: string;              // model name, or "hand"
   title: string;               // at most 100 characters
   shots: Shot[];               // played in order; ticks may jump backwards
+  cast?: CastMember[];         // who speaks the shots' lines; needed when any shot has lines
 }
 
 export const SHOT_LIMITS = {
@@ -44,15 +71,34 @@ export const SHOT_LIMITS = {
   cutMs: 15 * 60 * 1000,
   /** No cut within `cutMs` can have more, as each shot takes at least `SHOT_MIN_MS`. */
   shots: 450,
+  cast: 4, name: 40, role: 80, voice: 64, line: 300, lines: 16, lineMs: 60_000,
+  quote: 280, source: 60, callouts: 4, callout: 40,
 };
+/** Spoken lines: a pause before the first, between two, and after the last; and, until a line is voiced, the time
+ *  it is taken to need (a commentator speaks some 15 characters a second). */
+export const LINE_TIMING = { leadMs: 300, gapMs: 250, tailMs: 400, msPerChar: 65, minMs: 900 };
+/** A line as it is said and shown: without its directions in square brackets. */
+export const spoken = (text: string): string => text.replace(/\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+/** How long a line is spoken for: its audio's length once voiced, an estimate until then. */
+export function lineMs(line: Line): number { return line.ms ?? Math.max(LINE_TIMING.minMs, spoken(line.text).length * LINE_TIMING.msPerChar); }
+/** When each of a shot's lines starts, in milliseconds from the start of the shot. */
+export function lineStarts(shot: Shot): number[] {
+  let at = LINE_TIMING.leadMs;
+  return (shot.lines ?? []).map((l) => { const start = at; at += lineMs(l) + LINE_TIMING.gapMs; return start; });
+}
+/** How long a shot's lines take to say, pauses included: nothing for a shot without lines. */
+export function talkMs(shot: Shot): number {
+  const lines = shot.lines ?? [];
+  return lines.length ? LINE_TIMING.leadMs + lines.reduce((sum, l) => sum + lineMs(l), 0) + LINE_TIMING.gapMs * (lines.length - 1) + LINE_TIMING.tailMs : 0;
+}
 /** Reading time: this long for each character of narration (or of the title), and never less than SHOT_MIN_MS. */
 export const MS_PER_CHARACTER = 50, SHOT_MIN_MS = 2000;
 
 const readMs = (text: string) => Math.max(SHOT_MIN_MS, text.length * MS_PER_CHARACTER);
 /** How long a shot's ticks take to play: nothing for a still. */
 export function playMs(shot: Shot): number { return shot.speed > 0 ? ((shot.to - shot.from + 1) / shot.speed) * 1000 : 0; }
-/** How long a shot is on screen: its ticks at its speed, then its hold; and at least long enough to read its narration. */
-export function shotMs(shot: Shot): number { return Math.max(playMs(shot) + (shot.holdMs ?? 0), readMs(shot.narration)); }
+/** How long a shot is on screen: its ticks at its speed, then its hold; and at least long enough to read its narration and to say its lines. */
+export function shotMs(shot: Shot): number { return Math.max(playMs(shot) + (shot.holdMs ?? 0), readMs(shot.narration), talkMs(shot)); }
 /** How long the title card is up before the first shot: reading time, as for narration. Nothing without a title. */
 export function titleMs(file: ShotsFile): number { return file.title.trim() ? readMs(file.title) : 0; }
 /** When each shot starts, in milliseconds from the start of the cut (the title card comes first). */
@@ -90,13 +136,29 @@ export function validateShots(input: unknown, replay?: { length: number; faction
     return v;
   };
   if (!isObject(input)) return { ok: false, errors: ['a shots file must be a JSON object'] };
-  extras(input, ['version', 'replay', 'author', 'title', 'shots'], 'file');
+  extras(input, ['version', 'replay', 'author', 'title', 'shots', 'cast'], 'file');
   if (input.version !== 1) errors.push('version: must be 1');
   let replayName = '';
   if (typeof input.replay !== 'string' || !/^[0-9a-f]{64}$/i.test(input.replay)) errors.push('replay: must be the SHA-256 of the replay, as 64 hex digits');
   else replayName = input.replay.toLowerCase();
   const author = text(input.author, 'author', SHOT_LIMITS.author), title = text(input.title, 'title', SHOT_LIMITS.title);
   if (typeof input.author === 'string' && !author.trim()) errors.push('author: must not be empty (a model name, or "hand")');
+
+  let cast: CastMember[] | undefined;
+  if (input.cast !== undefined) {
+    if (!Array.isArray(input.cast) || input.cast.length < 1 || input.cast.length > SHOT_LIMITS.cast) errors.push(`cast: must be a list of 1 to ${SHOT_LIMITS.cast} commentators`);
+    else cast = input.cast.flatMap((raw: unknown, i: number) => {
+      const where = `cast[${i}]`;
+      if (!isObject(raw)) { errors.push(`${where}: must be an object`); return []; }
+      extras(raw, ['name', 'role', 'colour', 'voice'], where);
+      const name = text(raw.name, `${where}.name`, SHOT_LIMITS.name);
+      if (typeof raw.name === 'string' && !name.trim()) errors.push(`${where}.name: must not be empty`);
+      const role = raw.role === undefined ? undefined : text(raw.role, `${where}.role`, SHOT_LIMITS.role);
+      if (raw.colour !== undefined && (typeof raw.colour !== 'string' || !/^#[0-9a-f]{6}$/i.test(raw.colour))) errors.push(`${where}.colour: must be a colour as "#rrggbb"`);
+      if (raw.voice !== undefined && (typeof raw.voice !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(raw.voice))) errors.push(`${where}.voice: must be a voice id (letters, digits, "-" and "_")`);
+      return [{ name, ...(role !== undefined ? { role } : {}), ...(typeof raw.colour === 'string' ? { colour: raw.colour.toLowerCase() } : {}), ...(typeof raw.voice === 'string' ? { voice: raw.voice } : {}) }];
+    });
+  }
 
   const shots: Shot[] = [];
   if (!Array.isArray(input.shots)) errors.push('shots: must be a list');
@@ -105,7 +167,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
   else input.shots.forEach((raw: unknown, i: number) => {
     const where = `shots[${i}]`, before = errors.length;
     if (!isObject(raw)) { errors.push(`${where}: must be an object`); return; }
-    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes'], where);
+    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'lines', 'card', 'quote', 'callouts', 'hud'], where);
     const { from, to, speed, holdMs, view, select, notes } = raw;
     const last = replay ? replay.length - 1 : Infinity;
     if (!isIndex(from)) errors.push(`${where}.from: must be a tick (a whole number, 0 or more)`);
@@ -137,18 +199,75 @@ export function validateShots(input: unknown, replay?: { length: number; faction
       if (!Array.isArray(notes) || !notes.every((n) => isIndex(n) && n >= 1)) errors.push(`${where}.notes: must be a list of note ids (whole numbers from 1)`);
       else if (notes.length > SHOT_LIMITS.notes) errors.push(`${where}.notes: ${notes.length} notes; at most ${SHOT_LIMITS.notes}`);
     }
+    const lines = raw.lines === undefined ? undefined : linesOf(raw.lines, `${where}.lines`, cast, errors, extras, text);
+    const faction = (v: unknown, at: string) => {
+      if (!isIndex(v)) errors.push(`${at}: must be a faction's number`);
+      else if (replay && v >= replay.factions) errors.push(`${at}: there is no faction ${v} (the replay has ${replay.factions})`);
+    };
+    let card: { faction: number } | undefined, quote: Quote | undefined, callouts: Callout[] | undefined;
+    if (raw.card !== undefined) {
+      if (!isObject(raw.card)) errors.push(`${where}.card: must be {faction}`);
+      else { extras(raw.card, ['faction'], `${where}.card`); faction(raw.card.faction, `${where}.card.faction`); card = { faction: raw.card.faction as number }; }
+    }
+    if (raw.quote !== undefined) {
+      const q = raw.quote;
+      if (!isObject(q)) errors.push(`${where}.quote: must be {faction, text, source}`);
+      else {
+        extras(q, ['faction', 'text', 'source'], `${where}.quote`);
+        faction(q.faction, `${where}.quote.faction`);
+        const said = text(q.text, `${where}.quote.text`, SHOT_LIMITS.quote), from = text(q.source, `${where}.quote.source`, SHOT_LIMITS.source);
+        if (typeof q.text === 'string' && !said.trim()) errors.push(`${where}.quote.text: must not be empty`);
+        quote = { faction: q.faction as number, text: said, source: from };
+      }
+    }
+    if (raw.callouts !== undefined) {
+      if (!Array.isArray(raw.callouts) || raw.callouts.length > SHOT_LIMITS.callouts) errors.push(`${where}.callouts: must be a list of at most ${SHOT_LIMITS.callouts}`);
+      else callouts = raw.callouts.flatMap((c: unknown, j: number) => {
+        const at = `${where}.callouts[${j}]`;
+        if (!isObject(c)) { errors.push(`${at}: must be {unit or cell, text}`); return []; }
+        extras(c, ['unit', 'cell', 'text'], at);
+        const label = text(c.text, `${at}.text`, SHOT_LIMITS.callout);
+        if (typeof c.text === 'string' && !label.trim()) errors.push(`${at}.text: must not be empty`);
+        const hasUnit = c.unit !== undefined, hasCell = c.cell !== undefined;
+        if (hasUnit === hasCell) { errors.push(`${at}: give a unit or a cell, not both`); return []; }
+        if (hasUnit && !isIndex(c.unit)) { errors.push(`${at}.unit: must be a unit's id`); return []; }
+        if (hasCell && (!isObject(c.cell) || !isIndex(c.cell.x) || !isIndex(c.cell.y))) { errors.push(`${at}.cell: must be {x, y}, a map cell`); return []; }
+        return [hasUnit ? { unit: c.unit as number, text: label } : { cell: { x: (c.cell as Fields).x as number, y: (c.cell as Fields).y as number }, text: label }];
+      });
+    }
+    if (raw.hud !== undefined && typeof raw.hud !== 'boolean') errors.push(`${where}.hud: must be true or false`);
     if (errors.length > before || !camera) return;
     shots.push({
       from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera, ...(angle ? { angle } : {}),
       ...(view !== undefined ? { view: view as 'truth' | number } : {}), ...(select !== undefined ? { select: select as number } : {}),
-      narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}),
+      narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}), ...(lines ? { lines } : {}),
+      ...(card ? { card } : {}), ...(quote ? { quote } : {}), ...(callouts ? { callouts } : {}), ...(raw.hud === false ? { hud: false } : {}),
     });
   });
   if (errors.length) return { ok: false, errors };
-  const file: ShotsFile = { version: 1, replay: replayName, author, title, shots };
+  const file: ShotsFile = { version: 1, replay: replayName, author, title, shots, ...(cast ? { cast } : {}) };
   const total = cutMs(file);
   if (total > SHOT_LIMITS.cutMs) return { ok: false, errors: [`the cut is ${minutes(total)} long; at most ${minutes(SHOT_LIMITS.cutMs)}`] };
   return { ok: true, file, warnings };
+}
+
+/** A clean copy of a shot's lines (with the faults added to `errors`). */
+function linesOf(raw: unknown, where: string, cast: CastMember[] | undefined, errors: string[], extras: (o: Fields, known: string[], where: string) => void, text: (v: unknown, where: string, max: number) => string): Line[] {
+  if (!Array.isArray(raw) || raw.length > SHOT_LIMITS.lines) { errors.push(`${where}: must be a list of at most ${SHOT_LIMITS.lines} lines`); return []; }
+  return raw.flatMap((l: unknown, j: number) => {
+    const at = `${where}[${j}]`;
+    if (!isObject(l)) { errors.push(`${at}: must be an object`); return []; }
+    extras(l, ['speaker', 'text', 'notes', 'ms', 'audio'], at);
+    if (!isIndex(l.speaker)) errors.push(`${at}.speaker: must be a commentator's number in the cast (from 0)`);
+    else if (!cast) errors.push(`${at}.speaker: the file has no cast, so no one can speak`);
+    else if (l.speaker >= cast.length) errors.push(`${at}.speaker: there is no commentator ${l.speaker} (the cast has ${cast.length})`);
+    const said = text(l.text, `${at}.text`, SHOT_LIMITS.line);
+    if (typeof l.text === 'string' && !spoken(said)) errors.push(`${at}.text: has nothing to say`);
+    if (l.notes !== undefined && (!Array.isArray(l.notes) || l.notes.length > SHOT_LIMITS.notes || !l.notes.every((n) => isIndex(n) && n >= 1))) errors.push(`${at}.notes: must be a list of note ids (whole numbers from 1)`);
+    if (l.ms !== undefined && (!isNumber(l.ms) || l.ms <= 0 || l.ms > SHOT_LIMITS.lineMs)) errors.push(`${at}.ms: must be more than 0 and at most ${SHOT_LIMITS.lineMs}`);
+    if (l.audio !== undefined && (typeof l.audio !== 'string' || !/^[A-Za-z0-9_-][A-Za-z0-9_.-]{0,99}\.(mp3|wav|ogg|opus)$/.test(l.audio) || l.audio.includes('..'))) errors.push(`${at}.audio: must be a plain file name ending .mp3, .wav, .ogg or .opus`);
+    return [{ speaker: l.speaker as number, text: said, ...(l.notes !== undefined ? { notes: [...(l.notes as number[])] } : {}), ...(l.ms !== undefined ? { ms: l.ms as number } : {}), ...(l.audio !== undefined ? { audio: l.audio as string } : {}) }];
+  });
 }
 
 /** A clean copy of a camera, or null (with the faults added to `errors`). */
@@ -235,10 +354,14 @@ export interface DirectorState {
   select: number | null;
   /** The title to show as a card, or '' when no card is up. */
   title: string;
-  /** The narration to show, or '' (as during the title card). */
+  /** The narration to show, or '' (as during the title card). In a shot with lines, the line being said, as shown. */
   caption: string;
+  /** The line being said, if any: which (shot's line number), who says it, and their name and colour. */
+  line: { index: number; speaker: number; name: string; colour: string | null } | null;
   /** Ids of the notes to show with this shot. */
   notes: number[];
+  /** Graphics over the picture: the faction card, the quote card, the callouts, and whether the scoreboard is up. */
+  card: { faction: number } | null; quote: Quote | null; callouts: Callout[]; hud: boolean;
   playing: boolean; done: boolean;
 }
 
@@ -291,12 +414,24 @@ export class Director {
     const time = shot.speed > 0 ? Math.min(shot.to, shot.from + (into * shot.speed) / 1000) : shot.from;
     // A shot that turns goes round evenly over its whole length, hold and reading time included.
     const a = shot.angle ?? {}, yaw = (a.yaw ?? SHOT_ANGLE.yaw) + (a.turn ?? 0) * (length > 0 ? into / length : 0);
+    // A line is on from its start until the next begins (or the shot ends), so the caption does not blink between lines.
+    let line: DirectorState['line'] = null, caption = onTitle ? '' : shot.narration;
+    if (!onTitle && !done && shot.lines?.length) {
+      const starts = lineStarts(shot);
+      let k = -1;
+      while (k + 1 < starts.length && starts[k + 1] <= into) k++;
+      const l = shot.lines[Math.max(0, k)], who = this.file.cast?.[l.speaker];
+      line = k < 0 ? null : { index: k, speaker: l.speaker, name: who?.name ?? '', colour: who?.colour ?? null };
+      caption = k < 0 ? '' : spoken(l.text);
+    }
     return {
       yaw: ((yaw % 360) + 540) % 360 - 180, tilt: a.tilt ?? SHOT_ANGLE.tilt,
       phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
       tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed: shot.speed,
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
-      title: onTitle ? title : '', caption: onTitle ? '' : shot.narration, notes: shot.notes ? [...shot.notes] : [],
+      card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
+      hud: !onTitle && shot.hud !== false,
+      title: onTitle ? title : '', caption, line, notes: shot.notes ? [...shot.notes] : [],
       playing: false, done,
     };
   }

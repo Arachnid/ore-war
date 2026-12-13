@@ -79,6 +79,8 @@ describe('forest rules', () => {
     const bot = m.spawn(0, await addDesign(m, 0, feller(5, 3), { weapon: 2 }), 3, 3);
     const recs = run(m, 2);
     expect(recs[0].trees).toEqual([[5, 3, RULES.forestHp - DMG]]);
+    expect(recs[0].chops).toEqual([[bot.id, 5, 3, DMG]]); // who shot it, for the viewer's tracer and turret
+    expect(recs[0].shots).toEqual([]);
     expect(m.map.forest[at(m, 5, 3)]).toBe(RULES.forestHp - 2 * DMG);
     expect(logsOf(recs, bot.id)).toEqual(['1: 0', '2: 5', '1: 1', '2: 5']);
     // two shots, less what the plant put back in the second tick and what the program's steps cost
@@ -96,7 +98,7 @@ describe('forest rules', () => {
     for (const [x, y, tx, ty] of [[4, 1, 7, 1], [3, 3, 5, 3], [3, 5, 5, 5], [3, 6, 4, 6], [0, 0, -1, 0]])
       bots.push(m.spawn(0, await addDesign(m, 0, feller(tx, ty), { weapon: 1 }), x, y));
     const recs = run(m, 3);
-    expect(recs.every((r) => r.trees === undefined)).toBe(true);
+    expect(recs.every((r) => r.trees === undefined && r.chops === undefined)).toBe(true);
     for (const [x, y] of [[7, 1], [5, 3], [5, 5]]) expect(m.map.forest[at(m, x, y)]).toBe(RULES.forestHp);
     for (const b of bots) {
       expect(logsOf(recs, b.id).filter((l) => l.startsWith('1:'))).toEqual(['1: 0', '1: 0', '1: 0']);
@@ -129,11 +131,14 @@ describe('forest rules', () => {
     const m = world(plant(open(10, 8), [4, 3], [4, 4]));
     m.map.forest[at(m, 4, 3)] = DMG + 1;
     const a = await addDesign(m, 0, feller(4, 3), { weapon: 2 }), b = await addDesign(m, 0, feller(4, 4), { weapon: 2 });
-    m.spawn(0, a, 3, 3); m.spawn(0, a, 5, 3);
-    m.spawn(0, b, 3, 4); m.spawn(0, b, 5, 4);
+    const u = [m.spawn(0, a, 3, 3), m.spawn(0, a, 5, 3), m.spawn(0, b, 3, 4), m.spawn(0, b, 5, 4)];
     const recs = run(m, 2);
     expect(recs[0].trees).toEqual([[4, 3, 0], [4, 4, RULES.forestHp - 2 * DMG]]);
     expect(recs[1].trees).toEqual([[4, 4, RULES.forestHp - 4 * DMG]]);
+    // Every shot is its own chop, though the tree has one record (in the order the units acted).
+    const sorted = (c?: number[][]) => [...(c ?? [])].sort((p, q) => p[0] - q[0]);
+    expect(sorted(recs[0].chops)).toEqual(sorted([[u[0].id, 4, 3, DMG], [u[1].id, 4, 3, DMG], [u[2].id, 4, 4, DMG], [u[3].id, 4, 4, DMG]]));
+    expect(sorted(recs[1].chops)).toEqual(sorted([[u[2].id, 4, 4, DMG], [u[3].id, 4, 4, DMG]])); // none at the felled tree
   });
 
   it('a bot fires once a tick: fire and fireAt share the one shot', async () => {
@@ -296,6 +301,17 @@ describe('forest in replays', () => {
     const changes = replay.ticks.flatMap((t) => t.trees ?? []);
     expect(changes.length).toBeGreaterThan(0);
     expect(changes.some((c) => c[2] === 0)).toBe(true); // at least one tree fell
+    // Each tree's loss in a tick is the damage of the shots recorded at it, each from a bot of the match.
+    const before = loadMap(MAP, 2).forest;
+    for (const t of replay.ticks) {
+      const lost = new Map<number, number>();
+      for (const [from, x, y, dmg] of t.chops ?? []) {
+        expect(t.units.some((u) => u[0] === from && u[1] === 0)).toBe(true);
+        lost.set(y * 24 + x, (lost.get(y * 24 + x) ?? 0) + dmg);
+      }
+      expect(new Set((t.trees ?? []).map(([x, y]) => y * 24 + x))).toEqual(new Set(lost.keys()));
+      for (const [x, y, hp] of t.trees ?? []) { expect(hp).toBe(Math.max(0, before[y * 24 + x] - lost.get(y * 24 + x)!)); before[y * 24 + x] = hp; }
+    }
     // The records alone rebuild the forest at every tick, as a viewer would.
     const forest = loadMap(MAP, 2).forest;
     replay.ticks.forEach((t, i) => {
