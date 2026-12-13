@@ -206,7 +206,7 @@ describe('the simulate_match tool', () => {
     const other = await tools.call('simulate_match', { base: 'idle', blueprints: [], opponent_base: 'idle', ticks: 50 });
     expect(other.text).toContain(', program: idle\nFactory queue: empty\nYour linked units: none\n');
     expect(lib.baseProgram).toBe('foreman');
-    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider']);
+    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
   });
 
   it('uses the practice map and rules it was given', async () => {
@@ -224,7 +224,7 @@ describe('the simulate_match tool', () => {
     expect(await bad({ seed: 1.5 })).toBe('seed must be a whole number, 0 or more');
     expect(await bad({ updates_every: 'often' })).toBe('updates_every must be a whole number, 0 or more');
     expect(await bad({ site: 3 })).toBe('not played. site must be 0 or 1');
-    expect(await bad({ opponent: 'nobody' })).toBe('opponent must be "examples" or "mirror"');
+    expect(await bad({ opponent: 'nobody' })).toBe('opponent must be "examples", "rush" or "mirror"');
     expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 design names');
     expect(await bad({ base: 4 })).toBe('base must be the name of a saved base design');
     expect(await bad({ base: 'nope' })).toBe('not played. your setup: no design named "nope"');

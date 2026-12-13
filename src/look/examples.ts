@@ -25,4 +25,14 @@ export const EXAMPLE_LOOKS: Record<string, Look> = {
       pivot_row: 5, mount_row: 8,
     },
   },
+  // A squat slab of armour: plated all round in dark steel, a team-colour stripe down the spine, one heavy gun.
+  fighter: {
+    colour: ['........', '......DD', '.....DDD', '.DD.DDDS', '.DDDDDSS', '.DDDDSSS', '.DDDDSST', '.DDDDSST', '.DDDDSST', '.DDDDSST', '.DDDDSSS', '.DDDDDSS', '.DD.DDDS', '.DD..GG.', '........', '........'],
+    height: ['00000000', '00000022', '00000233', '02202334', '02223344', '02233444', '02233445', '02233445', '02233445', '02233445', '02233444', '02223344', '02202334', '02200110', '00000000', '00000000'],
+    turret: {
+      colour: ['.LL.', '.LL.', '.LL.', '.LL.', 'SLLS', 'SSSS', 'STTS', 'SSSS'],
+      height: ['0110', '0110', '0110', '0110', '1221', '1222', '1232', '1221'],
+      pivot_row: 5, mount_row: 8,
+    },
+  },
 };

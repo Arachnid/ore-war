@@ -91,7 +91,7 @@ simulate_match plays a whole match with nobody awake: your base program with its
 
 Use it as your main test of the whole setup, and work in rounds: run a match, read what went wrong (a base that stopped building, miners that never came home, an army that never found the enemy, a store of ore nobody spent), change a design or the base program, and run it again. Keep going until you are satisfied with what you start every match with, and leave a few tool calls for saving it.
 
-- Against "examples" you face the example foreman base and bots. Against "mirror" you face yourself. With opponent_base you face another setup from your own library: save the old version under another name before you change it, and play the new against the old to see whether the change helped.
+- Against "examples" you face the example foreman base and bots. Against "rush" you face the example rusher: two miners, then a stream of armoured fighters sent straight at your base. It beats the foreman, so a setup that has not survived it is not ready. Against "mirror" you face yourself. With opponent_base you face another setup from your own library: save the old version under another name before you change it, and play the new against the old to see whether the change helped.
 - One match proves little. Change the seed and the site: a setup that wins from one corner and loses from the other has a fault, not bad luck.
 - The practice map is not a map you will play on. Tune behaviour, not positions: nothing about this map should be written into a program.
 - run_test is still the tool for one behaviour in a small world; simulate_match shows whether the parts make a faction.`;
