@@ -8,7 +8,9 @@
     "arena": "tsx src/cli.ts",
     "build:viewer": "vite build viewer",
     "typecheck": "tsc --noEmit",
-    "coverage": "vitest run --coverage"
+    "coverage": "vitest run --coverage",
+    "test:cloud": "vitest run --root cloud",
+    "typecheck:cloud": "tsc --noEmit -p cloud"
   },
   "dependencies": {
     "@anthropic-ai/sdk": "^1.20.0",
@@ -17,6 +19,9 @@
     "pngjs": "^7.0.0"
   },
   "devDependencies": {
+    "@cloudflare/containers": "^0.3.7",
+    "@cloudflare/vitest-plugin": "^1.11.3",
+    "@cloudflare/workers-types": "^5.20261210.1",
     "@types/node": "^26.6.12",
     "@types/pngjs": "^6.0.5",
     "@vitest/coverage-v8": "^5.1.2",
@@ -25,6 +30,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vite": "^8.4.2",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "wrangler": "^4.173.1"
   }
 }
