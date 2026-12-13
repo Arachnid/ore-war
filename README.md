@@ -74,6 +74,24 @@ To work on the pages without a Worker, `tests/fake-api.ts` serves the built page
 npm run build:viewer && npx tsx tests/fake-api.ts     # http://127.0.0.1:8788/
 ```
 
+### The replay analyst (M4)
+
+`src/commentary/analyst.ts` answers questions about a finished match as short plain text, for the commentator agent of [`docs/superpowers/specs/2026-12-13-m4-commentary.md`](docs/superpowers/specs/2026-12-13-m4-commentary.md). No model is involved: every answer is read from the replay or worked out from it by re-simulation.
+
+```ts
+const a = new Analyst(parseReplay(bytes));
+a.summary();                                          // factions, result, counts, economy over time, first contacts, designs
+a.events({ from_tick: 400, to_tick: 600, type: 'died' });
+a.inspect({ tick: 412, unit: 31977, mem_from: 0x400 });   // variables and memory, by re-simulation
+a.counterfactual({ tick: 410, ticks: 100, remove: [{ tick: 412, sender: 31977, channel: 2 }] });
+```
+
+The questions: `summary`, `events`, `unitLife`, `mapAt` (a small text map with a legend and a table), `inspect`, `designs`, `source`, `radio`, `touches`, `wakes`, `wake`, `messages` and `counterfactual`. Each takes one plain object and returns a string. A tick is always the record of that tick, the state after it ran (the viewer's frame). Every bound is in `LIMITS`: no answer is longer than 8,000 characters, a list comes 40 rows at a time and ends with a line that says what to pass as `from` for the next part. A bad argument gets a one-line answer that starts `error: `.
+
+A counterfactual re-runs up to 300 ticks from a chosen tick with some transmissions or touch packets taken out (named by tick and sender, and a channel or a kind to narrow it), and says which units' positions, hit points, variables, memory or events differ from the record and from which tick. It is a second match in the same simulator, started from a snapshot of the re-simulation and run with the recorded binaries in the same WebAssembly sandbox; the agents' recorded commands are applied at their ticks, and the agents are not asked again. A removed signal is still sent and paid for, and is in the re-run's tick record; nobody receives it. The simulator's only part in this is `Match.drop`, a hook that is never set in play. With nothing removed the re-run reproduces the record, tick records and state hashes alike, which `tests/analyst.test.ts` checks.
+
+`ANALYST_TOOLS` lists the same questions as tools (`name`, `description`, `schema`, and `run(analyst, args)` giving `{ text, isError? }`), ready for an agent loop.
+
 ### Series
 
 A match ends when one base is left, or at the tick cap (`tickCap`, 9000 by default). At the cap the surviving factions are placed by base hit points and nothing else: ore and fuel in store, bots and everything else they own count for nothing, and survivors with equal base hit points draw, sharing a place. (An earlier rule broke ties on the ore value of what each side owned; agents hoarded for it instead of attacking.) Factions whose base fell place below every survivor, the longer-lasting higher; bases that fell on the same tick draw. Agents are told all this in their prompt.
@@ -197,6 +215,7 @@ src/bot/             compiling, metering and running bot programs
 src/bench/           the test bench agents use to unit-test their designs
 src/replay/          replay format, writer, reader, verify, re-simulation
 src/harness/         model adapters, tools, the agent's view, prompts, prep, match and series
+src/commentary/      the replay analyst: questions about a match answered as text, counterfactual re-runs
 src/cli.ts           the arena command
 src/server/          the runner service: matches over HTTP (npm run serve)
 viewer/              the replay viewer (Vite + PixiJS); follows a match in progress too (viewer/src/live.ts)
