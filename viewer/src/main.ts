@@ -4,7 +4,8 @@ import { Controller } from './controller';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
-import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { matchPath, notesPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { offerCut, settled } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
 import { NotesView } from './notes-view';
@@ -71,10 +72,30 @@ async function start(bytes: Uint8Array): Promise<void> {
   });
 }
 
+/** A hosted match followed live has ended with a commentary. Once the server has its files: offer the cut, and
+ *  show the notes over the match, checked against the saved replay (the page has only had its lines so far). */
+async function afterCommentary(id: string): Promise<void> {
+  const c = (await settled(id))?.commentary;
+  if (!c) return;
+  if (c.shotsUrl) offerCut(id, !!c.notesUrl);
+  if (!c.notesUrl) return;
+  const page = window as unknown as { __arena?: { ready?: boolean; notes?: NotesView } };
+  for (let i = 0; i < 100 && !page.__arena?.ready; i++) await new Promise((ok) => setTimeout(ok, 200));
+  const notes = page.__arena?.notes;
+  if (!notes) return; // the explorer never opened: a match with no tick
+  try {
+    const res = await fetch(replayPath(encodeURIComponent(id)));
+    if (!res.ok) return;
+    notes.useReplay(new Uint8Array(await res.arrayBuffer()));
+    await notes.fromUrl(notesPath(encodeURIComponent(id)));
+  } catch { /* the notes stay a reload away */ }
+}
+
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
- *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had. */
-function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null): void {
-  let opened = false, failures = 0, connected = false;
+ *  what there is and let the session grow it. `fallback`: where the finished replay is, if the stream cannot be had.
+ *  `id`: the hosted match this is, if it is one. */
+function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null = null, id?: string): void {
+  let opened = false, failures = 0, connected = false, commented = false;
   source.onConnection((up) => { connected ||= up; });
   source.onError((_m, fatal) => {
     // Only a stream that never came up at all is given up on: one that drops is being re-made.
@@ -86,6 +107,7 @@ function follow(source: LiveSource, fallback?: string, stop: HTMLElement | null 
   });
   new LiveSession(source, {
     onChange: (s) => {
+      if (id && !commented && s.state.phase === 'done' && s.state.commentary?.state === 'done') { commented = true; void afterCommentary(id); }
       if (opened) return;
       const { head, detail } = liveText(s.state), over = s.state.phase === 'done' || s.state.phase === 'failed';
       say(`${head} · ${detail}${s.state.phase === 'done' ? ' · no ticks were recorded' : ''}`, over ? undefined : stop ?? undefined);
@@ -168,13 +190,20 @@ async function watch(id: string): Promise<void> {
     if (res.ok) info = await res.json() as MatchInfo;
   } catch { /* the stream below says so if the server cannot be reached */ }
   if (info?.status === 'done' || info?.status === 'failed') {
-    if (info.replayUrl) return load(info.replayUrl);
+    if (info.replayUrl) {
+      // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
+      const c = info.commentary;
+      if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));
+      await load(info.replayUrl);
+      if (c?.shotsUrl && !params.has('shots')) offerCut(id, !!c.notesUrl);
+      return;
+    }
     say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
     return;
   }
   // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
-  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id));
+  follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);
 }
 
 // A page at /m/<id> (or ?match=<id>) is a hosted match on this origin; ?live=<replay-url>&rate= plays a recorded

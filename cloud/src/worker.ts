@@ -1,7 +1,8 @@
-// The Worker: the API under /api, the watch page under /m/:id, and everything else from the static assets.
-import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+// The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
+import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { limitsOf, type Env, type Limits } from './env';
+import { commentaryInfo } from './room';
 import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
 
@@ -9,6 +10,8 @@ interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
   map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
   public: number; replay_key: string | null; stop_token_hash: string; error: string | null;
+  commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
+  notes_key: string | null; shots_key: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -37,11 +40,14 @@ function newId(): string {
 }
 
 function infoOf(row: Row): MatchInfo {
+  const spent = row.commentary_spend ? (JSON.parse(row.commentary_spend) as { model?: string; usd?: number | null }) : {};
   return {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
+    commentary: row.commentary === 'none' ? null
+      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key }),
   };
 }
 
@@ -75,10 +81,12 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
   const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
-    `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash)
-     SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8
+    `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, commentary, commentary_spend)
+     SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8, ?11, ?12
      WHERE (SELECT COUNT(*) FROM matches WHERE status = 'running' AND created > ?9) < ?10`,
-  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent).run();
+  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent,
+    // Of the commentator only its model's name is kept: never its key or its base URL.
+    match.commentary ? 'running' : 'none', match.commentary ? JSON.stringify({ model: match.commentary.model, usd: null }) : null).run();
   if (taken.meta.changes !== 1) return fail(503, 'the server is running as many matches as it allows; try again in a while', { 'retry-after': '60' });
 
   let started;
@@ -86,7 +94,7 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
     started = await room(env, id).start({ id, created: now, request: match, public: isPublic });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
-    await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ? WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
+    await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ?, commentary = CASE commentary WHEN 'none' THEN 'none' ELSE 'failed' END WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
   }
   if (!started.ok) {
     if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
@@ -130,6 +138,22 @@ async function replay(env: Env, id: string): Promise<Response> {
   }
   if (row.status !== 'running') return fail(404, 'this match has no replay');
   return room(env, id).fetch(new Request('http://room/replay'));
+}
+
+/** The notes or the shots of a match's commentary: JSON written by a model, served as data and never as a page. */
+async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  const key = what === 'notes' ? row.notes_key : row.shots_key;
+  if (!key) return fail(404, row.commentary === 'none' ? 'this match has no commentary' : row.commentary === 'running' ? `there are no ${what} yet` : `this match has no ${what}`);
+  const object = await env.REPLAYS.get(key);
+  if (!object) return fail(404, `the ${what} are gone`);
+  return new Response(object.body, {
+    headers: {
+      'content-type': 'application/json', 'content-length': String(object.size), etag: object.httpEtag, 'x-content-type-options': 'nosniff',
+      'cache-control': row.status === 'done' ? 'public, max-age=31536000, immutable' : 'no-store',
+    },
+  });
 }
 
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
@@ -190,8 +214,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === undefined && method === 'GET') return getMatch(env, id);
   if (action === '/live' && method === 'GET') return live(request, env, id);
   if (action === '/replay' && method === 'GET') return replay(env, id);
+  if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
-  if (action === undefined || ['/live', '/replay', '/stop'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 
