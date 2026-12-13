@@ -55,3 +55,9 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 
 ### Live evaluation not run
 - This environment has no `ANTHROPIC_API_KEY` or other model key, so no live match was played and none of the $25 budget was spent. All balance numbers come from the scripted baseline. The first thing to do with a key: one two-player match on `faultline` (for example two Opus factions, `examples/duel.json` with `anthropic` adapters, 3,000 to 6,000 ticks) to see whether agents now attack and contest the wells.
+
+### M2 timeline
+- **[call]** Shots at a base are one mark per burst: shots at the same base no more than 100 ticks apart (`BURST_GAP` in `viewer/src/timeline.ts`). The mark spans the burst and says how many shots, the damage and who fired.
+- **[call]** First contact between two factions is the first tick a unit of one stood within sight of a unit of the other at the positions the tick record holds: inside its sensor radius (a base's sight for a base) with no mountain between, the simulator's own test. Whether the seeing unit was linked, so whether its faction was told, does not count; it is the fact, not what the agents knew.
+- **[call]** Marks are coloured by the faction the event happened to (the loser of a bot, the owner of a base hit, the faction that seized or hauled in); the faction filter tests that faction, except a contact, shown while either side is. Six rows (agents, contact, flashing, hauling, bases hit, bots destroyed) with a destroyed base drawn across all of them; one mark per pixel per row. Bots built and scrapped are not marked.
+- **Revisit:** the filter lives in the controller's state (`state.timeline`) so a commentary script can set it; it is not in the page's link.

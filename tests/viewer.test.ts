@@ -115,6 +115,44 @@ describe('viewer', () => {
     expect(await page.locator('#panel').innerText()).toContain(`#${id}`);
   });
 
+  it('marks events on the timeline, filters them, and a click on a mark goes there', async () => {
+    const marks = () => page.locator('#marks').evaluate((c) => Number((c as HTMLCanvasElement).dataset.marks));
+    const all = await marks();
+    expect(all).toBeGreaterThan(10);
+    const kinds = await page.evaluate(() => [...new Set((window as any).__arena.controller.events().map((e: any) => e.kind))]);
+    expect(kinds).toEqual(expect.arrayContaining(['wake', 'contact', 'destroyed']));
+    // Filtering through the menu hides marks, and the controller reports the same filter.
+    await page.locator('#tl-filter').click();
+    await page.locator('#tl-menu input[data-kind=wake]').uncheck();
+    expect(await marks()).toBeLessThan(all);
+    expect(await page.evaluate(() => (window as any).__arena.controller.state.timeline.hideKinds)).toEqual(['wake']);
+    await page.locator('#tl-menu input[data-faction="0"]').uncheck();
+    expect(await page.evaluate(() => (window as any).__arena.controller.events().some((e: any) => e.faction === 0 && e.kind !== 'contact'))).toBe(false);
+    for (const box of await page.locator('#tl-menu input[data-kind]').all()) await box.uncheck();
+    expect(await marks()).toBe(0);
+    expect(await page.locator('#tl-filter').innerText()).toMatch(/filtered/);
+    // A script can set the filter too, and the menu follows.
+    await page.evaluate(() => (window as any).__arena.controller.setTimelineFilter({ hideKinds: [], hideFactions: [] }));
+    expect(await marks()).toBe(all);
+    expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
+    await page.locator('#tl-filter').click();
+    // Hover a bot-destroyed mark for its text, then click it.
+    const target = await page.evaluate(() => {
+      const a = (window as any).__arena, c = document.getElementById('marks')!;
+      const e = a.controller.events().find((x: any) => x.kind === 'destroyed');
+      return { frame: e.frame, id: e.id, text: e.text, x: 8 + (e.frame / (a.model.length - 1)) * (c.clientWidth - 16) };
+    });
+    const box = (await page.locator('#marks').boundingBox())!;
+    await page.mouse.move(box.x + target.x, box.y + 5 * 7 + 3);
+    expect(await page.locator('#tl-tip').innerText()).toContain(target.text);
+    await page.mouse.click(box.x + target.x, box.y + 5 * 7 + 3);
+    expect(await tick()).toBe(target.frame);
+    expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
+    // A click where there is no mark goes to that tick.
+    await page.mouse.click(box.x + box.width / 2, box.y + 1 * 7 + 3);
+    expect(Math.abs((await tick()) - 300)).toBeLessThan(5);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {

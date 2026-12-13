@@ -2,6 +2,8 @@ import { parseReplay } from '../../src/replay/reader';
 import { Controller } from './controller';
 import { ReplayModel } from './model';
 import { Scene } from './scene';
+import { timelineEvents } from './timeline';
+import { TimelineView } from './timeline-view';
 import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
@@ -36,6 +38,8 @@ async function start(bytes: Uint8Array): Promise<void> {
   const scene = new Scene(model, controller);
   await scene.init(document.getElementById('map') as HTMLCanvasElement, document.getElementById('stage')!);
   const ui = new Ui(model, controller, scene);
+  controller.useTimeline(timelineEvents(model));
+  const timeline = new TimelineView(model, controller);
   ui.fit();
   scene.app.ticker.add(() => ui.flush());
 
@@ -49,7 +53,7 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (params.get('play') === '1') controller.play();
   ui.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, timeline, ready: true };
 }
 
 async function load(): Promise<void> {
