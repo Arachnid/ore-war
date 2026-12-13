@@ -1,11 +1,11 @@
 // Drives the built gallery and setup form in a real browser against the fake API.
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { cannedMatches, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
@@ -15,7 +15,7 @@ const consoleText: string[] = [], errors: string[] = [];
 beforeAll(async () => {
   // its own output folder, so the other viewer tests' builds of viewer/dist cannot empty it mid-run
   const dist = join(mkdtempSync(join(tmpdir(), 'ore-war-pages-')), 'dist');
-  execFileSync('npx', ['vite', 'build', 'viewer', '--outDir', dist, '--emptyOutDir', '--logLevel', 'error'], { cwd: root, stdio: 'inherit' });
+  copyViewerDist(dist);
   api = await startFakeApi(dist);
   browser = await chromium.launch();
   mkdirSync(join(root, 'out'), { recursive: true });
