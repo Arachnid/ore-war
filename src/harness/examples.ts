@@ -258,6 +258,74 @@ export function tick(): void {
   if (t % 100 == 50) say(BEACON, 8);
 }`;
 
+const FIGHTER = `// Fighter: the bot of a rush. It fills its tank at home, drives to the point opposite its own base (on a map with
+// half-turn symmetry that is the enemy base), and shoots what it meets: the base first, then the nearest bot.
+// It never comes home: every unit of fuel goes on the way out or on a shot.
+${MOVING}
+const FULL: i32 = 120;                 // of the 150 a level-2 tank holds: set out with at least this much
+let ready: bool = false;
+let roamX: i32 = -1; let roamY: i32 = -1;
+
+export function tick(): void {
+  const bx = baseX(), by = baseY();
+  let shoot = 0; let baseSeen = false; let ex = 0; let ey = 0;
+  const n = scan();
+  for (let i = 0; i < n; i++) {                       // nearest first
+    const k = seenKind(i);
+    if ((k != BOT && k != BASE) || seenFaction(i) == faction()) continue;
+    const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+    const inRange = dx * dx + dy * dy <= 9;
+    if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange) shoot = seenId(i); }
+    else if (shoot == 0 && inRange) shoot = seenId(i);
+  }
+  if (shoot != 0) { fire(shoot); return; }
+  if (!ready && bx >= 0 && near(bx, by) && fuel() < FULL) { refuel(1000); return; }
+  ready = true;
+  if (baseSeen) { go(ex, ey); return; }
+  let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
+  if (bx < 0 || within(tx, ty, 2) || roamX >= 0) {
+    // No base where the mirror says: look for it anywhere on the map.
+    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) { roamX = random() % mapW(); roamY = random() % mapH(); }
+    tx = roamX; ty = roamY;
+  }
+  go(tx, ty);
+}`;
+
+const RUSHER = `// Rusher: a base program that plays a rush with nobody awake. It expects the blueprints miner, fighter in that
+// order (slots 0, 1): two miners, then a fighter every time the stores can pay for one and fill its tank, and
+// another miner whenever ore stops coming in. The fighters go straight for the point opposite this base. It also calls for fuel on the radio as the plain base does.
+${SIGNING}
+const BEACON: u32 = 0xBE; const NEED_FUEL: u32 = 0xF0;
+const MINER: i32 = 0; const FIGHTER: i32 = 1;
+const STALL: i32 = 240;               // ticks with no ore coming in before the miners are taken for lost
+let seq: u32 = 0;
+let miners: i32 = 0; let fighters: i32 = 0;
+let lastOre: i32 = 0; let lastGain: i32 = 0;
+function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
+
+function factory(): void {
+  const ore = cargoOre();
+  if (ore > lastOre) lastGain = now();                         // a miner has just unloaded
+  lastOre = ore;
+  if (queueLen() > 0 || blueprints() <= FIGHTER) return;      // one build at a time; no blueprints, no factory
+  const quiet = now() - lastGain > STALL;
+  if (miners < 2 || quiet) {
+    // No ore has come in for a while: the miners are lost, and a rush with no income is over. Build another.
+    if (ore >= blueprintCost(MINER) && buildBot(MINER) == 1) { miners++; lastGain = now(); }
+    return;
+  }
+  // The last of the ore is kept for a miner unless ore is still coming in.
+  const spare = ore - blueprintCost(FIGHTER);
+  if (spare >= 0 && (spare >= blueprintCost(MINER) || now() - lastGain < STALL / 2) && fuel() >= 150 && buildBot(FIGHTER) == 1) fighters++;
+}
+
+export function tick(): void {
+  const t = now();
+  if (t % 5 == 0) factory();
+  if (t % 60 == 20 && fuel() < 400 && fuel() >= 9) { say(NEED_FUEL, 12); return; }
+  if (t % 100 == 50) say(BEACON, 8);
+}`;
+
 export const EXAMPLES: Example[] = [
   { name: 'miner', kind: 'bot', about: 'Gathers ore and fuel and brings them home.',
     parts: { drive: 1, tank: 1, solar: 0, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
@@ -265,6 +333,9 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 1, tank: 1, solar: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns for fuel or on a signed alert.',
     parts: { drive: 2, tank: 2, solar: 0, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
+  { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',
+    parts: { drive: 2, tank: 2, solar: 0, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon and enemy alert.', parts: null, source: BASE },
   { name: 'foreman', kind: 'base', about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
+  { name: 'rusher', kind: 'base', about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and fuel last.', parts: null, source: RUSHER },
 ];
