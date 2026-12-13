@@ -26,11 +26,20 @@ describe('generateMap', () => {
       expect(s.unreachableDeposits, where).toBe(0);
       expect(s.cutOffOpen, where).toBe(0); // no open ground is walled off for good
       expect(s.cutOffByTrees, where).toBeLessThanOrEqual(12); // at most a small glade behind trees
+      expect(s.nearestKept, where).toBe(true); // a base's three nearest deposits are never behind trees
       expect(s.siteProfiles[0].nearestOre, where).toBeLessThanOrEqual(7);
       expect(s.siteProfiles[0].nearestCrystal, where).toBeLessThanOrEqual(13);
       // Every base sits in a clearing.
       for (const site of map.sites) for (let dy = -1; dy <= 1; dy++) expect(map.rows[site.y + dy].slice(site.x - 1, site.x + 2), where).toBe('...');
     }
+  });
+
+  it.each([2, 4] as const)('on %i-faction maps, felling trees often opens a shorter way, as on the sample maps', (factions) => {
+    const surveys = SEEDS.map((seed) => surveyMap(generateMap({ seed, factions })));
+    // Gates add at most 60% to a way and groves only go where they cut nothing off, so going round stays reasonable.
+    for (const s of surveys) expect(s.siteToSite).toBeLessThanOrEqual(s.siteToSiteFelled * 2);
+    expect(surveys.filter((s) => s.siteToSite - s.siteToSiteFelled >= 6).length).toBeGreaterThanOrEqual(8);
+    expect(surveys.filter((s) => s.nearerFelled > 0).length).toBeGreaterThanOrEqual(15);
   });
 
   it('keeps each biome near its terrain mix', () => {
@@ -96,5 +105,6 @@ describe('surveyMap', () => {
     expect(s.cutOffByTrees).toBeGreaterThan(0);
     expect(s.siteToSiteFelled).toBe(10);
     expect(s.nearerFelled).toBe(0);
+    expect(s.nearestKept).toBe(false); // the ore is nearer once the belt is down
   });
 });

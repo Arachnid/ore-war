@@ -30,7 +30,7 @@ for (const factions of factionsList) {
     loadMap(map, factions);
     const s = surveyMap(map);
     biomes[map.biome!] = (biomes[map.biome!] ?? 0) + 1;
-    if (!s.symmetric || !s.fair || s.unreachableSites || s.unreachableDeposits) {
+    if (!s.symmetric || !s.fair || !s.nearestKept || s.unreachableSites || s.unreachableDeposits || s.cutOffByTrees > 12) {
       problems++;
       console.log(`PROBLEM ${map.name}: ${JSON.stringify({ ...s, siteProfiles: undefined })}`);
     }
@@ -38,6 +38,7 @@ for (const factions of factionsList) {
     add('rock %', s.share.rock * 100); add('water %', s.share.water * 100); add('forest %', s.share.forest * 100);
     add('site to nearest site, on foot', s.siteToSite);
     add('... with every tree felled', s.siteToSiteFelled);
+    add('maps where felling shortens it 6+', s.siteToSite - s.siteToSiteFelled >= 6 ? 1 : 0);
     add('% shorter after felling', (1 - s.siteToSiteFelled / s.siteToSite) * 100);
     add('deposits 4+ steps nearer after felling', s.nearerFelled);
     add('open cells cut off by trees', s.cutOffByTrees);
@@ -50,6 +51,8 @@ for (const factions of factionsList) {
   }
   console.log(`\n${count} ${factions}-faction maps, ${problems} with problems. Biomes: ${JSON.stringify(biomes)}`);
   console.log('measure: min / median / max');
+  console.log(`  maps where felling shortens the way between bases by 6+ steps: ${rows['maps where felling shortens it 6+'].filter(Boolean).length}`);
+  delete rows['maps where felling shortens it 6+'];
   for (const [k, v] of Object.entries(rows)) console.log(`  ${k.padEnd(36)} ${fmt(v, k.includes('%') || k.startsWith('ms') ? 1 : 0)}`);
   if (sheet) drawSheet(maps, sheet.replace(/\.png$/, `-${factions}p.png`));
 }
