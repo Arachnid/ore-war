@@ -9,6 +9,7 @@
 import { replayDigest } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
+import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
 import type { ReplayModel } from './model';
 import { CELL, type Scene } from './scene';
@@ -70,6 +71,8 @@ export class DirectorView {
   private warmed = false;
   /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
   private notes: CutNotes;
+  /** The scoreboard, faction cards, quote cards and callouts (cut-graphics.ts). */
+  private graphics: CutGraphics;
   private tick = () => this.frame();
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false) {
@@ -98,6 +101,7 @@ export class DirectorView {
     this.bar.append(this.playButton, restart, this.scrub, this.label);
     stage.append(this.card, this.caption, this.bar);
     this.notes = new CutNotes(ctl, director.file, this.caption);
+    this.graphics = new CutGraphics(model, scene, stage, (id, time) => this.unitAt(id, time));
     if (record) {
       // Everything but the map goes; the map takes the page.
       document.body.classList.add('record');
@@ -144,6 +148,7 @@ export class DirectorView {
     this.director.pause();
     for (const el of [this.card, this.caption, this.bar]) el.remove();
     this.notes.destroy();
+    this.graphics.destroy();
   }
 
   /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
@@ -161,6 +166,8 @@ export class DirectorView {
     const s = this.director.state;
     if (s.playing || s.ms !== this.applied.ms || s.playing !== this.applied.playing) this.apply(s);
     this.applied = { ms: s.ms, playing: s.playing };
+    // Every frame: a callout follows its unit, and the camera may be turning.
+    this.graphics.show(s, s.time);
     publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
   }
 

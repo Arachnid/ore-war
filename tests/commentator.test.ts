@@ -107,7 +107,7 @@ describe('a whole commentary', () => {
     expect(first.system).toContain('Factions: 0 red (scripted), 1 blue (scripted)');
     expect(first.system).toContain(`ticks 0 to ${last}`);
     expect(first.system).toMatch(/Instructions from the person who ordered this commentary:\nKeep it short\.$/);
-    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_title', 'finish']);
+    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_title', 'find_quote', 'finish']);
     expect(lastText(first)).toMatch(/Start with match_summary\.\n\nLeft: 200 tool calls, about 150000 output tokens, \$15\.00 of spend\. So far: 0 notes, 0 shots; summary not set, title not set\./);
   });
 
@@ -377,7 +377,9 @@ describe('the writing tools', () => {
     expect(await refused(t, 'add_shot', { ...SHOT, notes: [1, 4] })).toBe('error: notes: there is no note 4. Note ids: 1');
     expect(await refused(t, 'add_shot', { ...SHOT, position: 2 })).toBe('error: position must be a whole number from 1 to 1 (a place in the cut)');
     expect(await refused(t, 'add_shot', { from: 1, to: 2, speed: 1, narration: '' })).toBe('error: missing argument "camera"');
-    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, angle, view, select, narration, notes, position$/);
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'I never wrote this.', source: 'nowhere' } })).toBe("error: quote: those words are not in faction 0's record word for word (find_quote finds what it did write; quote it exactly, or a shorter stretch of it)");
+    expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: 9999, text: 'who' }, { cell: { x: 40, y: 1 }, text: 'where' }] })).toBe('error: callouts[0].unit: there is no unit 9999 in the record; callouts[1].cell: (40,1) is off the map, which is 24 by 12');
+    expect(await refused(t, 'add_shot', { ...SHOT, zoom: 2 })).toMatch(/^error: unknown argument "zoom"\. Arguments: from, to, speed, holdMs, camera, angle, view, select, narration, notes, card, quote, callouts, hud, position$/);
     expect(t.draft.shots).toEqual([]);
     expect(await refused(tools(), 'add_shot', { ...SHOT, notes: [1] })).toBe('error: notes: there is no note 1. There are no notes yet: add the note first');
 
@@ -505,6 +507,24 @@ describe('the writing tools', () => {
     expect(await refused(broken, 'match_summary')).toBe('error: could not answer: the record is damaged');
     expect(t.defs().length).toBe(ANALYST_TOOLS.length + DRAFT_TOOLS.length);
     for (const d of t.defs()) expect(d.schema).toMatchObject({ type: 'object', additionalProperties: false });
+  });
+});
+
+describe('quotes', () => {
+  it('finds what a faction wrote, and takes a quote of it word for word', async () => {
+    const t = tools();
+    // A scripted faction writes no reasoning, but its programs are its own words: a line of one.
+    const design = replay.designs.find((d) => d.faction === 0 && d.source.split('\n').some((l) => /[A-Za-z]{4}/.test(l) && l.trim().length > 10))!;
+    const line = design.source.split('\n').map((l) => l.trim()).find((l) => /[A-Za-z]{4}/.test(l) && l.length > 10)!;
+    const word = line.match(/[A-Za-z]{4,}/)![0];
+    const found = (await t.call('find_quote', { faction: 0, words: [word] })).text;
+    expect(found).toContain(`program ${design.name}: "`);
+    expect((await t.call('find_quote', { faction: 0, words: ['no such words anywhere'] })).text).toBe('nothing faction 0 wrote has all of: no such words anywhere');
+    expect((await t.call('find_quote', { faction: 5, words: ['x'] })).text).toMatch(/^error: faction must be one of: 0 red, 1 blue$/);
+    expect((await t.call('find_quote', { faction: 0, words: [] })).text).toBe('error: words must be a list of one or more words');
+    const added = await t.call('add_shot', { from: 10, to: 60, speed: 25, camera: { fit: 'map' }, narration: '', quote: { faction: 0, text: line, source: `program ${design.name}` }, card: { faction: 1 }, hud: false });
+    expect(added.isError, added.text).toBeFalsy();
+    expect(t.draft.shots[0]).toMatchObject({ quote: { faction: 0, text: line }, card: { faction: 1 }, hud: false });
   });
 });
 
