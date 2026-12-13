@@ -36,6 +36,11 @@ Decided with the owner in a brainstorm; full design in [`docs/superpowers/specs/
 - **They are not in the rules text.** The Looks section keeps its deliberately dull syntax example, so agents are not handed three finished designs to imitate. `get_design` shows source and parts only, so today an agent cannot read a look back; left that way until one needs to.
 - **Revisit if:** agents keep the example looks in most matches (then show them less, or make designing a look part of the prep brief).
 
+### A repeatable look trial (step 6)
+- **Chosen:** `npx tsx scripts/look-trial.ts --models a,b --out dir [--runs n] [--key-env NAME]` asks each model for a whole fleet in one tool turn: six bot designs (already saved, so the model only sets looks), its colours and its base. It uses the real Looks rules and the real `set_look` and `set_livery` tools, with pictures off, so the first attempt is what is measured. It writes each fleet as JSON, a table of looks kept and first-attempt repairs, and a sheet drawn by the game's own rasteriser. The logic is `src/harness/look-trial.ts` and is tested with a canned model; the script only reads flags and calls live models.
+- **It spends money, so nothing runs it automatically,** and it was not run against live models when written: that waits for the owner's word. Its sheet is what the owner signs off before viewer work starts.
+- **Revisit if:** a prompt change to the Looks section is proposed (run it before and after), or a new model joins the roster.
+
 ## 2026-12-13: one-shot play
 
 The owner asked for a one-shot mode for cheap evaluations: the agent is woken once at the start, then the game runs on its own, and "the base script can do important actions like build bots to make this work". Three features, one pull request each.
