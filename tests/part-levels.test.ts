@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { PARTS, designCost } from '../src/config';
+import { PARTS, designCost, designStats, peakWatts, validateParts } from '../src/config';
 import { FIGHTER, partDuel, partDuels } from '../scripts/part-duel';
 
 describe('scripts/part-duel', () => {
@@ -54,5 +54,20 @@ describe('weapon levels', () => {
     expect(PARTS.weapon.damage[1]).toBe(PARTS.weapon.damage[2]);
     expect(PARTS.weapon.range[1]).toBeLessThan(PARTS.weapon.range[2]);
     expect(PARTS.weapon.cost[1]).toBeLessThan(PARTS.weapon.cost[2] / 2);
+  });
+});
+
+describe('cpu levels', () => {
+  it('there are two: the third, which 19 of 20 agent designs never took, is gone', () => {
+    expect(validateParts({ ...FIGHTER, cpu: 2 })).toBeNull();
+    expect(validateParts({ ...FIGHTER, cpu: 3 })).toBe('parts.cpu must be 1..2, got 3');
+    expect(designStats({ ...FIGHTER, cpu: 2 }).steps).toBe(6000);
+    expect(peakWatts().cpu).toHaveLength(3);
+  });
+});
+
+describe('the hitch', () => {
+  it('is cheap enough to put on a miner on the chance of a wreck: 5 ore', () => {
+    expect(designCost({ ...FIGHTER, hitch: 1 }) - designCost(FIGHTER)).toBe(5);
   });
 });

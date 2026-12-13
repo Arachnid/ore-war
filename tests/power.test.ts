@@ -16,7 +16,7 @@ describe('the numbers', () => {
   it('a panel gives less than any one part can draw flat out', () => {
     const w = peakWatts();
     expect(w.drive.slice(1)).toEqual([33.3, 50, 100]);
-    expect(w.cpu.slice(1)).toEqual([12.5, 37.5, 125]);
+    expect(w.cpu.slice(1)).toEqual([12.5, 37.5]);
     expect(w.weapon.slice(1)).toEqual([200, 300]);
     expect(WATTS).toBeLessThan(w.drive[1]);                 // not even the slowest drive at full speed
     expect(WATTS).toBeLessThan(w.cpu[2]);
