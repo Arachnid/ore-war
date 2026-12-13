@@ -76,6 +76,18 @@ export function createFixture(body: CreateFixtureBody, doFetch: Fetch = theFetch
   return json<Fixture>(doFetch, ADMIN_FIXTURES_PATH, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
+/** The match id in what the admin pasted: an id, or a link to the match's page. */
+export function matchIdIn(text: string): string | null {
+  const t = text.trim();
+  const m = /(?:^|[/=])([a-z0-9]{16})(?:[/?#&]|$)/.exec(t) ?? /^([a-z0-9]{16})$/.exec(t);
+  return m ? m[1] : null;
+}
+
+/** Asks for a commentary on a finished match (the admin only): the server answers once its runner has the replay. */
+export function commentateMatch(id: string, model: string, doFetch: Fetch = theFetch): Promise<{ ok: true; model: string }> {
+  return json<{ ok: true; model: string }>(doFetch, `${ADMIN_MATCHES_PATH}/${encodeURIComponent(id)}/commentary`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ model }) });
+}
+
 /** Cancels a fixture that has not started. */
 export async function cancelFixture(id: string, doFetch: Fetch = theFetch): Promise<void> {
   let res: Response;

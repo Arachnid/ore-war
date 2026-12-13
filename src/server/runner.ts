@@ -21,6 +21,7 @@ import { ScriptedAgent } from '../harness/scripted';
 import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { ReplayLine, SetupLine } from '../replay/format';
+import { parseReplay } from '../replay/reader';
 import { packLines } from '../replay/writer';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
@@ -113,6 +114,33 @@ export class Runner {
     this.done = this.run(match, model).catch((e) => this.fail(e));
     return this.id;
   }
+  /**
+   * A commentary on a match that is already over: its replay is given (gzip), and nothing is played. The events are
+   * a match's last ones: `commentary`, then `done` with the replay's result and the commentary's status, and its
+   * notes and shots are served as after a match. Throws if the replay cannot be read or has no end.
+   */
+  startCommentary(c: NonNullable<ValidMatch['commentary']>, replay: Uint8Array): string {
+    if (this.busy) throw new Error('the runner already has a match');
+    const end = parseReplay(replay).end;
+    if (!end) throw new Failure('the replay has no end: only a finished match can have a commentary afterwards');
+    const result: MatchSummary = { ticks: end.tick, ranking: end.ranking, places: end.places ?? placesFrom(end.ranking), skippedWakeUps: 0, ...(end.stopped ? { stopped: end.stopped as StopReason } : {}) };
+    // No factions play, so none spend: the status's spend is empty and its tick cap is where the match ended.
+    this.match = { map: '', seed: 0, rules: {}, factions: [], tickCap: end.tick, commentary: c } as unknown as ValidMatch;
+    this.id = randomUUID();
+    const gateway = this.o.gateway ?? null;
+    this.secrets = gateway?.token ? [gateway.token] : [];
+    this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id, faction: 'commentator' } }, gateway);
+    this.finalReplay = replay;
+    this.tick = end.tick;
+    this.log(`match ${this.id}: a commentary on a finished match of ${end.tick} ticks`);
+    this.done = (async () => {
+      await this.commentate(c, replay, result);
+      this.forgetCommentator();
+      this.setPhase('done', { result });
+    })().catch((e) => this.fail(e));
+    return this.id;
+  }
+
   /** Settles when the match is over, however it ended. Never rejects. */
   done: Promise<void> = Promise.resolve();
 
@@ -386,4 +414,11 @@ export async function readHead(url: string, fetcher: typeof fetch = fetch): Prom
   if (typeof v.commit !== 'string' || !/^[0-9a-f]{40}$/.test(v.commit)) throw new Error('the answer has no commit');
   if (!v.setup || v.setup.version !== 1 || !Array.isArray(v.setup.designs)) throw new Error('the answer has no setup');
   return { commit: v.commit, setup: v.setup as PrepFile };
+}
+
+/** Places from a ranking, for replays written before places were: one place each, best first. */
+function placesFrom(ranking: number[]): number[] {
+  const places: number[] = [];
+  ranking.forEach((faction, place) => { places[faction] = place; });
+  return places;
 }

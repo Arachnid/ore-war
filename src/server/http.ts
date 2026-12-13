@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import { gatewayFromEnv } from '../harness/adapters/gateway';
 import { LIMITS, type ErrorReply, type HealthReply, type MatchAccepted, type RunnerEvent } from './protocol';
 import { Runner, type RunnerOptions } from './runner';
-import { RequestError, validateMatchRequest } from './validate';
+import { RequestError, validateCommentary, validateMatchRequest } from './validate';
 
 export interface ServiceOptions extends RunnerOptions {
   /** Where the maps are. Default: maps/ in this repository. */
@@ -35,6 +35,16 @@ function readJson(req: http.IncomingMessage): Promise<unknown> {
   });
 }
 
+function readBytes(req: http.IncomingMessage, limit: number): Promise<Uint8Array> {
+  return new Promise((ok, fail) => {
+    const chunks: Buffer[] = [];
+    let size = 0, over = false;
+    req.on('data', (c: Buffer) => { size += c.length; if (size > limit) over = true; else chunks.push(c); });
+    req.on('error', () => fail(new RequestError(400, 'the request could not be read')));
+    req.on('end', () => (over ? fail(new RequestError(413, `the replay is limited to ${limit} bytes`)) : ok(new Uint8Array(Buffer.concat(chunks)))));
+  });
+}
+
 /** One event as Server-Sent Events text: its sequence number as the id, its type as the event name. */
 export const frame = (e: RunnerEvent): string => `id: ${e.seq}\nevent: ${e.type}\ndata: ${JSON.stringify(e)}\n\n`;
 
@@ -49,6 +59,25 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     try {
       const match = validateMatchRequest(await readJson(req), { mapsDir: o.mapsDir ?? MAPS, models: !!o.gateway || !!o.commentatorFor });
       send(res, 202, { id: runner.start(match) } satisfies MatchAccepted);
+    } catch (e) {
+      if (!(e instanceof RequestError)) throw e;
+      refuse(res, e.status, e.message);
+    } finally { claimed = false; }
+  }
+
+  /** A commentary on a finished match: the body is its replay (gzip), the `x-commentary` header the commentary
+   *  asked for, as a match request's `commentary`. */
+  async function createCommentary(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
+    if (claimed || runner.busy) { req.resume(); return refuse(res, 409, 'this runner already has a match; it runs one match in its lifetime'); }
+    claimed = true;
+    try {
+      let asked: unknown;
+      try { asked = JSON.parse(String(req.headers['x-commentary'] ?? '')); } catch { req.resume(); throw new RequestError(400, 'x-commentary: must be the commentary asked for, as JSON'); }
+      const c = validateCommentary(asked, { models: !!o.gateway || !!o.commentatorFor });
+      const replay = await readBytes(req, LIMITS.replayBytes);
+      let id: string;
+      try { id = runner.startCommentary(c, replay); } catch (e) { throw new RequestError(400, `the replay: ${(e as Error).message}`); }
+      send(res, 202, { id } satisfies MatchAccepted);
     } catch (e) {
       if (!(e instanceof RequestError)) throw e;
       refuse(res, e.status, e.message);
@@ -83,12 +112,16 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
   const server = http.createServer((req, res) => {
     const url = new URL(req.url ?? '/', 'http://runner');
     const route = `${req.method} ${url.pathname}`;
-    const known: Record<string, string> = { '/match': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };
+    const known: Record<string, string> = { '/match': 'POST', '/commentary': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };
     // A dev-box faction's `orewar` commands, during its turns.
     if (url.pathname.startsWith('/door/')) { req.url = url.pathname.slice('/door'.length) + url.search; return door(req, res); }
-    if (route === 'GET /health') return send(res, 200, { ok: true, phase: runner.phase, id: runner.id, tick: runner.tick } satisfies HealthReply);
+    if (route === 'GET /health') return send(res, 200, { ok: true, phase: runner.phase, id: runner.id, tick: runner.tick, ...(runner.commentary ? { commentary: runner.commentary } : {}) } satisfies HealthReply);
     if (route === 'POST /match') {
       createMatch(req, res).catch((e) => { log(`internal error: ${String((e as Error)?.stack ?? e)}`); if (!res.headersSent) refuse(res, 500, 'internal error'); else res.end(); });
+      return;
+    }
+    if (route === 'POST /commentary') {
+      createCommentary(req, res).catch((e) => { log(`internal error: ${String((e as Error)?.stack ?? e)}`); if (!res.headersSent) refuse(res, 500, 'internal error'); else res.end(); });
       return;
     }
     if (route === 'GET /events') return events(req, res, url);

@@ -130,7 +130,8 @@ export interface ErrorEvent { seq: number; type: 'error'; message: string; fatal
 export type RunnerEvent = StatusEvent | LinesEvent | ErrorEvent;
 
 export interface MatchAccepted { id: string }
-export interface HealthReply { ok: true; phase: Phase; id: string | null; tick: number }
+/** `commentary`: how the commentary stands, once there is one (a commentary on a finished match is polled here). */
+export interface HealthReply { ok: true; phase: Phase; id: string | null; tick: number; commentary?: CommentaryStatus }
 /** Every 4xx and 5xx answer. */
 export interface ErrorReply { error: string }
 
@@ -140,6 +141,8 @@ export const LIMITS = {
   /** Largest request body, in bytes. Only the Worker reaches the runner (it caps public bodies itself), and a match
    *  with dev-box players carries each player's whole setup from its repository's main branch, ~35 KB at the start. */
   bodyBytes: 4 * 1024 * 1024,
+  /** The largest replay `POST /commentary` takes (gzip bytes). */
+  replayBytes: 64 * 1024 * 1024,
   /** What `budgets` is clamped to. The per-wake numbers are the command line's defaults. */
   budgets: { toolCallsPerWake: 12, outputTokensPerWake: 12_000, maxTokensPerCall: 6_000, contextTokens: 1_000_000 } satisfies Budgets,
   /** Ticks per `lines` event at most, and about how many bytes of JSON (one line alone may be bigger). */

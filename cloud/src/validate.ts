@@ -45,6 +45,9 @@ function faction(v: unknown, i: number): FactionRequest {
 
 /** The commentator: a model by its catalogue name, and budgets. The runner holds the budgets to its own maxima; the
  *  spending limit is always sent, held here to the Worker's (MAX_COMMENTARY_USD). */
+/** A commentary asked for on its own, on a finished match (`POST /api/admin/matches/:id/commentary`). */
+export const validateCommentary = (v: unknown, limits: Limits): CommentaryRequest => commentary(v, limits);
+
 function commentary(v: unknown, limits: Limits): CommentaryRequest {
   const where = 'commentary';
   if (limits.maxCommentaryUsd <= 0) throw new BadRequest(`${where}: this server writes no commentaries`);

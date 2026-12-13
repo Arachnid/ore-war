@@ -4,7 +4,7 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, cancelFixture, createFixture, listFixtures, type Fixture } from './api';
+import { ROUTES, cancelFixture, commentateMatch, createFixture, listFixtures, matchIdIn, type Fixture } from './api';
 import { $, cssColour, h } from './dom';
 import { open, refused } from './admin-gate';
 import { buildFixture, byDay, fixtureTitle, past, type FixtureField } from './fixtures';
@@ -125,7 +125,24 @@ async function loadMaps(): Promise<void> {
   }
 }
 
+// ---- A commentary on a finished match ----
+async function commentate(): Promise<void> {
+  const note = $('late-state'), button = $<HTMLButtonElement>('late-go');
+  const id = matchIdIn($<HTMLInputElement>('l-match').value), model = $<HTMLInputElement>('l-model').value.trim();
+  if (!id) { note.textContent = 'Give the match\'s id, 16 letters and digits, or a link to it.'; return; }
+  if (!model) { note.textContent = 'Name the commentator\'s model.'; return; }
+  button.disabled = true; note.textContent = 'Starting…';
+  try {
+    await commentateMatch(id, model);
+    note.textContent = `Started. The match's page shows the commentary when it is done, in about ten minutes.`;
+  } catch (e) {
+    const message = refused(e);
+    note.textContent = message ? `Not started. ${message}` : '';
+  } finally { button.disabled = false; }
+}
+
 $('add').addEventListener('submit', (e) => { e.preventDefault(); void submit(); });
+$('late').addEventListener('submit', (e) => { e.preventDefault(); void commentate(); });
 $('add-side').addEventListener('click', () => addSide());
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));
 addSide(); addSide();

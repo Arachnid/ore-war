@@ -91,6 +91,11 @@ function checkCommentary(c: unknown, o: ValidateOptions): NonNullable<ValidMatch
   };
 }
 
+/** A commentary asked for on a match that is already over (`POST /commentary`), checked as a match's would be. */
+export function validateCommentary(c: unknown, o: Omit<ValidateOptions, 'mapsDir'>): NonNullable<ValidMatch['commentary']> {
+  return checkCommentary(c, { ...o, mapsDir: '' });
+}
+
 export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMatch {
   if (!isObject(body)) return bad('the request body must be a JSON object');
   onlyKeys(body, ['map', 'seed', 'rules', 'budgets', 'factions', 'spendCapUsd', 'commentary'], 'request');

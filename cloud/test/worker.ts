@@ -29,6 +29,8 @@ const DEVBOX = {
 } as unknown as DurableObjectNamespace;
 
 /** The real room, with the stand-in repositories and boxes in place of Artifacts and the box Containers. */
+export { CommentaryJob } from '../src/afterword';
+
 export class MatchRoom extends RealRoom {
   constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
 }
@@ -51,6 +53,8 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   private replayBroken = false;
   private files: { notes?: string; shots?: string } = {};
   private filesBroken = false;
+  private afterword: { replay: string; asked: string } | null = null;
+  private health: { phase?: string; commentary?: unknown } = {};
 
   // ---- What the Container's Durable Object offers ----
   async boot(): Promise<void> { this.state.booted = this.state.up = true; }
@@ -99,7 +103,15 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       this.state.stopped = true;
       return Response.json({ ok: true });
     }
-    if (url.pathname === '/health') return Response.json({ ok: true });
+    if (request.method === 'POST' && url.pathname === '/commentary') {
+      // A commentary on a finished match: the replay as the body, what is asked for in a header.
+      const replay = new TextDecoder().decode(await request.arrayBuffer());
+      if (replay.startsWith('BROKEN')) return Response.json({ error: 'the replay: it has no end' }, { status: 400 });
+      this.afterword = { replay, asked: request.headers.get('x-commentary') ?? '' };
+      this.health = { phase: 'commentary' };
+      return Response.json({ id: 'runner-commentary' }, { status: 202 });
+    }
+    if (url.pathname === '/health') return Response.json({ ok: true, id: null, tick: 0, phase: 'idle', ...this.health });
     return new Response('not found', { status: 404 });
   }
 
@@ -125,6 +137,10 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
   async setFiles(files: { notes?: string; shots?: string }): Promise<void> { this.files = files; }
   async breakFiles(broken: boolean): Promise<void> { this.filesBroken = broken; }
   async look(): Promise<FakeState> { return structuredClone(this.state); }
+  /** What `GET /health` says beyond `ok`: its phase and the commentary's status. */
+  async setHealth(h: { phase?: string; commentary?: Record<string, string | number | boolean> }): Promise<void> { this.health = h; }
+  /** The replay and the commentary a `POST /commentary` was sent. */
+  async afterwordSent(): Promise<{ replay: string; asked: string } | null> { return this.afterword; }
 
   private down(): void {
     this.state.up = false;

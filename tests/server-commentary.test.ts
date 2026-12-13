@@ -2,7 +2,7 @@
 // failing, and the gateway token. Scripted commentators only: no live model is ever called.
 import http from 'node:http';
 import { join } from 'node:path';
-import { gunzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
 import { afterAll, describe, expect, it, vi } from 'vitest';
 import * as commentator from '../src/commentary/commentator';
 import { validateNotes } from '../src/commentary/notes';
@@ -303,5 +303,71 @@ describe('runner service: a match with a commentary', () => {
     expect(c.state).toBe('failed');
     expect(c.message).toMatch(/could not be used: .*401/);
     expect(await everything(a, done.raw)).not.toContain(KEY);
+  });
+});
+
+describe('runner service: a commentary on a finished match', () => {
+  /** POST /commentary: the replay as the body, the commentary asked for in a header. */
+  function commentaryCall(url: string, replay: Uint8Array, asked: string): Promise<Answer> {
+    return new Promise((ok, fail) => {
+      const req = http.request(`${url}/commentary`, { method: 'POST', headers: { 'x-commentary': asked, 'content-type': 'application/gzip' } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => { const bytes = Buffer.concat(chunks), text = bytes.toString('utf8'); ok({ status: res.statusCode!, headers: res.headers, text, bytes, json: JSON.parse(text) }); });
+      });
+      req.on('error', fail);
+      req.end(Buffer.from(replay));
+    });
+  }
+
+  it('writes one on a replay it is given, plays nothing, and serves the files as after a match', async () => {
+    // A finished match of the scripted factions, with no commentary: its replay is what is given.
+    const played = await service();
+    await call(`${played.url}/match`, 'POST', { ...match(), commentary: undefined });
+    await stream(played.url);
+    const replay = (await call(`${played.url}/replay`)).bytes;
+
+    const model = new Scripted(shortCommentary('A late word.'));
+    const s = await service({ commentatorFor: () => model });
+    expect((await commentaryCall(s.url, replay, 'nope')).json.error).toMatch(/x-commentary/);
+    expect((await commentaryCall(s.url, replay, JSON.stringify({ model: 'anthropic/claude-opus-5.5', apiKey: 'x' }))).json.error).toMatch(/apiKey/);
+    expect((await commentaryCall(s.url, new Uint8Array([1, 2, 3]), JSON.stringify(COMMENTARY))).status).toBe(400);
+    const made = await commentaryCall(s.url, replay, JSON.stringify(COMMENTARY));
+    expect(made.status).toBe(202);
+    const { events } = await stream(s.url);
+    const st = statuses(events);
+    expect([...new Set(st.map((x) => x.phase))]).toEqual(['commentary', 'done']);
+    expect(events.some((e) => e.type === 'lines')).toBe(false);
+    expect(st.pop()).toMatchObject({ phase: 'done', tick: 200, result: { ticks: 200 }, spend: [], commentary: { state: 'done', hasNotes: true, hasShots: true } });
+    expect((await call(`${s.url}/replay`)).bytes.equals(replay)).toBe(true);
+    expect((await call(`${s.url}/notes`)).json.notes[0].text).toBe('A late word.');
+    expect((await call(`${s.url}/shots`)).status).toBe(200);
+    // One per runner, as a match is.
+    expect((await commentaryCall(s.url, replay, JSON.stringify(COMMENTARY))).status).toBe(409);
+    expect((s.runner as any).secrets).toEqual([]);
+  });
+
+  it('refuses a replay with no end, reads an old one without places, and says how it stands while it writes', async () => {
+    const played = await service();
+    await call(`${played.url}/match`, 'POST', { ...match(), commentary: undefined });
+    await stream(played.url);
+    const lines = gunzipSync((await call(`${played.url}/replay`)).bytes).toString('utf8').trim().split('\n').map((l) => JSON.parse(l));
+    const pack = (ls: object[]) => new Uint8Array(gzipSync(ls.map((l) => JSON.stringify(l)).join('\n') + '\n'));
+    const unended = pack(lines.filter((l) => l.k !== 'end'));
+    const old = pack(lines.map((l) => (l.k === 'end' ? { k: 'end', tick: l.tick, ranking: l.ranking } : l)));
+
+    const s = await service({ commentatorFor: () => new Gated(shortCommentary('Old.'), 0) });
+    expect((await commentaryCall(s.url, unended, JSON.stringify(COMMENTARY))).json.error).toMatch(/has no end/);
+    const none = await service({ gateway: null });
+    expect((await commentaryCall(none.url, old, JSON.stringify(COMMENTARY))).status).not.toBe(202);
+
+    expect((await commentaryCall(s.url, old, JSON.stringify(COMMENTARY))).status).toBe(202);
+    const model = (s.runner as any).commentator as Gated;
+    await until(() => model.waiting, 'the commentator to be asked');
+    expect((await call(`${s.url}/health`)).json).toMatchObject({ phase: 'commentary', tick: 200, commentary: { state: 'running', model: COMMENTARY.model } });
+    model.release();
+    const last = statuses((await stream(s.url)).events).pop()!;
+    // An old replay's end has a ranking only: one place each, best first.
+    last.result!.ranking.forEach((faction, place) => expect(last.result!.places[faction]).toBe(place));
   });
 });
