@@ -17,6 +17,10 @@ export interface ViewState {
   timeline: Required<TimelineFilter>;
 }
 type Listener = (s: ViewState) => void;
+/** What the agent panel shows: one faction's wake-ups, or 'dms' for every direct message. */
+export type AgentView = number | 'dms';
+/** `focus`: a tick whose wake-up the panel should open and scroll to; it does so once per showAgent call. */
+export interface AgentPanelState { open: boolean; view: AgentView; focus: number | null }
 
 export class Controller {
   readonly state: ViewState;
@@ -25,6 +29,8 @@ export class Controller {
   private listeners = new Set<Listener>();
   private resim: ResimSource | null = null;
   private timeline: readonly TimelineEvent[] = [];
+  /** The agent feed panel. Replaced (never mutated) on each change, so a reader can tell a new request from an old one. */
+  agent: AgentPanelState = { open: false, view: 0, focus: null };
 
   constructor(readonly length: number, camera: Camera) {
     this.state = { tick: 0, playing: false, speed: 1, camera: { ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
@@ -87,6 +93,14 @@ export class Controller {
     if (ev.x !== undefined && ev.y !== undefined) this.setCamera(ev.x + 0.5, ev.y + 0.5, Math.max(this.state.camera.zoom, 1.5));
     if (ev.id !== undefined) this.select(ev.id);
   }
+  /** Open the agent panel on a faction's feed (or 'dms'). With a tick, pause there and bring that tick's wake-up into view. */
+  showAgent(view: AgentView, tick?: number): void {
+    this.agent = { open: true, view, focus: tick ?? null };
+    if (tick === undefined) this.changed();
+    else { this.state.playing = false; this.goTo(tick); }
+  }
+  hideAgent(): void { this.agent = { ...this.agent, open: false, focus: null }; this.changed(); }
+  toggleAgent(): void { if (this.agent.open) this.hideAgent(); else this.showAgent(this.agent.view); }
   onChange(cb: Listener): () => void { this.listeners.add(cb); return () => this.listeners.delete(cb); }
 
   /** Called once per drawn frame with the milliseconds since the last one. */
