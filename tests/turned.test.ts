@@ -67,3 +67,17 @@ describe('a match on a turned map is the same match turned', () => {
     expect(built).toBeGreaterThan(16);
   });
 });
+
+describe('the example relay heads for the middle the same way from every site', () => {
+  it('a base beside the middle line of an even map steps away from it, as its twin does', async () => {
+    const { relayPost } = await import('../src/harness/simulate');
+    const map = { width: 66, height: 40 };
+    // (10,19) and (55,20) are a half turn apart; the middle line runs between rows 19 and 20.
+    expect(relayPost({ x: 10, y: 19 }, map)).toEqual([14, 23]);
+    expect(relayPost({ x: 55, y: 20 }, map)).toEqual([51, 16]);
+    for (let x = 0; x < 66; x++) for (let y = 0; y < 40; y++) {
+      const [px, py] = relayPost({ x, y }, map), [qx, qy] = relayPost({ x: 65 - x, y: 39 - y }, map);
+      expect([qx, qy]).toEqual([65 - px, 39 - py]);
+    }
+  });
+});
