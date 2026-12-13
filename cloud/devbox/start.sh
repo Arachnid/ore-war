@@ -65,6 +65,7 @@ save() {
   exit 0
 }
 trap save TERM INT
+echo "box ready"
 # If OpenCode ends by itself, the disk is saved all the same.
 wait "$PID" || true
 save
