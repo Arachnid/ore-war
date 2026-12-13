@@ -53,13 +53,45 @@ function quarter(): i32 {
 }
 function turnX(dx: i32, dy: i32): i32 { const k = quarter() * 4; return TURN[k] * dx + TURN[k + 1] * dy; }
 function turnY(dx: i32, dy: i32): i32 { const k = quarter() * 4; return TURN[k + 2] * dx + TURN[k + 3] * dy; }
+// An armed bot cuts its way through a thin belt of trees (two deep at most) that stands in front of it on the
+// straight way to somewhere still far off, when the shortest way it knows goes round. A tree takes several shots, and
+// more while the battery refills; after CHOP_FOR ticks in one place it gives up, goes round, and cuts nothing more
+// for a while. Not for a bot with no
+// gun: fireAt does nothing for it and it simply moves on. Mirror-fair: a target as far one way as the other is never
+// cut towards, since which way is "straight" would then depend on how the map is turned.
+const CHOP_FOR: i32 = 90; const CHOP_REST: i32 = 300;
+let chopping: i32 = 0; let noChopUntil: i32 = 0;
+function chop(x: i32, y: i32, d: i32): bool {
+  const dx = x - posX(), dy = y - posY(), ax = abs(dx), ay = abs(dy);
+  if (chopping > CHOP_FOR) { chopping = 0; noChopUntil = now() + CHOP_REST; }
+  if ((ax == ay) | (ax + ay < 6) | (now() < noChopUntil)) return false;
+  const sx = ax > ay ? (dx > 0 ? 1 : -1) : 0, sy = ax > ay ? 0 : (dy > 0 ? 1 : -1);
+  if (d == sx * sx * (2 - sx) + sy * sy * (1 + sy)) return false;   // the way is already straight on
+  // The first tree on the straight way, with only open ground before it and within the gun's reach (three cells), so
+  // that the trees already cut need not be walked into. Then open ground again just behind it, or one tree on; ground
+  // not yet seen counts, since nobody can see through a tree (and CHOP_FOR ends the try if the belt was thicker).
+  let k = 1;
+  while (k < 3 && terrain(posX() + k * sx, posY() + k * sy) == 0) k++;
+  if (terrain(posX() + k * sx, posY() + k * sy) != FOREST) return false;
+  let thin = false;
+  for (let j = k + 1; j <= k + 2; j++) {
+    const t = terrain(posX() + j * sx, posY() + j * sy);
+    if (t == FOREST) continue;
+    thin = (t == 0) | (t == UNKNOWN);
+    break;
+  }
+  if (!thin || fireAt(posX() + k * sx, posY() + k * sy) != 1) return false;
+  chopping++;
+  return true;
+}
 // One step towards (x,y). pathDir goes round a bot right beside it when that is short and friends pass each other,
 // but an enemy, or a crowd, can still hold it up: then sidestep at random.
 function go(x: i32, y: i32): void {
-  if (posX() == lastX & posY() == lastY) stuck++; else stuck = 0;
+  if (posX() == lastX & posY() == lastY) stuck++; else { stuck = 0; chopping = 0; }
   lastX = posX(); lastY = posY();
   if (stuck > 6) { stuck = 0; move((random() % 4 + quarter()) % 4); return; }
   const d = pathDir(x, y);
+  if (chop(x, y, d)) { stuck = 0; return; }   // standing still to cut is not being stuck
   if (d >= 0) move(d);
 }`;
 

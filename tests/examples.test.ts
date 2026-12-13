@@ -71,6 +71,51 @@ describe('example designs', () => {
     expect(target ? target.hp : 0).toBeLessThan(m.rules.base.hp);
   });
 
+  describe('armed bots and trees', () => {
+    // A belt of trees across the map from top to bottom, but for a gap at the bottom row: the way round is long.
+    const belt = (deep: number) => open(30, 12).map((r, y) => (y < 11 ? r.slice(0, 12) + '^'.repeat(deep) + r.slice(12 + deep) : r));
+    const sites = [{ x: 2, y: 5 }, { x: 27, y: 6 }];
+    async function cross(name: string, deep: number, ticks: number, knows = false) {
+      const m = world(belt(deep), { sites });
+      const bot = m.spawn(0, await addDesign(m, 0, ex(name).source, ex(name).parts!), 4, 5);
+      if (knows) m.teach(bot.id);
+      const recs = run(m, ticks);
+      const chops = recs.flatMap((r) => r.chops ?? []).filter((c) => c[0] === bot.id);
+      const felled = recs.flatMap((r) => r.trees ?? []).filter((t) => t[2] === 0).map(([x, y]) => `${x},${y}`);
+      return { m, bot, chops, felled };
+    }
+
+    it('a fighter cuts straight through a thin belt rather than going the long way round, and goes on to the base', async () => {
+      const { m, bot, chops, felled } = await cross('fighter', 2, 300);
+      expect(chops.length).toBeGreaterThan(0);
+      expect(felled).toEqual(expect.arrayContaining(['12,5', '13,5'])); // the two trees straight ahead
+      expect(chops.every((c) => c[2] === 5)).toBe(true);                // on its own row: it never turned off
+      const enemy = m.unit(m.state.factions[1].baseId);
+      expect(enemy ? enemy.hp : 0).toBeLessThan(m.rules.base.hp);
+      expect(bot.x).toBeGreaterThan(14);
+    });
+
+    it('a raider cuts through too; neither cuts a belt it knows is deeper than two, and a miner, unarmed, just goes round', async () => {
+      expect((await cross('raider', 2, 200)).felled).toEqual(expect.arrayContaining(['12,5', '13,5']));
+      const thick = await cross('fighter', 3, 200, true);
+      expect(thick.chops).toEqual([]);
+      expect(thick.bot.x).toBeGreaterThan(15); // round by the gap
+      const miner = await cross('miner', 2, 120);
+      expect(miner.chops).toEqual([]);
+    });
+
+    it('gives up on a tree it cannot fell, and goes round', async () => {
+      const m = world(belt(2), { sites, rules: { forestHp: 255 } });
+      const bot = m.spawn(0, await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!), 4, 5);
+      const recs = run(m, 400);
+      const chops = recs.flatMap((r) => r.chops ?? []).filter((c) => c[0] === bot.id);
+      expect(chops.length).toBeGreaterThan(0); // behind the tree it cannot see, so it takes the belt for thin
+      expect(m.map.forest[5 * 30 + 12]).toBeGreaterThan(0);
+      expect(new Set(chops.map((c) => `${c[1]},${c[2]}`))).toEqual(new Set(['12,5'])); // and does not start on another
+      expect(bot.x).toBeGreaterThan(14);
+    });
+  });
+
   it('the relay repeats the base beacon and ignores a forged word', async () => {
     const m = world(open(24, 12), { sites: [{ x: 2, y: 2 }, { x: 21, y: 9 }] });
     const base = await addDesign(m, 0, ex('base').source, {}, 'base');
