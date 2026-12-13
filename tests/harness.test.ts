@@ -685,6 +685,9 @@ describe('prep, match and series', () => {
     const path = join(mkdtempSync(join(tmpdir(), 'arena-')), 'prep.json');
     writePrep(path, file);
     expect(readFileSync(path, 'utf8')).not.toContain('"wasm"');
+    // The session itself is kept, in order, for people to read; a session that did nothing leaves none.
+    expect((readPrep(path).transcript as { name: string }[]).map((c) => c.name)).toEqual(['save_design', 'write_notes']);
+    expect((await runPrep(new ScriptedAgent(async () => {}), 'scripted')).transcript).toBeUndefined();
     const seenNotes: string[] = [];
     const builder: Policy = async (o, tools, wake) => { seenNotes.push(o.text); if (wake === 0) await tools.call('queue_build', { design: 'digger' }); };
     const r = await runMatch({ map: SMALL, seed: 3, sites: [0, 1], rules: { tickCap: 200 }, factions: [scripted('a', builder, readPrep(path)), scripted('b', async () => {})] });

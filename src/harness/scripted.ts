@@ -31,6 +31,11 @@ export const oneShotPolicy: Policy = async (obs, tools, wake) => {
   }
 };
 
+/** One-shot play of the rush example: the rusher base program builds two miners and then fighters, which go for the point opposite their base. */
+export const rushPolicy: Policy = async (_obs, tools, wake) => {
+  if (wake === 0) await tools.call('set_base_program', { design: 'rusher', blueprints: ['miner', 'fighter'] });
+};
+
 /** Plays the example designs: miners first, a relay towards the middle, then raiders while ore and crystal allow. */
 export const defaultPolicy: Policy = async (obs, tools, wake) => {
   const d = obs.data;

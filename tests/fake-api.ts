@@ -8,7 +8,8 @@ import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { pagePath } from '../cloud/src/routes';
 import type { CreateMatchResponse, GalleryPage, MatchInfo } from '../src/server/api';
-import type { ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
+import type { NotesFile } from '../src/commentary/notes';
+import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
@@ -56,6 +57,17 @@ export function cannedHistory(m: ModelRating): RatingChange[] {
     };
   });
 }
+/** A commentary's notes: a summary and three notes in tick order, one with markup in it to show it stays text. */
+export function cannedNotes(): NotesFile {
+  return {
+    version: 1, replay: 'a'.repeat(64), author: 'claude-opus-5-5', summary: 'Red built fighters early and blue never recovered.',
+    notes: [
+      { id: 1, tick: 500, kind: 'combat', title: 'First wave', text: 'Red reaches the pass.' },
+      { id: 2, tick: 1600, kind: 'economy', title: 'Dry factory', text: 'Blue runs out of <b>ore</b>.' },
+      { id: 3, tick: 4250, endTick: 4312, kind: 'turning-point', title: 'The end', text: 'The base falls.' },
+    ],
+  };
+}
 export function cannedRunning(): MatchInfo[] {
   return [info(108, 0, 'running', 'highlands', 4, 1200, 6000, [['red', 'claude-opus-5-5', null, 1.1], ['blue', 'claude-opus-5-5', null, 1.1]])];
 }
@@ -66,6 +78,8 @@ export interface FakeApi {
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
+  /** A replay file served for every finished match; without one, a replay is a 501. */
+  replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches answers 400 with this message. */
@@ -84,7 +98,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, listError: null, createError: null, posts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -131,11 +145,18 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
       return send(res, 201, created);
     }
-    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live)?$/.exec(path);
+    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]), match = [...api.running, ...api.matches].find((m) => m.id === id);
       if (!match) return send(res, 404, { error: 'no such match' });
       if (!one[2] && method === 'GET') return send(res, 200, match);
+      if (one[2] === '/notes' && method === 'GET') return match.commentary?.notesUrl ? send(res, 200, cannedNotes()) : send(res, 404, { error: 'this match has no commentary' });
+      if (one[2] === '/ratings' && method === 'GET') {
+        const page: MatchRatingsPage = { changes: match.rated ? match.factions.filter((f) => f.model).map((f, i): RatingChange => ({
+          match: id, finished: match.finished ?? 0, model: f.model!, factions: [f.name], place: f.place ?? 0, opponents: [], before: 1000, after: 1000 + (i ? -18 : 24), mu: 25, sigma: 5,
+        })) : [] };
+        return send(res, 200, page);
+      }
       if (one[2] === '/stop' && method === 'POST') {
         const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
         await read(req);
@@ -143,12 +164,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         api.tokens.delete(id);
         return send(res, 202, { ok: true });
       }
+      if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' ? `${to}.html` : to));
+    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));

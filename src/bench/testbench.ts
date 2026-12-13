@@ -23,6 +23,12 @@ export const TEST_API: ApiFn[] = [
   f('setBaseProgram(faction: i32, design: string): void', 'Run one of your saved base programs on that base.'),
   f('setBlueprint(faction: i32, slot: i32, design: string): void', `Give that faction's base one of your saved bot designs as the blueprint in a slot (0..${RULES.blueprintMax - 1}), for its program to build() and reflash() from. Fill slots in order from 0.`),
   f('queueLength(faction: i32): i32', 'Builds in that faction\'s factory queue.'),
+  f('setStore(base: i32, ore: i32, crystal: i32): void', 'Set the ore and crystal stores of a base (by its unit id): a rich base to test what a base program builds, or a poor one to test what it does when it cannot.'),
+  f('builtCount(faction: i32): i32', 'How many bots that faction\'s factory has finished in this test.'),
+  f('builtBot(faction: i32, i: i32): i32', 'The unit id of the i-th bot that faction\'s factory finished (0 is the first), or 0. It stays in the list if the bot dies: ask alive().'),
+  f('botCount(faction: i32): i32', 'How many living bots that faction has now: placed by spawn, built by its base, or taken over.'),
+  f('botAt(faction: i32, i: i32): i32', 'The unit id of the i-th of them, oldest first, or 0.'),
+  f('unitRuns(unit: i32, design: string): i32', '1 if the unit (a bot or a base) runs the program of your saved design of that name.'),
   f('spawn(design: string, faction: i32, x: i32, y: i32): i32', 'Place a bot of one of your saved designs, battery full. Returns its unit id, or 0.'),
   f('touchPacket(from: i32, to: i32, ptr: i32, len: i32): void', `Hand unit "to" a touch packet (at most ${RULES.touchBytes} bytes) as if unit "from" had sent it, with from's true id and faction: a base giving a bot its orders, or an enemy trying to. They need not be side by side. Read on the next step. Use sendTouch().`),
   f('teach(unit: i32): void', 'Give a bot the whole map of this world, as if its base had known it. Without this a bot knows only the ground it has seen.'),
@@ -81,6 +87,10 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   let ticks = 0, placed = 0, botSteps = 0;
   const registered = new Map<string, number>();
   const sent = new Map<number, number[][]>();
+  /** The bots each faction's factory finished, in order. */
+  const built = new Map<number, number[]>();
+  /** Every bot there has been, in the order they appeared (unit ids are not in order). */
+  const order: number[] = [];
 
   const need = (): Match | undefined => { if (!match) fail('call world() before anything else'); return match; };
   const designId = (m: Match, name: string, faction: number, kind: 'bot' | 'base'): number => {
@@ -95,6 +105,7 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
   };
   const record = (rec: TickRecord) => {
     for (const t of rec.tx) { let l = sent.get(t[0]); if (!l) sent.set(t[0], (l = [])); l.push(t); }
+    for (const e of rec.ev) if (e.type === 'built') { let l = built.get(e.faction!); if (!l) built.set(e.faction!, (l = [])); l.push(e.id!); order.push(e.id!); }
     for (const [id, text] of rec.logs) say(`[unit ${id} t${rec.t}] ${text}`);
     for (const [id, why] of rec.traps) say(`[unit ${id} t${rec.t}] TRAP: ${why === 'budget' ? 'ran out of steps' : why}`);
   };
@@ -108,8 +119,9 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
       const id = designId(m, str(namePtr), faction, 'bot');
       if (id < 0) return 0;
       if (++placed > TEST_UNITS) { fail(`a test may place at most ${TEST_UNITS} units`); return 0; }
-      try { return m.spawn(faction, id, x, y).id; } catch (e) { fail((e as Error).message); return 0; }
+      try { const u = m.spawn(faction, id, x, y).id; order.push(u); return u; } catch (e) { fail((e as Error).message); return 0; }
     };
+    const bots = (faction: number) => order.map((id) => match!.unit(id)).filter((u) => u?.faction === faction);
     return {
       world: (w, h) => {
         if (match) { fail('world() may only be called once'); return; }
@@ -144,6 +156,16 @@ export async function runTest(source: string, designs: BenchDesign[]): Promise<T
         prints[slot] = id;
       },
       queueLength: (faction) => need()?.state.factions[faction]?.queue.length ?? 0,
+      setStore: (id, ore, crystal) => {
+        const u = unit(id);
+        if (!u || u.kind !== 'base') { fail(`setStore: unit ${id} is not a base (setCargo and setCharge are for bots)`); return; }
+        u.ore = Math.max(0, ore); u.crystal = Math.max(0, crystal);
+      },
+      builtCount: (faction) => built.get(faction)?.length ?? 0,
+      builtBot: (faction, i) => built.get(faction)?.[i] ?? 0,
+      botCount: (faction) => bots(faction).length,
+      botAt: (faction, i) => bots(faction)[i]?.id ?? 0,
+      unitRuns: (id, namePtr) => { const u = unit(id); return u && match!.designs[u.programDesign]?.name === str(namePtr) ? 1 : 0; },
       spawn: place,
       touchPacket: (from, to, ptr, len) => {
         const m = need(); if (!m) return;

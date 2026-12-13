@@ -12,9 +12,10 @@ describe('scripts/outcomes', () => {
   });
 
   it('summarizes eliminations, cap results and crystal', () => {
-    const g = (o: Partial<GameOutcome>): GameOutcome => ({ seed: 1, ticks: 6000, cap: 6000, end: 'hp', baseHp: [100, 50], shotsAtBases: 10, damageToBases: 50, crystal: [[0, 10]], dryShare: 0.5, wallMs: 1000, ...o });
+    const g = (o: Partial<GameOutcome>): GameOutcome => ({ seed: 1, ticks: 6000, cap: 6000, players: ['rush', 'foreman'], end: 'hp', baseHp: [100, 50], shotsAtBases: 10, damageToBases: 50, crystal: [[0, 10]], dryShare: 0.5, wallMs: 1000, ...o });
     const text = summarize([g({ end: 'elimination', ticks: 3000, baseHp: [0, 200] }), g({}), g({ end: 'draw', baseHp: [80, 80] })]);
     expect(text).toContain('base destroyed: 1/3 (33%), median tick 3000');
+    expect(text).toContain('wins: rush 1, foreman 1, level 1');
     expect(text).toContain('decided on hp 1, draws 1');
     expect(text).toContain('mean base hp at cap 78, lowest 50');
     expect(text).toContain('500:0') // the lower median of 0,10,0,10,0,10;

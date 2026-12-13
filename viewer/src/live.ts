@@ -87,6 +87,8 @@ async function fetchBytes(url: string): Promise<Uint8Array> {
 export class SocketSource extends Source {
   /** The last sequence number seen; 0 before the first. */
   seq = 0;
+  /** The sequence number of the last status handed on; 0 before the first. */
+  private statusSeq = 0;
   /** Replay lines handed on so far. */
   lineCount = 0;
   private socket: SocketLike | null = null;
@@ -133,7 +135,14 @@ export class SocketSource extends Source {
   private take(e: LiveMessage): void {
     if (this.closed) return;
     if (e.type === 'gap') { if (e.line > this.lineCount) void this.fill(e); return; }
-    if (typeof e.seq === 'number') { if (e.seq <= this.seq) return; this.seq = e.seq; }
+    if (typeof e.seq === 'number') {
+      // A status says how things stand, so the newest one seen counts even when it is numbered below lines already
+      // taken: a late joiner is sent the latest status with the lines still held, and when the match is waiting on
+      // a model that status is older than those lines (and than the gap that was filled to reach them).
+      if (e.type === 'status' ? e.seq <= this.statusSeq : e.seq <= this.seq) return;
+      if (e.type === 'status') this.statusSeq = e.seq;
+      this.seq = Math.max(this.seq, e.seq);
+    }
     if (e.type === 'lines' && Array.isArray(e.lines)) this.lineCount += e.lines.length;
     if (e.type === 'status' && (e.phase === 'done' || e.phase === 'failed')) this.finished = true;
     this.emit(e);
@@ -226,6 +235,8 @@ export interface DevOptions {
   prepMs?: number;
   /** Stop before the batch that would pass this tick, until `resume()`: for looking at a match held half way. */
   holdAt?: number;
+  /** Send the prep status and then nothing until `send()` is called: no timers, so a test decides what has arrived. */
+  byHand?: boolean;
 }
 
 /** A recorded replay fed batch by batch at a chosen rate: live mode without a server (`?live=<replay-url>&rate=`). */
@@ -243,7 +254,8 @@ export class DevSource extends Source {
     const rate = opts.rate && opts.rate > 0 ? opts.rate : 50, batch = Math.max(1, Math.floor(opts.batch && opts.batch > 0 ? opts.batch : rate / 10));
     this.events = replayEvents(lines, batch);
     this.gap = (1000 * batch) / rate;
-    this.timer = setTimeout(() => { this.connection(true); this.step(); }, 0);
+    this.held = !!opts.byHand;
+    this.timer = setTimeout(() => { this.timer = null; this.connection(true); if (opts.byHand) this.emit(this.events[this.next++]); else this.step(); }, 0);
   }
   static async fetch(url: string, opts: DevOptions = {}): Promise<DevSource> {
     const res = await fetch(url);
@@ -265,6 +277,17 @@ export class DevSource extends Source {
     // A status goes out with the lines it follows; the wait is before the next lines.
     const wait = after.type === 'status' ? 0 : e.type === 'status' && e.phase === 'prep' ? this.opts.prepMs ?? 1000 : this.gap;
     if (wait === 0) this.step(); else this.timer = setTimeout(() => this.step(), wait);
+  }
+  /** Send the next `batches` batches of lines now, each with the status after it (after the last, 'done'), whether
+   *  or not feeding is stopped. Returns how many were sent: fewer when the replay ran out. */
+  send(batches = 1): number {
+    let sent = 0;
+    while (!this.closed && this.next < this.events.length && (sent < batches || this.events[this.next].type !== 'lines')) {
+      const e = this.events[this.next++];
+      if (e.type === 'lines') sent++;
+      this.emit(e);
+    }
+    return sent;
   }
   pause(): void { this.held = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
   resume(): void { if (!this.held) return; this.held = false; if (this.timer === null) this.step(); }

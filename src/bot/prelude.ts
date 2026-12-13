@@ -24,6 +24,7 @@ export const BOT_API: ApiFn[] = [
   f('cargoCrystal(): i32', 'Crystal in the cargo hold.'),
   f('cargoFree(): i32', 'Free cargo space.'),
   f('now(): i32', 'Current tick.'),
+  f('collapseAt(): i32', 'The tick from which bases wear away unless their faction holds the middle of the map, or -1 if this match has no collapse.'),
   f('stepsLeft(): i32', 'Steps left in this tick\'s budget.'),
   f('towing(): i32', 'Id of the wreck this bot is towing, or 0.'),
   f('random(): i32', 'A random 31-bit number.'),

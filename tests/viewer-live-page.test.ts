@@ -1,5 +1,10 @@
 // Live mode in a real browser, fed by the recorded-replay source (?live=): waiting through prep, following the
 // newest tick, scrubbing away and coming back, inspecting mid-match, and ending as the plain explorer.
+//
+// The test owns the time. The source sends a batch when told to (`feed=hand`), and playback moves when told to
+// (`clock=hand`), so what has arrived and where playback stands are the same on any machine. Following a match plays
+// in real time by design, and playback time comes with the frames drawn: on a machine that draws two frames a second
+// a few seconds of catching up took longer than any wait this test could reasonably have.
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -48,12 +53,16 @@ beforeAll(async () => {
 afterAll(async () => { await browser?.close(); server?.close(); });
 
 const arena = <T>(f: string): Promise<T> => page.evaluate(`(() => { const a = window.__arena; return ${f}; })()`) as Promise<T>;
-const until = (f: string, timeout = 20_000) => page.waitForFunction(`(() => { const a = window.__arena; return a && (${f}); })()`, undefined, { timeout });
+const until = (f: string, timeout = 60_000) => page.waitForFunction(`(() => { const a = window.__arena; return a && (${f}); })()`, undefined, { timeout });
+/** The source sends its next batches (20 ticks each) now. */
+const send = (batches: number) => page.evaluate((n) => (window as any).__arena.live.source.send(n), batches);
+/** Playback time passes, a twentieth of a second at a time, until `f` holds (or a simulated five minutes have gone). True if it came to hold. */
+const playUntil = (f: string) => arena<boolean>(`(() => { for (let i = 0; i < 6000 && !(${f}); i++) a.controller.pass(50); return !!(${f}); })()`);
 
 describe('viewer, live', () => {
   it('waits through prep with no ticks, saying so', async () => {
-    // 200 ticks a second in batches of 20, after 1.5 s of prep; the source stops at tick 200 until told to go on.
-    await page.goto(`${url}?live=replay.gz&rate=200&batch=20&prep=1500&hold=200`);
+    // Batches of 20 ticks, sent when the test says; until the first, the match is in prep.
+    await page.goto(`${url}?live=replay.gz&batch=20&feed=hand&clock=hand`);
     await page.waitForFunction(() => /prep/.test(document.getElementById('message')!.textContent ?? ''));
     expect(await page.locator('#message').isVisible()).toBe(true);
     expect(await page.locator('#message').innerText()).toMatch(/^LIVE · prep: the agents are writing their programs/);
@@ -61,11 +70,15 @@ describe('viewer, live', () => {
   });
 
   it('opens on the first ticks and follows the newest, playing through each batch', async () => {
+    await page.evaluate(() => (window as any).__live.source.send(1));
     await until('a.ready === true');
     expect(await page.locator('#message').isVisible()).toBe(false);
     expect(await arena('a.controller.live.following')).toBe(true);
+    expect(await arena('[a.model.length, a.controller.state.tick]')).toEqual([20, 0]);
     await page.evaluate(() => { const a = (window as any).__arena; a.seen = []; a.controller.onChange((s: any) => a.seen.push(s.tick)); });
-    await until('a.live.source.held && a.controller.state.tick === 199');
+    expect(await send(9)).toBe(9);
+    expect(await arena('a.controller.state.tick')).toBe(0); // arriving does not move playback: time does
+    expect(await playUntil('a.controller.state.tick === 199')).toBe(true);
     expect(await arena('a.model.length')).toBe(200);
     expect(await arena('a.controller.length')).toBe(200);
     expect(await page.locator('#live').innerText()).toMatch(/LIVE\s+running · tick 200 \/ \d+/);
@@ -109,11 +122,11 @@ describe('viewer, live', () => {
     expect(await arena('a.controller.live.following')).toBe(false);
     expect(await arena('a.controller.state.playing')).toBe(false);
     expect(await page.locator('#follow').getAttribute('aria-pressed')).toBe('false');
-    await page.evaluate(() => (window as any).__arena.live.source.resume());
-    await until('a.model.length >= 260');
+    await send(3);
+    expect(await arena('a.model.length')).toBe(260);
+    expect(await playUntil('false')).toBe(false); // however long it is left
     expect(await arena('a.controller.state.tick')).toBe(50);
-    await page.waitForFunction(() => Number((document.getElementById('scrub') as HTMLInputElement).max) >= 259 && /^50\s*\/\s*(2[5-9]\d|3\d\d)$/.test(document.getElementById('tick')!.innerText));
-    await page.evaluate(() => (window as any).__arena.live.source.pause());
+    await page.waitForFunction(() => (document.getElementById('scrub') as HTMLInputElement).max === '259' && /^50\s*\/\s*259$/.test(document.getElementById('tick')!.innerText));
     // The inspector still answers for a frame that arrived after the re-simulation was started.
     const length = await arena<number>('a.model.length');
     expect(await page.evaluate(async (f) => { const a = (window as any).__arena; const u = a.model.units(f).find((x: any) => x.kind === 'bot'); return (await a.controller.inspect(u.id, f)).frame; }, length - 1)).toBe(length - 1);
@@ -122,13 +135,15 @@ describe('viewer, live', () => {
   it('End (or the Live button) follows again, and at the end the banner shows the result', async () => {
     await page.keyboard.press('End');
     expect(await arena('a.controller.live.following')).toBe(true);
-    await until('a.controller.state.tick === a.model.length - 1');
+    expect(await playUntil('a.controller.state.tick === 259')).toBe(true);
+    expect(await arena('a.controller.state.playing')).toBe(true); // waiting at the newest tick for the next
     await page.locator('#back').click();
     expect(await arena('a.controller.live.following')).toBe(false);
     await page.locator('#follow').click();
     expect(await arena('a.controller.live.following')).toBe(true);
-    await page.evaluate(() => (window as any).__arena.live.source.resume());
-    await until('a.controller.live.phase === "done" && a.controller.state.tick === 399 && !a.controller.state.playing');
+    expect(await send(100)).toBe(7); // the rest of the match, and the word that it is over
+    expect(await arena('[a.model.length, a.controller.live.phase, a.live.source.finished]')).toEqual([400, 'done', true]);
+    expect(await playUntil('a.controller.state.tick === 399 && !a.controller.state.playing')).toBe(true);
     expect(await arena('a.controller.live.following')).toBe(false);
     await page.waitForFunction(() => /^Match over: /.test(document.getElementById('banner')!.innerText));
     expect(await page.locator('#banner').innerText()).toMatch(/^Match over: 1st/);
@@ -152,8 +167,10 @@ describe('viewer, live', () => {
     // Ordinary playback from the start works as for any replay.
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '10'; el.dispatchEvent(new Event('input', { bubbles: true })); });
     await page.locator('#play').click();
-    await until('a.controller.state.tick > 12');
+    await page.evaluate(() => (window as any).__arena.controller.pass(500)); // half a second at ten ticks a second
+    expect(await arena('a.controller.state.tick')).toBe(15);
     await page.locator('#play').click();
+    expect(await arena('a.controller.state.playing')).toBe(false);
     expect(await arena('a.controller.live.following')).toBe(false);
     expect(errors).toEqual([]);
   });

@@ -170,6 +170,27 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .results li:first-child a { border-top: 1px solid var(--edge); }
 .results a > span:first-of-type { flex: 1; min-width: 0; }
 
+/* a match */
+.score { list-style: none; margin: 24px 0; padding: 0; border-top: 2px solid var(--text); border-bottom: 2px solid var(--text); }
+.score li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; padding: 14px 0 14px 14px; border-left: 6px solid var(--c); }
+.score li + li { border-top: 1px solid var(--edge); }
+.score .place { font: 800 26px var(--display); min-width: 64px; }
+.score .who { font: 700 24px var(--display); flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.score .who a { text-decoration: none; }
+.score .who small { display: block; font: 13px var(--mono); color: var(--dim); text-transform: uppercase; }
+.score .delta { font: 14px var(--mono); white-space: nowrap; }
+.score .up { color: var(--good); }
+.score .down { color: var(--bad); }
+#report .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }
+.boxscore { margin-bottom: 24px; }
+.boxscore .side { font: 700 18px var(--display); text-transform: capitalize; border-left: 6px solid var(--c); }
+.summary { font-size: 18px; max-width: 760px; margin: 0 0 16px; }
+.notes { list-style: none; margin: 0; padding: 0; max-width: 860px; }
+.notes li { display: flex; gap: 20px; border-top: 1px solid var(--edge); padding: 12px 0; }
+.notes li:last-child { border-bottom: 1px solid var(--edge); }
+.notes .tick { font: 600 14px var(--mono); min-width: 64px; padding: 2px 0; }
+.notes p { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+
 @media (max-width: 700px) {
   #top { padding: 16px 20px 0; }
   #onair { padding: 12px 20px; }

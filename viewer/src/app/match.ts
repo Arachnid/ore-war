@@ -1,0 +1,73 @@
+// One match's report: who won, what it did to the ratings, and the commentator's account of it with links into the viewer.
+import './fonts';
+import './app.css';
+import { FACTION_COLOURS } from '../../../src/palette';
+import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
+import { $, cssColour, h } from './dom';
+import { matchDate, placeLabels, resultWords, ticksLabel } from './format';
+
+const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
+const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
+
+function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly RatingChange[]): HTMLElement {
+  const f = m.factions[i], model = f.model ?? 'scripted';
+  const change = changes.find((c) => c.model === model && c.factions.includes(f.name)), delta = change ? change.after - change.before : 0;
+  return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
+    h('span', { class: 'place' }, places[i] || '–'),
+    h('span', { class: 'who' }, h('small', {}, String(f.name)), h('a', { href: ROUTES.model(model) }, model)),
+    change && h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${change.before} to ${change.after} (${delta > 0 ? '+' : ''}${delta})`),
+  );
+}
+
+function showNotes(id: string, file: NotesFile): void {
+  $('summary').textContent = String(file.summary ?? '');
+  $('notes').replaceChildren(...file.notes.map((n) => h('li', {},
+    h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Open the match at tick ${n.tick}` }, Number(n.tick).toLocaleString('en-US')),
+    h('p', {}, h('b', {}, String(n.title)), ' ', String(n.text)))));
+  $('author').textContent = file.author ? `By ${String(file.author)}.` : '';
+  $('story').hidden = false;
+}
+
+function show(m: MatchInfo, changes: readonly RatingChange[]): void {
+  const id = String(m.id), date = matchDate(m), words = resultWords(m.factions).text;
+  const headline = words || (STATUS[m.status] ?? `A match on ${String(m.map)}`);
+  document.title = `Ore War: ${headline}`;
+  $('kicker').textContent = [date ? dayText.format(date) : '', String(m.map), `${ticksLabel(m)} ticks`, m.rated ? 'rated' : 'not rated'].filter(Boolean).join(' · ');
+  $('headline').textContent = headline;
+  const places = placeLabels(m.factions.map((f) => f.place));
+  $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes)));
+  $<HTMLAnchorElement>('watch').href = ROUTES.watch(id);
+  $('watch').textContent = m.status === 'done' || m.status === 'failed' ? 'Play the match' : 'Watch live';
+  const cut = $<HTMLAnchorElement>('cut'), replay = $<HTMLAnchorElement>('replay');
+  cut.hidden = !m.commentary?.shotsUrl;
+  if (m.commentary?.shotsUrl) cut.href = ROUTES.cut(id, !!m.commentary.notesUrl);
+  replay.hidden = !(m.status === 'done' && m.replayUrl);
+  if (m.replayUrl) replay.href = m.replayUrl;
+  $('state').hidden = true;
+  $('report').hidden = false;
+}
+
+async function load(): Promise<void> {
+  const state = $('state'), id = new URLSearchParams(location.search).get('id');
+  state.className = 'state'; state.hidden = false; $('report').hidden = true; $('story').hidden = true; $('box').hidden = true;
+  const all = h('a', { class: 'button', href: ROUTES.gallery }, 'See all matches');
+  if (!id) { state.replaceChildren(h('p', {}, 'No match named.'), all); return; }
+  state.replaceChildren(h('p', {}, 'Loading…'));
+  try {
+    const m = await getMatch(id);
+    // The ratings and the notes are extras: the report stands without either.
+    const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
+    show(m, changes);
+    // The box score needs the whole replay: fetched and read only here, and the report stands without it.
+    if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url)).catch(() => { /* no replay to read */ }); }
+    if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such match.'), all); return; }
+    const retry = h('button', { type: 'button' }, 'Try again');
+    retry.addEventListener('click', () => { void load(); });
+    state.className = 'state bad';
+    state.replaceChildren(h('p', { role: 'alert' }, `Could not load the match. ${e instanceof Error ? e.message : ''}`), retry);
+  }
+}
+
+void load();
