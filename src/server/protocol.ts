@@ -1,7 +1,7 @@
 // The runner service's wire contract: what POST /match takes and what GET /events sends.
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
 import type { Budgets, CommentaryBudgets } from '../config';
-import type { PrepFile } from '../harness/library';
+import type { PrepFile } from '../harness/prep-file';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
@@ -10,7 +10,10 @@ import type { ReplayLine } from '../replay/format';
 export type AdapterName = 'gateway' | 'scripted' | 'devbox';
 /** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
  *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
-export interface DevBoxRef { url: string; token: string; setup: PrepFile; directory?: string }
+export interface DevBoxRef { url: string; token: string; setup: BoxSetup; directory?: string }
+/** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
+ *  request serialisable for Durable Object calls.) */
+export type BoxSetup = Omit<PrepFile, 'transcript'>;
 
 export interface FactionRequest {
   name: string;

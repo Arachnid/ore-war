@@ -31,6 +31,13 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Spend is OpenCode's count** of finished model steps. A step cut off by an abort is not counted; the gateway's logs are the true total, and the dev box's outbound handler will count from those in step 3b.
 - **Transcripts** keep text, reasoning and each tool call with its result (cut at 4,000 characters); the prompts are left out, as the replay already holds each wake-up's report.
 
+## 2026-12-13: dev boxes on Cloudflare (dev box step 3b, Cloudflare side)
+
+- **A plain Container class (`DevBox`), not the Sandbox SDK.** The box only has to run OpenCode's server; the game drives it over HTTP, so the SDK's exec and file calls would go unused, and `@cloudflare/containers` already gives the outbound handlers (with HTTPS interception) the box needs. Same machine underneath.
+- **One repository per model** (`repoName(model)`), in namespace `players`. The open question of whether rated players keep their repository between rated matches is still the owner's; today they do.
+- **The box image pins OpenCode 1.19.6** and warms its caches at build time (the gateway provider package, the model list), since the box has no internet. Project-level OpenCode config is off, so an agent cannot change its own harness settings from its repository; web fetch is denied.
+- **standard-2 for every box** (1 vCPU, 6 GiB), so every faction has the same machine.
+
 ## 2026-12-13: dev-box factions in the runner service (dev box step 3b, runner side)
 
 - **`adapter: "devbox"`** with a `box` (OpenCode's address, the faction's door token, and its setup read from its repository). The hosted app fills `box` in; the runner checks it anyway. A dev box needs no gateway on the runner: it calls its model itself.

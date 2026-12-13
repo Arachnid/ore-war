@@ -6,7 +6,7 @@ import { DEFAULT_BUDGETS } from '../harness/match';
 import { loadMap } from '../sim/map';
 import type { MapFile } from '../sim/types';
 import { MODEL_ID } from '../harness/adapters/gateway';
-import type { PrepFile } from '../harness/library';
+import type { PrepFile } from '../harness/prep-file';
 import { LIMITS, type CommentaryCaps, type CommentaryRequest, type DevBoxRef, type FactionRequest } from './protocol';
 
 /** A request the runner will not serve. The message goes to the caller. */

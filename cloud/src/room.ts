@@ -17,6 +17,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
+import { BOX_HOST, bootBox, haltBox } from './devbox';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -60,6 +61,8 @@ interface Commentary {
 const PART_CHARS = 400_000;   // a stored row stays well under the 2 MB row limit even when every character is 3 bytes
 const REPLAY_TIMEOUT_MS = 60_000;
 const START_TIMEOUT_MS = 150_000;
+/** A dev box: the Container, the repository's clone, the starter setup for a new player, and OpenCode's server. */
+const BOX_START_MS = 240_000;
 const FINALIZE_ATTEMPTS = 3;
 const FILE_MAX_CHARS = 4_000_000;   // far more than a notes or shots file within its format's bounds can hold
 
@@ -133,6 +136,16 @@ export class MatchRoom extends DurableObject<Env> {
     this.starting = true;
     await this.schedule();
     try {
+      // Dev-box factions: each gets its box (its repository checked out, OpenCode running) and starts from the
+      // setup on its repository's main branch. The box and the runner are told the same door token.
+      if (request.factions.some((f) => f.adapter === 'devbox')) {
+        await Promise.all(request.factions.map(async (f, i) => {
+          if (f.adapter !== 'devbox') return;
+          const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
+          const setup = await timeout(bootBox(this.env, init.id, i, f.model!, token), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          f.box = { url: `http://${BOX_HOST}/${encodeURIComponent(init.id)}/${i}`, token, setup };
+        }));
+      }
       await timeout(this.runner(init.id).start(request), START_TIMEOUT_MS, 'starting the runner');
     } catch (e) {
       this.starting = false;
@@ -556,6 +569,7 @@ export class MatchRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
+    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? haltBox(this.env, m.id, i).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
   }
 
   // ---- The clock ----

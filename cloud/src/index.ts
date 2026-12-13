@@ -2,5 +2,6 @@
 export { default } from './worker';
 export { MatchRoom } from './room';
 export { RunnerContainer } from './container';
+export { DevBox } from './devbox';
 // Carries the Container's outbound requests to the handlers in container.ts.
 export { ContainerProxy } from '@cloudflare/containers';

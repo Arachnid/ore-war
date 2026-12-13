@@ -9,7 +9,7 @@ export class BadRequest extends Error {
   constructor(message: string, readonly status = 400) { super(message); }
 }
 
-const ADAPTERS: readonly Adapter[] = ['gateway', 'scripted'];
+const ADAPTERS: readonly Adapter[] = ['gateway', 'scripted', 'devbox'];
 
 function isObject(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
