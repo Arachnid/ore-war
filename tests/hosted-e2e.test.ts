@@ -149,8 +149,8 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const listed = (await gallery()).matches.find((m) => m.id === id)!;
     expect(listed).toMatchObject({ status: 'done', map: 'faultline', ticks: 1500, tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
     expect(listed.factions.map((f) => f.model)).toEqual(['scripted', 'scripted']);
-    // The ratings: served here as by the Worker. One model against itself counts, and moves nothing.
-    expect(listed.rated).toBe(true);
+    // The ratings: served here as by the Worker. A single match does not count: only rated series do.
+    expect(listed.rated).toBe(false);
     const rated = async (path: string) => { const r = await fetch(`${hosted.url}${path}`); return [r.status, await r.json()]; };
     expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0 }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);

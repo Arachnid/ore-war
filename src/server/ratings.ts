@@ -6,7 +6,8 @@
 // it at once. Why this and not Elo is in docs/decisions.md ("Model ratings"). tests/ratings.test.ts holds this file
 // to the `openskill` package's numbers.
 //
-// Ratings are never stored: they are a fold over the rated matches, oldest first, so they cannot drift from the
+// What is rated is a pair of a rated series (see `seriesMatches`), not a single match (see RATE_SINGLE_MATCHES).
+// Ratings are never stored: they are a fold over those results, oldest first, so they cannot drift from the
 // match list, two matches ending together cannot race, and a change to the numbers below re-rates everything.
 
 /** The numbers of the system. `mu0`, `sigma0`: a model nobody has seen. `beta`: how much one match's result varies
@@ -68,12 +69,22 @@ export interface RatedMatch {
   factions: { name: string; model: string | null; place: number | null }[];
 }
 
-/** Whether a new match can count, from its request. Models are called through the gateway by their catalogue
- *  names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which answers as
- *  whatever its owner points it at, so a match with one is never rated. Nor is a match kept out of the gallery, so
+/** Whether a single match can count towards the ratings at all. It cannot (the owner's decision, 2026-12-13): one
+ *  match between two models is close to noise, so only the pairs of a rated series (series.ts) move a rating, and
+ *  matches are for watching. With this off no match is marked rated and none is folded in, whatever its row says.
+ *  The rules below are what would apply to matches again if it were turned on. */
+export const RATE_SINGLE_MATCHES: boolean = false;
+
+/** Whether a new match would be fit to count, from its request. Models are called through the gateway by their
+ *  catalogue names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which
+ *  answers as whatever its owner points it at, so such a match never is. Nor is one kept out of the gallery, so
  *  every rating can be checked against matches anyone can watch. */
-export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
+export function eligible(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return isPublic && factions.every((f) => !f.model?.startsWith('custom-'));
+}
+/** Whether a new match can count: never while single matches are not rated. */
+export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
+  return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
 }
 /** Whether a match that could count does, now that it is over: it finished with a result, and nobody stopped it
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine). */
