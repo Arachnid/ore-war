@@ -29,6 +29,10 @@ describe('dev boxes', () => {
     expect(seen[0].headers.get('cf-aig-authorization')).toBe(`Bearer ${TOKEN}`);
     expect(seen[0].headers.get('authorization')).toBeNull();
     expect(await seen[0].text()).toBe('{}');
+    // OpenCode's provider posts to the gateway's own address (the universal endpoint).
+    expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default`, { method: 'POST', body: '[]' }), env, fetcher)).status).toBe(200);
+    expect(seen[1].url).toBe(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default`);
+    expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/defaultish/x`), env, fetcher)).status).toBe(403);
     expect((await gatewayFetch(new Request('https://gateway.ai.cloudflare.com/v1/someone-else/default/x'), env, fetcher)).status).toBe(403);
     expect((await gatewayFetch(new Request(`https://gateway.ai.cloudflare.com/v1/${ACCOUNT}/default/x`), {}, fetcher)).status).toBe(503);
   });

@@ -22,7 +22,13 @@ export interface OpenCodeOptions {
 
 /** The parts of OpenCode's message format this reads. */
 interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
-interface Message { info: { id: string; role: string; error?: { message?: string; type?: string } }; parts: Part[] }
+/** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
+interface MessageError { name?: string; message?: string; type?: string; data?: { message?: string; statusCode?: number } }
+interface Message { info: { id: string; role: string; error?: MessageError }; parts: Part[] }
+const errorText = (e: MessageError): string => {
+  const what = e.data?.message ?? e.message ?? e.type ?? e.name ?? 'error';
+  return e.data?.statusCode ? `${what} (HTTP ${e.data.statusCode})` : what;
+};
 
 /** How much of one tool's output is kept for the replay. */
 const KEEP = 4000;
@@ -58,7 +64,7 @@ export class OpenCodeHarness implements OutsideHarness {
     const usage = noUsage();
     const transcript = fresh.flatMap((m) => forReplay(m, usage));
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
-    const error = failed ?? (last?.info.error && !signal.aborted ? last.info.error.message ?? last.info.error.type ?? 'error' : undefined);
+    const error = failed ?? (last?.info.error && !signal.aborted ? errorText(last.info.error) : undefined);
     return { transcript, usage, ...(error ? { error } : {}) };
   }
 }
@@ -82,6 +88,6 @@ function forReplay(m: Message, usage: Usage): { role: string; content: unknown[]
       usage.cacheRead += t.cache?.read ?? 0; usage.cacheWrite += t.cache?.write ?? 0;
     }
   }
-  if (m.info.error?.message) said.push({ type: 'text', text: `[error: ${m.info.error.message.slice(0, 300)}]` });
+  if (m.info.error) said.push({ type: 'text', text: `[error: ${errorText(m.info.error).slice(0, 300)}]` });
   return [{ role: 'assistant', content: said }, ...(results.length ? [{ role: 'user', content: results }] : [])];
 }
