@@ -175,6 +175,23 @@ Spec: `docs/superpowers/specs/2026-12-13-m4-commentary.md`. One pull request per
 - **Revisit:** browser tests assume little about frame rate, after CI (two cores, software rendering) drew two frames in a two-second shot. The viewer is built once per test run (`tests/global-setup.ts`).
 - **Not yet done:** a live commentary by a real model, and anything on a real Cloudflare account.
 
+## 2026-12-13: the base sees what the agent sees, and its logs reach the agent
+
+The owner asked: "The base should have apis to get the same visibility over the map that the agent has, so it can coordinate operations between agent ticks. It needs to be able to emit logs the agent can see if it can't already, just like the bots."
+
+### What a base program can ask
+- **Chosen:** three base-only lists, each mirroring a table of the agent's report. `survey()` is everything in sight of the base and of its bots in radio contact, read with the `seen*` calls like a scan (the report's units in sight, wrecks and deposits in view). `fleet()` is its faction's bots: those in contact with position, hit points, fuel and cargo, and those out of contact where and when they were last known (the report's "linked units" and "out of contact" tables); `fleetSlot` gives the blueprint each runs. `deposits()` is every deposit the faction remembers with the amount and tick it was last seen (the report's "deposits known"). The terrain the faction knows a base already had, through `terrain()`.
+- **One memory, not two.** The report's tables came from `FactionView` in the harness. A base's program runs inside the simulator and must be replayable, so the memory moved into the simulator (`Match.recall`, brought up to date at the end of every tick, saved in snapshots); `FactionView` now copies it. The agent and its base therefore read the same thing by construction. Replays of programs that do not use the new calls verify as before: the state fingerprint is unchanged.
+- **[call] Free to call.** Like `scan()`, the lists cost only the steps of reading them. **Revisit** if bases lean on `survey()` every tick and matches slow down: it is the one that costs the host real work.
+- **[call] Order:** `survey()` and `deposits()` are nearest the base first with scan's direction-neutral tie-break, `fleet()` lowest id first, so a turned map plays the same game.
+- **Not given:** the report's event list (first sightings, losses) and the radio log. The base hears the radio itself and can keep its own record of what a survey shows. **Revisit** if base programs need "enemy base found at" without watching for it.
+- **Cost:** every simulated tick now updates each faction's memory, where before only matches with agents did. A 5,600-tick two-faction game takes about 1.3 seconds.
+
+### Logs
+- **Found:** a base could already call `log()` and `logi()`, and its lines showed in `run_test` and in replays like a bot's. But no match report carried any log line, of a base or a bot, so in a match the agent never saw them.
+- **[call] Chosen:** a wake-up report now has "Log lines from your base and your bots in contact since the last wake-up": the base's lines always, a bot's lines only if it was in radio contact when it wrote them. The newest 40 are shown (`HARNESS.logsInReport`) and the rest counted. A bot in contact is already an open book to its agent (position, state, what it sees), so its log gives away nothing a radio would have to carry; a bot out of contact stays silent. **Revisit** if this makes the 32-bit radio words pointless for bot-to-agent reports: the stricter rule is base lines only.
+- **Practice matches:** the same lines appear in the turn updates. The old "first log lines of your units" block is now only the first lines written out of contact, which no report carries, kept as a debugging aid like "program trouble".
+
 ## 2026-12-13 (practice that shows the stall; second one-shot match)
 
 _Since changed: the report lines this entry added (idle factory, fuel store, designs out of power or standing still, deposits that ran out) were removed when the practice report became the agent's own turn updates; see "a one-shot agent sees the whole practice game". The practice length following the config's tickCap, the faultline practice map and the prep transcript remain._

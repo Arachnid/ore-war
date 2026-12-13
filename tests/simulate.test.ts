@@ -118,12 +118,15 @@ describe('simulateMatch', () => {
     expect(f.trapSamples[0]).toMatch(/^t\d+ crasher \(unit \d+\): trap: /);
     expect(f.stopped).toHaveLength(1);
     expect(f.stopped[0]).toMatch(/^deadstart \(unit \d+\): start-up code failed/);
-    expect(f.logs.length).toBe(HARNESS.simulate.logLines);
+    // The crasher stands by its base, in radio contact: its log lines are in the updates. Only the line of its first
+    // tick, before any link was made, is listed apart.
+    expect(f.logs).toHaveLength(1);
     expect(f.logs[0]).toMatch(/^t\d+ crasher \(unit \d+\): 7: \d+$/);
     const text = describeSimulation(r);
     expect(text).toContain('program trouble (ticks): ');
     expect(text).toContain('  never ran again: deadstart');
-    expect(text).toContain('first log lines of your units:');
+    expect(text).toMatch(/Log lines from your base and your bots in contact since the last update \(\d+, the last 40 shown\):\ntick \d+ unit \d+ \(crasher\): 7: \d+\n/);
+    expect(text).toContain('first log lines your bots wrote out of radio contact');
     expect(text).toMatch(/^DRAW: both bases stand with equal hit points\. The match ran 300 ticks\./);
     // The opponent's troubles and logs are not the agent's to read.
     const swapped = describeSimulation({ ...r, factions: [r.factions[1], r.factions[0]] });
