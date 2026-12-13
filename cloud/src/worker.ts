@@ -1,7 +1,8 @@
 // The Worker: the API under /api, the watch page under /m/:id, and everything else from the static assets.
+import { replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import type { FactionSpend } from '../../src/server/protocol';
 import { limitsOf, type Env, type Limits } from './env';
-import type { ApiError, CreateMatchResponse, FactionSpend, GalleryResponse, MatchFaction, MatchInfo } from './protocol';
-import { replayUrlOf } from './room';
+import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
 
 interface Row {
@@ -10,7 +11,6 @@ interface Row {
   public: number; replay_key: string | null; stop_token_hash: string; error: string | null;
 }
 
-const ID = /^[a-z0-9]{16}$/;
 const GALLERY_PAGE = 24;
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
@@ -41,7 +41,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, replayUrl: row.replay_key ? replayUrlOf(row.id) : null, error: row.error,
+    public: row.public === 1, replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
   };
 }
 
@@ -92,7 +92,7 @@ async function createMatch(request: Request, env: Env): Promise<Response> {
     if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
     return fail(started.status, started.error);
   }
-  const response: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
+  const response: CreateMatchResponse = { id, watchUrl: watchPath(id), stopToken };
   return json(response, 201);
 }
 
@@ -145,7 +145,7 @@ async function stopMatch(request: Request, env: Env, id: string): Promise<Respon
   if (!token || token.length > 200 || !sameText(await sha256(token), row.stop_token_hash)) return fail(403, 'the stop token is wrong');
   if (row.status !== 'running') return fail(409, 'the match is not running');
   const stopped = await room(env, id).stop();
-  return stopped.ok ? json({ ok: true }, 202) : fail(stopped.status, stopped.error);
+  return stopped.ok ? json({ ok: true } satisfies StopReply, 202) : fail(stopped.status, stopped.error);
 }
 
 async function gallery(request: Request, env: Env): Promise<Response> {
@@ -165,7 +165,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   const rows = (await statement.all<Row>()).results;
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
-  const body: GalleryResponse = { matches: page.map(infoOf), cursor: rows.length > limit && last ? `${last.finished}-${last.id}` : null };
+  const body: GalleryPage = { matches: page.map(infoOf), cursor: rows.length > limit && last ? `${last.finished}-${last.id}` : null };
   if (!before) {
     // The first page also says what is on now: few rows (the concurrency limit), each asked of its room.
     const limits = limitsOf(env);
@@ -195,26 +195,15 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   return fail(404, 'not found');
 }
 
-/** The pages. The build has the viewer as index.html and the gallery as gallery.html, so:
- *   `/m/<id>`      the viewer, following that match; its own files are linked relative to it, so `/m/<file>` is `/<file>`;
- *   `/`            the gallery, unless the address names something to view (`?match=`, `?replay=`, `?live=`): then the viewer;
- *   `/index.html`  the viewer, as its links without a match id expect.
- *  Everything else is the assets' own business. */
+/** The pages: see routes.ts for which built file answers which address. */
 function page(request: Request, env: Env, path: string): Promise<Response> | Response {
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
-  const viewer = env.WATCH_PAGE ?? '/'; // the assets serve index.html at `/` (and redirect `/index.html` there)
-  if (path.startsWith('/m/')) {
-    const rest = path.slice('/m/'.length);
-    url.pathname = ID.test(rest.replace(/\/$/, '')) ? viewer : `/${rest}`;
-  } else if (path === '/index.html') {
-    url.pathname = viewer;
-  } else if (path === '/') {
-    url.pathname = ['match', 'replay', 'live'].some((k) => url.searchParams.has(k)) ? viewer : (env.HOME_PAGE ?? '/gallery');
-  } else {
-    return env.ASSETS.fetch(request);
-  }
+  // The assets serve index.html at `/` (and redirect `/index.html` there), and gallery.html at `/gallery`.
+  const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/gallery');
+  if (to === path) return env.ASSETS.fetch(request);
+  url.pathname = to;
   return env.ASSETS.fetch(new Request(url, request));
 }
 

@@ -1,6 +1,6 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
-import type { GalleryResponse, MatchInfo } from '../src/protocol';
+import type { GalleryPage as GalleryResponse, MatchInfo } from '../../src/server/api';
 import { BASE, app, CLOSING, E, END, HEADER, KEY, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
 
 afterEach(cleanUp);
