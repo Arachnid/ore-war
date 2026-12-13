@@ -412,7 +412,7 @@ npm run test:cloud     # the hosted app's Worker tests, in the Workers runtime (
 npm run typecheck:cloud
 ```
 
-`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the same suite split over four machines (`npm run coverage:shard -- --shard=1/4` and so on), then merges their results and holds the thresholds over the whole (`npm run coverage:merge`); the type check and the two `cloud` commands run alongside.
+`npm run coverage` prints a summary and writes an HTML report to `coverage/index.html` (and `coverage/coverage-summary.json`). CI runs the same suite split over four machines (`npm run coverage:shard -- --shard=1/4` and so on), then merges their results and holds the thresholds over the whole (`npm run coverage:merge`); the type check and the two `cloud` commands run alongside. The shards are dealt by how long each test file takes (`tests/durations.json`, used by `tests/shard-sequencer.ts`), so that each machine gets about the same work; `scripts/test-durations.mjs` rewrites that table from a test run.
 
 The coverage thresholds (lines, statements, functions, branches) are in `vitest.config.ts`. Each sits a little below the measured figure, rounded down to a multiple of 5, so a change that loses coverage fails CI. Raise them as coverage grows. Never lower one without saying why in the commit that does it.
 
