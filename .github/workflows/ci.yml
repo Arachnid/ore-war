@@ -3,6 +3,11 @@ on:
   push:
     branches: [master, poc]
   pull_request:
+# A new push to a pull request stops the run for the push before it, whose result no one is waiting for.
+# Pushes to master each keep their own run.
+concurrency:
+  group: ci-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 jobs:
   # The suite is CPU-bound and took ten minutes on one runner, so it is split over four. Each shard records
   # its results and coverage in a blob; the coverage job below merges them and holds the thresholds.
