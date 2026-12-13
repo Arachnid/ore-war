@@ -64,6 +64,8 @@
     "ROOM_BUFFER_MAX_BYTES": "268435456", // how much of a live match the room keeps for late joiners
     "LIVE_TAIL_S": "600",                 // how long after the end the room can still send a watcher the last events
     "AI_GATEWAY_ID": "default",           // the AI Gateway model calls are logged and billed under
+    "CLOUDFLARE_ACCOUNT_ID": "857d6e4e27de95cb0486b3f85a6e7a9a", // for custom endpoints (with the GATEWAY_ADMIN_TOKEN secret)
+    "SECRETS_STORE_ID": "3e9b78a9591741a0aca2de4b2ad3011c",      // the gateway's Secrets Store, where endpoint keys are kept
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
     "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
   },
