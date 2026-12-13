@@ -186,7 +186,7 @@ describe('a model\'s route on the gateway', () => {
   const g = { gateway: 'ore-war', accountId: 'acct123', token: TOKEN };
 
   it('a catalogue model goes to the REST API, with the token, the gateway\'s name and up to five tags', () => {
-    expect(gatewayRoute(g, 'anthropic/claude-opus-5.5')).toEqual({
+    expect(gatewayRoute(g, 'openai/gpt-6.2-sol')).toEqual({
       url: 'https://api.cloudflare.com/client/v4/accounts/acct123/ai/v1',
       headers: { authorization: `Bearer ${TOKEN}`, 'cf-aig-gateway-id': 'ore-war' },
     });
@@ -198,6 +198,13 @@ describe('a model\'s route on the gateway', () => {
     expect(gatewayRoute(g, 'custom-my-lab/some-model')).toEqual({
       url: 'https://gateway.ai.cloudflare.com/v1/acct123/ore-war/compat',
       headers: { 'cf-aig-authorization': `Bearer ${TOKEN}` },
+    });
+  });
+
+  it('an Anthropic model goes to the gateway\'s own address too, where its cache marks are kept', () => {
+    expect(gatewayRoute(g, 'anthropic/claude-opus-5.5', { match: 'm1' })).toEqual({
+      url: 'https://gateway.ai.cloudflare.com/v1/acct123/ore-war/compat',
+      headers: { 'cf-aig-authorization': `Bearer ${TOKEN}`, 'cf-aig-metadata': '{"match":"m1"}' },
     });
   });
 

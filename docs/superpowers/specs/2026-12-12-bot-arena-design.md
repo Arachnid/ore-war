@@ -43,7 +43,7 @@ The point is to watch what agents invent: protocols, authentication schemes, dec
 2. **Rust core with an embedded WASM interpreter, compiled to WASM.** Exact step counts and identical behaviour in Node and browser. Two languages, slower start, and the AssemblyScript compiler still runs on the TypeScript side.
 3. **Rust native on wasmtime.** Most robust metering and speed, but cannot run in a browser, so the viewer could only play recorded state.
 
-The owner chose 1. Bot budgets are tiny, so speed does not matter. Bot execution must sit behind a narrow interface so that it can be swapped for option 2's interpreter later without touching the rest.
+The owner chose 1. Bot budgets are tiny, so speed does not matter. Bot execution must sit behind a narrow interface so that it can be swapped for option 2's interpreter later without touching the rest. *(2026-12-13: done differently: the interpreter is written in TypeScript, not Rust, and runs the already-metered programs wherever WebAssembly cannot be compiled, such as Workers. See `src/bot/interp.ts` and `docs/decisions.md`.)*
 
 Other decided technology: the viewer draws the map with PixiJS **[call, owner asked about it and has not objected]**. The harness talks to OpenAI-compatible and Anthropic endpoints through one adapter interface.
 

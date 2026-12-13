@@ -40,7 +40,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` and `0005_fixtures.sql` the `fixtures` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** The same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches` `0005_fixtures.sql` the `fixtures` table and `0006_players.sql` the `players` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 
@@ -115,6 +115,16 @@ A fixture is a match request and a time. The Worker's cron (every minute, `trigg
 **`POST /api/admin/fixtures`** with `{ runAt /* ms since 1970, at most 90 days ahead */, match /* as POST /api/matches takes it */ }`: `201` with the `Fixture` (`{ id, created, runAt, status, map, tickCap, factions: [{name, adapter, model}], commentary, public, matchId, error }`). The match is checked as `POST /api/matches` checks it, and again when it starts. `409` when 200 are already waiting.
 
 **`DELETE /api/admin/fixtures/:id`**: cancels one that has not started: `204`; `409` if it is no longer `scheduled`.
+
+### Players
+
+A player is one model, kept for good: its own Artifacts repository and dev box, both named `repoName(model)` (`src/devbox.ts`). Players get no play guidance, only the rules. The code is `src/players.ts`; the table is `players` (`0006_players.sql`, seeded with 15 models, one disabled; apply it before deploying the Worker that reads it). Why these models: `docs/decisions-players.md`.
+
+**`GET /api/players`**: `{ players: Player[] }`, the enabled players, frontier tier first. Anyone may read it. `GET /api/admin/players` lists every player.
+
+**`POST /api/admin/players`** with `{ model /* catalogue id */, label, vendor, tier /* frontier | mid | cheap */, enabled?, note? }`: `201` with the `Player` (`{ model, repo, label, vendor, tier, enabled, note, created }`). `409` if the model, or another model with the same repository name, is already a player.
+
+**`PATCH /api/admin/players/:repo`** changes `label`, `vendor`, `tier`, `enabled` or `note`; **`DELETE /api/admin/players/:repo`** removes the entry (`204`; its repository and saved disk stay).
 
 Every `/api/admin` call must come through Cloudflare Access (Zero Trust): `401` without a valid Access token for this application, `403` on a server where Access is not set up. To set it up:
 

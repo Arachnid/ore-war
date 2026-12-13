@@ -1,6 +1,7 @@
 // The Worker's tests run inside the Workers runtime (workerd), with local D1, R2 and Durable Objects.
 // The Container binding is replaced by a fake runner (test/worker.ts); no Docker and no Cloudflare account are needed.
 import { generateKeyPairSync } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cloudflareTest, readD1Migrations } from '@cloudflare/vitest-plugin';
@@ -14,6 +15,8 @@ export default defineConfig(async () => {
   // the team's keys; the private half is bound so the tests can sign the tokens Access would.
   const access = generateKeyPairSync('rsa', { modulusLength: 2048 });
   const accessCerts = JSON.stringify({ keys: [{ ...access.publicKey.export({ format: 'jwk' }), kid: 'test-key', alg: 'RS256', use: 'sig' }] });
+  // A short match of the example bots, played in Node (it needs the compiler), for test/resim.test.ts.
+  const replay = execFileSync(process.execPath, ['--import', 'tsx', path.join(here, '../scripts/example-replay.ts')], { encoding: 'utf8', maxBuffer: 64 << 20 });
   return {
     plugins: [
       cloudflareTest({
@@ -36,6 +39,7 @@ export default defineConfig(async () => {
           },
           bindings: {
             TEST_MIGRATIONS: migrations,
+            TEST_REPLAY_B64: replay,
             MAX_CONCURRENT_MATCHES: '2',
             RATE_LIMIT_MAX: '3',
             RATE_LIMIT_WINDOW_S: '3600',
