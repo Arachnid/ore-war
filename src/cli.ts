@@ -12,7 +12,8 @@ import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './har
 import type { EndpointConfig, ModelAdapter } from './harness/adapters/types';
 import { LlmAgent } from './harness/agent';
 import { Library, readPrep, writePrep, type PrepFile } from './harness/library';
-import { RepoError, gitSnapshot, prepFromRepo, writeRepo } from './harness/repo';
+import { RepoError, prepFromRepo } from './harness/repo';
+import { gitSnapshot, writeRepo } from './harness/repo-git';
 import { DEFAULT_BUDGETS, ONE_SHOT_BUDGETS, runMatch, runSeries, scrubber, seriesPoints, type FactionSetup, type MatchResult } from './harness/match';
 import { runPrep, runRevision } from './harness/prep';
 import { revisionBrief } from './harness/revise';

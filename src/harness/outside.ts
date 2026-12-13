@@ -22,11 +22,14 @@ export interface OutsideAgentOptions {
   budgets: Pick<Budgets, 'toolCallsPerWake'>;
   /** Wall-clock limit of one turn. */
   turnMs: number;
+  /** The rules (the built-in loop's system prompt). Sent ahead of the first wake-up's report, and served to `orewar rules`. */
+  system?: string;
 }
 
 export class OutsideAgent implements Agent {
   readonly model: string;
-  constructor(private o: OutsideAgentOptions) { this.model = o.model; }
+  private woken = false;
+  constructor(private o: OutsideAgentOptions) { this.model = o.model; if (o.system) o.slot.rulebook = o.system; }
 
   async wake(obs: Observation, tools: Toolbox): Promise<WakeRecord> {
     const stop = new AbortController();
@@ -35,7 +38,10 @@ export class OutsideAgent implements Agent {
     const timer = setTimeout(() => over('time'), this.o.turnMs);
     this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
     let r: HarnessTurn;
-    try { r = await this.o.harness.turn(obs.text, stop.signal); }
+    // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
+    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n---\n\n${obs.text}` : obs.text;
+    this.woken = true;
+    try { r = await this.o.harness.turn(prompt, stop.signal); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); this.o.slot.close(); }
     const calls = this.o.slot.calls;
@@ -47,5 +53,21 @@ export class OutsideAgent implements Agent {
       tokens: { input: r.usage?.input ?? 0, output: r.usage?.output ?? 0 },
       ...(r.usage ? { usage: r.usage } : {}),
     };
+  }
+
+  /**
+   * One more turn once the match is over: the game's commands are closed, the agent's own shell and repository are
+   * not. Ends when the harness is done, at `ms`, or when `stop` aborts. Never throws.
+   */
+  async debrief(prompt: string, ms: number, stop?: AbortSignal): Promise<HarnessTurn & { late: boolean }> {
+    if (stop?.aborted) return { error: 'stopped before it began', late: false };
+    const ctl = new AbortController();
+    let late = false;
+    const timer = setTimeout(() => { late = true; ctl.abort('time'); }, ms);
+    const onStop = () => ctl.abort('stopped');
+    stop?.addEventListener('abort', onStop, { once: true });
+    try { return { ...(await this.o.harness.turn(prompt, ctl.signal)), late }; }
+    catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 300), late }; }
+    finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); }
   }
 }

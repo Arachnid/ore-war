@@ -24,6 +24,37 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-13: a dev box for good, a branch per match, a debrief (dev box step 4)
+Nick asked for each agent to keep the same repository and machine permanently, to work on a branch per match, and to get a chance at the end of each match to merge into main and update its notes; and for safeguards so that no failed task or call can leave a Container up and billing. Chosen:
+- **"The same machine" is the same disk, not a machine left running.** A Container's disk is lost when it stops, and one left up between matches costs about $1.30 a day per player (standard-2 memory). So a box stops after its match and saves `/home/node` and `/work` to R2 (via `store.internal`, 1 GiB at most); its next start puts them back. Cloudflare's own snapshots (beta) need the `durable_object` scheduling policy and are tied to the image version, which every new OpenCode would break; this can move to them later.
+- **A new OpenCode session per match.** The match's prompts and the debrief share one session; memory across matches is `NOTES.md` on `main`, which `AGENTS.md` tells the agent to read first. A session kept for good would grow without end.
+- **Branch `match/<match id>`, made from `origin/main` at start.** Work left uncommitted is committed on the branch it was on (pushed if it is a match branch), so nothing lies about into the next match. The game still takes designs from `main` at start.
+- **Debrief:** after the result is known and before commentary, each dev-box agent gets one turn of up to 5 minutes (`HARNESS.devbox.debriefMs`) with the game closed, its spend counted with the match's. Skipped when the match was stopped.
+- **One match at a time per player, and never both sides of one** (the room says 400; a busy box refuses until its match's deadline passes).
+- **Safeguards:** the room stops its boxes when the match ends or fails to start; each box schedules its own stop at the match's hard stop plus 10 minutes before it starts (the library's `sleepAfter` never fires while a request is in flight, so a hung call would otherwise keep it up); a box still running 5 minutes after it was told to stop is killed; the runner's Container now has the same kind of deadline.
+
+## 2026-12-13: OpenCode driven through its server (dev box step 3a)
+
+- **OpenCode's v1 session API** (`POST /session/{id}/message`, which answers when the turn is done; `/abort`; `GET .../message`). Its v2 API (`/api/session/...`) has no working wait in 1.19.6 ("Session wait is not available yet"). Checked live through our AI Gateway with Haiku 5.5, aborts included.
+- **One OpenCode session per match**; each wake-up is one message in it, so OpenCode keeps and compacts its own context.
+- **Spend is OpenCode's count** of finished model steps. A step cut off by an abort is not counted; the gateway's logs are the true total, and the dev box's outbound handler will count from those in step 3b.
+- **Transcripts** keep text, reasoning and each tool call with its result (cut at 4,000 characters); the prompts are left out, as the replay already holds each wake-up's report.
+
+## 2026-12-13: dev boxes on Cloudflare (dev box step 3b, Cloudflare side)
+
+- **A plain Container class (`DevBox`), not the Sandbox SDK.** The box only has to run OpenCode's server; the game drives it over HTTP, so the SDK's exec and file calls would go unused, and `@cloudflare/containers` already gives the outbound handlers (with HTTPS interception) the box needs. Same machine underneath.
+- **One repository per model** (`repoName(model)`), in namespace `players`. The open question of whether rated players keep their repository between rated matches is still the owner's; today they do.
+- **The box image pins OpenCode 1.19.6** and warms its caches at build time (the gateway provider package, the model list), since the box has no internet. Project-level OpenCode config is off, so an agent cannot change its own harness settings from its repository; web fetch is denied.
+- **standard-2 for every box** (1 vCPU, 6 GiB), so every faction has the same machine.
+
+## 2026-12-13: dev-box factions in the runner service (dev box step 3b, runner side)
+
+- **`adapter: "devbox"`** with a `box` (OpenCode's address, the faction's door token, and its setup read from its repository). The hosted app fills `box` in; the runner checks it anyway. A dev box needs no gateway on the runner: it calls its model itself.
+- **No prep in the runner for dev-box factions**: their repository is their preparation.
+- **The rules go first in the conversation** (a harness has no system prompt of ours) and stay at `orewar rules`. OpenCode may compact them away in a long match; the command is the fallback.
+- **Spend** is what OpenCode reports per turn, added as each turn ends, so the spend cap acts at the next wake-up as for any faction.
+- **The door** is `/door/*` on the runner service.
+
 ## 2026-12-13: game commands from outside the process (dev box step 2)
 
 - **`orewar <command>` runs the same tools as the built-in loop**, listed by the game (`GET /tools`), so the command line never drifts from `src/harness/tools.ts`. Values after `--arg` are read as JSON unless the argument is text; one JSON object also works.
@@ -608,6 +639,7 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **[call]** Replay version 7: tick records carry `trees: [x, y, hp][]` for each forest cell shot that tick (once per cell however many shots hit it), only when there is any. Shots at trees are not in `shots` (that list is unit to unit); a viewer that wants a tracer has the shooter's `fired` bit only through its program, so Task 4 may want a `[fromId, x, y]` list. The forest is in the state hash only when the map started with forest, so a forest-free match hashes as before and version 6 replays still load and verify (checked with a replay recorded on master). Version 5 and older are still refused: the siege changed the rules.
 - **[call]** Map files carry no hit points: `loadMap` gives each '^' `RULES.forestHp`, and a match gives its trees its own rules' value (capped at 255, the cell's byte). The test bench gets `forest(x, y)` and `forestHp(x, y)`. Bot programs get a `FOREST` (5) constant beside `UNKNOWN`; adding it and the `fireAt` declaration leaves compiled programs byte for byte the same.
 - **Revisit:** the viewer still draws '^' as ground and its first-contact test (`viewer/src/timeline.ts`) ignores trees; both are Task 4's. `FactionSight.known` now holds 2 for remembered trees, which the viewer treats as known.
+- **Chosen (Nick asked, 2026-12-13):** the sample maps never need a tree cut. Every base and deposit can be reached without felling one, and a base's three nearest deposits are as near as on a map with no trees. Cutting pays: `scripts/forests.py` `add_gates` first lays belts of forest (up to 4 cells, every symmetric copy) across passes on the ways between bases and to the deposits they share. A belt is chosen if it lengthens one of those ways by 6 or more steps, never lengthens a base's own deposits, and keeps every way within 60% of its length on a map with no forest. Felled, the belts shorten the way between neighbouring bases from 68 to 52 steps on faultline, 53 to 41 on ridge-four and 127 to 91 on highlands. `pathDir` routes round any tree a bot remembers standing, and plans through ground it has never seen. Scripted site balance is unchanged (faultline: 3 wins and 2 shared firsts per side over 8 games; ridge-four: 2 wins per site). Checked by `tests/map-forests.test.ts`.
 
 ### Random maps
 - **[call]** Generated maps are symmetric (half turn for two factions, quarter turn for four) rather than merely balanced by measurement: with a direction-neutral game that makes every site's chances equal by construction, and `surveyMap` can check it cheaply. Asymmetric "fair-ish" maps would need site-balance runs per seed.

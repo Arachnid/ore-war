@@ -82,6 +82,9 @@ async function open(notes?: string, more = ''): Promise<void> {
 }
 const arena = <T>(f: string): Promise<T> => page.evaluate(`(() => { const a = window.__arena; return ${f}; })()`) as Promise<T>;
 /** Drop a file on the page, as a person dragging it from a folder would. */
+/** Wait until the map has drawn a whole frame: the notes panel and marks follow the page on its next frame. */
+const frame = () => page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+
 async function drop(name: string, text: string): Promise<void> {
   await page.evaluate(({ name, text }) => {
     const data = new DataTransfer();
@@ -97,6 +100,7 @@ describe('viewer: notes', () => {
     expect(await arena('a.notes.status')).toBe('none');
     for (const id of ['#notes', '#notes-toggle', '#note-marks', '#notes-msg']) expect(await page.locator(id).isHidden()).toBe(true);
     await page.locator('#tl-filter').click();
+    await frame();
     expect(await page.locator('#tl-menu .notes-filter').isHidden()).toBe(true);
     await page.keyboard.press('n');
     expect(await page.locator('#notes').isHidden()).toBe(true);
@@ -125,9 +129,11 @@ describe('viewer: notes', () => {
     expect(await first.locator('.about').innerText()).toMatch(/red\s*blue/);
     // the panel opens and closes by its button, its cross and the n key, through the controller
     await page.locator('#notes .close').click();
+    await frame();
     await panel.waitFor({ state: 'hidden' });
     expect(await arena('a.controller.notes.open')).toBe(false);
     await page.locator('#notes-toggle').click();
+    await frame();
     await panel.waitFor({ state: 'visible' });
     // the panel is redrawn with the next frame of the map, which on a slow machine is not at once
     await page.keyboard.press('n');
@@ -156,6 +162,7 @@ describe('viewer: notes', () => {
     expect(all).toBeGreaterThan(0);
 
     await page.locator('#tl-filter').click();
+    await frame();
     const box = page.locator('#tl-menu input[data-notes]');
     expect(await box.isChecked()).toBe(true);
     await box.uncheck();
@@ -172,6 +179,7 @@ describe('viewer: notes', () => {
     expect(await marks()).toBe(all);
     expect(await page.locator('#tl-menu input:not(:checked)').count()).toBe(0);
     await page.locator('#tl-filter').click();
+    await frame();
     // a script can do the same
     await arena('a.controller.setNoteMarks(false)');
     await row.waitFor({ state: 'hidden' });
@@ -182,6 +190,7 @@ describe('viewer: notes', () => {
   it('choosing a note goes to its tick and marks its units and cells on the map', async () => {
     await arena('a.controller.play()');
     await page.locator('#notes .note[data-note="2"] .head').click();
+    await frame();
     expect(await arena('a.controller.state.tick')).toBe(300);
     expect(await arena('a.controller.state.playing')).toBe(false);
     expect(await arena('a.controller.notes.chosen')).toEqual([2]);
@@ -215,7 +224,9 @@ describe('viewer: notes', () => {
 
     // a mark on the timeline chooses its note too; a unit that is not on the map is not marked
     await page.locator('#notes .close').click();
+    await frame();
     await page.locator('#note-marks button[data-note="3"]').click();
+    await frame();
     expect(await arena('a.controller.state.tick')).toBe(450);
     expect(await arena('a.controller.notes')).toMatchObject({ chosen: [3], open: true });
     await page.waitForFunction(() => (window as any).__arena.notes.highlighted().notes[0] === 3);
@@ -238,11 +249,13 @@ describe('viewer: notes', () => {
     expect(await arena<{ units: number[] }>('a.notes.highlighted()').then((h) => h.units)).toContain(bot.id);
     expect(await page.locator('#notes .note.chosen').count()).toBe(2);
     await page.locator('#notes .clear').click();
+    await frame();
     expect(await arena('a.controller.notes.chosen')).toEqual([]);
     await page.waitForFunction(() => (window as any).__arena.notes.highlighted().notes.length === 0);
     expect(await page.locator('#notes .note.chosen').count()).toBe(0);
     // a unit named in a note can be selected from it
     await page.locator(`#notes .note[data-note="3"] button[data-unit="${other.id}"]`).click();
+    await frame();
     expect(await arena('a.controller.state.selected')).toBe(other.id);
   });
 
@@ -272,6 +285,7 @@ describe('viewer: notes', () => {
     expect(await msg.innerText()).toContain(good.replay.slice(0, 16));
     for (const id of ['#notes', '#notes-toggle', '#note-marks']) expect(await page.locator(id).isHidden()).toBe(true);
     await msg.locator('button').click();
+    await frame();
     expect(await msg.isHidden()).toBe(true);
   });
 
@@ -300,17 +314,20 @@ describe('viewer: notes', () => {
     await open();
     await drop('match-1.notes.json', served['good.json']);
     await page.waitForFunction(() => (window as any).__arena.notes.status === 'loaded');
+    await frame();
     expect(await page.locator('#notes .note').count()).toBe(4);
     expect(await page.locator('#note-marks button').count()).toBe(4);
     await arena('a.notes.choose(2)');
     // a file for another replay: refused, and the notes already there stay
     await drop('other.notes.json', served['wrong.json']);
     await page.waitForFunction(() => (window as any).__arena.notes.status === 'refused');
+    await frame();
     expect(await page.locator('#notes-msg').innerText()).toMatch(/for a different replay/);
     expect(await page.locator('#notes .note').count()).toBe(4);
     expect(await arena('a.controller.notes.chosen')).toEqual([2]);
     // a shots file is not this feature's to read or to complain about
     await page.locator('#notes-msg button').click();
+    await frame();
     await drop('match-1.shots.json', served['shots.json']);
     await page.waitForTimeout(200);
     expect(await page.locator('#notes-msg').isHidden()).toBe(true);
@@ -318,8 +335,10 @@ describe('viewer: notes', () => {
     // a good one replaces what was there, and the refusal goes
     await drop('other.notes.json', served['wrong.json']);
     await page.waitForFunction(() => (window as any).__arena.notes.status === 'refused');
+    await frame();
     await drop('again.notes.json', JSON.stringify({ ...good, extra: 1, notes: [good.notes[2], good.notes[0]] }));
     await page.waitForFunction(() => (window as any).__arena.notes.status === 'loaded');
+    await frame();
     expect(await page.locator('#notes-msg').isHidden()).toBe(true);
     expect(await page.locator('#notes .note').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.note))).toEqual(['1', '3']);
     expect(await arena('a.controller.notes.chosen')).toEqual([]);
@@ -344,6 +363,7 @@ describe('viewer: notes', () => {
     expect(await page.locator('#note-marks button[data-note="4"]').getAttribute('title')).toBe(`500 · other · ${HOSTILE_TITLE}`);
     // choosing it, hovering it and its mark: still nothing made of it
     await note.locator('.head').click();
+    await frame();
     await note.locator('.text').hover();
     await page.locator('#note-marks button[data-note="4"]').hover();
     await page.waitForTimeout(300);
