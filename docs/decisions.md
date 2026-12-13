@@ -58,6 +58,22 @@ From section 6 of the critics' review: agents re-sent whole sources to make smal
 - **Chosen:** six test calls. `setStore(base, ore, fuel)` sets a base's stores. `builtCount(faction)` and `builtBot(faction, i)` give the bots that faction's factory finished, in order, the dead included. `botCount(faction)` and `botAt(faction, i)` list its living bots however they came to be, oldest first. `unitRuns(unit, design)` says whether a unit runs a saved design. The one-shot prep advice names them.
 - **Note:** unit ids are not handed out in order, so the bench keeps its own order of appearance.
 
+## 2026-12-13: model calls through Cloudflare AI Gateway
+
+Nick's calls: use the AI Gateway API for every model call, with one adapter in the code; pay from Unified Billing credits, so no provider keys; and build a way to manage custom endpoints in the app (a later PR).
+
+- **One adapter.** `src/harness/adapters/chat.ts` speaks chat completions; `gateway.ts` decides where to send it. The Anthropic adapter and its SDK are gone. A config's `adapter` is `gateway` or `scripted`; the old names are refused with a message that says what to write instead.
+- **The route** is the REST API, `POST /accounts/{id}/ai/v1/chat/completions`, with the Cloudflare token. Models are named as the catalogue names them (`anthropic/claude-opus-5.5`). Checked live: tool calls, token counts and prompt caching all work for Anthropic and OpenAI models. The gateway's `/compat` route is used only for `custom-…` models (custom providers), the one place the docs give for them.
+- **Lost with the Anthropic adapter:** the server-side refusal fallback, and thinking blocks carried back verbatim between turns. Neither has a chat-completions equivalent.
+- **[call]** Cache marks (`cache_control`) go on the system prompt and the last message of every gateway call. Anthropic needs them (the second call of a probe read 2,000 of 2,600 tokens from cache); OpenAI models ignore them and cache on their own.
+- **[call]** `effort` is not sent unless a config sets it. `openai/gpt-5.5` refuses `reasoning_effort` together with tools on this route, and a default that breaks one maker is worse than none.
+- **[call]** `baseUrl` stays, on the command line only, to call a server of your own directly (a local model), with `apiKeyEnv` if it wants a key. The hosted API refuses both fields, so the runner no longer needs its private-address guard (`src/server/net.ts`, removed).
+- **[call]** Prices are the catalogue's list prices under the catalogue names; the gateway reports no cost per call. The old `claude-opus-5-5` and `claude-sonnet-5-5` entries stay so old replays and reports still price.
+- **Hosted commentary** follows: the request names the commentator's model and its budgets, nothing else. The room's second scrubber went with the keys; the runner still scrubs the gateway token from all it writes.
+- **[call]** Ratings: with the gateway a faction is the model it names, so the old "own base URL" exclusion becomes "a `custom-…` model" (a custom endpoint answers as whatever its owner points it at).
+- **[call]** A runner with no gateway set answers 503 to a model faction rather than failing at the first call.
+- **Open:** the deployed app has no gateway until the Worker gives the Container one (next PR). My plan there: a model match on the hosted app needs an admin secret, because it spends the account's credits; scripted matches stay open.
+
 ## 2026-12-13: model ratings
 
 Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and the pages); the API is in `cloud/README.md`.
@@ -77,7 +93,7 @@ Code in `src/server/ratings.ts` (shared by the Worker, the local stand-in and th
 ### What is rated
 - **The competitor is the model name the runner reports** (the dated name from the provider, or `scripted`). The scripted baseline is rated like a model, which gives the table a fixed reference. Effort, vision and budgets are not part of the name: the same model at two settings is one line. **Revisit** when the admin interface has configured models: rate the configuration, not the bare name.
 - **A model with several factions in one match** is one competitor at the average of its factions' places. **One model against itself** is not rated (nothing can be learned).
-- **A match counts only if** it finished with a result, is public (so every rating can be checked against matches anyone can watch), no faction brought its own base URL (such a faction could answer as any model), and it was not stopped by hand or by the wall clock (stopping while ahead must not bank a win). A match ended by its spend cap counts: the cap is set beforehand.
+- **A match counts only if** it finished with a result, is public (so every rating can be checked against matches anyone can watch), no faction plays through a custom endpoint (a `custom-…` model, which answers as whatever its owner points it at), and it was not stopped by hand or by the wall clock (stopping while ahead must not bank a win). A match ended by its spend cap counts: the cap is set beforehand.
 - **Not solved:** anyone can still create matches, so someone could run many matches at a setting that flatters a model. The admin thread's scheduled matches are the fix: when they exist, rate only those (set `rated` from the schedule, not from the request).
 - **Win, draw, loss in the table:** alone in first place; sharing first place; anything else.
 

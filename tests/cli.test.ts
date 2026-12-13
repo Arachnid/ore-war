@@ -54,35 +54,79 @@ describe('command line', () => {
     for (const s of summary.standings) expect(s.points).toBe(total(s.name));
   });
 
-  it('names the missing environment variable instead of starting a match without a key', async () => {
-    const dir = tmp();
+  /** Run `body` with the Cloudflare settings in the environment replaced by `env`, and put them back after. */
+  async function withEnv<T>(env: Record<string, string>, body: () => Promise<T>): Promise<T> {
+    const names = ['CLOUDFLARE_ACCOUNT_ID', 'CLOUDFLARE_API_TOKEN', 'AI_GATEWAY_ID', 'AI_GATEWAY_URL', ...Object.keys(env)];
+    const before = names.map((n) => process.env[n]);
+    for (const n of names) delete process.env[n];
+    Object.assign(process.env, env);
+    try { return await body(); } finally { names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; }); }
+  }
+  const modelConfig = (dir: string, faction: object) => {
     const cfg = join(dir, 'c.json');
-    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [
-      { name: 'a', adapter: 'anthropic', model: 'claude-opus-5-5', apiKeyEnv: 'ARENA_TEST_NO_SUCH_KEY' }, { name: 'b', adapter: 'scripted' }] }));
-    const r = await cli('run', cfg, '--out', dir);
-    expect(r.code).toBe(1);
-    expect(r.out).toContain('ARENA_TEST_NO_SUCH_KEY');
+    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), out: dir, factions: [{ name: 'a', adapter: 'gateway', ...faction }, { name: 'b', adapter: 'scripted' }] }));
+    return cfg;
+  };
+
+  it('says what to set instead of starting a model match with no gateway, or half of one', async () => {
+    const dir = tmp(), cfg = modelConfig(dir, { model: 'anthropic/claude-opus-5.5' });
+    const none = await withEnv({}, () => cli('run', cfg, '--out', dir));
+    expect(none.code).toBe(1);
+    expect(none.out).toMatch(/no AI Gateway is set to call anthropic\/claude-opus-5\.5 through. Set CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN/);
+    const half = await withEnv({ CLOUDFLARE_API_TOKEN: 'cfat_fake-0123456789abcdef' }, () => cli('run', cfg, '--out', dir));
+    expect(half.code).toBe(1);
+    expect(half.out).toContain('CLOUDFLARE_ACCOUNT_ID is not');
+    expect(half.out).not.toContain('cfat_fake');
+    // A scripted match needs no gateway, so half a setting does not stop it.
+    const scripted = await withEnv({ CLOUDFLARE_API_TOKEN: 'cfat_fake-0123456789abcdef' }, () => cli('run', join(root, 'examples/scripted.json'), '--out', dir, '--ticks', '100'));
+    expect(scripted.code, scripted.out).toBe(0);
   });
 
-  it('never writes the key into a prep file, even when the endpoint echoes it back', async () => {
+  it('calls a model through the gateway and never writes the token, even when the gateway echoes it back', async () => {
+    const seen: http.IncomingHttpHeaders[] = [];
     const server = http.createServer((req, res) => {
       req.resume();
-      req.on('end', () => { res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ type: 'error', error: { type: 'authentication_error', message: `bad credentials ${req.headers.authorization} ${req.headers['x-api-key']}` } })); });
+      req.on('end', () => { seen.push({ ...req.headers, path: req.url }); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ errors: [{ message: `bad credentials ${req.headers.authorization}` }] })); });
     });
     await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
-    const dir = tmp();
-    const cfg = join(dir, 'c.json');
-    process.env.ARENA_TEST_FAKE_KEY = 'sk-fake-0123456789abcdef';
-    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), out: dir, factions: [
-      { name: 'a', adapter: 'anthropic', model: 'm', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, apiKeyEnv: 'ARENA_TEST_FAKE_KEY' }, { name: 'b', adapter: 'scripted' }] }));
+    const dir = tmp(), cfg = modelConfig(dir, { model: 'anthropic/claude-opus-5.5' });
     try {
-      const r = await cli('prep', cfg);
+      const r = await withEnv({ AI_GATEWAY_URL: `http://127.0.0.1:${(server.address() as AddressInfo).port}/ai/v1`, CLOUDFLARE_API_TOKEN: 'cfat_fake-0123456789abcdef', AI_GATEWAY_ID: 'ore-war' }, () => cli('prep', cfg));
       expect(r.code).toBe(1);
-      expect(r.out).not.toContain('sk-fake');
+      expect(seen[0].path).toBe('/ai/v1/chat/completions');
+      expect(seen[0].authorization).toBe('Bearer cfat_fake-0123456789abcdef');
+      expect(seen[0]['cf-aig-gateway-id']).toBe('ore-war');
+      expect(JSON.parse(String(seen[0]['cf-aig-metadata']))).toEqual({ app: 'ore-war-cli', who: 'faction "a" prep' });
       const file = readFileSync(join(dir, 'prep-a.json'), 'utf8');
       expect(file).toContain('401');
-      expect(file).not.toContain('sk-fake');
-    } finally { server.close(); delete process.env.ARENA_TEST_FAKE_KEY; }
+      expect(r.out + file).not.toContain('cfat_fake');
+    } finally { server.close(); }
+  });
+
+  it('calls an endpoint of your own directly, with its key from the environment, and never writes the key', async () => {
+    const seen: http.IncomingHttpHeaders[] = [];
+    const server = http.createServer((req, res) => {
+      req.resume();
+      req.on('end', () => { seen.push(req.headers); res.writeHead(401, { 'content-type': 'application/json' }); res.end(JSON.stringify({ error: { message: `bad credentials ${req.headers.authorization}` } })); });
+    });
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const dir = tmp(), baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    try {
+      const keyed = modelConfig(dir, { model: 'local-model', baseUrl, apiKeyEnv: 'ARENA_TEST_FAKE_KEY' });
+      const missing = await withEnv({}, () => cli('prep', keyed));
+      expect(missing.code).toBe(1);
+      expect(missing.out).toContain('environment variable ARENA_TEST_FAKE_KEY is not set');
+      const r = await withEnv({ ARENA_TEST_FAKE_KEY: 'sk-fake-0123456789abcdef' }, () => cli('prep', keyed));
+      expect(r.code).toBe(1);
+      expect(seen[0].authorization).toBe('Bearer sk-fake-0123456789abcdef');
+      expect(seen[0]['cf-aig-gateway-id']).toBeUndefined();
+      const file = readFileSync(join(dir, 'prep-a.json'), 'utf8');
+      expect(file).toContain('401');
+      expect(r.out + file).not.toContain('sk-fake');
+      // One that wants no key gets none.
+      await withEnv({}, () => cli('prep', modelConfig(dir, { model: 'local-model', baseUrl })));
+      expect(seen[seen.length - 1].authorization).toBeUndefined();
+    } finally { server.close(); }
   });
 
   it('explains a bad config and unknown commands', async () => {
@@ -90,6 +134,13 @@ describe('command line', () => {
     const cfg = join(dir, 'c.json');
     writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [{ name: 'a', adapter: 'telepathy' }, { name: 'b', adapter: 'scripted' }] }));
     expect((await cli('run', cfg)).out).toMatch(/adapter must be/);
+    // The adapters that are gone say where they went, and a bare model name says what one should look like.
+    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [{ name: 'a', adapter: 'anthropic', model: 'claude-opus-5-5' }, { name: 'b', adapter: 'scripted' }] }));
+    expect((await cli('run', cfg)).out).toMatch(/"anthropic" is gone: every model is now called through Cloudflare AI Gateway/);
+    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [{ name: 'a', adapter: 'gateway', model: 'claude-opus-5-5' }, { name: 'b', adapter: 'scripted' }] }));
+    expect((await cli('run', cfg)).out).toMatch(/"claude-opus-5-5" is not a model name the gateway takes/);
+    writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [{ name: 'a', adapter: 'gateway' }, { name: 'b', adapter: 'scripted' }] }));
+    expect((await cli('run', cfg)).out).toMatch(/faction "a" needs a model/);
     expect((await cli('run', join(dir, 'nope.json'))).code).toBe(1);
     expect((await cli('dance')).out).toMatch(/Usage/);
     writeFileSync(cfg, JSON.stringify({ map: join(root, 'maps/ridge-four.json'), factions: [{ name: 'a', adapter: 'scripted' }] }));

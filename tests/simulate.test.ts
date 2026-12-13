@@ -302,7 +302,7 @@ describe('prep with practice matches', () => {
   it('arena prep refuses a practice map that is missing or not a map', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'arena-practice-'));
     const cli = async (cfg: object) => { const lines: string[] = []; writeFileSync(join(dir, 'c.json'), JSON.stringify(cfg)); const code = await main(['prep', join(dir, 'c.json')], (l) => lines.push(l)); return { code, out: lines.join('\n') }; };
-    const base = { map: join(__dirname, '../maps/faultline.json'), factions: [{ name: 'a', adapter: 'anthropic', model: 'm', apiKeyEnv: 'ORE_WAR_TEST_NO_SUCH_KEY' }, { name: 'b', adapter: 'scripted' }] };
+    const base = { map: join(__dirname, '../maps/faultline.json'), factions: [{ name: 'a', adapter: 'gateway', model: 'local-m', baseUrl: 'http://127.0.0.1:1', apiKeyEnv: 'ORE_WAR_TEST_NO_SUCH_KEY' }, { name: 'b', adapter: 'scripted' }] };
     expect(await cli({ ...base, practiceMap: 'nope.json' })).toMatchObject({ code: 1, out: expect.stringContaining('no such practice map file') });
     writeFileSync(join(dir, 'bad.json'), '{"name":"x"}');
     expect(await cli({ ...base, practiceMap: 'bad.json' })).toMatchObject({ code: 1, out: expect.stringContaining('practice map') });

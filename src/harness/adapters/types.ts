@@ -16,21 +16,21 @@ export interface CompleteRequest { system: string; messages: Msg[]; tools: ToolD
 export interface Completion { content: Block[]; stop: Stop; usage: { input: number; output: number; /** parts of `input` served from, and written to, the provider's prompt cache */ cacheRead?: number; cacheWrite?: number } }
 export interface ModelAdapter { complete(req: CompleteRequest): Promise<Completion> }
 
-/** One faction's model, as written in a config file. The key itself is never in the file. */
+/** One faction's model, as written in a config file. No key is ever in the file. */
 export interface EndpointConfig {
-  adapter: 'openai' | 'anthropic' | 'scripted';
+  /** "gateway": a model, called through Cloudflare AI Gateway. "scripted": the built-in baseline, no model. */
+  adapter: 'gateway' | 'scripted';
+  /** Its name in Cloudflare's catalogue, such as "anthropic/claude-opus-5.5"; "custom-{slug}/{model}" for a custom
+   *  provider set up on the gateway. With `baseUrl`, whatever that endpoint calls it. */
   model?: string;
+  /** An endpoint of your own that speaks chat completions, called directly and not through the gateway. */
   baseUrl?: string;
-  /** Name of the environment variable that holds the key. */
+  /** With `baseUrl`: name of the environment variable that holds its key, if it wants one. */
   apiKeyEnv?: string;
   vision?: boolean;
-  /** Anthropic: 'low' | 'medium' | 'high' | 'xhigh' | 'max', or 'none' to leave it out. Default 'high'. */
+  /** Sent as reasoning_effort ('low' | 'medium' | 'high' ...). Left out by default. */
   effort?: string;
-  /** Anthropic: false leaves the thinking setting out, for models that reject it. */
-  thinking?: boolean;
-  /** Anthropic: let the API re-run a request another model in the family when a safety classifier declines it. */
-  refusalFallback?: boolean;
-  /** OpenAI-compatible: name of the output-limit field, for servers that want max_completion_tokens. */
+  /** Name of the output-limit field. Default max_completion_tokens through the gateway, max_tokens with `baseUrl`. */
   maxTokensParam?: string;
   timeoutMs?: number;
 }
