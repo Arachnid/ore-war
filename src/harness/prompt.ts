@@ -108,19 +108,20 @@ This wake-up is the only one you get. When your turn ends the match runs to its 
 /** The strongest transmission a bot with an empty tank can pay for out of a full capacitor. */
 const maxSolarTx = (R: Rules): number => { let p = 1; while (txFuelCost(p + 1, R) * R.fuelEnergy <= R.capacitor) p++; return p; };
 
-export function systemPrompt(o: PromptOptions): string {
-  const R = { ...RULES, ...o.rules, base: { ...RULES.base, ...(o.rules?.base ?? {}) } };
-  const B = o.budgets;
-  const W = peakWatts(R), SOLAR = PARTS.solar.watts[1];
-  const s: string[] = [];
-  /** The one wake-up of a one-shot match (prep for one-shot play is still an ordinary prep session). */
-  const match1 = !!o.oneShot && o.mode === 'match';
-  s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points and nothing else: ore and fuel in store, bots and everything else you own do not count. Survivors with equal base hit points draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.
+/** How a match is won and ranked. */
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points and nothing else: ore and fuel in store, bots and everything else you own do not count. Survivors with equal base hit points draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.`;
 
-# The world
+/**
+ * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,
+ * with every number read from `R`. Written to a player ("you", "your base"). The commentator's prompt shows the
+ * same text, so that what it knows of the game stays what the players were told.
+ */
+export function gameRules(R: Rules, oneShot = false): string {
+  const W = peakWatts(R), SOLAR = PARTS.solar.watts[1];
+  return `# The world
 
 - A grid map, unexplored at the start. Mountains block movement, sight and shots; water blocks movement only. One unit per cell. Deposits and bases also block movement. All moves in a tick happen together: a bot can step into a cell that another bot is leaving the same tick, so a queue moves up as one. Two bots of the same faction stepping into each other's cells pass each other; bots of different factions block each other. When two or more bots step into the same cell, one of them, chosen at random, gets it and the others stay where they are. A move that does not happen costs no fuel and no wait. (0,0) is the top left; N is y-1, E is x+1, S is y+1, W is x-1.
-${o.oneShot
+${oneShot
   ? `- The game runs in ticks. This is one-shot play: each agent gets a single wake-up, at tick 0, with a report of what its side knows and one turn to use tools. Then the whole match, up to tick ${R.tickCap}, runs with no agent involved. Nobody is woken again, whatever happens.`
   : `- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.`}
 - Ore builds things. Fuel runs things. Both are mined from deposits. Ore deposits run out and are gone. Fuel deposits are wells: mined dry, a well stays where it is and slowly refills (by default ${R.fuelRegen} fuel per 100 ticks, up to what it held at the start; some maps give their wells other rates). So fuel never runs out for good, but how much you can burn depends on how many wells you can hold and keep mining. Wells are worth fighting over.
@@ -184,7 +185,18 @@ Programs are written in AssemblyScript, a strict TypeScript subset compiled to W
 - Constants: N=0 E=1 S=2 W=3; BOT=1 BASE=2 WRECK=3 ORE=4 FUEL=5; TANK=6 (for transfer); UNKNOWN=4 (from terrain). Helpers: touchSendBytes(target: i32, data: StaticArray<u8>): i32; for a base, buildBot(slot: i32): i32, buildBotWith(slot: i32, message: StaticArray<u8>): i32, reflashBot(target: i32, slot: i32): i32 and reflashBotWith(target: i32, slot: i32, message: StaticArray<u8>): i32.
 
 Bot API:
-${apiReference()}
+${apiReference()}`;
+}
+
+export function systemPrompt(o: PromptOptions): string {
+  const R = { ...RULES, ...o.rules, base: { ...RULES.base, ...(o.rules?.base ?? {}) } };
+  const B = o.budgets;
+  const s: string[] = [];
+  /** The one wake-up of a one-shot match (prep for one-shot play is still an ordinary prep session). */
+  const match1 = !!o.oneShot && o.mode === 'match';
+  s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. ${outcomeRules(R)}
+
+${gameRules(R, !!o.oneShot)}
 
 # Tests
 

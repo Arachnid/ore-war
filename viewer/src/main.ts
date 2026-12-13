@@ -1,6 +1,7 @@
 import { parseReplay } from '../../src/replay/reader';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
+import { openCut, type CutHost } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, replayPath, type MatchInfo } from '../../src/server/api';
@@ -41,6 +42,9 @@ async function start(bytes: Uint8Array): Promise<void> {
   try { model = new ReplayModel(parseReplay(bytes)); } catch (e) { askForFile(`That file could not be read: ${(e as Error).message}.`); return; }
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
+  // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
+  const arena = (window as unknown as { __arena: CutHost & { director?: unknown } }).__arena;
+  arena.director = await openCut(params, bytes, arena, message);
 }
 
 /** Follow a match in progress: wait (saying how it is going) until its first tick, then open the explorer on
