@@ -55,7 +55,8 @@ describe('OpenCode as the harness', () => {
     expect(prompt.url).toContain('directory=%2Fwork');
     expect(prompt.auth).toBe(`Basic ${Buffer.from('opencode:pw').toString('base64')}`);
     expect(prompt.body.model).toEqual({ providerID: 'cloudflare-ai-gateway', modelID: 'anthropic/claude-haiku-5.5' });
-    expect(r1.usage).toEqual({ calls: 2, input: 8, output: 12, cacheRead: 20, cacheWrite: 4 });
+    // Every prompt token counts as input, cached or not (OpenCode counts the cached ones apart), so the price is right.
+    expect(r1.usage).toEqual({ calls: 2, input: 32, output: 12, cacheRead: 20, cacheWrite: 4 });
     expect(r1.error).toBeUndefined();
     const [said, results, ...rest] = r1.transcript as any[];
     expect(said.content.map((b: any) => b.type)).toEqual(['reasoning', 'tool_use', 'tool_use', 'tool_use', 'text']);

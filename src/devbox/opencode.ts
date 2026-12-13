@@ -84,7 +84,8 @@ function forReplay(m: Message, usage: Usage): { role: string; content: unknown[]
     } else if (p.type === 'step-finish' && p.tokens) {
       const t = p.tokens;
       usage.calls++;
-      usage.input += t.input ?? 0; usage.output += (t.output ?? 0) + (t.reasoning ?? 0);
+      // OpenCode counts cached tokens apart from `input`; our Usage counts every prompt token in `input`.
+      usage.input += (t.input ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0); usage.output += (t.output ?? 0) + (t.reasoning ?? 0);
       usage.cacheRead += t.cache?.read ?? 0; usage.cacheWrite += t.cache?.write ?? 0;
     }
   }
