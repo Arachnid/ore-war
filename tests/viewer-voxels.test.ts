@@ -124,6 +124,16 @@ describe('ink', () => {
     expect(ink.clear().disc(0, 0, 1, 0).triangles).toBeGreaterThan(5);
   });
 
+  it('says whether what it hands over differs from last time, so that a frame that looks the same need not be drawn', () => {
+    const ink = new Ink(0, false, 1);
+    expect(ink.flush()).toBe(false); // nothing, as before
+    expect(ink.rect(0, 0, 1, 1, 0xff0000).flush()).toBe(true);
+    expect(ink.clear().rect(0, 0, 1, 1, 0xff0000).flush()).toBe(false);
+    expect(ink.clear().rect(0, 0, 1, 1, 0x00ff00).flush()).toBe(true); // another colour
+    expect(ink.clear().rect(0, 0.5, 1, 1, 0x00ff00).flush()).toBe(true); // moved
+    expect(ink.clear().flush()).toBe(true); // gone
+  });
+
   it('makes room for as much as is drawn', () => {
     const ink = new Ink(0, true, 1);
     for (let i = 0; i < 2000; i++) ink.rect(i, 0, 1, 1, 0x00ff00);
