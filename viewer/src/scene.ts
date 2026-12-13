@@ -8,7 +8,7 @@
 // a 2D canvas over it, where each unit is on the screen. One map cell is one unit of the world, x across and z
 // down the map, y up.
 import {
-  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, Quaternion,
+  AmbientLight, BoxGeometry, DataTexture, NearestFilter, PlaneGeometry, RGBAFormat, SRGBColorSpace, BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, Quaternion,
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
@@ -84,6 +84,8 @@ export class Scene {
   /** The ground and the scenery on it: each mesh with its colours with no fog on them and the map cell of each corner. */
   private lands: { mesh: Mesh; colour: Float32Array; cellOf: Uint32Array }[] = [];
   private biome!: BiomePalette;
+  /** The picture of open ground, and its colours with no fog on them. */
+  private flat!: { texture: DataTexture; base: Uint8Array; width: number };
   private fogOn = false;
   /** Marks on the ground, under the units; marks in the air among them; marks drawn over everything. */
   private under = new Ink(0.03, false, 1);
@@ -273,8 +275,19 @@ export class Scene {
       this.lands.push({ mesh, colour: data.colour.slice(), cellOf: data.cellOf });
       return mesh;
     };
-    this.land = add(groundMesh(m, this.biome), 1 / TSUB, -GROUND_TOP / TSUB, true);
+    const ground = groundMesh(m, this.biome);
+    this.land = add(ground, 1 / TSUB, -GROUND_TOP / TSUB, true);
     this.land.add(add(sceneryMesh(m, this.biome), 1 / FINE, 0, false)); // the land is not moved as a whole, so its children are placed in the map's own units
+    // Open ground: one flat square with a picture of its blocks' tops on it. It takes shadows but casts none.
+    const [tw, th] = ground.textureSize, texture = new DataTexture(ground.texture.slice(), tw, th, RGBAFormat);
+    texture.magFilter = NearestFilter; texture.minFilter = NearestFilter; texture.colorSpace = SRGBColorSpace; texture.needsUpdate = true;
+    const plane = new PlaneGeometry(m.width, m.height).rotateX(-Math.PI / 2).translate(m.width / 2, 0, m.height / 2);
+    const uv = plane.attributes.uv as BufferAttribute;
+    for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); // the picture's first row is the north edge
+    const flat = new Mesh(plane, new MeshLambertMaterial({ map: texture, alphaTest: 0.5 }));
+    flat.receiveShadow = true;
+    this.flat = { texture, base: ground.texture, width: tw };
+    this.land.add(flat);
     return this.land;
   }
 
@@ -462,6 +475,14 @@ export class Scene {
       }
       colour.needsUpdate = true;
     }
+    const pixels = this.flat.texture.image.data as Uint8Array, base = this.flat.base, mw = this.model.map.width;
+    for (let i = 0; i < pixels.length / 4; i++) {
+      const px = i % this.flat.width, c = Math.floor(Math.floor(i / this.flat.width) / TSUB) * mw + Math.floor(px / TSUB);
+      // the picture's colours are sRGB, where the mesh's are linear: the same dimming is a different factor
+      const k = truth ? 1 : (!v ? FOG_UNKNOWN : v.visible[c] ? 1 : v.known[c] ? FOG_UNSEEN : FOG_UNKNOWN) ** (1 / 2.2);
+      pixels[i * 4] = base[i * 4] * k; pixels[i * 4 + 1] = base[i * 4 + 1] * k; pixels[i * 4 + 2] = base[i * 4 + 2] * k;
+    }
+    this.flat.texture.needsUpdate = true;
   }
 
   /** What is on the map now, as data. */

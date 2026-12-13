@@ -39,7 +39,7 @@ function noise(x: number, y: number, seed: number): number {
 const fbm = (x: number, y: number, seed: number) => noise(x, y, seed) * 0.6 + noise(x * 2.1, y * 2.1, seed + 17) * 0.3 + noise(x * 4.3, y * 4.3, seed + 31) * 0.1;
 
 /** A column of ground: its top at `h`, coloured `top`, its sides coloured by layer (`side(y)` for the layer from y to y + 1). */
-interface Column { h: number; top: number; side: (y: number) => number }
+interface Column { h: number; top: number; side: (y: number) => number; /** Its top is drawn elsewhere (open ground, on the ground texture). */ flat?: boolean }
 
 /** The seen faces of a field of columns, with sides that change colour by layer. Nothing is drawn from below; the map's edge goes down to 0. */
 function layered(w: number, d: number, cols: Column[], cellOf: (x: number, z: number) => number): CellMesh {
@@ -52,7 +52,7 @@ function layered(w: number, d: number, cols: Column[], cellOf: (x: number, z: nu
   };
   for (let z = 0; z < d; z++) for (let x = 0; x < w; x++) {
     const c = cols[z * w + x], h = c.h, col = z * w + x, at = cellOf(x, z);
-    quad([[x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z]], [0, 1, 0], c.top, col, at);
+    if (!c.flat) quad([[x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z]], [0, 1, 0], c.top, col, at);
     // Each side as [neighbour's top, corners (y 0 = bottom of the layer, 1 = its top), the way it looks].
     const sides: [number, number[][], number[]][] = [
       [top(x, z - 1), [[x + 1, 0, z], [x, 0, z], [x, 1, z], [x + 1, 1, z]], [0, 0, -1]],
@@ -85,11 +85,13 @@ function distances(w: number, d: number, outside: (x: number, z: number) => bool
 
 /**
  * The ground of a map in ground blocks (TSUB to a cell; scale by 1 / TSUB for cells), with open ground's top at
- * GROUND_TOP. Rock rises higher the further it is from its edge, in layers; its edge is broken here and there, and a
+ * GROUND_TOP. The tops of open ground (and shore) are not in the mesh but in `texture`, RGBA, a pixel a ground block,
+ * row by row from the north-west corner (alpha 0 where the block is rock or water), for one flat square at GROUND_TOP.
+ * Rock rises higher the further it is from its edge, in layers; its edge is broken here and there, and a
  * cap of the biome's grass or snow covers part of its top. Water lies below the ground, shallow at its edge, with an
  * uneven shore around it.
  */
-export function groundMesh(map: MapLike, p: BiomePalette): CellMesh {
+export function groundMesh(map: MapLike, p: BiomePalette): CellMesh & { texture: Uint8Array; textureSize: [number, number] } {
   const W = map.width * TSUB, D = map.height * TSUB, G = GROUND_TOP;
   const kind = (sx: number, sz: number) => map.rows[Math.floor(sz / TSUB)][Math.floor(sx / TSUB)];
   const intoRock = distances(W, D, (x, z) => kind(x, z) !== '#'), intoWater = distances(W, D, (x, z) => kind(x, z) !== '~'), toWater = distances(W, D, (x, z) => kind(x, z) === '~');
@@ -112,16 +114,23 @@ export function groundMesh(map: MapLike, p: BiomePalette): CellMesh {
         cols[sz * W + sx] = { h: G - 0.8, top: hash(sx + 31, sz + 17) > 0.93 ? shade(c, 18) : c, side: () => p.strata[2] };
       }
     } else if (toWater[sz * W + sx] <= 1 + Math.round(noise(sx / 3, sz / 3, 61) * 3)) {
-      cols[sz * W + sx] = { h: G, top: shade(p.shore, jitter), side: () => p.strata[0] };
+      cols[sz * W + sx] = { h: G, top: shade(p.shore, jitter), side: () => p.strata[0], flat: true };
     } else {
       // Open ground: slow patches of the three tones and the dry one, a faint check by cell so that distances can be read.
       const n = fbm(sx / 22, sz / 22, 11);
       let c = n < 0.4 ? p.ground[2] : n > 0.6 ? p.ground[1] : p.ground[0];
       if (fbm(sx / 30, sz / 30, 41) > 0.68) c = mix(c, p.dry, 0.6);
-      cols[sz * W + sx] = { h: G, top: shade(c, ((x + y) & 1 ? -p.check : p.check) + Math.round(jitter * 0.8)), side: () => p.strata[(sx + sz) % p.strata.length] };
+      cols[sz * W + sx] = { h: G, top: shade(c, ((x + y) & 1 ? -p.check : p.check) + Math.round(jitter * 0.8)), side: () => p.strata[(sx + sz) % p.strata.length], flat: true };
     }
   }
-  return layered(W, D, cols, (sx, sz) => Math.floor(sz / TSUB) * map.width + Math.floor(sx / TSUB));
+  const mesh = layered(W, D, cols, (sx, sz) => Math.floor(sz / TSUB) * map.width + Math.floor(sx / TSUB));
+  // Open ground is flat, so its blocks' tops are one picture on one square rather than tens of thousands of faces.
+  const texture = new Uint8Array(W * D * 4);
+  cols.forEach((c, i) => {
+    if (!c.flat) return;
+    texture[i * 4] = (c.top >> 16) & 255; texture[i * 4 + 1] = (c.top >> 8) & 255; texture[i * 4 + 2] = c.top & 255; texture[i * 4 + 3] = 255;
+  });
+  return { ...mesh, texture, textureSize: [W, D] };
 }
 
 /**

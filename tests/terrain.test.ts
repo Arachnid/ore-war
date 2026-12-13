@@ -38,9 +38,14 @@ describe('groundMesh', () => {
   const map = file({ rows: rows8((r) => { for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) set(r, x, y, '#'); set(r, 7, 7, '~'); }) });
   for (const biome of ['meadow', 'mesa', 'frost'] as const) {
     it(`raises rock above the ground and no higher than a cliff may stand, and sinks water below it (${biome})`, () => {
-      const { hi, lo } = tops(groundMesh(map, PALETTES[biome]));
-      expect(hi.get(0)).toBe(GROUND_TOP);
-      expect(lo.get(0)).toBe(GROUND_TOP);
+      const g = groundMesh(map, PALETTES[biome]), { hi, lo } = tops(g);
+      // open ground is on the flat picture, a pixel a ground block, not in the mesh; rock and water are see-through there
+      expect(hi.get(0)).toBeUndefined();
+      expect(g.textureSize).toEqual([8 * TSUB, 8 * TSUB]);
+      const alpha = (cx: number, cy: number) => g.texture[((cy * TSUB + 1) * 8 * TSUB + cx * TSUB + 1) * 4 + 3];
+      expect(alpha(0, 0)).toBe(255);
+      expect(alpha(3, 3)).toBe(0);
+      expect(alpha(7, 7)).toBe(0);
       for (let y = 2; y < 6; y++) for (let x = 2; x < 6; x++) {
         expect(lo.get(y * 8 + x)!).toBeGreaterThan(GROUND_TOP);
         expect(hi.get(y * 8 + x)!).toBeLessThanOrEqual(GROUND_TOP + CLIFF_MAX);
