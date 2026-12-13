@@ -14,7 +14,8 @@ export const RULES = {
   buildRate: 4, // ore of cost built per tick
   stepsPerFuel: 16000,
   dryStepsPct: 25,
-  solarInterval: 3, // ticks per unit of fuel from a solar panel
+  fuelEnergy: 100, // watt-ticks of energy in one unit of fuel: a part drawing 100 W burns one fuel a tick
+  capacitor: 600,  // watt-ticks a solar bot's capacitor holds. Solar power goes there and nowhere else: never into a tank
   fuelPerMove: 1,
   towSlowdown: 2,
   txCostDivisor: 48, // fuel = ceil(power^2 / divisor), minimum 1
@@ -38,7 +39,7 @@ export interface Parts {
 export const PARTS = {
   drive: { min: 1, cost: [0, 10, 25, 45], moveEvery: [0, 3, 2, 1] },
   tank: { min: 1, cost: [0, 5, 15, 30], capacity: [0, 60, 150, 300] },
-  solar: { min: 0, cost: [0, 40] },
+  solar: { min: 0, cost: [0, 40], watts: [0, 20] },
   armour: { min: 0, cost: [0, 15, 35, 60], hp: [10, 20, 35, 55] },
   weapon: { min: 0, cost: [0, 30, 60], range: [0, 2, 3], damage: [0, 3, 5], fuel: [0, 2, 3] },
   cargo: { min: 0, cost: [0, 10, 25, 45], capacity: [0, 30, 80, 160] },
@@ -70,7 +71,7 @@ export function designCost(p: Parts): number {
 }
 
 export interface Stats {
-  moveEvery: number; tank: number; solar: boolean; hp: number;
+  moveEvery: number; tank: number; /** watts from the panel; 0 with none */ solar: number; hp: number;
   weaponRange: number; weaponDamage: number; weaponFuel: number;
   cargo: number; hitch: boolean; txRange: number; sight: number; steps: number;
 }
@@ -79,7 +80,7 @@ export function designStats(p: Parts): Stats {
   return {
     moveEvery: PARTS.drive.moveEvery[p.drive],
     tank: PARTS.tank.capacity[p.tank],
-    solar: p.solar > 0,
+    solar: PARTS.solar.watts[p.solar],
     hp: PARTS.armour.hp[p.armour],
     weaponRange: PARTS.weapon.range[p.weapon],
     weaponDamage: PARTS.weapon.damage[p.weapon],
@@ -94,6 +95,17 @@ export function designStats(p: Parts): Stats {
 
 export function txFuelCost(power: number, rules: Rules = RULES): number {
   return Math.max(1, Math.ceil((power * power) / rules.txCostDivisor));
+}
+
+/** The most a part can draw, in watts, at each level: a drive stepping as often as it can, a cpu using every step,
+ *  a weapon firing every tick. One fuel is `fuelEnergy` watt-ticks. */
+export function peakWatts(rules: Rules = RULES): { drive: number[]; cpu: number[]; weapon: number[] } {
+  const w = (fuel: number) => Math.round(fuel * rules.fuelEnergy * 10) / 10;
+  return {
+    drive: PARTS.drive.moveEvery.map((n) => (n ? w(rules.fuelPerMove / n) : 0)),
+    cpu: PARTS.cpu.steps.map((n) => w(n / rules.stepsPerFuel)),
+    weapon: PARTS.weapon.fuel.map((n) => w(n)),
+  };
 }
 
 // Budgets and limits for the agent harness. A match config may override the per-wake and context numbers.

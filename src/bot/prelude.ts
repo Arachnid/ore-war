@@ -19,6 +19,7 @@ export const BOT_API: ApiFn[] = [
   f('posY(): i32', 'Own y.'),
   f('hp(): i32', 'Own hit points.'),
   f('fuel(): i32', 'Fuel in the tank (for a base: fuel in store).'),
+  f('charge(): i32', 'Watt-ticks in the solar capacitor (0 with no panel). Used before any fuel is burnt.'),
   f('cargoOre(): i32', 'Ore in the cargo hold (for a base: ore in store).'),
   f('cargoFuel(): i32', 'Fuel in the cargo hold.'),
   f('cargoFree(): i32', 'Free cargo space.'),
@@ -66,7 +67,7 @@ export const BOT_API: ApiFn[] = [
   f('refuel(amount: i32): i32', 'Fill the tank from your own cargo fuel, or from your own base\'s store when next to it.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or the next, or a bot of any faction with an empty tank in one of the 8 cells around. Needs a hitch. A bot under tow cannot hitch, and one that is towing cannot be hitched.'),
   f('release(): i32', 'Let go of what you tow. A wreck next to a base is taken in by it (your own first). A dry bot is taken in by a base of another faction than its own when the bot or you are next to one; otherwise it is left where it is.'),
-  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with the firmware you carry (your own program and data unless your base loaded something else). It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel} fuel each; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
+  f('flash(target: i32): i32', `Overwrite the program and build data of a bot in one of the 8 surrounding cells with the firmware you carry (your own program and data unless your base loaded something else). It takes ${RULES.flashTicks} ticks in a row beside the same bot, ${RULES.flashFuel * RULES.fuelEnergy} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you.`),
   f('log(msg: string): void', 'Write a debug line. Visible in tests and replays only. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a debug line "tag: value". Cheap.'),
 ];
