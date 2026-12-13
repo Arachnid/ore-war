@@ -8,16 +8,17 @@
 // a 2D canvas over it, where each unit is on the screen. One map cell is one unit of the world, x across and z
 // down the map, y up.
 import {
-  AmbientLight, BufferAttribute, BufferGeometry, DirectionalLight, Group, HemisphereLight, Mesh, MeshLambertMaterial,
+  AmbientLight, BoxGeometry, BufferAttribute, BufferGeometry, Color, DirectionalLight, Group, HemisphereLight, InstancedMesh, Matrix4, Mesh, MeshBasicMaterial, MeshLambertMaterial, Quaternion,
   PerspectiveCamera, Scene as World, Vector3, WebGLRenderer, type Material,
 } from 'three';
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
-import { AIM_HOLD, AIM_RETURN, bearing, recoil, turretBearing } from './motion';
+import { AIM_HOLD, AIM_RETURN, BUILD_TICKS, DEBRIS_PIECES, DEBRIS_TICKS, bearing, buildIn, debris, glow, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
 import { SightFeed, type SightNow } from './sight';
+import type { Grid } from '../../src/look/types';
 import { columns, gridMesh, turretSeat, type MeshData } from './voxels';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
@@ -74,6 +75,11 @@ export class Scene {
   private dim = new MeshLambertMaterial({ vertexColors: true, color: 0x6f6f6f });
   private faint = new MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: 0.55 });
   private ghostly = new MeshLambertMaterial({ color: GHOST, transparent: true, opacity: 0.45 });
+  /** The glowing blocks of a look (lamps, engines): drawn again over the model, unlit, so that they shine in shadow too. */
+  private glowing = new MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+  /** The pieces of what has just been destroyed. */
+  private pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), 512);
+  private shown3d = { building: [] as number[], pieces: 0 };
   private land!: Mesh;
   private landColour!: Float32Array; // the terrain's colours with no fog on them
   private landCell!: Uint32Array;    // the map cell each corner of the terrain belongs to
@@ -131,7 +137,11 @@ export class Scene {
     sun.shadow.normalBias = 0.03;
     this.world.add(sun, sun.target);
 
-    this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh);
+    this.pieces.count = 0;
+    this.pieces.frustumCulled = false;
+    this.pieces.castShadow = true;
+    this.pieces.setColorAt(0, new Color(0xffffff)); // makes the colours it will be given
+    this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
     for (const d of this.model.map.deposits) {
       const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
       s.position.set(d.x + 0.5, 0, d.y + 0.5);
@@ -347,12 +357,18 @@ export class Scene {
       meshes.push(mesh);
       return mesh;
     };
-    add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2));
+    /** The glowing blocks of a part, over the part itself and moving with it. Not for a ghost. */
+    const lamps = (on: Mesh, name: string, grid: Grid, dx: number, dz: number) => {
+      if (material !== this.lit || !grid.colour.some((row) => row.includes('G'))) return;
+      on.add(new Mesh(this.shape(`${name}:glow:${key}`, () => geometry(gridMesh(grid, style.livery, style.team, 'G')).translate(dx, 0, dz)), this.glowing));
+    };
+    lamps(add('hull', () => geometry(hull).translate(-hull.w / 2, 0, -hull.d / 2)), 'hull', look, -hull.w / 2, -hull.d / 2);
     let height = hull.h, turret: Mesh | null = null;
     const seat = turretSeat(look);
     if (seat && look.turret) {
       const t = gridMesh(look.turret, style.livery, style.team);
       turret = add('turret', () => geometry(t).translate(-seat.pivotX, 0, -seat.pivotZ), seat.x - hull.w / 2, seat.y, seat.z - hull.d / 2);
+      lamps(turret, 'turret', look.turret, -seat.pivotX, -seat.pivotZ);
       height = Math.max(height, seat.y + t.h);
     }
     group.scale.setScalar(k);
@@ -470,6 +486,11 @@ export class Scene {
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
   }
 
+  /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
+  effects(): { building: number[]; pieces: number; glow: number } {
+    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowing.color.r };
+  }
+
   /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
   aimOf(id: number): number | null {
     const t = this.units.get(id)?.turret;
@@ -534,6 +555,34 @@ export class Scene {
       s.turret.mesh.position.set(s.turret.home.x + Math.sin(local) * back, s.turret.home.y, s.turret.home.z + Math.cos(local) * back);
     }
     for (const g of this.ghosts.values()) g.box.scale.setScalar(big);
+    this.glowing.color.setScalar(glow(time));
+    // A bot just built rises out of the ground.
+    const built = new Map<number, number>();
+    for (let f = Math.max(0, tick - BUILD_TICKS); f <= tick; f++) for (const e of this.model.eventsAt(f)) if (e.type === 'built' && e.id !== undefined) built.set(e.id, f);
+    this.shown3d.building = [];
+    for (const [id, s] of this.units) {
+      const f = built.get(id);
+      s.turn.scale.y = f === undefined ? 1 : buildIn(time - f);
+      if (f !== undefined && time - f < BUILD_TICKS && s.box.visible) this.shown3d.building.push(id);
+    }
+    // What was just destroyed flies apart, in its faction's colour and in dark steel.
+    let n = 0;
+    const m4 = new Matrix4(), q = new Quaternion(), axis = new Vector3(0.6, 0.3, 0.74).normalize(), tint = new Color();
+    for (let f = Math.max(0, tick - DEBRIS_TICKS + 1); f <= tick; f++) for (const e of this.model.eventsAt(f)) {
+      if (e.type !== 'died' || e.id === undefined || e.x === undefined || e.y === undefined) continue;
+      if (mine !== null && !now.sight?.visible[e.y * this.model.map.width + e.x]) continue; // out of its sight
+      for (let k = 0; k < DEBRIS_PIECES && n < this.pieces.instanceMatrix.count; k++) {
+        const p = debris(e.id, k, time - f);
+        if (!p) continue;
+        m4.compose(new Vector3(e.x + 0.5 + p.x, p.up + p.size / 2, e.y + 0.5 + p.y), q.setFromAxisAngle(axis, p.spin), new Vector3(p.size, p.size, p.size));
+        this.pieces.setMatrixAt(n, m4);
+        this.pieces.setColorAt(n, tint.setHex(k % 3 === 0 ? this.model.factions[e.faction ?? -1]?.colour ?? 0x8a929c : k % 3 === 1 ? 0x3a3f46 : 0x8a929c));
+        n++;
+      }
+    }
+    this.pieces.count = this.shown3d.pieces = n;
+    this.pieces.instanceMatrix.needsUpdate = true;
+    if (this.pieces.instanceColor) this.pieces.instanceColor.needsUpdate = true;
     // a towed wreck trails behind the bot that tows it
     for (const w of this.model.wrecks(tick)) {
       const tow = w.carriedBy ? this.units.get(w.carriedBy) : undefined, s = this.wrecks.get(w.id);

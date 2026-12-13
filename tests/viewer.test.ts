@@ -408,6 +408,25 @@ describe('viewer', () => {
     expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
   });
 
+  it('a new bot rises out of the ground, a destroyed one flies apart, and lamps pulse', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    const at = (frame: number) => arena<{ building: number[]; pieces: number; glow: number }>(`a.controller.goTo(${frame}); return null;`)
+      .then(() => page.waitForTimeout(200)).then(() => arena<{ building: number[]; pieces: number; glow: number }>(`return a.scene.effects();`));
+    const built = await arena<{ frame: number; id: number }>(`for (let f = 0; f < a.model.length; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'built'); if (e) return { frame: f, id: e.id }; }`);
+    expect((await at(built.frame)).building).toContain(built.id);
+    expect((await at(built.frame + 10)).building).not.toContain(built.id);
+    const died = await arena<{ frame: number } | null>(`for (let f = 0; f < a.model.length - 10; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'died' && e.x !== undefined); if (e) return { frame: f }; } return null;`);
+    expect(died).not.toBeNull();
+    expect((await at(died!.frame)).pieces).toBeGreaterThan(0);
+    expect((await at(died!.frame + 2)).pieces).toBeGreaterThan(0);
+    // nothing flies in a frame long after every death
+    const quiet = await arena<number | null>(`for (let f = 20; f < a.model.length; f++) { let near = false; for (let g = f - 9; g <= f; g++) if (a.model.eventsAt(g).some((e) => e.type === 'died')) near = true; if (!near) return f; } return null;`);
+    if (quiet !== null) expect((await at(quiet)).pieces).toBe(0);
+    const g = (await at(built.frame)).glow;
+    expect(g).toBeGreaterThanOrEqual(0.75);
+    expect(g).toBeLessThanOrEqual(1);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {
