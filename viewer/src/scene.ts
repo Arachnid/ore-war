@@ -208,8 +208,9 @@ export class Scene {
   /** Where the centre of a map cell is on the page, in CSS pixels. */
   screenOf(x: number, y: number): { x: number; y: number } {
     this.place();
+    // By the canvas's true size on the page, which need not be the whole number of pixels the drawing is sized to.
     const r = this.canvas.getBoundingClientRect(), p = this.project(x + 0.5, 0, y + 0.5);
-    return { x: r.left + p.x, y: r.top + p.y };
+    return { x: r.left + (p.x / this.screen.width) * r.width, y: r.top + (p.y / this.screen.height) * r.height };
   }
   /** The map position (in cells, with fraction) under a point on the page. */
   cellAt(px: number, py: number): { x: number; y: number } {
