@@ -10,6 +10,9 @@ import { HARNESS, type Budgets } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { CompleteRequest, Completion, ModelAdapter } from '../harness/adapters/types';
 import { LlmAgent } from '../harness/agent';
+import { OpenCodeHarness } from '../devbox/opencode';
+import { TurnDoor } from '../harness/door';
+import { OutsideAgent, type OutsideHarness } from '../harness/outside';
 import type { PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup } from '../harness/match';
 import { runPrep } from '../harness/prep';
@@ -81,6 +84,10 @@ export class Runner {
   private secrets: string[] = [];
   private match: ValidMatch | null = null;
   private meters: (Metered | null)[] = [];
+  /** What each dev-box faction's harness has reported spending, turn by turn. */
+  private boxUsage: (Usage | null)[] = [];
+  /** Where dev-box factions' `orewar` commands come in (GET/POST /door/... on the service). */
+  readonly door = new TurnDoor();
   /** How the commentary stands; null when none was asked for, and until the match is over. */
   commentary: CommentaryStatus | null = null;
   private commentator: ModelAdapter | null = null;
@@ -102,10 +109,12 @@ export class Runner {
     this.secrets = gateway?.token ? [gateway.token] : [];
     const c = match.commentary;
     if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
-    this.meters = match.factions.map((f) => (f.adapter === 'scripted' ? null : new Metered(
+    this.boxUsage = match.factions.map((f) => (f.adapter === 'devbox' ? noUsage() : null));
+    this.meters = match.factions.map((f) => (f.adapter !== 'gateway' ? null : new Metered(
       this.o.adapterFor?.(f) ?? makeAdapter({ model: f.model!, effort: f.effort, metadata: { app: 'ore-war', match: this.id!, faction: f.name } }, gateway),
       // During prep a stop or a passed spend cap ends the session at its next model call; a match ends at a wake-up instead.
       () => (this.phase !== 'prep' ? null : this.stopRequested ? 'the match was stopped' : this.overCap() ? 'the spend cap was reached' : null))));
+    // Dev-box factions have no prep here: their repository is their preparation.
     const model = this.meters.some((m) => m);
     this.setPhase(model ? 'prep' : 'running');
     this.done = this.run(match, model).catch((e) => this.fail(e));
@@ -139,7 +148,7 @@ export class Runner {
   spend(): FactionSpend[] {
     const prices = this.o.prices ?? PRICES;
     return (this.match?.factions ?? []).map((f, i) => {
-      const usage: Usage = { ...(this.meters[i]?.usage ?? noUsage()) };
+      const usage: Usage = { ...(this.meters[i]?.usage ?? this.boxUsage[i] ?? noUsage()) };
       return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]) };
     });
   }
@@ -210,6 +219,7 @@ export class Runner {
     let why: StopReason | undefined;
     const factions: FactionSetup[] = match.factions.map((f, i) => {
       const meter = this.meters[i];
+      if (f.adapter === 'devbox') return this.boxFaction(f, i, match);
       if (!meter) return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
       return { name: f.name, model: f.model!, prep: preps[i], vision: !!f.vision, makeAgent: (system) => new LlmAgent(meter, { system, model: f.model!, vision: !!f.vision, budgets: match.budgets }) };
     });
@@ -234,6 +244,17 @@ export class Runner {
     if (match.commentary) await this.commentate(match.commentary, r.replay, result);
     this.forgetCommentator();
     this.setPhase('done', { result });
+  }
+
+  /** A faction played by an agent in its dev box: OpenCode there, `orewar` commands back here through the door. */
+  private boxFaction(f: ValidMatch['factions'][number], i: number, match: ValidMatch): FactionSetup {
+    const box = f.box!, used = this.boxUsage[i]!;
+    const slot = this.door.slot(box.token);
+    const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model! });
+    // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
+    const harness: OutsideHarness = { turn: async (prompt, signal) => { const r = await opencode.turn(prompt, signal); addUsage(used, r.usage); return r; } };
+    this.secrets.push(box.token);
+    return { name: f.name, model: f.model!, prep: box.setup, makeAgent: (system) => new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs }) };
   }
 
   /** The commentary on the finished replay. Whatever comes of it, the match is done and its replay stands. */

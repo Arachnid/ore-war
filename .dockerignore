@@ -1,7 +1,8 @@
-# The runner image takes package files, src/ and maps/ only.
+# The images take package files, src/ and maps/ only, and the dev box image its own files (cloud/devbox).
 *
 !package.json
 !package-lock.json
 !tsconfig.json
 !src
 !maps
+!cloud/devbox

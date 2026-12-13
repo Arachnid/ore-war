@@ -7,7 +7,8 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { Library } from '../src/harness/library';
-import { MANIFEST, RepoError, checkPath, gitSnapshot, prepFromRepo, repoFiles, writeRepo, type RepoSnapshot } from '../src/harness/repo';
+import { MANIFEST, RepoError, checkPath, prepFromRepo, repoFiles, type RepoSnapshot } from '../src/harness/repo';
+import { gitSnapshot, writeRepo } from '../src/harness/repo-git';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'ore-repo-'));
 const git = (dir: string, ...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
@@ -147,5 +148,26 @@ describe('command line with repositories', () => {
       server.close();
       names.forEach((n, i) => { if (before[i] === undefined) delete process.env[n]; else process.env[n] = before[i]; });
     }
+  });
+});
+
+describe('a new player\'s repository', () => {
+  it('starts with the same setup as the example library, written without compiling', async () => {
+    const { starterSetup } = await import('../src/harness/repo');
+    const lib = (await Library.withExamples()).toFile('starter');
+    const s = starterSetup();
+    expect(s.designs).toEqual(lib.designs);
+    expect([s.baseProgram, s.blueprints, s.livery]).toEqual([lib.baseProgram, lib.blueprints, lib.livery]);
+  });
+
+  it('is written and pushed by the box at its first start, and left alone after', async () => {
+    const { initWorkingCopy } = await import('../src/devbox/init');
+    const origin = tmp(), work = tmp();
+    git(origin, 'init', '-q', '--bare', '-b', 'main');
+    execFileSync('git', ['clone', '-q', origin, work], { stdio: 'pipe' });
+    expect(initWorkingCopy(work)).toBe(true);
+    expect(git(origin, 'rev-parse', 'main')).toBe(git(work, 'rev-parse', 'HEAD'));
+    expect((await prepFromRepo(gitSnapshot(origin, 'main'), 'm')).baseProgram).toBe('base');
+    expect(initWorkingCopy(work)).toBe(false);
   });
 });

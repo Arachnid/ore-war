@@ -11,7 +11,9 @@ export interface DoorReply { status: number; text: string; isError?: boolean }
 
 /** One faction's way in. `token` is what its box sends to be let in. */
 export class DoorSlot {
-  readonly token = randomBytes(18).toString('base64url');
+  /** The rules the faction plays by (its system prompt), for `orewar rules`. */
+  rulebook = '';
+  constructor(readonly token: string = randomBytes(18).toString('base64url')) {}
   private tools: Toolbox | null = null;
   private lastDefs: ToolDef[] = [];
   private limit = 0;
@@ -46,10 +48,12 @@ export class DoorSlot {
 export class TurnDoor {
   private slots = new Map<string, DoorSlot>();
 
-  slot(): DoorSlot { const s = new DoorSlot(); this.slots.set(s.token, s); return s; }
+  /** A new faction's way in, with the token it will be given (or a fresh one). */
+  slot(token?: string): DoorSlot { const s = new DoorSlot(token); this.slots.set(s.token, s); return s; }
 
   /**
-   * POST /call {name, input} -> the tool's text. GET /tools -> the definitions of the latest turn. Both need
+   * POST /call {name, input} -> the tool's text. GET /tools -> the definitions of the latest turn. GET /rules -> the
+   * rulebook. All need
    * `Authorization: Bearer <slot token>`. Answers JSON: { text, isError? } or { tools }.
    */
   handler(): (req: http.IncomingMessage, res: http.ServerResponse) => void {
@@ -59,6 +63,7 @@ export class TurnDoor {
       if (!slot) { req.resume(); send(401, { text: 'unknown faction token', isError: true }); return; }
       const path = (req.url ?? '').split('?')[0];
       if (req.method === 'GET' && path === '/tools') { req.resume(); send(200, { tools: slot.defs() }); return; }
+      if (req.method === 'GET' && path === '/rules') { req.resume(); send(200, { text: slot.rulebook || 'The rules arrive with your first wake-up.' }); return; }
       if (req.method !== 'POST' || path !== '/call') { req.resume(); send(404, { text: 'POST /call or GET /tools', isError: true }); return; }
       const chunks: Buffer[] = [];
       let size = 0;

@@ -1,13 +1,13 @@
-// A player's bots kept in a git repository: the layout, reading a setup out of one commit, and writing one in.
+// A player's bots kept in a git repository: the layout, reading a setup out of one commit, and the files to write.
+// Nothing here needs Node, so the Worker reads repositories with it too; repo-git.ts works with git on a machine.
 // The game reads sources at a commit and compiles them itself (through Library.fromFile), so whatever a player's
 // box built never reaches a match, and nothing that is not committed can play.
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
 import { HARNESS } from '../config';
 import type { Parts } from '../config';
 import type { Livery, Look } from '../look/types';
-import type { PrepFile } from './library';
+import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../look/examples';
+import { EXAMPLES } from './examples';
+import type { PrepFile } from './prep-file';
 
 /** The file at the top of a repository that says what is in it. */
 export const MANIFEST = 'orewar.json';
@@ -101,31 +101,16 @@ export async function prepFromRepo(snap: RepoSnapshot, model: string): Promise<P
 
 const short = (commit: string) => commit.slice(0, 12);
 
-/** A commit of a git repository on this machine. `ref` is anything git names a commit by. */
-export function gitSnapshot(dir: string, ref = 'HEAD'): RepoSnapshot {
-  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'], maxBuffer: 16 << 20 });
-  let commit: string;
-  try { commit = git('rev-parse', '--verify', '--quiet', `${ref}^{commit}`).trim(); } catch { throw new RepoError(`no commit "${ref}" in the git repository at ${dir}`); }
+/**
+ * The setup a new player's repository starts with: the example designs, their looks and livery, the example base
+ * program holding every example bot. The same as Library.withExamples, without compiling anything, so a dev box can
+ * write it with no compiler at hand.
+ */
+export function starterSetup(): PrepFile {
   return {
-    commit,
-    read: async (path) => {
-      try { return git('show', `${commit}:${path}`); } catch { return null; }
-    },
+    version: 1, model: 'starter', notes: '', baseProgram: 'base',
+    blueprints: EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name),
+    designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: e.source, ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}) })),
+    livery: { ...EXAMPLE_LIVERY }, tests: [],
   };
-}
-
-/** Write a setup's files into `dir` and commit them, making the repository if there is none. Answers the commit. */
-export function writeRepo(dir: string, file: PrepFile, message = 'Ore War setup'): string {
-  for (const [path, body] of repoFiles(file)) {
-    mkdirSync(dirname(join(dir, path)), { recursive: true });
-    writeFileSync(join(dir, path), body);
-  }
-  const git = (...args: string[]) => execFileSync('git', ['-C', dir, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-  // A directory inside some other repository gets one of its own: never commit into the repository around it.
-  let top = '';
-  try { top = realpathSync(git('rev-parse', '--show-toplevel').trim()); } catch { /* not in a repository */ }
-  if (top !== realpathSync(dir)) git('init', '-q', '-b', 'main');
-  git('add', '-A');
-  git('-c', 'user.name=Ore War', '-c', 'user.email=ore-war@localhost', 'commit', '-q', '--allow-empty', '-m', message);
-  return git('rev-parse', 'HEAD').trim();
 }

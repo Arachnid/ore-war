@@ -22,11 +22,14 @@ export interface OutsideAgentOptions {
   budgets: Pick<Budgets, 'toolCallsPerWake'>;
   /** Wall-clock limit of one turn. */
   turnMs: number;
+  /** The rules (the built-in loop's system prompt). Sent ahead of the first wake-up's report, and served to `orewar rules`. */
+  system?: string;
 }
 
 export class OutsideAgent implements Agent {
   readonly model: string;
-  constructor(private o: OutsideAgentOptions) { this.model = o.model; }
+  private woken = false;
+  constructor(private o: OutsideAgentOptions) { this.model = o.model; if (o.system) o.slot.rulebook = o.system; }
 
   async wake(obs: Observation, tools: Toolbox): Promise<WakeRecord> {
     const stop = new AbortController();
@@ -35,7 +38,10 @@ export class OutsideAgent implements Agent {
     const timer = setTimeout(() => over('time'), this.o.turnMs);
     this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
     let r: HarnessTurn;
-    try { r = await this.o.harness.turn(obs.text, stop.signal); }
+    // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
+    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n---\n\n${obs.text}` : obs.text;
+    this.woken = true;
+    try { r = await this.o.harness.turn(prompt, stop.signal); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); this.o.slot.close(); }
     const calls = this.o.slot.calls;

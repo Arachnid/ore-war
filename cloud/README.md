@@ -199,6 +199,14 @@ meaning: the next `lines` event you get is number `from`, and its first line is 
 
 Why not the alternatives: chunks in R2 would need the room to rebuild history from many objects for each joiner and cost a write per batch; keeping history only in memory loses it on eviction and is capped by the 128 MB isolate.
 
+## Dev boxes
+
+A faction with `"adapter": "devbox"` is played by an agent in its own Container (`DevBox`, image `cloud/devbox/`): OpenCode, git and the `orewar` command line, working in the player's repository. One repository per model, in the Artifacts namespace `players` (binding `ARTIFACTS`), made on first use; the box writes the starter setup into an empty one and pushes it. The match starts from what is on `main`.
+
+The box has no internet. The Worker answers three hosts for it (`src/devbox.ts`): `gateway.ai.cloudflare.com` (HTTPS, intercepted: model calls go to this account's gateway with the `GATEWAY_ADMIN_TOKEN` secret put in), `game.internal` (its `orewar` commands, to the runner's `/door`), and `git.internal` (its repository, with a short-lived Artifacts token). The runner reaches each box's OpenCode at `http://box.internal/<match>/<faction>/`. A dev-box match spends AI credits, so only the admin starts one, as with any model match.
+
+Deploying it needs nothing beyond the usual steps: the `DevBox` container and migration `v2` are in `wrangler.jsonc`, and `GATEWAY_ADMIN_TOKEN` must be set (it already is where custom endpoints work).
+
 ## Local development
 
 ```sh

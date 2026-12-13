@@ -233,7 +233,7 @@ describe('runner service: checking requests', () => {
     ['same name', { map: 'faultline', factions: [SCRIPTED[0], { name: 'RED', adapter: 'scripted' }] }, /two factions/],
     ['adapter', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'telepathy' }] }, /adapter:/],
     ['scripted with a model', { map: 'faultline', factions: [SCRIPTED[0], { name: 'b', adapter: 'scripted', model: 'openai/gpt-x' }] }, /scripted faction has no model/],
-    ['an old adapter', { map: 'faultline', factions: model({ adapter: 'anthropic' }) }, /adapter: must be "scripted" or "gateway"/],
+    ['an old adapter', { map: 'faultline', factions: model({ adapter: 'anthropic' }) }, /adapter: must be "scripted", "gateway" or "devbox"/],
     ['a key', { map: 'faultline', factions: model({ apiKey: 'sk-test-0123456789' }) }, /apiKey/],
     ['a base url', { map: 'faultline', factions: model({ baseUrl: 'https://api.example.com/v1' }) }, /baseUrl/],
     ['a model name that is not a catalogue name', { map: 'faultline', factions: model({ model: 'claude-opus-5-5' }) }, /model: .*catalogue/],

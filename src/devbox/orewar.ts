@@ -2,6 +2,7 @@
 // game tools (src/harness/tools.ts), listed by the game itself, so this file never needs to change when they do.
 //
 //   orewar help [command]                 what there is, or one command's arguments
+//   orewar rules                          the rules of the game, as given at the first wake-up
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text
 //   orewar <command> '<json object>'      the same, with every argument at once
 //
@@ -25,6 +26,13 @@ export async function orewar(argv: string[], env: Env, out: Out): Promise<number
   };
 
   const [cmd, ...rest] = argv;
+  if (cmd === 'rules') {
+    try {
+      const r = await request('/rules');
+      out(r.json.text ?? '');
+      return r.status === 200 ? 0 : 2;
+    } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
+  }
   let defs: ToolDef[];
   try {
     const r = await request('/tools');

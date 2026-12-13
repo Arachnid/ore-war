@@ -24,6 +24,28 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-13: OpenCode driven through its server (dev box step 3a)
+
+- **OpenCode's v1 session API** (`POST /session/{id}/message`, which answers when the turn is done; `/abort`; `GET .../message`). Its v2 API (`/api/session/...`) has no working wait in 1.19.6 ("Session wait is not available yet"). Checked live through our AI Gateway with Haiku 5.5, aborts included.
+- **One OpenCode session per match**; each wake-up is one message in it, so OpenCode keeps and compacts its own context.
+- **Spend is OpenCode's count** of finished model steps. A step cut off by an abort is not counted; the gateway's logs are the true total, and the dev box's outbound handler will count from those in step 3b.
+- **Transcripts** keep text, reasoning and each tool call with its result (cut at 4,000 characters); the prompts are left out, as the replay already holds each wake-up's report.
+
+## 2026-12-13: dev boxes on Cloudflare (dev box step 3b, Cloudflare side)
+
+- **A plain Container class (`DevBox`), not the Sandbox SDK.** The box only has to run OpenCode's server; the game drives it over HTTP, so the SDK's exec and file calls would go unused, and `@cloudflare/containers` already gives the outbound handlers (with HTTPS interception) the box needs. Same machine underneath.
+- **One repository per model** (`repoName(model)`), in namespace `players`. The open question of whether rated players keep their repository between rated matches is still the owner's; today they do.
+- **The box image pins OpenCode 1.19.6** and warms its caches at build time (the gateway provider package, the model list), since the box has no internet. Project-level OpenCode config is off, so an agent cannot change its own harness settings from its repository; web fetch is denied.
+- **standard-2 for every box** (1 vCPU, 6 GiB), so every faction has the same machine.
+
+## 2026-12-13: dev-box factions in the runner service (dev box step 3b, runner side)
+
+- **`adapter: "devbox"`** with a `box` (OpenCode's address, the faction's door token, and its setup read from its repository). The hosted app fills `box` in; the runner checks it anyway. A dev box needs no gateway on the runner: it calls its model itself.
+- **No prep in the runner for dev-box factions**: their repository is their preparation.
+- **The rules go first in the conversation** (a harness has no system prompt of ours) and stay at `orewar rules`. OpenCode may compact them away in a long match; the command is the fallback.
+- **Spend** is what OpenCode reports per turn, added as each turn ends, so the spend cap acts at the next wake-up as for any faction.
+- **The door** is `/door/*` on the runner service.
+
 ## 2026-12-13: game commands from outside the process (dev box step 2)
 
 - **`orewar <command>` runs the same tools as the built-in loop**, listed by the game (`GET /tools`), so the command line never drifts from `src/harness/tools.ts`. Values after `--arg` are read as JSON unless the argument is text; one JSON object also works.

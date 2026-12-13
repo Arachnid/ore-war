@@ -1,11 +1,19 @@
 // The runner service's wire contract: what POST /match takes and what GET /events sends.
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
 import type { Budgets, CommentaryBudgets } from '../config';
+import type { PrepFile } from '../harness/prep-file';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
 
-/** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. */
-export type AdapterName = 'gateway' | 'scripted';
+/** `gateway`: a model, called through the server's AI Gateway. `scripted`: the built-in baseline. `devbox`: an agent
+ *  in its own dev box (OpenCode), playing through the `orewar` command line. */
+export type AdapterName = 'gateway' | 'scripted' | 'devbox';
+/** Where a dev-box faction's harness is, the token its `orewar` commands carry, and its setup (read from the
+ *  player's repository at the commit it starts from). Filled in by the hosted app, never by a caller. */
+export interface DevBoxRef { url: string; token: string; setup: BoxSetup; directory?: string }
+/** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
+ *  request serialisable for Durable Object calls.) */
+export type BoxSetup = Omit<PrepFile, 'transcript'>;
 
 export interface FactionRequest {
   name: string;
@@ -13,6 +21,8 @@ export interface FactionRequest {
   /** The model's name in Cloudflare's catalogue ("anthropic/claude-opus-5.5"), or "custom-{slug}/{model}". */
   model?: string;
   vision?: boolean; effort?: string;
+  /** Only for adapter "devbox". */
+  box?: DevBoxRef;
 }
 /** The commentator for a match: a model called through the gateway, as a faction's is, with what it may use. */
 export interface CommentaryRequest {
