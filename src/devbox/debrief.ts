@@ -28,3 +28,22 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     `You have about ${o.minutes} minutes. Anything not pushed to \`main\` is not where your next match starts.`,
   ].join('\n');
 }
+
+/** What a new player is told before its first match: its setup turn, which is its prep. `rules`: the prep rules. */
+export function setupPrompt(o: { rules: string; branch?: string; minutes: number; practice: number }): string {
+  const where = o.branch ? `\`${o.branch}\`` : 'the branch you have checked out';
+  return [
+    o.rules,
+    '',
+    '(These rules are also at `orewar rules`. In this dev box every tool above is an `orewar` command: `orewar help` lists them.)',
+    '',
+    '---',
+    '',
+    'Welcome. This machine and this git repository are yours for good. Your first match is about to begin, and this is your setup turn before it: your prep. Nothing is in play yet.',
+    `- Your repository holds a starter setup (the example designs, in \`orewar.json\` and their source files). You are on ${where}, the branch of your first match.`,
+    `- Write and change designs in the repository; commit and run \`orewar save_design --name <design>\` to compile one and try it. Up to ${o.practice} \`orewar\` commands, with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\` and \`orewar run_test\` for smaller tests.`,
+    `- The match starts from \`orewar.json\` as it is at the head of ${where} when this turn ends: its base program, blueprints, designs and livery. Commit and push it (\`git push origin HEAD\`); what is not pushed does not play.`,
+    '- Start a `NOTES.md` with your plan; you will read it at the start of later matches.',
+    `You have about ${o.minutes} minutes. Stop when you are ready: the match begins as soon as you finish.`,
+  ].join('\n');
+}

@@ -52,6 +52,8 @@ const noUsage = (): BoxUsage => ({ calls: 0, input: 0, output: 0, cacheRead: 0, 
 export const USAGE_PATH = '/_orewar/usage';
 /** Where the runner reads the player's repository (repoRead), answered here, not by the box. */
 export const REPO_PATH = '/_orewar/repo';
+/** Where the runner reads the setup at the head of the match's branch (after a new player's setup turn). */
+export const HEAD_PATH = '/_orewar/head';
 /** Sampling settings a harness may add on its own (OpenCode sends a temperature); some models refuse them, and every
  *  player gets its model's defaults. */
 const SAMPLING = ['temperature', 'top_p', 'top_k'];
@@ -82,8 +84,11 @@ export class DevBox extends Container<Env> {
    * Start the box for a match, and wait until OpenCode answers. A box still busy with another match before that
    * match's deadline refuses; one left over from an earlier match is stopped (its disk saved) and started afresh.
    */
-  async boot(cfg: BoxConfig): Promise<void> {
+  async boot(cfg: BoxConfig): Promise<{ first: boolean }> {
     const prev = await this.config();
+    // A player that has never played a match here: its first match begins with a setup turn. (Boxes from before this
+    // was kept have counted usage, so they are not new.)
+    const first = !(await this.ctx.storage.get<boolean>('played')) && !(await this.ctx.storage.get('usage'));
     if (prev && prev.matchId !== cfg.matchId && Date.now() < prev.deadline && this.running) throw new Error(`busy: it is playing match ${prev.matchId}`);
     await this.ctx.storage.put('config', cfg);
     // Before anything that can hang: however this goes, the box is stopped at the deadline.
@@ -94,6 +99,7 @@ export class DevBox extends Container<Env> {
       startOptions: { envVars: { OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model } },
       cancellationOptions: { instanceGetTimeoutMS: 90_000, portReadyTimeoutMS: 120_000 },
     });
+    return { first };
   }
   async config(): Promise<BoxConfig | undefined> { return this.ctx.storage.get<BoxConfig>('config'); }
 
@@ -118,6 +124,7 @@ export class DevBox extends Container<Env> {
     const cfg = await this.config();
     if (!cfg || cfg.matchId !== matchId) return;
     await this.ctx.storage.put('config', { ...cfg, deadline: 0 });
+    await this.ctx.storage.put('played', true);
     await this.shutDown(matchId);
   }
 
@@ -238,6 +245,10 @@ export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Respon
     if (!env.ARTIFACTS) return refuse(503, 'repositories are not set up on this server');
     return repoRead(url, await env.ARTIFACTS.get(decodeURIComponent(m[1])), matchBranch(decodeURIComponent(m[2])));
   }
+  if (m[3] === HEAD_PATH) {
+    if (!env.ARTIFACTS) return refuse(503, 'repositories are not set up on this server');
+    return headRead(await env.ARTIFACTS.get(decodeURIComponent(m[1])), matchBranch(decodeURIComponent(m[2])), (await box.config())!.model);
+  }
   return box.fetch(new Request(`http://box${m[3] ?? '/'}${url.search}`, request));
 }
 
@@ -269,8 +280,17 @@ export async function repoRead(url: URL, repo: ArtifactsRepo, branch: string): P
   return b ? new Response(await b.text()) : refuse(404, `${path} is not in commit ${commit.slice(0, 12)}`);
 }
 
-/** What the room tells the runner about a dev-box faction. `commit`: what its match branch started from. */
-export interface BootedBox { url: string; meter: string; repo: string; branch: string; commit: string; setup: PrepFile }
+/** The setup at the head of a match's branch, and that commit: { commit, setup }. 404 when the branch has none. */
+export async function headRead(repo: ArtifactsRepo, branch: string, model: string): Promise<Response> {
+  const commit = await headOf(repo, branch);
+  if (!commit) return refuse(404, `the branch ${branch} has no commit`);
+  try { return Response.json({ commit, setup: await prepFromRepo(artifactsSnapshot(repo, commit), model) }); }
+  catch (e) { return refuse(422, `the setup at ${commit.slice(0, 12)} cannot be read: ${(e as Error).message}`); }
+}
+
+/** What the room tells the runner about a dev-box faction. `commit`: what its match branch started from. `first`:
+ *  a new player, given a setup turn before the match; `head` is where the runner reads what that turn made. */
+export interface BootedBox { url: string; meter: string; repo: string; head: string; branch: string; commit: string; setup: PrepFile; first: boolean }
 
 /**
  * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
@@ -286,13 +306,13 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
     handle = await env.ARTIFACTS.get(repo);
   }
   const branch = matchBranch(o.matchId);
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<void> };
-  await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<{ first?: boolean } | void> };
+  const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
   const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
   // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));
   if (!commit) throw new Error(`the repository of ${o.model} has no commit on ${branch} or main`);
-  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model) };
+  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first };
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. */

@@ -2,7 +2,7 @@
 import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { artifactsSnapshot, bootBox, boxFetch, headRead, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -105,13 +105,16 @@ describe('dev boxes', () => {
       get: async () => { if (!exists) throw new Error('not found'); return fakeRepo(files); },
       create: async (name) => { created.push(name); exists = true; },
     };
-    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); }, release: async (m: string) => { released.push(`${n} ${m}`); } }) } as unknown as DurableObjectNamespace;
+    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return { first: true }; }, release: async (m: string) => { released.push(`${n} ${m}`); } }) } as unknown as DurableObjectNamespace;
     const box = await bootBox({ ARTIFACTS, DEVBOX }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
     expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
     expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
     expect(box.repo).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/repo');
     expect(box.branch).toBe('match/m1');
+    // A new player: it gets a setup turn, and the runner reads what it made at the head of the branch.
+    expect(box.first).toBe(true);
+    expect(box.head).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/head');
     // The setup is the commit the match's branch starts from, and each design says where in it it came from.
     expect(box.commit).toBe(C1);
     expect(box.setup.commit).toBe(C1);
@@ -136,6 +139,17 @@ describe('dev boxes', () => {
     expect([off.status, await off.text()]).toEqual([409, expect.stringMatching(/not on your branch match\/m1: push it first/)]);
     expect((await read('commit=main&path=bots/a.ts')).status).toBe(400);
     expect((await read(`commit=${C1}&path=../etc/passwd`)).status).toBe(400);
+  });
+
+  it('let the runner read the setup at the head of the match\'s branch, after a setup turn', async () => {
+    const files = repoFiles(starterSetup());
+    const head = await headRead(fakeRepo(files, { 'match/m1': [C2, C1], main: [C1] }), 'match/m1', 'anthropic/claude-haiku-5.5');
+    const v = await head.json() as { commit: string; setup: { commit: string; baseProgram: string; designs: { origin: { commit: string } }[] } };
+    expect(v.commit).toBe(C2);
+    expect(v.setup.baseProgram).toBe('base');
+    expect(v.setup.designs[0].origin.commit).toBe(C2);
+    expect((await headRead(fakeRepo(files, { main: [C1] }), 'match/m1', 'x')).status).toBe(404);
+    expect((await headRead(fakeRepo(new Map(), { 'match/m1': [C1] }), 'match/m1', 'x')).status).toBe(422);
   });
 });
 

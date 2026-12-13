@@ -150,8 +150,8 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, repo, branch, commit, setup } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
-          f.box = { url, token, setup, branch, meter, repo, commit };
+          const { url, meter, repo, head, branch, commit, setup, first } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
       }
@@ -319,8 +319,11 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof line.tick === 'number') m.tick = line.tick;
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
-          line.factions.forEach((f: { model?: unknown }, i: number) => {
+          line.factions.forEach((f: { model?: unknown; repo?: { commit?: unknown } }, i: number) => {
             if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
+            // After a new player's setup turn the match starts from a later commit than the box was booted at.
+            const repo = m.factions[i]?.repo, commit = f?.repo?.commit;
+            if (repo && typeof commit === 'string' && /^[0-9a-f]{40}$/.test(commit)) repo.commit = commit;
           });
         }
       }

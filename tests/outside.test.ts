@@ -160,19 +160,19 @@ describe('agents outside the process', () => {
     const slot = door.slot();
     const waits = harness(async (_p, signal) => { await new Promise((ok) => signal.addEventListener('abort', ok)); return { error: 'aborted' }; });
     const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: waits });
-    expect((await agent.debrief('over', 20)).late).toBe(true);
+    expect((await agent.extraTurn('over', 20)).late).toBe(true);
     const stop = new AbortController();
-    const going = agent.debrief('over', 30_000, stop.signal);
+    const going = agent.extraTurn('over', 30_000, stop.signal);
     stop.abort();
     expect(await going).toMatchObject({ late: false, error: 'aborted' });
     stop.abort();
-    expect((await agent.debrief('over', 30_000, stop.signal)).late).toBe(false); // already stopped: over at once
+    expect((await agent.extraTurn('over', 30_000, stop.signal)).late).toBe(false); // already stopped: over at once
     let game = '';
     const done = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => { game = (await sh(slot, 'ping')).out; return { usage: { calls: 1 } as never }; }) });
-    expect(await done.debrief('over', 30_000)).toMatchObject({ late: false, usage: { calls: 1 } });
+    expect(await done.extraTurn('over', 30_000)).toMatchObject({ late: false, usage: { calls: 1 } });
     expect(game).toMatch(/not your turn/);
     const throwing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => { throw new Error('crashed'); } } });
-    expect((await throwing.debrief('over', 30_000)).error).toBe('crashed');
+    expect((await throwing.extraTurn('over', 30_000)).error).toBe('crashed');
   });
 
   it('opens practice tools for the debrief when given them, without ending it when they are spent', async () => {
@@ -182,7 +182,7 @@ describe('agents outside the process', () => {
       for (let i = 0; i < 3; i++) outs.push((await sh(slot, 'ping')).out);
       return {};
     }) });
-    const r = await agent.debrief('over', 30_000, undefined, { tools: fakeTools(), limit: 2 });
+    const r = await agent.extraTurn('over', 30_000, undefined, { tools: fakeTools(), limit: 2 });
     expect(r.late).toBe(false);
     expect(outs[0]).toBe('did ping');
     expect(outs[2]).toMatch(/budget/);
