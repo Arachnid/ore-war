@@ -5,9 +5,9 @@ import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
-import { $, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { mapLabel, matchClock, matchDate } from './format';
+import { commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 import { mapNamed } from './random-map';
 
@@ -21,9 +21,11 @@ const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' 
 const thisYear = new Date().getFullYear();
 const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
 
-/** The match's poster, linking to its report; before it has one, its map drawn flat. */
+/** The match's poster, linking to its report; before it has one, its map drawn flat. A match with a commentary
+ *  wears the microphone in the corner. */
 function thumb(m: MatchInfo): HTMLElement {
   const link = h('a', { class: 'thumb', href: ROUTES.report(String(m.id)), tabindex: '-1', 'aria-hidden': 'true' });
+  if (hasCommentary(m)) link.append(commentaryBadge(true));
   if (m.posterUrl) link.append(h('img', { src: String(m.posterUrl), alt: '', loading: 'lazy', width: '1200', height: '630' }));
   else {
     void maps().then((index) => {
@@ -72,8 +74,10 @@ function card(m: MatchInfo): HTMLElement {
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
-  what.append(h('span', { class: 'meta' }, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
-  const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
+  const cut = hasCommentary(m);
+  // Said in words too: a commentated match, or a live one that will be.
+  const said = cut || (live && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
+  what.append(h('span', { class: 'meta' }, ...said, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
   const names = factions.map((f) => modelLabel(f.model)).join(', ');
   // One button a row: the commentated highlights when there are some, else the whole match. Both go to the match's
   // page, which plays the cut when there is one: a plain address, to copy and share.
@@ -85,18 +89,27 @@ function card(m: MatchInfo): HTMLElement {
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
 let cursor: string | null = null, shown = 0, busy = false;
-// `?tests`: also the matches a scripted faction played, which the list leaves out by default.
-const tests = new URLSearchParams(location.search).has('tests');
+// `?tests`: also the matches a scripted faction played, which the list leaves out by default. `?commentary`: only
+// the finished matches with a commentary.
+const query = new URLSearchParams(location.search);
+const tests = query.has('tests'), onlyCommentary = query.has('commentary');
+const addressWith = (over: { tests?: boolean; commentary?: boolean }): string => {
+  const q = [(over.tests ?? tests) ? 'tests' : '', (over.commentary ?? onlyCommentary) ? 'commentary' : ''].filter(Boolean).join('&');
+  return q ? `${ROUTES.gallery}?${q}` : ROUTES.gallery;
+};
 const testsLink = $<HTMLAnchorElement>('tests');
-testsLink.href = tests ? ROUTES.gallery : `${ROUTES.gallery}?tests`;
+testsLink.href = addressWith({ tests: !tests });
 testsLink.textContent = tests ? 'Hide tests' : 'Show tests';
+const commentaryLink = $<HTMLAnchorElement>('only-commentary');
+commentaryLink.href = addressWith({ commentary: !onlyCommentary });
+commentaryLink.textContent = onlyCommentary ? 'All matches' : 'Only with commentary';
 
 function show(kind: 'loading' | 'empty' | 'error' | 'none', message = ''): void {
   state.replaceChildren();
   state.hidden = kind === 'none';
   state.className = kind === 'error' ? 'state bad' : 'state';
   if (kind === 'loading') state.append(h('p', {}, 'Loading matches…'));
-  if (kind === 'empty') state.append(h('p', {}, 'No matches have finished yet.'));
+  if (kind === 'empty') state.append(h('p', {}, onlyCommentary ? 'No finished match has a commentary yet.' : 'No matches have finished yet.'));
   if (kind === 'error') {
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void load(shown === 0); });
@@ -109,8 +122,8 @@ async function load(first: boolean): Promise<void> {
   busy = true; more.disabled = true;
   if (first) show('loading'); else show('none');
   try {
-    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests), loadModelNames()]);
-    const live = page.running ?? [], finished = page.matches;
+    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests, { commentary: onlyCommentary }), loadModelNames()]);
+    const live = (page.running ?? []).filter((m) => !onlyCommentary || commentaryComing(m)), finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;
       running.replaceChildren(...live.map(card));

@@ -99,10 +99,20 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
   return { text: `${and(won)} beat ${and(rest)}`, winners: won };
 }
 
-/** The match to lead the front page with: the newest finished one whose commentary left a cut, or else the newest finished one. */
+/** Whether a finished match has a commentary to watch: its cut (the shots) is saved. Only these are featured. */
+export function hasCommentary(m: Pick<MatchInfo, 'status' | 'commentary'>): boolean {
+  return m.status === 'done' && !!m.commentary?.shotsUrl;
+}
+
+/** Whether a match not over yet will have a commentary: one was asked for and has not failed. */
+export function commentaryComing(m: Pick<MatchInfo, 'commentary'>): boolean {
+  return !!m.commentary && m.commentary.state !== 'failed';
+}
+
+/** The match to lead the front page with: the newest finished one whose commentary left a cut. None without one:
+ *  the front page only ever features a commentated match. */
 export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
-  const done = matches.filter((m) => m.status === 'done' && !m.void);
-  return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
+  return matches.find((m) => hasCommentary(m) && !m.void) ?? null;
 }
 
 /** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else the

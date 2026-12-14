@@ -422,7 +422,7 @@ describe('observation', () => {
     const PATCH = `let marker: i32 = 0; export function tick(): void { marker += 7; if (marker > ${7 * RULES.flashTicks}) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
     const hauler = await addDesign(m, 0, IDLE, ANT);
     const patch = m.registerDesign({ ...m.designs[await addDesign(m, 0, PATCH, ANT)], name: 'patched' });
-    const mine = m.spawn(0, hauler, 3, 3);                 // docked at our base, and in contact
+    const mine = m.spawn(0, hauler, 3, 3, 0);              // docked, battery flat (so it can be flashed), at our base, and in contact
     const carrier = m.spawn(0, patch, 4, 4);               // one of ours beside it, carrying the new program
     step(RULES.flashTicks + RULES.reflashTicks + 2);
     expect(m.unit(mine.id)!.programDesign).toBe(patch);
@@ -439,7 +439,7 @@ describe('observation', () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
-    const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3);
+    const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3, 0); // battery flat, so it can be flashed
     const thief = m.spawn(1, await addDesign(m, 1, VIRUS, { antenna: 0 }), 4, 4); // no antenna: out of contact
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
@@ -448,6 +448,9 @@ describe('observation', () => {
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
+    // Its battery is shown as a percentage, as seenCharge gives it to programs.
+    expect(o.data.enemies.find((u) => u.id === mine.id)!.charge).toBe(m.chargePct(m.unit(mine.id)!));
+    expect(o.text).toMatch(/in sight now \(charge %/);
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
     // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
     // tick it is linked to its new base, wherever it is, and in that faction's report.
@@ -461,7 +464,7 @@ describe('observation', () => {
     const { m, lib, view, step } = await scene();
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
     const ours = m.spawn(0, m.registerDesign({ ...m.designs[await addDesign(m, 0, VIRUS, ANT)], name: 'boarder' }), 3, 3);
-    const prize = m.spawn(1, m.registerDesign({ ...m.designs[await addDesign(m, 1, IDLE, { antenna: 0 })], name: 'theirminer' }), 4, 4);
+    const prize = m.spawn(1, m.registerDesign({ ...m.designs[await addDesign(m, 1, IDLE, { antenna: 0 })], name: 'theirminer' }), 4, 4, 0);
     step(RULES.flashTicks + 1);
     const o = observe(m, view, lib, { image: false });
     expect(o.text).toMatch(new RegExp(`unit ${ours.id} took over unit ${prize.id} of f1 \\(faction 1\\) at \\(4,4\\)`));

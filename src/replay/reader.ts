@@ -23,6 +23,8 @@ export function checkHeader(line: HeaderLine): HeaderLine {
   if (line.rules && (line.rules as { radio?: string }).radio === undefined) line.rules = { ...line.rules, radio: 'range' };
   // Recorded before bases had a gun and new bots appeared away from enemies (2026-12-14): played without either.
   if (line.rules && (line.rules as { turret?: unknown }).turret === undefined) line.rules = { ...line.rules, turret: { range: 0, damage: 0, every: 1 }, spawn: 'middle' };
+  // Recorded before only bots low on charge could be flashed (2026-12-14): any bot could be.
+  if (line.rules && (line.rules as { flashMaxCharge?: number }).flashMaxCharge === undefined) line.rules = { ...line.rules, flashMaxCharge: 100 };
   return line;
 }
 

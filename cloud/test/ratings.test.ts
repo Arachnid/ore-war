@@ -43,7 +43,10 @@ describe('model ratings', () => {
     expect(table.unranked).toEqual([]); // ranked now, so not listed again below
     expect((await page<MatchRatingsPage>(`/api/matches/${won.id}/ratings`)).changes.length).toBeGreaterThan(0);
 
+    // One of its matches has a cut: the page names it, so the list can mark it.
+    await E.DB.prepare("UPDATE matches SET commentary = 'done', shots_key = 'replays/x.shots.json' WHERE id = ?").bind(four.id).run();
     const opus = await page<ModelRatingPage>('/api/ratings/model?name=claude-opus-5');
+    expect(opus.commentated).toEqual([four.id]);
     expect([opus.model?.model, opus.position]).toEqual(['claude-opus-5', 1]);
     expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
     // What it spent, over its finished matches: the model page shows it per match.

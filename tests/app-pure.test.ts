@@ -16,7 +16,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -249,8 +249,8 @@ describe('the API client', () => {
   it('lists with the cursor in the query', async () => {
     const seen: string[] = [];
     const f = async (url: string) => { seen.push(url); return new Response(JSON.stringify({ matches: [], cursor: null })); };
-    await listMatches(null, f); await listMatches('a/b', f); await listMatches(null, f, true);
-    expect(seen).toEqual(['/api/matches?scripted=no', '/api/matches?cursor=a%2Fb&scripted=no', '/api/matches?']);
+    await listMatches(null, f); await listMatches('a/b', f); await listMatches(null, f, true); await listMatches(null, f, false, { commentary: true, limit: 5 });
+    expect(seen).toEqual(['/api/matches?scripted=no', '/api/matches?cursor=a%2Fb&scripted=no', '/api/matches?', '/api/matches?scripted=no&commentary=yes&limit=5']);
     await expect(listMatches(null, answer(200, { nope: 1 }))).rejects.toThrow(/could not read/);
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });
@@ -335,16 +335,21 @@ describe('the standings request', () => {
 
 describe('the match of the day', () => {
   const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
-  it('is the newest finished match with a cut, or else the newest finished one', () => {
-    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s')])?.id).toBe('c');
-    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])?.id).toBe('b');
-    expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
+  it('is the newest finished match with a cut, and none when no match has one', () => {
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s'), m('d', 'done', '/s')])?.id).toBe('c');
+    expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])).toBeNull();
+    expect(matchOfTheDay([m('a', 'failed', '/s')])).toBeNull();
     expect(matchOfTheDay([])).toBeNull();
   });
   it('is never a void match', () => {
     const v = { ...m('v', 'done', '/s'), void: 'Void: x.' } as MatchInfo;
-    expect(matchOfTheDay([v, m('b', 'done', null)])?.id).toBe('b');
-    expect(matchOfTheDay([v])).toBeNull();
+    expect(matchOfTheDay([v, m('b', 'done', '/s')])?.id).toBe('b');
+    expect(matchOfTheDay([v, m('c', 'done', null)])).toBeNull();
+  });
+  it('tells a match with a commentary from one without, and a live one that will have one', () => {
+    expect([hasCommentary(m('a', 'done', '/s')), hasCommentary(m('b', 'done', null)), hasCommentary(m('c', 'running', '/s'))]).toEqual([true, false, false]);
+    const live = (state: string | null) => ({ commentary: state === null ? null : { state } }) as unknown as MatchInfo;
+    expect([commentaryComing(live('running')), commentaryComing(live('done')), commentaryComing(live('failed')), commentaryComing(live(null))]).toEqual([true, true, false, false]);
   });
 });
 

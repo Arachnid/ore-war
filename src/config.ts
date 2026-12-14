@@ -56,6 +56,12 @@ export const RULES = {
   // only ever caught bots that sat still. Replays keep the numbers they were recorded with (their header's rules).
   flashTicks: 2,   // ticks in a row a bot must spend beside another to overwrite its program
   flashPower: 150, // watts drawn while flashing: 300 Wt for the whole of it, less than a shot, so any battery pays
+  // Only a bot whose battery holds at most this percentage of what it can hold can be flashed (Nick, 2026-12-14, after
+  // the third balance review: with no gate, swarms of the cheapest unarmed boarders beat every counter, 8-0 at any army
+  // size). A bot that has been firing or running is open to boarding; one that keeps a reserve is not, but fires less.
+  // Gated at 50%, no strategy tried averaged over 0.8 and unarmed boarders still scored about 0.75 (40% and 60% gave
+  // boarders 0.86 and 0.93). 100 turns the gate off; replays recorded before it play without it (see checkHeader).
+  flashMaxCharge: 50,
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   // A forest cell ('^') blocks movement, sight and shots like a mountain until bots shoot it down with fireAt: 6 shots
   // of either weapon level. Felled, it is open ground for the rest of the match.

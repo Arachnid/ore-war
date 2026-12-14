@@ -6,7 +6,7 @@ import './app.css';
 import { spread } from '../../../src/server/ratings';
 import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
-import { $, h } from './dom';
+import { $, commentaryBadge, h } from './dom';
 import { spendPerMatch } from './format';
 import { fleetPath } from '../../../src/server/api';
 import { modelNameOf } from '../../../src/pages';
@@ -62,11 +62,14 @@ function historyRow(c: RatingChange, players: Player[]): HTMLElement {
 
 const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew: 'Drew', lost: 'Lost' };
 
-/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. */
-function matchRow(c: RatingChange, players: Player[]): HTMLElement {
+/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. One
+ *  with a commentary says so. */
+function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>): HTMLElement {
   const word = RESULT_WORDS[c.result] ?? '';
+  const sub = h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`);
+  if (commentated.has(String(c.match))) sub.prepend(commentaryBadge(), ' ');
   return h('li', {}, h('a', { href: ROUTES.report(String(c.match)), 'data-id': String(c.match) }, when(c.finished),
-    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`)),
+    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, sub),
     deltaOf(c)));
 }
 
@@ -110,7 +113,8 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   drawGraph(settled ? results : [], !ranked);
   $('history-box').hidden = page.history.length === 0;
   $('history').replaceChildren(...page.history.map((c) => historyRow(c, players)));
-  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players)));
+  const commentated = new Set(Array.isArray(page.commentated) ? page.commentated.map(String) : []);
+  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players, commentated)));
   $('matches-none').hidden = page.matches.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;

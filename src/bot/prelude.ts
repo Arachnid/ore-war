@@ -45,6 +45,7 @@ export const BOT_API: ApiFn[] = [
   f('seenX(i: i32): i32', 'x.'),
   f('seenY(i: i32): i32', 'y.'),
   f('seenHp(i: i32): i32', 'Hit points of a unit, amount left in a deposit, 0 for a wreck.'),
+  f('seenCharge(i: i32): i32', `How full a seen bot's battery is, as a percentage of what it can hold (0-100), as of now: ${RULES.flashMaxCharge < 100 ? `a bot at ${RULES.flashMaxCharge} or less can be flashed` : 'shows how much it has left to fire and move on'}. -1 for anything that is not a bot.`),
   // radio
   f('listen(channel: i32): void', 'Tune to a channel 0..7. Stays until changed. A base hears every channel; a bot hears only with an antenna.'),
   f('radioCount(): i32', 'Messages received this tick.'),
@@ -71,7 +72,7 @@ export const BOT_API: ApiFn[] = [
   f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or CRYSTAL from cargo (into its cargo, or a base\'s store). A base gives from its store.'),
   f('tow(id: i32): i32', 'Hitch a wreck in your cell or one of the 8 around. Needs a hitch.'),
   f('release(): i32', 'Let go of the wreck you tow. Next to a base it is taken in by it (your own first).'),
-  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, drawing ${RULES.flashPower} W; any break starts the count again. A bot of another faction becomes your faction's. Returns the ticks still needed after this one, or -1 if the target is not a bot beside you or this match is played without flashing.`),
+  f('flash(target: i32): i32', `Overwrite the program of a bot in one of the 8 surrounding cells with the firmware you carry (your own program unless your base loaded another). The flashed bot starts clean and is told nothing: touchSend to it if it needs orders. It takes ${RULES.flashTicks} ticks in a row beside the same bot, drawing ${RULES.flashPower} W; any break starts the count again. A bot of another faction becomes your faction's. Only a bot whose battery holds ${RULES.flashMaxCharge < 100 ? `at most ${RULES.flashMaxCharge}% of what it can hold` : 'any charge'} can be flashed, checked every tick of the count. Returns the ticks still needed after this one, -2 if the target's battery is too full to be flashed now, or -1 if the target is not a bot beside you, you cannot pay, or this match is played without flashing.`),
   // base only: the factory and the dock
   f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
   f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),

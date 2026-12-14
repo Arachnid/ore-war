@@ -2,8 +2,8 @@
 import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
-import { $, h } from './dom';
-import { autoplayOf, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
+import { $, commentaryBadge, h } from './dom';
+import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -48,7 +48,9 @@ function resultRow(m: MatchInfo): HTMLElement {
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
   if (m.commentary?.tagline) line.append(h('span', { class: 'sub tagline' }, String(m.commentary.tagline)));
-  line.append(h('span', { class: 'sub' }, resultDetail(m)));
+  const detail = h('span', { class: 'sub' }, resultDetail(m));
+  if (hasCommentary(m)) detail.prepend(commentaryBadge(), ' ');
+  line.append(detail);
   const pic = m.posterUrl ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
   if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(m.posterUrl))}")`;
   return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
@@ -96,12 +98,13 @@ function onAir(m: MatchInfo | undefined): void {
   $('onair-where').textContent = [typeof m.ticks === 'number' ? lengthLabel(m) : '', mapLabel(String(m.map))].filter(Boolean).join(' · ');
 }
 
-/** With nothing on air, the bar says what is next: the soonest public scheduled match. */
+/** With nothing on air, the bar says what is next: the soonest public scheduled match with a commentary. The front
+ *  page only features matches that will have one. */
 async function nextUp(): Promise<void> {
   const bar = $<HTMLAnchorElement>('onair');
   try {
     const [fixtures] = await Promise.all([upcomingFixtures(), loadModelNames()]);
-    const f = fixtures.find((x) => x.public && x.status === 'scheduled');
+    const f = fixtures.find((x) => x.public && x.status === 'scheduled' && !!x.commentary);
     if (!f || !bar.hidden) return;
     bar.href = ROUTES.gallery;
     bar.classList.add('next');
@@ -226,11 +229,14 @@ async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
-    const [page] = await Promise.all([listMatches(), loadModelNames()]);
-    const live = (page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting');
+    // The match of the day comes from its own short list: only matches with a commentary are featured, and the
+    // latest results may hold none. Without that list the page goes on without a feature.
+    const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: 5 }).catch(() => null), loadModelNames()]);
+    // On air: only a live match that will have a commentary.
+    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && commentaryComing(m));
     onAir(live);
     if (!live) void nextUp();
-    feature(matchOfTheDay(page.matches));
+    feature(featured ? matchOfTheDay(featured.matches) : null);
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);
     list.replaceChildren(...done.map(resultRow));
     box.hidden = done.length > 0;
