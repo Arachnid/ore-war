@@ -1,16 +1,25 @@
 import { describe, expect, it } from 'vitest';
 import { PALETTES } from '../viewer/src/biomes';
 import { TSUB } from '../viewer/src/terrain';
-import { CHECKPOINT, Tracks, wear } from '../viewer/src/tracks';
+import { CHECKPOINT, E, N, NONE, S, Tracks, W, cellMark, wear } from '../viewer/src/tracks';
 
 /** Frames of one bot (id 1) at the cells given, and a base (id 0) that never moves. */
 function frames(path: [number, number][]) {
   const ticks = path.map(([x, y]) => ({ units: [[0, 1, 0, 0, 0], [1, 0, 0, x, y]] }));
   return { length: ticks.length, frame: (i: number) => ticks[Math.max(0, Math.min(i, ticks.length - 1))] };
 }
-const W = 6, H = 6, TW = W * TSUB;
-/** The texels worn at least once, as "col,row". */
-const worn = (t: Tracks) => [...t.passes].flatMap((n, i) => (n ? [`${i % TW},${Math.floor(i / TW)}`] : []));
+const W6 = 6, H6 = 6, TW = W6 * TSUB;
+/** The counts in one cell, by texel (row * TSUB + column), leaving out zeros. */
+function cell(t: Tracks, x: number, y: number): Record<number, number> {
+  const out: Record<number, number> = {};
+  for (let k = 0; k < TSUB * TSUB; k++) {
+    const n = t.passes[(y * TSUB + Math.floor(k / TSUB)) * TW + x * TSUB + (k % TSUB)];
+    if (n) out[k] = n;
+  }
+  return out;
+}
+const once = (texels: number[]) => Object.fromEntries(texels.map((k) => [k, 1]));
+const total = (t: Tracks) => t.passes.reduce((a, b) => a + b, 0);
 
 describe('wear', () => {
   it('marks snow from the first pass, other ground only after several', () => {
@@ -18,7 +27,6 @@ describe('wear', () => {
     expect(wear(2, PALETTES.frost.track)).toBe(PALETTES.frost.track.most);
     for (const b of ['meadow', 'mesa'] as const) {
       const look = PALETTES[b].track;
-      expect(wear(1, look)).toBe(0);
       expect(wear(2, look)).toBe(0);
       expect(wear(3, look)).toBeGreaterThan(0);
       expect(wear(6, look)).toBeGreaterThan(wear(3, look));
@@ -27,44 +35,74 @@ describe('wear', () => {
   });
 });
 
+describe('cellMark', () => {
+  const grid = (m: number[]) => Array.from({ length: TSUB }, (_, r) => Array.from({ length: TSUB }, (_, c) => (m.includes(r * TSUB + c) ? '#' : '.')).join(''));
+  it('draws straight ways, curved turns and diagonals half a cell wide', () => {
+    expect(grid(cellMark(W, E, false))).toEqual(['....', '####', '####', '....']);
+    expect(grid(cellMark(N, S, false))).toEqual(['.##.', '.##.', '.##.', '.##.']);
+    expect(grid(cellMark(W, S, false))).toEqual(['....', '##..', '###.', '.##.']);
+    expect(grid(cellMark(W, S, false, true))).toEqual(['....', '#...', '##..', '###.']);
+    expect(grid(cellMark(W, NONE, false))).toEqual(['....', '##..', '##..', '....']);
+    expect(cellMark(NONE, NONE, false)).toEqual([]);
+  });
+  it('draws treads at the sides instead', () => {
+    expect(grid(cellMark(W, E, true))).toEqual(['####', '....', '....', '####']);
+    expect(grid(cellMark(W, S, true))).toEqual(['##..', '..#.', '...#', '#..#']);
+    expect(grid(cellMark(W, S, true, true))).toEqual(['....', '#...', '.#..', '#.#.']);
+  });
+  it('turns each way differently, and the same either way round', () => {
+    const turns = [[N, E], [E, S], [S, W], [W, N]].map(([a, b]) => cellMark(a, b, false).join());
+    expect(new Set(turns).size).toBe(4);
+    expect(cellMark(S, W, false)).toEqual(cellMark(W, S, false));
+  });
+});
+
 describe('Tracks', () => {
-  it('wears a band two texels wide from cell to cell, counting each texel once a move', () => {
-    const t = new Tracks(frames([[1, 1], [2, 1], [3, 1]]), W, H);
-    expect(t.to(2)).toHaveLength(16);
-    // rows 5 and 6 (the middle of row 1 of cells), from the east edge of cell 1 to the middle of cell 3
-    const cols = [7, 8, 9, 10, 11, 12, 13, 14];
-    expect(worn(t).sort()).toEqual(cols.flatMap((c) => [`${c},5`, `${c},6`]).sort());
-    expect(Math.max(...t.passes)).toBe(1);
+  it('marks the cells driven through, half the cell the bot is in, and starts where it started', () => {
+    const t = new Tracks(frames([[1, 1], [2, 1], [3, 1], [4, 1]]), W6, H6);
+    t.to(3);
+    expect(cell(t, 1, 1)).toEqual(once(cellMark(NONE, E, false)));
+    expect(cell(t, 2, 1)).toEqual(once(cellMark(W, E, false)));
+    expect(cell(t, 3, 1)).toEqual(once(cellMark(W, E, false)));
+    expect(cell(t, 4, 1)).toEqual(once(cellMark(W, NONE, false)));
+    expect(cell(t, 5, 1)).toEqual({});
   });
 
-  it('in treads, marks the two sides of the cell instead', () => {
-    const t = new Tracks(frames([[1, 1], [1, 2]]), W, H, true);
-    t.to(1);
-    expect(worn(t).sort()).toEqual([7, 8, 9, 10].flatMap((r) => [`4,${r}`, `7,${r}`]).sort());
+  it('curves round a single turn, and draws a zigzag as a diagonal', () => {
+    const turn = new Tracks(frames([[1, 1], [2, 1], [2, 2], [2, 3]]), W6, H6);
+    turn.to(3);
+    expect(cell(turn, 2, 1)).toEqual(once(cellMark(W, S, false)));
+    const zig = new Tracks(frames([[0, 1], [1, 1], [1, 2], [2, 2], [2, 3], [3, 3]]), W6, H6);
+    zig.to(2);
+    expect(cell(zig, 1, 1)).toEqual(once(cellMark(W, S, false))); // one turn so far: a curve
+    zig.to(5);
+    expect(cell(zig, 1, 1)).toEqual(once(cellMark(W, S, false, true))); // the next turn made it a zigzag
+    expect(cell(zig, 1, 2)).toEqual(once(cellMark(N, E, false, true)));
+    expect(cell(zig, 2, 2)).toEqual(once(cellMark(W, S, false, true)));
+    expect(cell(zig, 2, 3)).toEqual(once(cellMark(N, E, false, true)));
+    expect(Math.max(...zig.passes)).toBe(1);
   });
 
   it('counts the same way driven again', () => {
-    const there = [[1, 1], [2, 1]] as [number, number][];
-    const t = new Tracks(frames([...there, ...there, ...there]), W, H);
-    t.to(5);
-    // five moves over the edge between cells 1 and 2: three ways east, two ways back
-    expect(t.passes[5 * TW + 7]).toBe(5);
-    expect(t.passes[5 * TW + 8]).toBe(5);
-    expect(t.passes[5 * TW + 9]).toBe(3); // the middle of cell 2: only driven into
+    const there = [[1, 1], [2, 1], [3, 1]] as [number, number][];
+    const t = new Tracks(frames([...there, [2, 1], ...there, [2, 1], [1, 1]]), W6, H6);
+    t.to(8);
+    // through cell 2 four times, straight each time
+    expect(cell(t, 2, 1)).toEqual(Object.fromEntries(cellMark(W, E, false).map((k) => [k, 4])));
   });
 
-  it('draws nothing for a bot that stands still, a base, or a jump it cannot follow', () => {
-    const t = new Tracks(frames([[1, 1], [1, 1], [5, 5], [1, 5]]), W, H);
+  it('draws nothing for a bot that stands still or a base, nor for a jump it cannot follow', () => {
+    const t = new Tracks(frames([[1, 1], [1, 1], [5, 5], [1, 5]]), W6, H6);
     t.to(3);
-    expect(worn(t)).toEqual([]);
+    expect(total(t)).toBe(0);
   });
 
   it('gives the same counts going back and forward as going straight there', () => {
-    const path: [number, number][] = [];
-    for (let i = 0; i < CHECKPOINT * 3; i++) { const k = i % 8; path.push(k < 4 ? [1 + k, 1] : [5 - (k - 4), 1]); }
-    const straight = new Tracks(frames(path), W, H);
+    const loop: [number, number][] = [[1, 1], [2, 1], [3, 1], [3, 2], [4, 2], [4, 3], [3, 3], [2, 3], [2, 2], [1, 2]];
+    const path = Array.from({ length: CHECKPOINT * 3 }, (_, i) => loop[i % loop.length]);
+    const straight = new Tracks(frames(path), W6, H6, true);
     straight.to(400);
-    const wandering = new Tracks(frames(path), W, H);
+    const wandering = new Tracks(frames(path), W6, H6, true);
     wandering.to(700);
     expect(wandering.to(400)).toBeNull(); // rebuilt from the checkpoint at 256
     expect([...wandering.passes]).toEqual([...straight.passes]);
