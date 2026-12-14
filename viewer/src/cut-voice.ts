@@ -36,6 +36,14 @@ export class CutVoice {
     for (const [i, s] of file.shots.entries()) for (const [j] of (s.lines ?? []).entries()) if (this.clips.size < 3) this.clip(i, j);
   }
 
+  /** Silence the voices, or let them be heard again: as the small viewer on a page does until it is opened. */
+  setMuted(on: boolean): void {
+    this.muted = on;
+    if (this.current) this.current.clip.muted = on;
+    if (!on) this.resume();
+    this.label();
+  }
+
   private label(): void {
     this.button.textContent = this.blocked ? 'Sound off: press' : this.muted ? 'Sound off' : 'Sound on';
     this.button.title = this.blocked ? 'The browser keeps the page silent until you press it: press for the commentators' : this.muted ? 'Hear the commentators' : 'Silence the commentators';
