@@ -11,6 +11,7 @@ import { validateShots, type ShotsFile } from './commentary/shots';
 import { Previewer, type Moment } from './commentary/preview';
 import { DEFAULT_CAST, cloudflareTts, voiceCut } from './commentary/voice';
 import { writeLines } from './commentary/writers';
+import { readForm } from './commentary/form';
 import { parseNotes } from './commentary/notes';
 import { HARNESS, oneShotRules, type Budgets, type CommentaryBudgets, type Rules } from './config';
 import { MODEL_ID, gatewayFromEnv, makeAdapter, type GatewayConfig } from './harness/adapters/gateway';
@@ -120,7 +121,7 @@ const USAGE = `Usage:
                                                                      have a model study a replay and write its notes
                                                                      and shots files beside it
   arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>]
-  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>]
+  arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>]
   arena voice <shots.json> --out <dir> [--cast <cast.json>]
                [--mp4 [file.mp4]] [--dist <dir>]                      record a cut of a match as a video, with its
                                                                      narration as <file.webm>.vtt beside it`;
@@ -601,7 +602,7 @@ async function renderCut(args: string[], flags: Record<string, string>, log: Log
 /** The writers' room (src/commentary/writers.ts): a model writes the cast's spoken lines over a finished cut. */
 async function script(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
   const [path] = args;
-  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--instructions <text>]';
+  const usage = 'usage: arena script <replay.gz> --notes <file> --shots <file> --config <commentator.json> --out <file> [--cast <cast.json>] [--form <form.json>] [--instructions <text>]';
   if (!path || !flags.notes || !flags.shots || !flags.config || !flags.out) throw new UserError(usage);
   const read = (p: string, what: string) => { if (!existsSync(p)) throw new UserError(`no such ${what} file: ${p}`); return readFileSync(p); };
   const json = (p: string, what: string): unknown => { try { return JSON.parse(read(p, what).toString('utf8')); } catch (e) { if (e instanceof UserError) throw e; throw new UserError(`${p} is not valid JSON: ${(e as Error).message}`); } };
@@ -618,8 +619,10 @@ async function script(args: string[], flags: Record<string, string>, log: Log): 
   const secrets: string[] = [];
   const adapter = adapterFor(c, 'writers', gatewayOf(), secrets), scrub = scrubber(secrets), say: Log = (line) => log(scrub(line));
   const instructions = [cfg.instructions, flags.instructions].filter((x) => typeof x === 'string' && x.trim()).join('\n\n');
+  const form = flags.form ? readForm(json(flags.form, 'form')) : undefined;
+  if (flags.form && !form!.length) throw new UserError(`${flags.form}: no usable form guide in it (a list of {faction, model, played, won, recent, meetings}; see src/commentary/form.ts)`);
   say(`writers' room: ${c.model} writes the lines for ${shots.file.cast!.map((m) => m.name).join(' and ')}…`);
-  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions });
+  const r = await writeLines({ replay, notes: notes.file, shots: shots.file, adapter, model: c.model!, price: c.price, cast: shots.file.cast, instructions, form });
   for (const d of r.dropped) say(`  dropped: ${d}`);
   say(`writers' room: ${describeUsage(r.usage, r.usd)}`);
   writeFileSync(`${flags.out}.writers.json`, JSON.stringify(scrub({ model: c.model, usage: r.usage, usd: r.usd, dropped: r.dropped, error: r.error, transcript: r.transcript }), null, 1));
