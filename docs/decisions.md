@@ -979,8 +979,9 @@ two-player maps the way between bases was a median 0% shorter with every tree fe
   turned down 94% of belts, mostly over outpost and neutral deposits. Agreed with the balance thread: the slack is now
   2 steps or 10% of the nearer base's walk (`CONTEST_SHARE`), like CONTESTED's 20%. Rich deposits' standing gap p90
   3 -> 6 steps; felled, p90 3 as before. Keeping the rich pair on the flat rule halved the belts, so it is not.
-- Measured (scripts/forest-survey.ts, 60 two-player maps): 15%+ shortcut between bases on 16 maps (12 before); 6+
-  step shortcut to a rich deposit on 30 (0); share of the way between bases within 2 cells of trees 31% (22%).
+- Measured (scripts/forest-survey.ts, 60 two-player maps, against master with PR 282): 15%+ shortcut between bases
+  on 14 maps (5); 6+ step shortcut to a rich deposit on 26 (0); share of the way between bases within 2 cells of
+  trees 29% (22%).
   Scripted games (scripts/forest-games.ts, 40 maps x 10 games): which site wins is unchanged (mean |site win rate -
   0.5| 0.067 v 0.055, no one-sided map), game length unchanged, examples fell a median 6 trees (4).
 - Tried and dropped: a solid wood with one winding trail across the way between bases; on open ground the way just
