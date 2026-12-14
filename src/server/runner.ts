@@ -6,7 +6,7 @@ import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
 import type { NotesFile } from '../commentary/notes';
 import type { ShotsFile } from '../commentary/shots';
-import { HARNESS } from '../config';
+import { HARNESS, RULES } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { ModelAdapter } from '../harness/adapters/types';
 import { debriefPrompt, setupPrompt } from '../devbox/debrief';
@@ -78,6 +78,8 @@ export class Runner {
   private boxes: ({ slot: DoorSlot; harness: OutsideHarness } | undefined)[] = [];
   /** A new player's setup as its setup turn left it, read at its match branch's head. */
   private boxStart: ({ commit: string; setup: PrepFile } | undefined)[] = [];
+  /** What a faction is told at its first wake-up after its setup turn. */
+  private setupOver: (string | undefined)[] = [];
   /** Setup turns, written into the replay after its header. */
   private setupLines: SetupLine[] = [];
   private secrets: string[] = [];
@@ -293,6 +295,9 @@ export class Runner {
       error = error ? `${error}; ${why}` : why;
       if (!this.stopRequested) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": ${why}` });
     }
+    // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
+    const at = this.boxStart[i]?.commit ?? box.commit;
+    this.setupOver[i] = `Your setup turn is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
     this.setupLines.push({ k: 'setup', faction: i, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
@@ -306,7 +311,8 @@ export class Runner {
       name: f.name, model: f.model!, prep: setup, simulate: true,
       ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
-        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs });
+        const opening = this.setupOver[i];
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}) });
         this.boxAgents.push({ agent, faction: i, setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },

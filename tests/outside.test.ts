@@ -81,6 +81,23 @@ describe('agents outside the process', () => {
     expect((await verifyReplay(replay)).ok).toBe(true);
   });
 
+  it('opens its first wake-up only with the opening, such as word that the setup turn is over', async () => {
+    const slot = door.slot();
+    const prompts: string[] = [];
+    const agent = new OutsideAgent({ model: 'outside', slot, budgets: { toolCallsPerWake: 4 }, turnMs: 30_000, system: 'RULES', opening: 'Your setup turn is over.',
+      harness: harness(async (prompt) => { prompts.push(prompt); await sh(slot, 'end_turn'); }) });
+    await runMatch({
+      map, seed: 4, sites: [0, 1], rules: { tickCap: 200 },
+      factions: [
+        { name: 'box', model: 'outside', prep: null, makeAgent: () => agent },
+        { name: 'scripted', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(async () => {}) },
+      ],
+    });
+    expect(prompts.length).toBeGreaterThan(1);
+    expect(prompts[0]).toMatch(/^RULES[\s\S]*---\n\nYour setup turn is over\.\n\n/);
+    expect(prompts.slice(1).some((t) => t.includes('setup turn'))).toBe(false);
+  });
+
   it('ends the turn when its game commands are spent, telling the harness to stop', async () => {
     const slot = door.slot();
     const tools = fakeTools();
