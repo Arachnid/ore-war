@@ -386,6 +386,9 @@ describe('a match report', () => {
     const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
     expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
     expect(rows[0][0]).toBe('red');
+    // Each side's name is a cell of the table, as tall as its row, not a box of its own.
+    const fit = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => { const a = tr.children[0].getBoundingClientRect(), b = tr.children[1].getBoundingClientRect(); return [getComputedStyle(tr.children[0]).display, a.height === b.height, a.top === b.top]; }));
+    expect(fit).toEqual(rows.map(() => ['table-cell', true, true]));
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
