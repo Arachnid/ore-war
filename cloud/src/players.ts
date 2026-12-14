@@ -7,7 +7,7 @@ import { repoName } from './devbox';
 import type { Env } from './env';
 import { BadRequest, readLimitedJson } from './validate';
 
-interface Row { model: string; repo: string; label: string; vendor: string; tier: PlayerTier; enabled: number; note: string | null; created: number }
+interface Row { model: string; repo: string; label: string; vendor: string; tier: PlayerTier; enabled: number; note: string | null; description: string | null; created: number }
 
 const TIERS: readonly PlayerTier[] = ['frontier', 'mid', 'cheap'];
 /** A catalogue model ("vendor/name"). Custom endpoints ("custom-…") are never rated, so they are not players. */
@@ -20,7 +20,7 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 const fail = (status: number, error: string, headers: Record<string, string> = {}): Response =>
   Response.json({ error } satisfies ApiError, { status, headers: { 'cache-control': 'no-store', ...headers } });
 
-const playerOf = (r: Row): Player => ({ model: r.model, repo: r.repo, label: r.label, vendor: r.vendor, tier: r.tier, enabled: r.enabled === 1, note: r.note, created: r.created });
+const playerOf = (r: Row): Player => ({ model: r.model, repo: r.repo, label: r.label, vendor: r.vendor, tier: r.tier, enabled: r.enabled === 1, note: r.note, description: r.description ?? null, created: r.created });
 
 function object(v: unknown): Record<string, unknown> {
   if (typeof v !== 'object' || v === null || Array.isArray(v)) throw new BadRequest('the body must be a JSON object');
@@ -37,29 +37,38 @@ function words(v: unknown, field: string, max: number): string {
 const tier = (v: unknown): PlayerTier => { if (!TIERS.includes(v as PlayerTier)) throw new BadRequest(`tier: one of ${TIERS.join(', ')}`); return v as PlayerTier; };
 const flag = (v: unknown): boolean => { if (typeof v !== 'boolean') throw new BadRequest('enabled: true or false'); return v; };
 const note = (v: unknown): string | null => (v === null ? null : words(v, 'note', 300));
+const description = (v: unknown): string | null => (v === null ? null : words(v, 'description', 200));
 
 export function parseCreatePlayer(v: unknown): CreatePlayerBody {
   const b = object(v);
-  only(b, ['model', 'label', 'vendor', 'tier', 'enabled', 'note']);
+  only(b, ['model', 'label', 'vendor', 'tier', 'enabled', 'note', 'description']);
   if (typeof b.model !== 'string' || !MODEL.test(b.model) || b.model.startsWith('custom-')) throw new BadRequest('model: an AI Gateway catalogue id, like "anthropic/claude-opus-5.5"');
   return {
     model: b.model, label: words(b.label, 'label', 60), vendor: words(b.vendor, 'vendor', 40), tier: tier(b.tier),
     enabled: b.enabled === undefined ? true : flag(b.enabled), note: b.note === undefined ? null : note(b.note),
+    description: b.description === undefined ? null : description(b.description),
   };
 }
 
 export function parseUpdatePlayer(v: unknown): UpdatePlayerBody {
   const b = object(v);
-  only(b, ['label', 'vendor', 'tier', 'enabled', 'note']);
+  only(b, ['label', 'vendor', 'tier', 'enabled', 'note', 'description']);
   const out: UpdatePlayerBody = {};
   if (b.label !== undefined) out.label = words(b.label, 'label', 60);
   if (b.vendor !== undefined) out.vendor = words(b.vendor, 'vendor', 40);
   if (b.tier !== undefined) out.tier = tier(b.tier);
   if (b.enabled !== undefined) out.enabled = flag(b.enabled);
   if (b.note !== undefined) out.note = note(b.note);
+  if (b.description !== undefined) out.description = description(b.description);
   if (!Object.keys(out).length) throw new BadRequest('player: nothing to change');
   return out;
 }
+
+/** The player for a model, enabled or not; null for a model that is not one. */
+export const playerFor = async (env: Env, model: string): Promise<Player | null> => {
+  const row = await env.DB.prepare('SELECT * FROM players WHERE model = ?').bind(model).first<Row>();
+  return row ? playerOf(row) : null;
+};
 
 const one = (env: Env, repo: string) => env.DB.prepare('SELECT * FROM players WHERE repo = ?').bind(repo).first<Row>();
 
@@ -68,10 +77,10 @@ async function add(request: Request, env: Env): Promise<Response> {
   const repo = repoName(p.model);
   // Two models that make the same repository name would share a box: refused, as is a model already listed.
   const added = await env.DB.prepare(
-    `INSERT INTO players (model, repo, label, vendor, tier, enabled, note, created)
-     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE (SELECT COUNT(*) FROM players) < ?9
+    `INSERT INTO players (model, repo, label, vendor, tier, enabled, note, description, created)
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?10, ?8 WHERE (SELECT COUNT(*) FROM players) < ?9
        AND NOT EXISTS (SELECT 1 FROM players WHERE model = ?1 OR repo = ?2)`,
-  ).bind(p.model, repo, p.label, p.vendor, p.tier, p.enabled === false ? 0 : 1, p.note ?? null, Date.now(), MAX_PLAYERS).run();
+  ).bind(p.model, repo, p.label, p.vendor, p.tier, p.enabled === false ? 0 : 1, p.note ?? null, Date.now(), MAX_PLAYERS, p.description ?? null).run();
   if (added.meta.changes !== 1) {
     const clash = await env.DB.prepare('SELECT model FROM players WHERE model = ? OR repo = ?').bind(p.model, repo).first<{ model: string }>();
     return clash ? fail(409, `${clash.model} is already a player${clash.model === p.model ? '' : ` with the same repository name (${repo})`}`) : fail(409, `there are already ${MAX_PLAYERS} players`);

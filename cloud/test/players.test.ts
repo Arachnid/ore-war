@@ -44,9 +44,9 @@ describe('players', () => {
     expect(twin.status).toBe(409);
     expect(((await twin.json()) as { error: string }).error).toMatch(/same repository name/);
 
-    const changed = await call('PATCH', '/api/admin/players/openai-gpt-6-1-terra', { enabled: false, note: 'held back' });
+    const changed = await call('PATCH', '/api/admin/players/openai-gpt-6-1-terra', { enabled: false, note: 'held back', description: 'Mid-tier model from OpenAI.' });
     expect(changed.status).toBe(200);
-    expect(await changed.json()).toMatchObject({ enabled: false, note: 'held back' });
+    expect(await changed.json()).toMatchObject({ enabled: false, note: 'held back', description: 'Mid-tier model from OpenAI.' });
     expect((await list('/api/players')).some((p) => p.repo === 'openai-gpt-6-1-terra')).toBe(false);
     expect(await (await call('GET', '/api/admin/players/openai-gpt-6-1-terra')).json()).toMatchObject({ enabled: false });
 
@@ -77,8 +77,12 @@ describe('players', () => {
   });
 
   it('parses bodies', () => {
-    expect(parseCreatePlayer({ ...NEW, enabled: false, note: ' x ' })).toEqual({ ...NEW, enabled: false, note: 'x' });
+    expect(parseCreatePlayer({ ...NEW, enabled: false, note: ' x ' })).toEqual({ ...NEW, enabled: false, note: 'x', description: null });
+    expect(parseCreatePlayer({ ...NEW, description: 'Cheap.' }).description).toBe('Cheap.');
     expect(parseUpdatePlayer({ label: 'L', vendor: 'V', tier: 'mid', note: null })).toEqual({ label: 'L', vendor: 'V', tier: 'mid', note: null });
+    expect(parseUpdatePlayer({ description: ' A line. ' })).toEqual({ description: 'A line.' });
+    expect(parseUpdatePlayer({ description: null })).toEqual({ description: null });
+    expect(() => parseUpdatePlayer({ description: 'x'.repeat(201) })).toThrow(/description/);
     expect(() => parseUpdatePlayer({ model: 'a/b' })).toThrow(/unknown field/);
   });
 });

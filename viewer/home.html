@@ -37,6 +37,14 @@
     <div id="standings-state" class="state" aria-live="polite"><p>Loading standings…</p></div>
     <p id="standings-note" class="note" hidden>± is uncertainty. Ratings come from rated series: setups prepared by each model, played over many games.</p>
   </section>
+  <section id="unranked-box" class="unranked" aria-labelledby="unranked-title" hidden>
+    <h2 id="unranked-title">Unranked</h2>
+    <table class="standings">
+      <thead><tr><th scope="col">#</th><th scope="col">Model</th><th scope="col" class="num">Tentative</th><th scope="col" class="num">W-D-L</th><th scope="col" class="num hm">Played</th></tr></thead>
+      <tbody id="unranked-rows"></tbody>
+    </table>
+    <p class="note">Tentative: from single matches, until a model plays a rated series.</p>
+  </section>
   <div class="cols">
     <section aria-labelledby="results-title">
       <h2 id="results-title">Results</h2>

@@ -151,14 +151,16 @@ export interface Player {
   enabled: boolean;
   /** Why it is disabled, or anything else worth knowing. */
   note: string | null;
+  /** A line about the model for its page (who makes it, what kind of model); null for none. */
+  description: string | null;
   /** Milliseconds since 1970. */
   created: number;
 }
 /** `GET /api/players` (anyone): the enabled players. `GET /api/admin/players`: every player. Strongest tier first. */
 export interface PlayersPage { players: Player[] }
 /** `POST /api/admin/players` adds one (201 with the Player); `PATCH /api/admin/players/:repo` changes label, vendor,
- *  tier, enabled or note; `DELETE /api/admin/players/:repo` removes the entry (its repository and saved disk stay). */
-export interface CreatePlayerBody { model: string; label: string; vendor: string; tier: PlayerTier; enabled?: boolean; note?: string | null }
+ *  tier, enabled, note or description; `DELETE /api/admin/players/:repo` removes the entry (its repository and saved disk stay). */
+export interface CreatePlayerBody { model: string; label: string; vendor: string; tier: PlayerTier; enabled?: boolean; note?: string | null; description?: string | null }
 export type UpdatePlayerBody = Partial<Omit<CreatePlayerBody, 'model'>>;
 export const PLAYERS_PATH = '/api/players';
 export const ADMIN_PLAYERS_PATH = '/api/admin/players';

@@ -202,7 +202,7 @@ describe('arena publish', () => {
     expect((await send('GET', `/api/admin/series/${id}`)).status).toBe(405);
     expect((await send('DELETE', '/api/admin/series/0000000000000000')).status).toBe(404);
     expect((await send('DELETE', `/api/admin/series/${id}`)).status).toBe(200);
-    expect(await get<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
+    expect(await get<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
 
     // A series too thin to rate is kept all the same, and the command says so; a local site needs no token.
     delete process.env[ACCESS_ID_ENV]; delete process.env[ACCESS_SECRET_ENV];

@@ -243,3 +243,8 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
   #done dd { margin-bottom: 8px; }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+
+/* Models with no rated series yet: listed like the standings, their places only tentative. */
+.unranked .pos { color: var(--dim); }
+.profile .about { font-size: 18px; margin: 0 0 16px; }
+.profile .modelid { font: 14px var(--mono); color: var(--dim); margin: 6px 0 16px; overflow-wrap: anywhere; }

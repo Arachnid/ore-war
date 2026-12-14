@@ -10,6 +10,8 @@
 // Ratings are never stored: they are a fold over those results, oldest first, so they cannot drift from the
 // match list, two matches ending together cannot race, and a change to the numbers below re-rates everything.
 
+import type { Player } from './api';
+
 /** The numbers of the system. `mu0`, `sigma0`: a model nobody has seen. `beta`: how much one match's result varies
  *  around skill. `tau`: uncertainty added before every match, so a rating never freezes. */
 export const RATING = {
@@ -149,6 +151,8 @@ export interface RatingChange {
   factions: string[];
   /** 0 best among the match's models; models that drew share one. */
   place: number;
+  /** Alone in first place, sharing it, or below it: what the table counts as a win, a draw and a loss. */
+  result: 'won' | 'drew' | 'lost';
   /** The other models in the match. */
   opponents: string[];
   before: number; after: number;
@@ -185,12 +189,13 @@ export function rateAll(matches: RatedMatch[]): Ratings {
     field.forEach((c, i) => {
       const row = rows[i], before = row.rating;
       Object.assign(row, after[i], { rating: shown(after[i]), spread: spread(after[i]), matches: row.matches + 1, lastPlayed: m.finished });
-      if (c.rank > best) row.losses++;
-      else if (atBest > 1) row.draws++;
+      const result = c.rank > best ? 'lost' : atBest > 1 ? 'drew' : 'won';
+      if (result === 'lost') row.losses++;
+      else if (result === 'drew') row.draws++;
       else row.wins++;
       changes.push({
         match: m.id, ...(m.series ? { series: m.series } : {}), finished: m.finished, model: c.model, factions: c.factions,
-        place: field.filter((o) => o.rank < c.rank).length,
+        place: field.filter((o) => o.rank < c.rank).length, result,
         opponents: field.filter((o) => o !== c).map((o) => o.model),
         before, after: row.rating, mu: row.mu, sigma: row.sigma,
       });
@@ -202,12 +207,62 @@ export function rateAll(matches: RatedMatch[]): Ratings {
   };
 }
 
+// ---- Tentative standings: models with no rated series yet ----
+
+/** The faction model of a scripted side. It plays in the tentative fold (a win over it says something), but it is not
+ *  a model, so no list shows it. */
+export const SCRIPTED = 'scripted';
+
+/** Whether a finished single match goes into the tentative standings: done, open to all, every place known, and no
+ *  custom endpoint (which answers as whatever its owner points it at). Not a rating: it is how a model with no rated
+ *  series yet is doing so far, and moves with every match. */
+export function tentativeCounts(m: { status: string; public: boolean; factions: { model?: string | null; place?: number | null }[] }): boolean {
+  return m.status === 'done' && eligible(m.factions, m.public) && m.factions.length > 1 && m.factions.every((f) => typeof f.place === 'number');
+}
+
+/** Both tables: `rated`, from what counts (pairs of rated series), and `tentative`, from those and the single matches
+ *  together. A model is ranked once it is in `rated`; until then it is listed by its tentative line. */
+export interface Standings { rated: Ratings; tentative: Ratings }
+
+/** `singles`: the finished single matches that pass tentativeCounts; `series`: seriesMatches of every series. */
+export function standingsOf(singles: RatedMatch[], series: RatedMatch[]): Standings {
+  return { rated: rateAll(series), tentative: rateAll([...singles, ...series]) };
+}
+
+/** The tentative lines of the models not yet ranked, best first, without the scripted side. */
+export function unranked(s: Standings): ModelRating[] {
+  const ranked = new Set(s.rated.table.map((m) => m.model));
+  return s.tentative.table.filter((m) => m.model !== SCRIPTED && !ranked.has(m.model));
+}
+
 // ---- The API (served by the Worker and the local stand-in) ----
 
-/** `GET /api/ratings`: the table, best first. */
-export interface RatingsPage { models: ModelRating[]; /** Rated matches behind the table. */ matches: number }
-/** `GET /api/ratings/model?name=<model>`: one model's line and its matches, newest first. 404 for a model with none. */
-export interface ModelRatingPage { model: ModelRating; /** Its position in the table, 1 best. */ position: number; history: RatingChange[] }
+/** `GET /api/ratings`: the table, best first, and below it the models not ranked yet. */
+export interface RatingsPage {
+  models: ModelRating[];
+  /** Rated matches behind the table. */
+  matches: number;
+  /** Models with no rated result yet, by their tentative line (single matches and series together), best first. */
+  unranked: ModelRating[];
+}
+/** `GET /api/ratings/model?name=<model>`: one model, ranked or not. 404 for a model that is neither a player nor in
+ *  any match that counts towards either table. */
+export interface ModelRatingPage {
+  /** Its rated line; null while it has no rated result. */
+  model: ModelRating | null;
+  /** Its position in the table, 1 best; null while unranked. */
+  position: number | null;
+  /** Its rated results (pairs of rated series), newest first. */
+  history: RatingChange[];
+  /** Its tentative line (single matches and series together); null with none. */
+  tentative: ModelRating | null;
+  /** While unranked, its place among the unranked models, 1 best; otherwise null. */
+  tentativePosition: number | null;
+  /** Its single matches, newest first, with what each did to the tentative line. */
+  matches: RatingChange[];
+  /** Its entry in the players table, when it has one (the Worker fills this in). */
+  player: Player | null;
+}
 /** `GET /api/matches/:id/ratings`: what the match did to each of its models; empty for a match that is not rated. */
 export interface MatchRatingsPage { changes: RatingChange[] }
 
@@ -219,13 +274,21 @@ export function seriesRatingsPage(r: Ratings, id: string): MatchRatingsPage {
 }
 export const matchRatingsPath = (id: string): string => `/api/matches/${id}/ratings`;
 
-export function ratingsPage(r: Ratings): RatingsPage {
-  return { models: r.table, matches: new Set(r.changes.map((c) => c.match)).size };
+export function ratingsPage(s: Standings): RatingsPage {
+  return { models: s.rated.table, matches: new Set(s.rated.changes.map((c) => c.match)).size, unranked: unranked(s) };
 }
-export function modelRatingPage(r: Ratings, model: string): ModelRatingPage | null {
-  const at = r.table.findIndex((m) => m.model === model);
-  if (at < 0) return null;
-  return { model: r.table[at], position: at + 1, history: r.changes.filter((c) => c.model === model).reverse() };
+export function modelRatingPage(s: Standings, model: string, player: Player | null = null): ModelRatingPage | null {
+  const at = s.rated.table.findIndex((m) => m.model === model);
+  const tentative = s.tentative.table.find((m) => m.model === model) ?? null;
+  if (at < 0 && !tentative && !player) return null;
+  const waiting = at < 0 ? unranked(s).findIndex((m) => m.model === model) : -1;
+  return {
+    model: at < 0 ? null : s.rated.table[at], position: at < 0 ? null : at + 1,
+    history: s.rated.changes.filter((c) => c.model === model).reverse(),
+    tentative, tentativePosition: waiting < 0 ? null : waiting + 1,
+    matches: s.tentative.changes.filter((c) => c.model === model && !c.series).reverse(),
+    player,
+  };
 }
 export function matchRatingsPage(r: Ratings, id: string): MatchRatingsPage {
   return { changes: r.changes.filter((c) => c.match === id) };

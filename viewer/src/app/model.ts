@@ -1,9 +1,10 @@
-// One model: its rating and uncertainty, a graph of both over its rated results, and those results. A result is one
-// pair of a rated series (single matches are not rated), so each links to its series.
+// One model, ranked or not: its name and a line about it, its rating (or, before any rated series, its tentative
+// line from single matches), a graph of that line, its rated results (pairs of rated series, each linking to its
+// series) and its single matches (each linking to its match report).
 import './fonts';
 import './app.css';
 import { spread } from '../../../src/server/ratings';
-import { ApiError, ROUTES, getModelRating, type ModelRatingPage, type RatingChange } from './api';
+import { ApiError, ROUTES, getModelRating, listPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
 import { $, h } from './dom';
 
@@ -17,13 +18,17 @@ function svg(tag: string, attrs: Record<string, string | number>, text?: string)
   return el;
 }
 
-function drawGraph(page: ModelRatingPage): void {
-  const oldestFirst = [...page.history].reverse();
+/** The graph of a line over its changes, newest first as the API gives them; hidden with none. */
+function drawGraph(changes: RatingChange[], tentative: boolean): void {
+  const oldestFirst = [...changes].reverse();
+  $('graph-box').hidden = oldestFirst.length === 0;
+  $('graph-title').textContent = tentative ? 'Tentative rating' : 'Rating';
   const chart = ratingChart(oldestFirst.map((c) => ({ rating: c.after, spread: spread(c) })));
   const graph = $('graph') as unknown as SVGSVGElement;
   graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
   const first = oldestFirst[0], last = oldestFirst[oldestFirst.length - 1];
-  graph.setAttribute('aria-label', first ? `Rating from ${first.after} to ${last.after} over ${oldestFirst.length} rated ${oldestFirst.length === 1 ? 'result' : 'results'}, with its uncertainty` : 'No rated results');
+  const n = oldestFirst.length, what = tentative ? (n === 1 ? 'match' : 'matches') : (n === 1 ? 'rated result' : 'rated results');
+  graph.setAttribute('aria-label', first ? `${tentative ? 'Tentative rating' : 'Rating'} from ${first.after} to ${last.after} over ${n} ${what}, with its uncertainty` : 'No results');
   graph.replaceChildren(
     ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, String(r.rating))]),
     svg('polygon', { points: chart.band, fill: '#ffd23f', opacity: 0.4 }),
@@ -32,32 +37,61 @@ function drawGraph(page: ModelRatingPage): void {
   );
 }
 
-function historyRow(c: RatingChange): HTMLElement {
-  const date = new Date(c.finished), delta = c.after - c.before;
-  // A result from a series is a pair of setups, not a match: it opens the series.
-  const href = c.series ? ROUTES.series(String(c.series)) : ROUTES.watch(String(c.match));
-  return h('li', {}, h('a', { href, 'data-id': String(c.match) },
-    h('time', { class: 'when', datetime: Number.isNaN(date.getTime()) ? null : date.toISOString() }, Number.isNaN(date.getTime()) ? '' : dayText.format(date)),
-    h('span', {}, `v ${c.opponents.map(String).join(', ') || 'itself'}`, c.series ? h('span', { class: 'sub' }, `Series, as ${c.factions.map(String).join(', ')}`) : null),
-    h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${delta > 0 ? '+' : ''}${delta}`)));
+const when = (finished: number): HTMLElement => {
+  const date = new Date(finished), ok = !Number.isNaN(date.getTime());
+  return h('time', { class: 'when', datetime: ok ? date.toISOString() : null }, ok ? dayText.format(date) : '');
+};
+const deltaOf = (c: RatingChange): HTMLElement => {
+  const delta = c.after - c.before;
+  return h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${delta > 0 ? '+' : ''}${delta}`);
+};
+const against = (c: RatingChange, players: Player[]): string => `v ${c.opponents.map((o) => modelName(String(o), players)).join(', ') || 'itself'}`;
+
+/** A rated result: a pair of setups from a series, which it opens. */
+function historyRow(c: RatingChange, players: Player[]): HTMLElement {
+  const href = c.series ? ROUTES.series(String(c.series)) : ROUTES.report(String(c.match));
+  return h('li', {}, h('a', { href, 'data-id': String(c.match) }, when(c.finished),
+    h('span', {}, against(c, players), c.series ? h('span', { class: 'sub' }, `Series, as ${c.factions.map(String).join(', ')}`) : null),
+    deltaOf(c)));
+}
+
+const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew: 'Drew', lost: 'Lost' };
+
+/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. */
+function matchRow(c: RatingChange, players: Player[]): HTMLElement {
+  const word = RESULT_WORDS[c.result] ?? '';
+  return h('li', {}, h('a', { href: ROUTES.report(String(c.match)), 'data-id': String(c.match) }, when(c.finished),
+    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`)),
+    deltaOf(c)));
 }
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
-function show(page: ModelRatingPage): void {
-  const m = page.model, played = new Date(m.lastPlayed);
-  document.title = `Ore War: ${m.model}`;
-  $('kicker').textContent = `Model · rank ${page.position}`;
-  $('name').textContent = String(m.model);
-  $('rating').textContent = String(m.rating);
-  $('spread').textContent = `±${m.spread}`;
+function show(page: ModelRatingPage, id: string, players: Player[]): void {
+  const ranked = page.model, line = ranked ?? page.tentative;
+  const name = page.player?.label ?? modelName(id, players);
+  const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
+  document.title = `Ore War: ${name}`;
+  $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Unranked · tentative ${page.tentativePosition}` : 'Unranked';
+  $('name').textContent = name;
+  $('modelid').textContent = id;
+  const about = $('about');
+  about.textContent = page.player?.description ?? '';
+  about.hidden = !page.player?.description;
+  $('rating').textContent = line ? String(line.rating) : '–';
+  $('spread').textContent = line ? `±${line.spread}${ranked ? '' : ' · tentative'}` : 'No matches yet';
   $('facts').replaceChildren(
-    fact('Won, drawn, lost', `${m.wins}-${m.draws}-${m.losses}`),
-    fact('Rated results', String(m.matches)),
-    fact('Last played', Number.isNaN(played.getTime()) ? '–' : dayText.format(played)),
+    fact('Won, drawn, lost', line ? `${line.wins}-${line.draws}-${line.losses}` : '–'),
+    fact('Rated results', String(ranked?.matches ?? 0)),
+    fact('Matches', String(page.matches.length)),
+    fact('Last played', Number.isFinite(latest) ? dayText.format(new Date(latest)) : '–'),
   );
-  drawGraph(page);
-  $('history').replaceChildren(...page.history.map(historyRow));
+  // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
+  drawGraph(ranked ? page.history : page.matches, !ranked);
+  $('history-box').hidden = page.history.length === 0;
+  $('history').replaceChildren(...page.history.map((c) => historyRow(c, players)));
+  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players)));
+  $('matches-none').hidden = page.matches.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;
 }
@@ -68,8 +102,11 @@ async function load(): Promise<void> {
   const standings = h('a', { class: 'button', href: ROUTES.home }, 'See the standings');
   if (!name) { state.replaceChildren(h('p', {}, 'No model named.'), standings); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
-  try { show(await getModelRating(name)); } catch (e) {
-    if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No rated results for this model.'), standings); return; }
+  try {
+    const [page, players] = await Promise.all([getModelRating(name), listPlayers().catch((): Player[] => [])]);
+    show(page, name, players);
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void load(); });
     state.className = 'state bad';

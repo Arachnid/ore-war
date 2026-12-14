@@ -1,7 +1,7 @@
 // The front page: the standings, what is on air, and the latest results.
 import './fonts';
 import './app.css';
-import { ROUTES, listMatches, listRatings, type MatchInfo, type ModelRating } from './api';
+import { ROUTES, listMatches, listPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
 import { matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
@@ -9,13 +9,24 @@ import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
 
-function standingRow(m: ModelRating, i: number): HTMLElement {
+function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
   return h('tr', {},
     h('td', { class: 'pos' }, String(i + 1)),
-    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, String(m.model))),
+    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, modelName(String(m.model), players))),
     h('td', { class: 'num rating' }, String(m.rating), ' ', h('small', {}, `±${m.spread}`)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
     h('td', { class: 'num hm' }, String(m.matches)),
+  );
+}
+
+/** A model with no rated series yet: its tentative place and line, or dashes for a player that has not played. */
+function unrankedRow(m: ModelRating | null, model: string, i: number, players: Player[]): HTMLElement {
+  return h('tr', {},
+    h('td', { class: 'pos' }, m ? String(i + 1) : '–'),
+    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players))),
+    h('td', { class: 'num rating' }, m ? String(m.rating) : '–', m ? ' ' : '', m ? h('small', {}, `±${m.spread}`) : null),
+    h('td', { class: 'num' }, m ? `${m.wins}-${m.draws}-${m.losses}` : '–'),
+    h('td', { class: 'num hm' }, m ? String(m.matches) : '0'),
   );
 }
 
@@ -38,15 +49,22 @@ function failed(box: HTMLElement, what: string, e: unknown, again: () => void): 
 }
 
 async function standings(): Promise<void> {
-  const box = $('standings-state'), table = $('standings'), note = $('standings-note');
+  const box = $('standings-state'), table = $('standings'), note = $('standings-note'), waiting = $('unranked-box');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading standings…'));
   try {
-    const page = await listRatings();
-    $('standings-rows').replaceChildren(...page.models.map(standingRow));
+    // The players only lend names and fill in those that have not played: without them the ids stand.
+    const [page, players] = await Promise.all([listRatings(), listPlayers().catch((): Player[] => [])]);
+    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, i, players)));
     table.hidden = note.hidden = page.models.length === 0;
     box.hidden = page.models.length > 0;
     if (!page.models.length) box.replaceChildren(h('p', {}, 'No rated series yet.'));
-  } catch (e) { table.hidden = note.hidden = true; failed(box, 'the standings', e, () => { void standings(); }); }
+    const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
+    const idle = players.filter((p) => !listed.has(p.model));
+    $('unranked-rows').replaceChildren(
+      ...page.unranked.map((m, i) => unrankedRow(m, String(m.model), i, players)),
+      ...idle.map((p, i) => unrankedRow(null, p.model, page.unranked.length + i, players)));
+    waiting.hidden = page.unranked.length + idle.length === 0;
+  } catch (e) { table.hidden = note.hidden = waiting.hidden = true; failed(box, 'the standings', e, () => { void standings(); }); }
 }
 
 function onAir(m: MatchInfo | undefined): void {
