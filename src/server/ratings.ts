@@ -84,9 +84,10 @@ export const RATE_SINGLE_MATCHES: boolean = true;
 export function eligible(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return isPublic && factions.every((f) => !f.model?.startsWith('custom-'));
 }
-/** Whether a new match can count: when single matches are rated and it is eligible. */
+/** Whether a new match can count: when single matches are rated, it is eligible, and every side is a model (a
+ *  scripted side is the examples, not a contestant: such matches are tests and demos). */
 export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
-  return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
+  return RATE_SINGLE_MATCHES && eligible(factions, isPublic) && factions.every((f) => !!f.model);
 }
 /** Whether a match that could count does, now that it is over: it finished with a result, nobody stopped it
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine), and it is

@@ -26,12 +26,15 @@ const ratedColumn = async (id: string) => (await E.DB.prepare('SELECT rated FROM
 const page = async <T>(path: string): Promise<T> => (await (await get(path)).json()) as T;
 
 describe('model ratings', () => {
-  it('a finished public single match is rated, a match stopped at its spend cap too, and moves the table', async () => {
+  it('a finished public single match between models is rated, a match stopped at its spend cap too, and moves the table', async () => {
     const won = await played([OPUS, SONNET], [0, 1]);
-    const four = await played([SONNET, OPUS, SCRIPTED], [1, 0, 2]);
+    const four = await played([SONNET, OPUS], [1, 0]);
     const capped = await played([OPUS, SONNET], [1, 0], {}, { stopped: 'spend-cap' });
     expect([won.rated, four.rated, capped.rated]).toEqual([true, true, true]);
     expect(await Promise.all([won, four, capped].map((m) => ratedColumn(m.id)))).toEqual([1, 1, 1]);
+    // One with a scripted side is a test or a demo: not rated, though the tentative line still plays it.
+    const demo = await played([OPUS, SCRIPTED], [0, 1]);
+    expect(demo.rated).toBe(false);
     const live = await create({ factions: [OPUS, SONNET] });
     expect((await info(live.id)).rated).toBe(true); // may count, once it ends
 
@@ -48,9 +51,9 @@ describe('model ratings', () => {
     const opus = await page<ModelRatingPage>('/api/ratings/model?name=claude-opus-5');
     expect(opus.commentated).toEqual([four.id]);
     expect([opus.model?.model, opus.position]).toEqual(['claude-opus-5', 1]);
-    expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
+    expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[demo.id, 'won'], [capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
     // What it spent, over its finished matches: the model page shows it per match.
-    expect(opus.spend).toEqual({ matches: 3, calls: 30, input: 3000, output: 300, usd: expect.closeTo(0.3), priced: 3 });
+    expect(opus.spend).toEqual({ matches: 4, calls: 40, input: 4000, output: 400, usd: expect.closeTo(0.4), priced: 4 });
   });
 
   it('a match stopped by hand is not rated', async () => {

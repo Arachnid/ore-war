@@ -99,8 +99,9 @@ describe('the number shown', () => {
 describe('which matches count', () => {
   it('single matches count, as series do, when they are eligible', () => {
     expect(RATE_SINGLE_MATCHES).toBe(true);
-    expect(rateable([{}, {}], true)).toBe(true);
-    expect(rateable([{}, {}], false)).toBe(false);
+    expect(rateable([{ model: 'a/x' }, { model: 'b/y' }], true)).toBe(true);
+    expect(rateable([{ model: 'a/x' }, { model: 'b/y' }], false)).toBe(false);
+    expect(rateable([{ model: 'a/x' }, {}], true)).toBe(false); // a scripted side
     expect(rateable([{}, { model: 'custom-lab/some-model' }], true)).toBe(false);
   });
 
