@@ -1,6 +1,7 @@
 import { parseReplay } from '../../src/replay/reader';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
+import { GameSound } from './sound';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { Bubbles } from './bubbles';
@@ -157,6 +158,14 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   scene.onFrame(() => agents.flush());
   const bubbles = new Bubbles(model, controller, scene, feed, document.getElementById('stage')!);
   scene.onFrame(() => bubbles.flush());
+  // The game's sound (sound.ts): live, what each frame passed; for a video (?record), noted against the cut's clock.
+  const sound = new GameSound(model);
+  document.getElementById('agents-toggle')?.after(sound.button);
+  if (params.get('record') !== null) sound.record();
+  scene.onFrame(() => {
+    const s = controller.state, cut = (window as unknown as { __cut?: { ms?: number } }).__cut;
+    sound.frame(s.playing ? controller.time : s.tick, s.playing, s.speed, scene.ear(), (x, y) => scene.audible(x, y), cut?.ms);
+  });
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);
   if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);
@@ -187,7 +196,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const record = params.get('record') === '1' || params.get('record') === 'wait';
   const frame = record ? null : new Frame(model, controller, scene, params);
   if (session) frame?.attach(null, false); // a match in progress has no cut yet
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, bubbles, notes, sight: scene.sight, live: session ?? null, frame, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, bubbles, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
 }
 
 async function load(url: string): Promise<void> {

@@ -593,11 +593,11 @@ async function view(args: string[], flags: Record<string, string>, log: Log): Pr
 
 /** Record a cut as a video (src/commentary/render.ts). */
 async function renderCut(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
-  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--mp4 [file.mp4]] [--dist <dir>]');
+  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--sound false] [--mp4 [file.mp4]] [--dist <dir>]');
   const size = (name: string) => (flags[name] !== undefined ? int(flags[name], `--${name}`) : undefined);
   // --mp4 alone: beside the video, under the same name.
   const mp4 = flags.mp4 === undefined ? undefined : flags.mp4 || flags.out.replace(/\.webm$/i, '') + '.mp4';
-  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, dist: flags.dist }, log);
+  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, sound: flags.sound !== 'false', dist: flags.dist }, log);
   return 0;
 }
 

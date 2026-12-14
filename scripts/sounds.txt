@@ -1,0 +1,16 @@
+gun_laser|0.7|0|Short sci-fi laser zap fired from a small robot turret, punchy, bright, dry, no reverb, single shot
+gun_plasma|0.8|0|Single plasma cannon shot from a small robot, deep electric whump, dry, no reverb
+gun_rail|0.7|0|Single railgun shot, sharp metallic crack with electric whine, short, dry
+gun_cannon|0.7|0|Single small autocannon shot from a toy-sized tank, punchy pop with mechanical clack, dry
+impact|0.6|0|Small projectile hitting a metal robot hull, metallic ping and spark crackle, short, dry
+explode_bot|2.5|0|Small robot exploding, punchy blast with metal debris clattering on the ground, crackling fire tail
+explode_base|4|0|Large armored base structure hit by a big explosion, deep boom, heavy metal groan, debris raining down
+base_hit|1.5|0|Heavy armored metal bunker hit by gunfire, deep metallic clang with ringing resonance
+chop|0.6|0|Laser bolt hitting a tree trunk, wood crack and splinters, short, dry
+tree_fall|3|0|Tree creaking then crashing down onto grass, branches snapping, leaves rustling
+mine_ore|0.8|0|Small mining robot drill biting into rock ore, short gritty burst, stones trickling
+mine_crystal|0.8|0|Mining a glowing crystal, glassy chime with a crystalline crack, short
+build|1.8|0|Small robot being assembled and powering up, servo whir, clank, rising electronic chirp
+amb_meadow|20|1|Calm meadow ambience, gentle wind through grass, distant birds, light insects, no music
+amb_frost|20|1|Frozen tundra ambience, cold howling wind, icy crackles, no music
+amb_mesa|20|1|Hot desert mesa ambience, dry wind, distant cicadas, no music

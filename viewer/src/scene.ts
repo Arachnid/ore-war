@@ -615,6 +615,17 @@ export class Scene {
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
   }
 
+  /** Where the camera looks and how many cells the screen is across: where sounds are heard from (sound.ts). */
+  ear(): { x: number; y: number; across: number } {
+    const c = this.ctl.state.camera;
+    return { x: c.x, y: c.y, across: this.screen.width / (CELL * c.zoom) };
+  }
+  /** Can the view shown hear what happens in this cell? In the truth, everywhere; in a faction's view, what it sees. */
+  audible(x: number, y: number): boolean {
+    const now = this.seen;
+    return now.faction === null || !!now.sight?.visible[y * this.model.map.width + x];
+  }
+
   /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
   /** Is the glow pass on (bloom.ts)? */
   bloomOn(): boolean { return this.bloom !== null; }
