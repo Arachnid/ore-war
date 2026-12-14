@@ -104,6 +104,25 @@ describe('simulateMatch', () => {
     expect(lost).toMatch(/^YOU LOST: your base fell at tick/);
   });
 
+  it('reports, by design, shots ordered that never went off', async () => {
+    const lib = await Library.withExamples();
+    // Test match 3: defenders fired from beyond their guns' reach all match long and did no damage.
+    await lib.save('far', 'bot', { ...lib.designs.get('raider')!.parts! }, `export function tick(): void {
+      const n = scan();
+      for (let i = 0; i < n; i++) if (seenKind(i) == BASE && seenFaction(i) != faction()) {
+        const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+        if (dx * dx + dy * dy <= 100) fire(seenId(i));
+      }
+      const d = pathDir(mapW() - 1 - baseX(), mapH() - 1 - baseY()); if (d >= 0) move(d);
+    }`);
+    const r = report(simulateMatch([side(lib, { base: null, blueprints: [], opening: [{ design: 'far' }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 300 }));
+    expect(r.factions[0].misfires['far: out of range']).toBeGreaterThan(0);
+    expect(r.factions[1].misfires).toEqual({});
+    expect(describeSimulation(r)).toMatch(/shots ordered that never went off .*: \d+ far: out of range/);
+    const quiet = report(simulateMatch([side(lib, { base: null, blueprints: [] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 50 }));
+    expect(describeSimulation(quiet)).not.toContain('never went off');
+  });
+
   it('reports traps, programs that stopped for good, running out of steps and log lines, by design', async () => {
     const lib = await Library.withExamples();
     await lib.save('crasher', 'bot', BASIC, `const a = new StaticArray<i32>(2); export function tick(): void { logi(7, now()); a[now() + 5] = 1; }`);

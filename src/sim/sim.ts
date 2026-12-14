@@ -151,6 +151,9 @@ export class Match {
    *  the tick record still shows it sent. Never set in play: only the analyst's counterfactual re-runs set it
    *  (src/commentary/analyst.ts). Not part of a snapshot or of the state hash. */
   drop: ((kind: 'tx' | 'touch', from: number, channelOrTo: number) => boolean) | null = null;
+  /** Told of every shot a bot ordered that did not go off for want of range or line of sight (the order is quietly
+   *  dropped in play). Set only by practice runs, to tell the agent; not part of a snapshot or of the state hash. */
+  missed: ((unit: number, why: 'range' | 'sight') => void) | null = null;
   /** A transmission from no unit, heard next tick. Only the test bench uses this. */
   injectTx(tx: Tx): void { this.injected.push(tx); }
   /** Hand a unit a touch packet as if unit `from` had sent it, wherever that stands: read the next time the
@@ -449,8 +452,8 @@ export class Match {
       const st = this.statsOf(u);
       const v = this.byId.get(id);
       if (!v || v === u || st.weaponRange === 0 || !this.canPay(u, st.weaponEnergy)) continue;
-      if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) continue;
-      if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) continue;
+      if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) { this.missed?.(u.id, 'range'); continue; }
+      if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { this.missed?.(u.id, 'sight'); continue; }
       this.draw(u, this.perWt(st.weaponEnergy));
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
