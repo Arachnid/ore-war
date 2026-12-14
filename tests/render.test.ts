@@ -152,6 +152,23 @@ describe('arena render', () => {
     // The cut moves between frames: the first shot plays 120 ticks in two seconds, so frames a second apart differ.
     const frame = (n: number) => execFileSync('ffmpeg', ['-v', 'error', '-i', mp4, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { maxBuffer: 1 << 24 });
     expect(frame(25).equals(frame(35))).toBe(false);
+    // Drawn in parts by several browsers at once (four, unless the machine has fewer cores), or in one: the same frames.
+    const one = join(video, 'one.mp4');
+    const single = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', join(video, 'one.webm'), '--mp4', one, '--width', '320', '--height', '180', '--fps', '10', '--parts', '1');
+    expect(single.code, single.said).toBe(0);
+    expect(single.said).toMatch(/81 frames at 10 a second/);
+    expect(single.said).not.toContain('browsers, each drawing a part');
+    const three = join(video, 'three.mp4');
+    const parted = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', join(video, 'three.webm'), '--mp4', three, '--width', '320', '--height', '180', '--fps', '10', '--parts', '3');
+    expect(parted.code, parted.said).toBe(0);
+    expect(parted.said).toContain('render: 3 browsers, each drawing a part of the cut');
+    expect(parted.said).toMatch(/81 frames at 10 a second/);
+    // The same pictures: each part goes to the frame before it and steps on from there, as the one browser does. What
+    // a seek cannot carry over (marks left on the ground) is too faint to see: well over 40 dB on every frame.
+    const psnr = spawnSync('ffmpeg', ['-v', 'info', '-i', three, '-i', one, '-lavfi', 'psnr', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    expect(Number(/min:([\d.]+|inf)/.exec(psnr)![1].replace('inf', '99'))).toBeGreaterThan(40);
+    const loudness = (file: string) => Number(/mean_volume: (-?[\d.]+) dB/.exec(spawnSync('ffmpeg', ['-v', 'info', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)![1]);
+    expect(Math.abs(loudness(three) - loudness(one))).toBeLessThan(0.5); // the game's sound from every part, not the first alone
   }, 300_000);
 
   it.runIf(ffmpeg && ffprobe)('lays the voiced lines on the video with --voice, as long as the cut', async () => {

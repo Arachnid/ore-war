@@ -142,7 +142,7 @@ export class GameSound {
   private last: number | null = null;
   private on: boolean;
   /** For a video: what each frame passed, against the cut's clock (milliseconds). */
-  private log: { ms: number; cue: Cue; gain: number; pan: number }[] | null = null;
+  private log: Note[] | null = null;
 
   constructor(private model: ReplayModel, private store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()) {
     this.on = store?.getItem('orewar.sound') !== 'off';
@@ -197,16 +197,22 @@ export class GameSound {
 
   /** How many sounds have been noted for the video: for tests. */
   get noted(): number { return this.log?.length ?? 0; }
+  /** The sounds noted for the video, each at its moment of the cut: for a video drawn in parts, one page for each. */
+  get notes(): Note[] { return [...(this.log ?? [])]; }
 
-  /** The noted sounds, over the sound of the place, as a 16-bit stereo WAV `ms` long, in base64: for a video. */
-  async track(ms: number): Promise<string> {
+  /** The noted sounds (or `notes`, as other pages noted them), over the sound of the place, as a 16-bit stereo WAV
+   *  `ms` long, in base64: for a video. */
+  async track(ms: number, notes: Note[] | null = this.log): Promise<string> {
     const rate = 44100, ctx = new OfflineAudioContext(2, Math.max(1, Math.ceil((rate * ms) / 1000)), rate);
     const out = master(ctx), clips = await load(ctx);
     start(ctx, out, clips.get(ambienceOf(this.model.map.biome)), 0, AMBIENCE_LEVEL, 0, 1, true);
-    for (const n of this.log ?? []) start(ctx, out, clips.get(clipOf(n.cue)), n.ms / 1000, n.gain, n.pan, rateOf(n.cue));
+    for (const n of notes ?? []) start(ctx, out, clips.get(clipOf(n.cue)), n.ms / 1000, n.gain, n.pan, rateOf(n.cue));
     return base64(wav(await ctx.startRendering()));
   }
 }
+
+/** A sound noted for a video: when in the cut (milliseconds), what, how loud and where from. */
+export interface Note { ms: number; cue: Cue; gain: number; pan: number }
 
 function safeStorage(): Storage | null { try { return localStorage; } catch { return null; } }
 
