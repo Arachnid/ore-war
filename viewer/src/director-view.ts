@@ -13,6 +13,7 @@ import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
 import { CutVoice } from './cut-voice';
+import { ICONS } from './icons';
 import type { ReplayModel } from './model';
 import { CELL, type Scene } from './scene';
 import { AHEAD_SECONDS } from './sight';
@@ -25,6 +26,8 @@ const STYLE = `
   #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
   #cut-bar button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; height: 26px; min-width: 64px; padding: 0 8px; cursor: pointer; }
   #cut-bar button:hover { background: #343c47; }
+  #cut-bar button.icon { display: grid; place-items: center; width: 34px; min-width: 0; height: 30px; padding: 0; color: #fff; }
+  #cut-bar button.icon[aria-pressed="false"] { color: var(--dim); }
   #cut-bar input { width: 180px; margin: 0; accent-color: var(--accent); }
   #cut-bar span { color: var(--dim); font-size: 12px; min-width: 150px; }
   #cut-caption .who { font-weight: 700; margin-right: 0.5em; }
@@ -45,6 +48,10 @@ const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.
 
 /** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. `ready` (with `record=wait`
  *  only): the cut is waiting for `__cutStart()`, and its first frame is drawn as it will be. */
+/** Where the listener's choice of captions is kept. */
+const CAPTIONS_KEY = 'orewar.captions';
+function readCaptions(): boolean { try { return localStorage.getItem(CAPTIONS_KEY) !== 'off'; } catch { return true; } }
+
 export interface CutProgress { done: boolean; shot: number; ms: number; total: number; error?: string; ready?: boolean }
 const publish = (cut: CutProgress) => { (window as unknown as { __cut: CutProgress }).__cut = cut; };
 
@@ -56,6 +63,10 @@ export class DirectorView {
   private captionKey = '';
   private bar = document.createElement('div');
   private playButton = document.createElement('button');
+  private captionsButton = document.createElement('button');
+  /** The listener's choice: captions shown (the default) or not. Kept for the next visit. A recording always has them. */
+  private captionsOn = readCaptions();
+  private shownPlay = '';
   private scrub = document.createElement('input');
   private label = document.createElement('span');
   /** The frame each followed unit is first on the map, so a shot from before it was built can look where it will be. */
@@ -91,18 +102,21 @@ export class DirectorView {
     this.bar.id = 'cut-bar';
     this.bar.setAttribute('role', 'group');
     this.bar.setAttribute('aria-label', 'The cut');
-    this.playButton.id = 'cut-play';
+    this.playButton.id = 'cut-play'; this.playButton.className = 'icon';
     this.playButton.addEventListener('click', () => director.toggle());
     const restart = document.createElement('button');
-    restart.id = 'cut-restart'; restart.textContent = 'Restart';
-    restart.title = 'Play the cut from its start';
+    restart.id = 'cut-restart'; restart.className = 'icon'; restart.innerHTML = ICONS.restart;
+    restart.title = 'Play the cut from its start'; restart.setAttribute('aria-label', 'Restart');
     restart.addEventListener('click', () => director.restart());
     this.scrub.id = 'cut-scrub'; this.scrub.type = 'range';
     this.scrub.min = '0'; this.scrub.max = String(director.file.shots.length - 1); this.scrub.step = '1';
     this.scrub.setAttribute('aria-label', 'Shot');
     this.scrub.addEventListener('input', () => director.seek(Number(this.scrub.value)));
     this.label.id = 'cut-where'; this.label.className = 'mono';
-    this.bar.append(this.playButton, restart, this.scrub, this.label);
+    this.captionsButton.id = 'cut-captions'; this.captionsButton.className = 'icon';
+    this.captionsButton.addEventListener('click', () => this.setCaptions(!this.captionsOn));
+    this.showCaptionsButton();
+    this.bar.append(this.playButton, restart, this.captionsButton, this.scrub, this.label);
     // Voices only where someone listens: a recording gets its soundtrack from the clips afterwards.
     const voiced = director.file.shots.some((s) => s.lines?.some((l) => l.audio));
     this.voice = voiceBase && voiced && !record ? new CutVoice(director.file, voiceBase) : null;
@@ -118,6 +132,22 @@ export class DirectorView {
     // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
     scene.beforeFrame(this.tick);
     this.frame();
+  }
+
+  /** Show or hide the captions, and remember the choice. */
+  setCaptions(on: boolean): void {
+    this.captionsOn = on;
+    try { localStorage.setItem(CAPTIONS_KEY, on ? 'on' : 'off'); } catch { /* storage refused: the choice lasts this visit */ }
+    this.showCaptionsButton();
+    this.caption.hidden = !this.director.state.caption || (!on && !this.record);
+  }
+
+  private showCaptionsButton(): void {
+    const b = this.captionsButton;
+    b.innerHTML = this.captionsOn ? ICONS.captionsOn : ICONS.captionsOff;
+    b.setAttribute('aria-pressed', String(this.captionsOn));
+    b.setAttribute('aria-label', 'Captions');
+    b.title = this.captionsOn ? 'Hide the captions' : 'Show the captions';
   }
 
   /** Start the cut. For a recording: as soon as the first frame's view (if it is a faction's) has been worked out. */
@@ -255,9 +285,14 @@ export class DirectorView {
       }
       this.caption.append(document.createTextNode(s.caption));
     }
-    this.caption.hidden = !s.caption;
-    this.playButton.textContent = s.playing ? 'Pause' : 'Play';
-    this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
+    this.caption.hidden = !s.caption || (!this.captionsOn && !this.record);
+    const play = s.playing ? 'pause' : s.done ? 'again' : 'play';
+    if (play !== this.shownPlay) {
+      this.shownPlay = play;
+      this.playButton.innerHTML = s.playing ? ICONS.pause : ICONS.play;
+      this.playButton.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
+      this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
+    }
     this.scrub.value = String(s.shot);
     this.label.textContent = `${s.phase === 'title' ? 'title' : `shot ${s.shot + 1} / ${this.director.file.shots.length}`} · ${clock(s.ms)} / ${clock(s.total)}`;
     this.bar.dataset.phase = s.phase;

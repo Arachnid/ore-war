@@ -18,6 +18,7 @@ import './frame.css';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
 import type { GameSound } from './sound';
+import { ICONS } from './icons';
 
 export type Layout = 'small' | 'full';
 export type Mode = 'commentary' | 'timeline';
@@ -35,13 +36,6 @@ const SMALL_SPEED = 4;
 const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
 /** Where the listener's choice of sound is kept (sound.ts keeps it under the same name). */
 const SOUND_KEY = 'orewar.sound';
-const SPEAKER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
-const ICONS = {
-  play: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>',
-  on: `${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
-  off: `${SPEAKER}<path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
-};
 function safeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null { try { return localStorage; } catch { return null; } }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
