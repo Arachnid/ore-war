@@ -655,10 +655,16 @@ describe('arena commentate', () => {
     writeFileSync(notesPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: 'S', notes: [{ id: 1, ...NOTE }] }));
     writeFileSync(shotsPath, JSON.stringify({ version: 1, replay: digest, author: 'hand', title: 'T', shots: [SHOT] }));
     try {
-      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out));
+      const formPath = join(dir, 'form.json');
+      writeFileSync(formPath, JSON.stringify([{ faction: 'Red', model: 'scripted', played: 3, won: 2, recent: [], meetings: [] }]));
+      const r = await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out, '--form', formPath));
       expect(r.code).toBe(1);
       expect(r.out).toContain(`writers' room: the model did not hand in a script  ->  ${out}.writers.json`);
       expect(existsSync(out)).toBe(false);
+      // The form guide went to the writers.
+      expect(JSON.stringify(api.calls[0].body)).toContain('Red (scripted): 3 matches before this one, 2 won.');
+      writeFileSync(formPath, JSON.stringify({ not: 'a list' }));
+      expect((await withKey(() => cli('script', replayPath, '--notes', notesPath, '--shots', shotsPath, '--config', cfg, '--out', out, '--form', formPath))).out).toContain('no usable form guide in it');
     } finally { api.close(); }
   });
 

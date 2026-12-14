@@ -13,6 +13,7 @@ import { HARNESS } from '../config';
 import type { Block, ModelAdapter, Msg, ToolDef } from '../harness/adapters/types';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { Replay } from '../replay/format';
+import { formText, type Form } from './form';
 import type { Note, NotesFile } from './notes';
 import { LINE_TIMING, SHOT_LIMITS, playMs, spoken, type CastMember, type Line, type ShotsFile } from './shots';
 
@@ -23,6 +24,8 @@ export interface WritersOptions {
   cast?: CastMember[];
   /** Extra direction from whoever ordered the commentary. */
   instructions?: string;
+  /** What each contestant brings from earlier matches (form.ts). */
+  form?: Form[];
   maxTokens?: number;
 }
 export interface WritersResult {
@@ -70,8 +73,8 @@ const noteTick = (n: Note) => n.tick;
 export function coldOpen(file: ShotsFile): boolean { return file.shots.length > 1 && file.shots[0].from > file.shots[1].to; }
 
 /** The writers' prompt. */
-export function writersPrompt(o: { replay: Replay; notes: NotesFile; shots: ShotsFile; cast: CastMember[]; instructions?: string }): string {
-  const h = o.replay.header, cast = o.cast, cold = coldOpen(o.shots);
+export function writersPrompt(o: { replay: Replay; notes: NotesFile; shots: ShotsFile; cast: CastMember[]; instructions?: string; form?: Form[] }): string {
+  const h = o.replay.header, cast = o.cast, cold = coldOpen(o.shots), form = formText(o.form ?? []);
   const s: string[] = [];
   s.push(`You are the writers' room for Ore War, a strategy game played between AI agents, and you write the spoken commentary of a short film of one match. The match has been studied already: the findings are the notes below, each checked against the record and marked with how sure it is, and the film is the cut below, a list of shots with what each shows. You write what the commentators say over it. A speech service will speak your lines, and they are shown as captions.
 
@@ -85,7 +88,7 @@ Write them as two people who know each other well, watching together: they react
 
   s.push(`# Rules
 
-1. Facts come from the notes and nowhere else. Each line names in "notes" the notes it rests on. A note marked inferred or guess is said as a reading ("looks like", "my guess is"), never as fact. Do not invent numbers, names, motives or events. A line of pure reaction ("Oh, that's going to hurt.") may name no note.
+1. Facts come from the notes and nowhere else. Each line names in "notes" the notes it rests on. A note marked inferred or guess is said as a reading ("looks like", "my guess is"), never as fact. Do not invent numbers, names, motives or events. A line of pure reaction ("Oh, that's going to hurt.") may name no note.${form ? ' So may a line that rests only on the form guide (what the contestants did before this match): that is known before the match starts, so any shot may use it. It is good for the opening and for callbacks ("just like last time"), but this match is the story.' : ''}
 2. No spoilers. The commentators are watching the match unfold. A line over a shot may rest only on the notes listed as known by that shot (notes about ticks it has reached), and must not hint at how things turn out later. ${cold ? 'The exception is shot 1, the cold open, which shows a moment from late in the match before the film goes back to the start: its lines may say what is on screen and tease ("how did it come to this?"), but must not explain how it came about.' : ''} You know how the match ends; they don't yet. Setups are fine ("keep an eye on that stockpile"), payoffs come when the film reaches them.
 3. Timing. Each shot below says how long it is on screen. Speech runs at about ${Math.round(1000 / LINE_TIMING.msPerChar)} characters a second, with a short pause between lines. Write about as much as fits; a shot whose lines run longer is slowed to fit, which is fine for a little (up to half as long again) and bad for a lot. A fast shot of the build-up wants a line or two; a decisive fight can carry an exchange. A shot may be left silent: give it no lines.
 4. Lines are short, spoken English: mostly under 150 characters, never over ${SHOT_LIMITS.line}. Use faction names (${h.factions.map((f) => clip(f.name, 30)).join(', ')}), not numbers; a unit by what it is ("red's last guard"), not its id. No stage directions in the words; for delivery you may put a voice direction in square brackets at the start of a line, such as [excited], [laughs], [sighs], [whispers], [incredulous], and only where it earns it.
@@ -95,6 +98,7 @@ Write them as two people who know each other well, watching together: they react
   s.push(`# The match
 
 Map "${clip(h.map.name, 40)}", ${h.map.width} by ${h.map.height} cells. Factions: ${h.factions.map((f, i) => `${i} ${clip(f.name, 40)} (${clip(f.model, 60)})`).join(', ')}. The record has ticks 0 to ${o.replay.ticks.length - 1}.`);
+  if (form) s.push(`# Form coming in\n\nWhat the contestants did before this match, from this site's records. Results and notes from earlier matches are facts about those matches, not this one.\n\n${form}`);
 
   s.push(`# The notes
 
@@ -161,7 +165,7 @@ export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, 
 /** Write the cut's spoken lines. Throws only on a bad argument; a model that fails ends with `error` set. */
 export async function writeLines(o: WritersOptions): Promise<WritersResult> {
   const cast = o.cast ?? HARNESS.commentary.cast.map((c) => ({ ...c }));
-  const system = writersPrompt({ replay: o.replay, notes: o.notes, shots: o.shots, cast, instructions: o.instructions });
+  const system = writersPrompt({ replay: o.replay, notes: o.notes, shots: o.shots, cast, instructions: o.instructions, form: o.form });
   const usage = noUsage(), price = o.price ?? PRICES[o.model], transcript: Msg[] = [];
   const messages: Msg[] = [{ role: 'user', content: [{ type: 'text', text: 'Here is the cut. Write the script and hand it in with write_script.' }] }];
   transcript.push(...messages);
