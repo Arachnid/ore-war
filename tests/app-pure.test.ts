@@ -46,6 +46,7 @@ describe('gallery figures', () => {
     expect(spendTotal(spend(1, 2.5))).toEqual({ usd: 3.5, partial: false });
     expect(spendTotal(spend(1, null))).toEqual({ usd: 1, partial: true });
     expect(spendTotal(spend(0, 0))).toEqual({ usd: 0, partial: false });
+    expect(spendTotal(spend(0.72, -0.09))).toEqual({ usd: 0.72, partial: true }); // a miscount below nothing is not taken off
     expect(spendTotal(undefined).usd).toBeNull();
     expect(spendTotal(null).usd).toBeNull();
     expect(spendTotal(spend(null)).usd).toBeNull();

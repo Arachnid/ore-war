@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_HOST, AI_URL, aiFetch, type AiEnv } from '../src/ai';
+import { AI_HOST, AI_URL, aiFetch, usageOf, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -147,5 +147,15 @@ describe('who may start a match that spends AI credits', () => {
     expect((await post('/api/matches', matchBody({ factions: scripted.factions }))).status).toBe(201);
     expect((await post('/api/admin/matches', matchBody())).status).toBe(201);
     expect((await app.fetch(new Request(`${BASE}/api/admin/matches`, { headers: await asAdmin() }))).status).toBe(405);
+  });
+});
+
+describe('token counts of a completion', () => {
+  it('counts every prompt token as input, cached or not', () => {
+    expect(usageOf({ usage: { prompt_tokens: 100, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 80 } } })).toEqual({ input: 100, output: 7, cacheRead: 80, cacheWrite: 0 });
+  });
+  it('adds the cached part back when the provider left it out of prompt_tokens', () => {
+    expect(usageOf({ usage: { prompt_tokens: 3, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 50_000, cache_write_tokens: 2_000 } } })).toEqual({ input: 52_003, output: 7, cacheRead: 50_000, cacheWrite: 2_000 });
+    expect(usageOf({})).toBeNull();
   });
 });
