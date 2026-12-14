@@ -198,13 +198,32 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
 }
 
 /** A voiced line's clip (studio.ts). Its folder is stamped with the voicing, so a clip never changes: kept a year. */
-async function voiceClip(env: Env, id: string, clip: string): Promise<Response> {
+/** One `bytes=a-b`, `a-` or `-n` range of a file of `size` bytes, inclusive; null when none was asked for (or more
+ *  than one, which is answered whole); 'bad' when it lies outside the file. */
+export function rangeOf(header: string | null, size: number): { start: number; end: number } | null | 'bad' {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start: number, end: number;
+  if (m[1] === '') { const n = Number(m[2]); if (n === 0) return 'bad'; start = Math.max(0, size - n); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start >= size || end < start) return 'bad';
+  return { start, end };
+}
+
+async function voiceClip(request: Request, env: Env, id: string, clip: string): Promise<Response> {
   if (!CLIP.test(clip)) return fail(404, 'no such clip');
   const row = await rowOf(env, id);
   if (!row?.voice_prefix) return fail(404, row ? 'this match has no voiced commentary' : 'no such match');
   const object = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`);
   if (!object) return fail(404, 'no such clip');
-  return new Response(object.body, { headers: { 'content-type': 'audio/mpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' } });
+  // Ranges, so that a browser can seek in a clip it has not yet loaded whole.
+  const headers = { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' };
+  const asked = rangeOf(request.headers.get('range'), object.size);
+  if (asked === 'bad') return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${object.size}` } });
+  if (!asked) return new Response(object.body, { headers: { ...headers, 'content-length': String(object.size) } });
+  const part = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`, { range: { offset: asked.start, length: asked.end - asked.start + 1 } });
+  if (!part) return fail(404, 'no such clip');
+  return new Response(part.body, { status: 206, headers: { ...headers, 'content-length': String(asked.end - asked.start + 1), 'content-range': `bytes ${asked.start}-${asked.end}/${object.size}` } });
 }
 
 /** A cut's video (studio.ts), with ranges so a player can seek in it. `?download=1` asks the browser to save it. */
@@ -429,7 +448,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
-  if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(env, clip[1], clip[2]) : fail(404, 'no such match');
+  if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;
