@@ -113,6 +113,8 @@ describe('dev-box factions', () => {
     expect(s.runner.phase).toBe('done');
     // The setup turn came first, with prep's rules and its practice runs.
     expect(box.prompts[0]).toContain('this is your setup turn');
+    // Its first wake-up then says plainly that the match has begun, at the commit it plays.
+    expect(box.prompts[1]).toContain(`The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
     expect(box.prompts[0]).toContain('`match/m1`');
     expect(box.said[0]).toMatch(/^Practice match 1 against mirror/);
     // Then the match, with its own rules first as ever.

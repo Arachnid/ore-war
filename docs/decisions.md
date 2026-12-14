@@ -24,6 +24,9 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-14: the first wake-up after a setup turn says the match has begun (test match 3)
+Kimi K3.1 Pro's setup turn ran out of time; its first wake-up read like more of the same turn, and it went on preparing (editing designs, practising) instead of playing. That wake-up now opens with: "Your setup turn is over[: its time ran out]. The match has begun, playing your setup at commit X. From now on you are woken every 100 ticks, with the match's budget of N `orewar` commands a wake-up, not prep's." (`OutsideAgent` option `opening`, set by the runner after a setup turn; later wake-ups are unchanged.)
+
 ## 2026-12-14: a dev-box match's time limit leaves room for setup and debriefs
 The room's wall-clock limit (`WALL_CLOCK_LIMIT_S`, 90 minutes) was set for the built-in loop. A dev-box match of 3,000 ticks has 30 wake-ups of up to 180 s each, which alone fill it, and a new player's setup turn (10 minutes) and the debriefs (5 minutes) run outside the ticks; test match 3 took 10 minutes for 300 ticks at first. A match with a dev box now gets `setupMs + debriefMs` more (`devBoxAllowanceMs`, cloud/src/room.ts), and the runner Container's own backstop lifetime grows by the same. Every dev-box match gets it, since which player is new is known only after its box boots.
 

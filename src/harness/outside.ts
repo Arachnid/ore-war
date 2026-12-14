@@ -29,6 +29,8 @@ export interface OutsideAgentOptions {
   endGraceMs?: number;
   /** The rules (the built-in loop's system prompt). Sent ahead of the first wake-up's report, and served to `orewar rules`. */
   system?: string;
+  /** Said once, between the rules and the first wake-up's report: what came before the match, such as a setup turn. */
+  opening?: string;
 }
 
 export class OutsideAgent implements Agent {
@@ -50,7 +52,8 @@ export class OutsideAgent implements Agent {
     this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
     let r: HarnessTurn;
     // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
-    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${obs.text}` : obs.text;
+    const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
+    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
     try { r = await this.o.harness.turn(prompt, stop.signal); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
