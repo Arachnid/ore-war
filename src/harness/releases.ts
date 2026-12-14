@@ -78,6 +78,12 @@ export const RELEASES: Release[] = [
       'Flashing has a battery gate: only a bot whose battery holds at most 50% of what it can hold can be flashed, checked on every tick of the count. A bot that has been firing or running hard is open to boarding; one that keeps its battery above half cannot be boarded, but fires less. `flash()` returns -2 while the target is too charged (it still costs you nothing that tick), and the new `seenCharge(i)` (after `scan()`) gives how full any seen bot\'s battery is, as a percentage, yours or another faction\'s. Your wake-up report\'s table of other factions\' units in sight now has the same figure in a "charge %" column (your base program\'s scan() has seenCharge too). If your bots board, or fear boarders, check your programs against this.',
     ],
   },
+  {
+    version: 10, date: '2026-12-14 22:36',
+    notes: [
+      'Level 3 armour now gives 70 hp (was 80). Its price and the level 3 weapon are unchanged. A fighter with both is still the best bot for its cost, but an early attack can now beat a side that waits for its crystal fighters; check any plan that counts on them.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -88,7 +94,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'b4731cbd6ee0396d';
+export const AGENT_FINGERPRINT = 'a9600911997a39b5';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

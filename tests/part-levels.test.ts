@@ -36,14 +36,17 @@ describe('armour levels', () => {
     expect(Math.min(...wins), `armour 1 v 2: small ${r.small}, massed ${r.massed}`).toBeGreaterThanOrEqual(8);
   }, 600_000);
 
-  // Better bot for bot, not out of proportion (Nick, 2026-12-14): worth buying when a crystal costs about an ore to
-  // fetch, a loss when it costs three.
-  it('the crystal level wins massed fights against level 2 at 1 ore a crystal, and loses them at 3', async () => {
-    const cheap = await bothSizes({ ...REAL, armour: 2 }, { ...REAL, armour: 3 }, 1, 10);
-    expect(cheap.massed[1], `massed ${cheap.massed}`).toBeGreaterThanOrEqual(7);
+  // Better bot for bot, not out of proportion (Nick, 2026-12-14). Since armour 3 went to 70 hp (third balance review),
+  // the crystal fighter as a whole (armour 3 and weapon 3) holds its own against level 2 when a crystal costs about an
+  // ore to fetch, and loses outright at two: in whole games crystal still pays, because it is extra to the ore a side
+  // mines (scripted strategies: tech with crystal beat the same without 0.62), but it no longer wins every fight.
+  it('the crystal fighter holds its own against level 2 at 1 ore a crystal, and loses at 2', async () => {
+    const two = { ...REAL, armour: 2, weapon: 2 }, three = { ...REAL, armour: 3, weapon: 3 };
+    const cheap = await bothSizes(two, three, 1, 10);
     expect(cheap.small[1], `small ${cheap.small}`).toBeGreaterThanOrEqual(3);
-    const dear = (await partDuels({ ...REAL, armour: 2 }, { ...REAL, armour: 3 }, 1500, 10, 3)).wins;
-    expect(dear[1], `massed at 3 ore a crystal ${dear}`).toBeLessThanOrEqual(2);
+    expect(cheap.massed[1], `massed ${cheap.massed}`).toBeGreaterThanOrEqual(3);
+    const dear = (await partDuels(two, three, 1500, 10, 2)).wins;
+    expect(dear[1], `massed at 2 ore a crystal ${dear}`).toBeLessThanOrEqual(2);
   }, 600_000);
 
   it('each level adds hit points; only the top one takes crystal, and adds less than level 2 again', () => {

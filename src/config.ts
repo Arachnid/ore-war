@@ -104,8 +104,11 @@ export const PARTS = {
   // staple), better per bot than level 2 but not out of proportion (Nick, 2026-12-14, after a sample match that three
   // heavies decided): a raider with both is worth about 1.75 to 2 ore-only raiders in a fight, against about 3.5 at
   // 120 hp and 12 damage, so a crystal pays for itself when it is worth about 1.5 to 2 ore. Level 0 armour is for bots
-  // not meant to fight.
-  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 80] },
+  // not meant to fight. Armour 3 went 80 -> 70 hp after the third balance review (2026-12-14): in whole scripted games
+  // between competent strategies, crystal tech at 80 hp beat every ore-only strategy (mean 0.73, no answer above 0.44);
+  // at 70 it averages about 0.59, still beats the same strategy without crystal 0.62, and an early rush beats it 0.59.
+  // Cutting the crystal gun instead (7 -> 6 damage, or 375 Wt a shot) made going for crystal a mistake (0.28-0.31).
+  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 70] },
   // weapon: levels 1 and 2 hit alike; level 2 buys reach and fires a little more often on the same power. Level 3, the
   // crystal gun, hits 40% harder and fires a little faster, at level 2's reach (so it cannot outrange a base).
   weapon: { min: 0, cost: [0, 35, 60, 70], crystal: [0, 0, 0, 50], range: [0, 2, 3, 3], damage: [0, 5, 5, 7], energy: [0, 450, 375, 300] },

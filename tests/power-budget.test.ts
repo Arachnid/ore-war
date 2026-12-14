@@ -27,7 +27,7 @@ describe('power budget', () => {
   it('and the rulebook works the trade through for a typical fighter, and says what crystal is worth', () => {
     const text = gameRules(RULES);
     expect(text).toContain('once every 7 ticks standing still but only once every 38 while it keeps moving');
-    expect(text).toContain('crystal armour has 80 hit points against 50');
-    expect(text).toContain('worth nearly two ordinary fighters');
+    expect(text).toContain('crystal armour has 70 hit points against 50');
+    expect(text).toContain('worth one and a half to two ordinary fighters');
   });
 });
