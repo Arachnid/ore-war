@@ -295,7 +295,7 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   const repo = repoName(o.model);
   let handle: ArtifactsRepo;
   try { handle = await env.ARTIFACTS.get(repo); } catch {
-    await env.ARTIFACTS.create(repo, { description: `Ore War player ${o.model}`, setDefaultBranch: 'main' });
+    await env.ARTIFACTS.create(repo, { description: `Ore Wars player ${o.model}`, setDefaultBranch: 'main' });
     handle = await env.ARTIFACTS.get(repo);
   }
   const branch = matchBranch(o.matchId);

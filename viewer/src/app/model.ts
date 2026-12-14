@@ -7,6 +7,7 @@ import { spread } from '../../../src/server/ratings';
 import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
 import { $, h } from './dom';
+import { spendPerMatch } from './format';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const SVG = 'http://www.w3.org/2000/svg';
@@ -31,9 +32,9 @@ function drawGraph(changes: RatingChange[], tentative: boolean): void {
   graph.setAttribute('aria-label', first ? `${tentative ? 'Tentative rating' : 'Rating'} from ${first.after} to ${last.after} over ${n} ${what}, with its uncertainty` : 'No results');
   graph.replaceChildren(
     ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, String(r.rating))]),
-    svg('polygon', { points: chart.band, fill: '#ffd23f', opacity: 0.4 }),
-    svg('polyline', { points: chart.line, fill: 'none', stroke: '#14161a', 'stroke-width': 3, 'stroke-linejoin': 'round' }),
-    ...chart.points.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: i === chart.points.length - 1 ? 7 : 4, fill: i === chart.points.length - 1 ? '#ffd23f' : '#14161a', stroke: '#14161a', 'stroke-width': 2 })),
+    svg('polygon', { points: chart.band, fill: '#ffc107', opacity: 0.4 }),
+    svg('polyline', { points: chart.line, fill: 'none', stroke: '#1a1410', 'stroke-width': 3, 'stroke-linejoin': 'round' }),
+    ...chart.points.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: i === chart.points.length - 1 ? 7 : 4, fill: i === chart.points.length - 1 ? '#ffc107' : '#1a1410', stroke: '#1a1410', 'stroke-width': 2 })),
   );
 }
 
@@ -67,11 +68,16 @@ function matchRow(c: RatingChange, players: Player[]): HTMLElement {
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
+function perMatch(page: ModelRatingPage): HTMLElement[] {
+  const s = spendPerMatch(page.spend);
+  return s ? [fact('Per match', s.work), fact('Cost per match', s.cost)] : [];
+}
+
 function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
-  document.title = `Ore War: ${name}`;
+  document.title = `Ore Wars: ${name}`;
   $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Unranked · tentative ${page.tentativePosition}` : 'Unranked';
   $('name').textContent = name;
   $('modelid').textContent = id;
@@ -85,6 +91,8 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
     fact('Rated results', String(ranked?.matches ?? 0)),
     fact('Matches', String(page.matches.length)),
     fact('Last played', Number.isFinite(latest) ? dayText.format(new Date(latest)) : '–'),
+    // What a match takes it, under the same budget per wake-up for every model.
+    ...perMatch(page),
   );
   // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
   drawGraph(ranked ? page.history : page.matches, !ranked);

@@ -60,7 +60,7 @@ describe('match summary', () => {
     // The economy table: a few rows, the first and the last tick among them, one column per faction.
     const rows = text.split('\n').filter((l) => /^  \d+ +(\d+\/\d+\/\d+\/\d+|out)/.test(l));
     expect(rows.length).toBe(LIMITS.curve);
-    expect(rows[0]).toMatch(/^  0 +0\/\d+\/150\/1000 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1999 /);
+    expect(rows[0]).toMatch(/^  0 +0\/\d+\/0\/1000 +0\//); expect(rows[rows.length - 1]).toMatch(/^  1999 /);
     const base = scripted.ticks[1999].units.find((u) => u[1] === 1 && u[2] === 0)!, bots = scripted.ticks[1999].units.filter((u) => u[1] === 0 && u[2] === 0).length;
     expect(rows[rows.length - 1]).toContain(base ? `${bots}/${base[7]}/${base[6]}/${base[5]}` : 'out');
     expect(text).toMatch(/tick \d+: first contact between \w+ and \w+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) had #\d+ \(\w+ \w+\) at \(\d+,\d+\) within sight/);
@@ -185,7 +185,7 @@ describe('a unit\'s life', () => {
   });
   it('tells a base, a bot alive at the end and one that vanishes', () => {
     const [listener, caller] = idsOf(signals, 0), base = idsOf(signals, 1, 0)[0];
-    expect(G.unitLife({ unit: base })).toMatch(/^#\d+: the base of red at \(3,5\)\.\nIn the record from tick 0 to tick 139\.\nOwner: red from tick 0\.\nStores: ore 340 at tick 0, 280 at tick 139; crystal 150 at tick 0, 150 at tick 139\./);
+    expect(G.unitLife({ unit: base })).toMatch(/^#\d+: the base of red at \(3,5\)\.\nIn the record from tick 0 to tick 139\.\nOwner: red from tick 0\.\nStores: ore 340 at tick 0, 280 at tick 139; crystal 0 at tick 0, 0 at tick 139\./);
     expect(G.unitLife({ unit: listener })).toContain('End: still on the map at the last tick (139), at (23,5) with 20 hit points.');
     expect(G.unitLife({ unit: listener })).toContain('Signals: sent 0 radio words, heard 1; sent 0 touch packets, was sent 1. Log lines: 1.');
     expect(G.unitLife({ unit: caller })).toContain('sent 1 radio word, heard 0; sent 1 touch packet, was sent 1');
@@ -207,7 +207,7 @@ describe('the map around a cell', () => {
     expect(lines.slice(1, 13)).toEqual(['  0 ............', '  1 ............', '  2 ..........#~', '  3 ............', '  4 ............', '  5 ...A........', '  6 ...a........', '  7 ............', '  8 ............', '  9 ......$.....', ' 10 ............', ' 11 ............']);
     expect(lines[13]).toContain('Legend: . open, # mountain, ~ water, $ ore, % crystal, x wreck'); expect(lines[13]).toContain('A/a red, B/b blue');
     expect(lines[14]).toBe('In it: 2 units, 1 other thing.');
-    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 1000, ore 280, crystal 150$/);
+    expect(lines[15]).toMatch(/^#\d+ \(red base\) at \(3,5\): hp 1000, ore 280, crystal 0$/);
     expect(lines[16]).toMatch(/^#\d+ \(red caller\) at \(3,6\): hp 20, battery \d+ Wt, ore 0, cargo crystal 0, in contact, runs "caller"$/);
     expect(lines[17]).toBe('ore deposit at (6,9): 50 left');
     // The other side of the map, a smaller radius, the edge.
@@ -403,6 +403,13 @@ describe('agents', () => {
     const bare = new Analyst({ ...signals, wakes: [{ k: 'wake', tick: 3, faction: 1 } as never] });
     expect(bare.wake({ faction: 1, index: 1 })).toMatch(/Shown \(in full\): \nCommands accepted: none\.[^]*Transcript: 0 items\./); expect(bare.wakes({ faction: 1 })).toContain('0 tool calls, 0 commands, 0 messages sent');
     expect(bare.wake({ faction: 1, index: 1, show: 'report' })).toMatch(/the report it was shown\.\n$/); expect(bare.events({ type: 'wake' })).toContain("blue's agent woke (0 commands, 0 messages sent)");
+  });
+  it('lists each captured enemy wreck an agent read as an event, and counts them', () => {
+    const w = agents.wakes.find((x) => x.faction === 0)!;
+    const made = new Analyst({ ...agents, wakes: agents.wakes.map((x) => (x !== w ? x : { ...x, studied: [{ id: 77, from: 1, design: 'raider' }] })) });
+    expect(made.events({ type: 'studied' })).toContain(`tick ${w.tick} [studied] red's agent read the captured wreck of blue's raider #77 (its memory, variables and program`);
+    expect(made.summary()).toContain('captured wreck read 1');
+    expect(A.summary()).not.toContain('captured wreck read');
   });
   it('lists direct messages', () => {
     const all = allRows((from) => A.messages({ from }));

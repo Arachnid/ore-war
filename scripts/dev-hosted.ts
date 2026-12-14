@@ -312,8 +312,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     json(res, 201, { id, watchUrl: watchPath(id), stopToken } satisfies CreateMatchResponse);
   }
 
-  function gallery(res: http.ServerResponse): void {
-    const all = [...matches.values()].filter((m) => m.info.public).map((m) => m.info);
+  /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it. */
+  function gallery(res: http.ServerResponse, modelsOnly = false): void {
+    const all = [...matches.values()].filter((m) => m.info.public && (!modelsOnly || m.info.factions.every((f) => f.adapter !== 'scripted'))).map((m) => m.info);
     const page: GalleryPage = {
       matches: all.filter((i) => i.status === 'done').sort((a, b) => b.finished! - a.finished!), cursor: null, // one page: the index is small
       running: all.filter((i) => i.status !== 'done' && i.status !== 'failed').sort((a, b) => b.created - a.created),
@@ -402,7 +403,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
-    if (path === '/api/admin/players' && method === 'GET') return json(res, 200, { players: [] });
+    if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);
@@ -410,7 +411,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res, false);
-      if (method === 'GET') return gallery(res);
+      if (method === 'GET') return gallery(res, query.get('scripted') === 'no');
       return fail(res, 405, 'method not allowed');
     }
     const found = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
@@ -486,7 +487,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   if (!existsSync(join(ROOT, 'viewer', 'dist', 'home.html'))) { console.error('Build the pages first: npm run build:viewer (npm run dev:hosted does both)'); process.exit(1); }
   void startHosted({ port: process.env.PORT ? Number(process.env.PORT) : 8787, log: console.log }).then((h) => {
-    console.log(`Ore War, hosted, as a local stand-in for development: ${h.url}/`);
+    console.log(`Ore Wars, hosted, as a local stand-in for development: ${h.url}/`);
     console.log(`No login and no rate limit; it listens on 127.0.0.1 only. Replays are kept in ${h.outDir}.`);
     const stop = () => { void h.close().then(() => process.exit(0)); };
     process.on('SIGINT', stop); process.on('SIGTERM', stop);

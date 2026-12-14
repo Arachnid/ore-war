@@ -538,7 +538,7 @@ describe('the prompt', () => {
   const prompt = (r: Replay, extra: Partial<Parameters<typeof commentatorPrompt>[0]> = {}) => commentatorPrompt({ replay: r, budgets: COMMENTARY_BUDGETS, ...extra });
   it('says who the commentator is, what the game is, how to work and what the budgets are', () => {
     const p = prompt(replay);
-    expect(p).toMatch(/^You are the commentator for Ore War/);
+    expect(p).toMatch(/^You are the commentator for Ore Wars/);
     for (const part of ['# The game', '# The world', '# Radio', '# Programs', '# This match', '# How to work', '# Confidence and evidence', '# What to look for', '# Notes', '# The cut', '# Finishing', '# Budgets']) expect(p).toContain(`\n${part}\n`);
     for (const word of ['match_summary', 'inspect_unit', 'counterfactual', 'seen', 'inferred', 'guess', 'Open cold', 'Authentication', 'Deception', 'betrayals', 'Bugs', '6 to 20 shots', '2 to 6 minutes', 'as one faction saw it', 'a still']) expect(p).toContain(word);
     expect(p).toContain(`${COMMENTARY_BUDGETS.toolCalls} tool calls and about ${COMMENTARY_BUDGETS.outputTokens} output tokens for the whole session, and at most $${COMMENTARY_BUDGETS.maxUsd} of model spend`);

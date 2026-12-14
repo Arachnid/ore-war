@@ -4,9 +4,13 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<title>Ore War</title>
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#d4651d">
+<title>Ore Wars</title>
 <style>
-  :root { --bg: #0e1013; --bar: #1a1e24; --edge: #323a45; --edge-hi: #48525f; --text: #e6eaf0; --dim: #9aa5b4; --accent: #ffd23f; color-scheme: dark; }
+  :root { --bg: #0e1013; --bar: #1a1e24; --edge: #323a45; --edge-hi: #48525f; --text: #e6eaf0; --dim: #9aa5b4; --accent: #ffc107; --brand: #d4651d; color-scheme: dark; }
   * { box-sizing: border-box; }
   html, body { height: 100%; margin: 0; }
   body { background: var(--bg); color: var(--text); font: 13px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; }
@@ -27,6 +31,9 @@
   .faction .name { font-weight: 700; }
   .faction .model { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
   .faction .place { margin-left: auto; color: var(--accent); font-weight: 700; }
+  .faction .kills { margin-left: auto; color: var(--dim); font-size: 11px; white-space: nowrap; flex-shrink: 0; }
+  .faction .kills b { color: var(--text); font-weight: 600; }
+  .faction .kills + .place { margin-left: 8px; }
   .faction .stats { color: var(--dim); font-size: 11.5px; gap: 10px; }
   .faction .stats b { color: var(--text); font-weight: 600; }
   .bar { height: 5px; background: #000; border-radius: 2px; margin: 3px 0; overflow: hidden; }
@@ -138,7 +145,7 @@
 <body>
 <div id="app">
   <header id="top">
-    <a id="brand" href="/" title="Ore War: the standings"><b>ORE WAR</b><span id="mapname"></span></a>
+    <a id="brand" href="/" title="Ore Wars: the standings"><b>ORE WARS</b><span id="mapname"></span></a>
     <div id="factions"></div>
   </header>
   <main id="stage">

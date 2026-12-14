@@ -70,7 +70,7 @@ describe('viewer, frame', () => {
     await ready(page);
     expect(await page.locator('#home').getAttribute('href')).toBe('/');
     expect(await page.locator('#brand').getAttribute('href')).toBe('/');
-    expect(await page.locator('#home').innerText()).toContain('ORE WAR');
+    expect(await page.locator('#home img').getAttribute('alt')).toBe('Ore Wars');
     expect(await page.locator('#shrink').isHidden()).toBe(true); // no page to shrink to
     expect(await state(page)).toMatchObject({ mode: 'commentary', layout: 'full', playing: true });
     expect(await page.locator('#transport').isHidden()).toBe(true);
@@ -150,6 +150,34 @@ describe('viewer, frame', () => {
     await page.locator('#modes [data-mode="timeline"]').click();
     expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id])).toEqual([false, 'stage']);
     await page.close();
+  }, 120_000);
+
+  it('on the timeline, the explorer\'s panels are drawers over the map: the unit panel with a unit, Feed and ? on asking', async () => {
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }]) {
+      const page = await open('/index.html?replay=/replay.gz&t=200', viewport);
+      await ready(page);
+      expect(await page.locator('#overlay #top').isVisible()).toBe(true);
+      expect(await page.locator('#hud').isVisible()).toBe(false);
+      expect(await page.locator('#panel').isVisible()).toBe(false);
+      expect(await page.locator('#feed').isVisible()).toBe(false);
+      await page.locator('#feed-toggle').click();
+      await expect.poll(() => page.locator('#feed li').count()).toBeGreaterThan(0);
+      expect(await page.locator('#feed-toggle').getAttribute('aria-pressed')).toBe('true');
+      await page.locator('#feed-toggle').click();
+      expect(await page.locator('#feed').isVisible()).toBe(false);
+      await page.locator('#help-toggle').click();
+      await expect.poll(() => page.locator('#panel').innerText()).toContain('Click a unit to inspect it.');
+      await page.locator('#help-toggle').click();
+      expect(await page.locator('#panel').isVisible()).toBe(false);
+      await page.evaluate(() => { const a = (window as any).__arena; a.controller.select(a.model.units(200).find((u: any) => u.kind === 'bot').id); });
+      await expect.poll(() => page.locator('#panel').isVisible()).toBe(true);
+      expect(await page.locator('#minimap').isVisible()).toBe(viewport.width > 700);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      await page.screenshot({ path: join(root, `out/viewer-frame-timeline-${viewport.width}.png`) });
+      await page.evaluate(() => (window as any).__arena.controller.select(null));
+      await expect.poll(() => page.locator('#panel').isVisible()).toBe(false);
+      await page.close();
+    }
   }, 120_000);
 
   it('logs no errors', () => { expect(errors).toEqual([]); });

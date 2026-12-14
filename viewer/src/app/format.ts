@@ -1,5 +1,6 @@
 // Small pure helpers for what the gallery shows.
 import type { FactionSpend, MatchInfo } from './api';
+import { modelLabel } from './names';
 
 export function ordinal(n: number): string {
   const t = n % 100, u = n % 10;
@@ -22,6 +23,23 @@ export function spendTotal(spend: readonly FactionSpend[] | null | undefined): {
 }
 
 export function formatUsd(usd: number): string { return `$${usd.toFixed(2)}`; }
+
+/** A token count, short: 950, 12k, 1.4M. */
+export function tokensText(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { work: string; cost: string } | null {
+  if (!s || s.matches <= 0) return null;
+  const per = (n: number) => n / s.matches;
+  return {
+    work: `${Math.round(per(s.calls))} model calls · ${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
+    cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
+  };
+}
 /** "$1.23", "$1.23+" when some of it is unknown, "–" when none of it is known. */
 export function spendLabel(spend: readonly FactionSpend[] | null | undefined): string {
   const t = spendTotal(spend);
@@ -57,7 +75,7 @@ export function seriesTitle(s: { entries: { model: string }[] }): string {
 export function resultWords(factions: MatchInfo['factions']): { text: string; winners: string[] } {
   const list = Array.isArray(factions) ? factions : [];
   if (!list.length || list.some((f) => typeof f.place !== 'number')) return { text: '', winners: [] };
-  const models = list.map((f) => f.model ?? 'scripted');
+  const models = list.map((f) => modelLabel(f.model));
   const labels = new Set(models).size === models.length ? models : list.map((f) => String(f.name));
   const won = labels.filter((_, i) => list[i].place === 0), rest = labels.filter((_, i) => list[i].place !== 0);
   const and = (names: string[]) => (names.length <= 2 ? names.join(' and ') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
@@ -81,9 +99,19 @@ export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary' | 'replayUrl'>
 
 /** Under a result: the map, the length, and the model when every faction ran the same one. */
 export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
-  const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted'));
+  const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)));
   const parts = [String(m.map)];
   if (typeof m.ticks === 'number') parts.push(`${m.ticks.toLocaleString('en-US')} ticks`);
   if (models.size === 1 && (m.factions?.length ?? 0) > 1) parts.push(`all ${[...models][0]}`);
   return parts.join(' · ');
+}
+
+/** When a scheduled match starts, as the front page says it: "today 14:00", "tomorrow 09:30", or "Mon 15 Dec 14:00".
+ *  `zone` is for tests; the page uses the reader's own. */
+export function whenNext(at: number, now: number, zone?: string): string {
+  const day = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(at);
+  if (day(at) === day(now)) return `today ${time}`;
+  if (day(at) === day(now + 86_400_000)) return `tomorrow ${time}`;
+  return `${new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(at)} ${time}`;
 }

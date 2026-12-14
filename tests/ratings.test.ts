@@ -1,7 +1,7 @@
 import { rate as openskill, rating } from 'openskill';
 import { describe, expect, it } from 'vitest';
 import {
-  RATE_SINGLE_MATCHES, RATING, competitors, counts, matchRatingsPage, matchRatingsPath, modelRatingPage, modelRatingPath, rate, rateAll, rateable, eligible, ratingsPage,
+  RATE_SINGLE_MATCHES, RATING, competitors, counts, modelSpend, matchRatingsPage, matchRatingsPath, modelRatingPage, modelRatingPath, rate, rateAll, rateable, eligible, ratingsPage,
   ratingsPath, seriesMatches, shown, spread, standingsOf, tentativeCounts, unranked, type RatedMatch, type Ratings, type Skill, type Standings,
 } from '../src/server/ratings';
 import type { Player } from '../src/server/api';
@@ -228,6 +228,16 @@ describe('the pages of the API', () => {
     expect(page.player).toBeNull();
     expect(modelRatingPage(only(ratings), 'nobody')).toBeNull();
   });
+  it('what one model spent over its matches: its factions in each added together, cost over the priced ones', () => {
+    const f = (model: string, calls: number, usd: number | null) => ({ name: 'x', model, usd, usage: { calls, input: calls * 100, cacheRead: 0, cacheWrite: 0, output: calls * 10 } });
+    expect(modelSpend([[f('opus', 10, 1), f('sonnet', 5, 0.5)], [f('opus', 4, 0.5), f('opus', 6, 0.5)], [f('opus', 2, null)], null, [f('haiku', 1, 0)]], 'opus'))
+      .toEqual({ matches: 3, calls: 22, input: 2200, output: 220, usd: 2, priced: 2 });
+    expect(modelSpend([[f('sonnet', 1, 0)], null], 'opus')).toBeNull();
+    // Old rows without usage are passed over.
+    expect(modelSpend([[{ name: 'x', model: 'opus', usd: 1 } as never]], 'opus')).toBeNull();
+    expect(modelRatingPage(only(ratings), 'opus', null, { matches: 1, calls: 1, input: 1, output: 1, usd: 1, priced: 1 })!.spend!.calls).toBe(1);
+    expect(modelRatingPage(only(ratings), 'opus')!.spend).toBeNull();
+  });
   it('one match: what it did to its models', () => {
     expect(matchRatingsPage(ratings, 'm3').changes.map((c) => c.model)).toEqual(['opus', 'haiku']);
     expect(matchRatingsPage(ratings, 'zz').changes).toEqual([]);
@@ -284,7 +294,7 @@ describe('tentative standings: models with no rated series yet', () => {
   });
   it('a player with no matches still has a page; anyone else is not found', () => {
     const player: Player = { model: 'luna', repo: 'luna', label: 'Luna', vendor: 'OpenAI', tier: 'cheap', enabled: true, note: null, description: 'Low-cost model from OpenAI.', created: 0 };
-    expect(modelRatingPage(s, 'luna', player)).toEqual({ model: null, position: null, history: [], tentative: null, tentativePosition: null, matches: [], player });
+    expect(modelRatingPage(s, 'luna', player)).toEqual({ model: null, position: null, history: [], tentative: null, tentativePosition: null, matches: [], player, spend: null });
     expect(modelRatingPage(s, 'luna')).toBeNull();
   });
   it('which single matches count towards it', () => {

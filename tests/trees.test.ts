@@ -1,3 +1,4 @@
+import { RULES } from '../src/config';
 import { describe, expect, it } from 'vitest';
 import { Match } from '../src/sim/sim';
 import { loadMap } from '../src/sim/map';
@@ -61,7 +62,7 @@ describe('trees in the replay model', () => {
   const MAP: MapFile = { name: 'woods', width: 24, height: 16, rows, deposits: [], sites: [{ x: 2, y: 3 }, { x: 21, y: 12 }] };
 
   it('gives each forest cell its hit points, last hit and fall at every frame, as the match had them', async () => {
-    const m = new Match({ map: loadMap(MAP, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }], rules: { spawn: 'middle' } });
+    const m = new Match({ map: loadMap(MAP, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }], rules: { spawn: 'middle', base: { ...RULES.base, startCrystal: 200 } } });
     const w = new ReplayWriter(), r = new MatchRecorder(w, m);
     r.header(MAP, 7, [{ name: 'a', site: 0, model: 'scripted' }, { name: 'b', site: 1, model: 'scripted' }]);
     const wasm = await wasmOf(LUMBER);

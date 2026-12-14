@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { ADMIN_SUGGESTIONS_PATH, type Suggestion, type SuggestionsPage } from '../../../src/server/suggest';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
@@ -8,6 +8,8 @@ import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, 
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
 export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
+
+import { tidyModelId } from './names';
 
 export const API = '/api';
 
@@ -43,8 +45,12 @@ async function json<T>(doFetch: Fetch, url: string, init?: RequestInit): Promise
 
 const theFetch: Fetch = (input, init) => fetch(input, init);
 
-export async function listMatches(cursor?: string | null, doFetch: Fetch = theFetch): Promise<GalleryPage> {
-  const list = await json<GalleryPage>(doFetch, `${API}/matches${cursor ? `?cursor=${encodeURIComponent(cursor)}` : ''}`, { headers: { accept: 'application/json' } });
+/** `tests`: also the matches a scripted faction played (tests, mostly); the public pages leave them out. */
+export async function listMatches(cursor?: string | null, doFetch: Fetch = theFetch, tests = false): Promise<GalleryPage> {
+  const query = new URLSearchParams();
+  if (cursor) query.set('cursor', cursor);
+  if (!tests) query.set('scripted', 'no');
+  const list = await json<GalleryPage>(doFetch, `${API}/matches?${query.toString()}`, { headers: { accept: 'application/json' } });
   if (!list || !Array.isArray(list.matches)) throw new ApiError('The server sent an answer this page could not read.', 200);
   return list;
 }
@@ -62,7 +68,7 @@ export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPag
 export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
   const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
-  return { ...page, model: page.model ?? null, position: page.position ?? null, tentative: page.tentative ?? null, tentativePosition: page.tentativePosition ?? null, matches: Array.isArray(page.matches) ? page.matches : [], player: page.player ?? null };
+  return { ...page, model: page.model ?? null, position: page.position ?? null, tentative: page.tentative ?? null, tentativePosition: page.tentativePosition ?? null, matches: Array.isArray(page.matches) ? page.matches : [], player: page.player ?? null, spend: page.spend ?? null };
 }
 
 /** The players offered for matches, strongest tier first: their names and descriptions for the pages. */
@@ -72,13 +78,20 @@ export async function publicPlayers(doFetch: Fetch = theFetch): Promise<Player[]
   return page.players;
 }
 
-/** What to call a model on the site: its player label, or its catalogue id without the vendor ("claude-opus-5.5"). */
+/** What to call a model on the site: its player label, or its catalogue id tidied ("z-ai/glm-5.3" is "GLM 5.3"). */
 export function modelName(model: string, players: readonly Pick<Player, 'model' | 'label'>[] = []): string {
-  return players.find((p) => p.model === model)?.label ?? (model.includes('/') ? model.slice(model.indexOf('/') + 1) : model);
+  return players.find((p) => p.model === model)?.label ?? tidyModelId(model);
 }
 
 // The admin calls carry no secret of their own: the admin pages sit behind Cloudflare Access, whose sign-in rides
 // along with requests to this site. A 401 means that sign-in is missing or has run out.
+
+/** The scheduled matches still to come, soonest first (anyone may read them). */
+export async function upcomingFixtures(doFetch: Fetch = theFetch): Promise<Fixture[]> {
+  const page = await json<FixturesPage>(doFetch, FIXTURES_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.fixtures)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.fixtures;
+}
 
 /** Every fixture, for the admin: those to come, then the latest that are over. */
 export async function listFixtures(doFetch: Fetch = theFetch): Promise<Fixture[]> {

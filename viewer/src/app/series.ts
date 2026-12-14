@@ -21,7 +21,7 @@ function show(s: SeriesInfo): void {
   const sum = s.summary, models = new Map(sum.entries.map((e) => [e.id, e.model]));
   const modelLink = (m: string) => h('a', { href: ROUTES.model(m) }, m);
   const setup = (id: string) => { const m = models.get(id); return m ? h('a', { href: ROUTES.model(m) }, String(id)) : String(id); };
-  document.title = `Ore War: ${seriesTitle(sum)}`;
+  document.title = `Ore Wars: ${seriesTitle(sum)}`;
   $('kicker').textContent = [dayText.format(s.created), `${sum.maps.length} ${sum.maps.length === 1 ? 'map' : 'maps'}`, `${sum.games} games a pair`].join(' · ');
   $('headline').textContent = seriesTitle(sum);
   $('format').textContent = `${sum.maps.join(', ')}. ${sum.seeds} seeds a map, each from both sides, ${Number(sum.ticks).toLocaleString('en-US')} ticks a game.`;

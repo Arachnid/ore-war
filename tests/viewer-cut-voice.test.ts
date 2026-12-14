@@ -86,7 +86,7 @@ describe('voices in the browser', () => {
   it('plays each line as the cut reaches it, pauses and follows a seek, and is quiet between lines', async () => {
     const page = await open('&voice=/clips/');
     expect(await page.textContent('#cut-sound')).toBe('Sound on');
-    // The first clips are asked for ahead, from the folder given.
+    // Every clip is asked for ahead, from the folder given.
     expect(await page.evaluate(() => (window as any).__clips.map((c: { src: string }) => c.src))).toEqual(['/clips/s01-l01.mp3', '/clips/s01-l02.mp3', '/clips/s03-l01.mp3']);
     await page.click('#cut-play');
     await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 500);
@@ -110,6 +110,19 @@ describe('voices in the browser', () => {
     await page.evaluate((ms) => { const d = (window as any).__arena.director; d.director.seek(2); d.pass(ms); }, LINE_TIMING.leadMs + 100);
     await pass(page, 0);
     expect((await log(page)).slice(6)).toEqual(['play s03-l01.mp3 at 0.10']);
+    // A clip still loading stands still: it is not moved on each frame (which would start its loading over), only
+    // once it can play.
+    await page.evaluate(() => { const c = (window as any).__clips[2]; c.readyState = 1; c.currentTime = 0.1; });
+    await pass(page, 500);
+    await pass(page, 300);
+    expect(await page.evaluate(() => (window as any).__clips[2].currentTime)).toBe(0.1);
+    await page.evaluate(() => { (window as any).__clips[2].readyState = 4; });
+    await pass(page, 0);
+    expect(await page.evaluate(() => (window as any).__clips[2].currentTime)).toBeCloseTo(0.9, 1);
+    // Nor is one served without ranges, which the browser cannot seek in: it would be put back each time.
+    await page.evaluate(() => { const c = (window as any).__clips[2]; c.seekable = { length: 0, start: () => 0, end: () => 0 }; c.currentTime = 0.2; });
+    await pass(page, 0);
+    expect(await page.evaluate(() => (window as any).__clips[2].currentTime)).toBe(0.2);
     // Muted: the clip goes on, silent, so that it stays in step.
     await page.click('#cut-sound');
     expect([await page.textContent('#cut-sound'), await page.evaluate(() => (window as any).__clips[2].muted)]).toEqual(['Sound off', true]);

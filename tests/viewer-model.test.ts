@@ -5,7 +5,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { PARTS, RULES, designCost } from '../src/config';
 import { parseReplay } from '../src/replay/reader';
-import type { Replay } from '../src/replay/format';
+import type { Replay, TickLine } from '../src/replay/format';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
 import { ReplayModel } from '../viewer/src/model';
 import { LocalResim } from '../viewer/src/resim-client';
@@ -72,6 +72,29 @@ describe('replay model', () => {
     expect(dear.costOf(miner.partsDesign)).toBe(designCost(miner.parts!) + 100);
     expect(new ReplayModel({ ...replay, header: { ...replay.header, parts: undefined } }).costOf(miner.partsDesign)).toBe(0);
     expect(new ReplayModel({ ...replay, header: { ...replay.header, parts: { cpu: {} } } }).costOf(miner.partsDesign)).toBe(0);
+  });
+
+  it('credits each enemy bot shot down to every other faction that hit it, as the match grows', () => {
+    const design = replay.designs.find((d) => d.kind === 'bot' && d.parts)!, cost = designCost(design.parts!);
+    const bot = (id: number, faction: number) => [id, 0, faction, 1, 1, 10, 0, 0, 0, 0, 0, 1, design.id, design.id];
+    const base = (id: number, faction: number) => [id, 1, faction, 5, 5, 900, 0, 0, 0, 0, 0, 1, 0, 0];
+    const tick = (t: number, units: number[][], shots: number[][] = [], ev: TickLine['ev'] = []): TickLine =>
+      ({ k: 'tick', t, units, wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots, ev, logs: [], traps: [], steps: [] });
+    const all = [bot(10, 0), bot(11, 0), bot(20, 1), bot(21, 1), base(1, 0), base(2, 1)];
+    const m = new ReplayModel({ ...replay, ticks: [tick(0, all)], wakes: [], mems: [], hashes: [], end: undefined });
+    expect(m.tally(0)).toEqual({ kills: [0, 0, 0, 0], destroyed: [0, 0, 0, 0] });
+    expect(m.standing(0)[0]).toMatchObject({ kills: 0, destroyed: 0 });
+    // Bot 20 (blue) dies, hit by red bots 10 and 11, by blue 21 and by a unit never seen: red is credited once.
+    // Bot 11 dies the same tick, shot by 21: it is gone from this frame, but known by its last.
+    m.append([tick(1, [bot(10, 0), bot(21, 1), base(1, 0), base(2, 1)], [[10, 20, 5], [11, 20, 5], [21, 20, 5], [77, 20, 5], [21, 11, 5]],
+      [{ type: 'died', id: 20, faction: 1, x: 1, y: 1 }, { type: 'died', id: 11, faction: 0, x: 1, y: 1 }])]);
+    expect(m.kills).toEqual([{ frame: 1, faction: 1, cost, by: [0] }, { frame: 1, faction: 0, cost, by: [1] }]);
+    expect(m.tally(1)).toEqual({ kills: [1, 1, 0, 0], destroyed: [cost, cost, 0, 0] });
+    // Nobody shot it, a base, an id never seen: none is credited.
+    m.append([tick(2, [bot(10, 0), base(1, 0)], [[10, 2, 5]], [{ type: 'died', id: 21, faction: 1, x: 1, y: 1 }, { type: 'died', id: 2, faction: 1, x: 5, y: 5 }, { type: 'died', id: 99, faction: 1, x: 5, y: 5 }])]);
+    expect(m.kills).toHaveLength(2);
+    expect(m.standing(2).map((f) => [f.kills, f.destroyed])).toEqual([[1, cost], [1, cost], [0, 0], [0, 0]]);
+    expect(m.tally(0).kills).toEqual([0, 0, 0, 0]); // going back in time
   });
 
   it('lists built and died events with the frame they happened in', () => {

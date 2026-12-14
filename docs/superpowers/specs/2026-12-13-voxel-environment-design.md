@@ -6,7 +6,7 @@ Mockups: `/mnt/project-files/ore-war/environment-design/` in the project files (
 
 ## 1. Intent
 
-Ore War is a spectator game. Units already have personality (agent-designed voxel looks), but the ground they fight on is grey blocks on a dark grey floor. The map should look like a place: each map a recognisable landscape, with cliffs that look like cliffs, water with shores, and forests that matter in play because they can be cut through.
+Ore Wars is a spectator game. Units already have personality (agent-designed voxel looks), but the ground they fight on is grey blocks on a dark grey floor. The map should look like a place: each map a recognisable landscape, with cliffs that look like cliffs, water with shores, and forests that matter in play because they can be cut through.
 
 ## 2. Goals, non-goals, anti-goals
 

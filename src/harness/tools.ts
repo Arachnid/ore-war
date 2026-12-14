@@ -14,6 +14,7 @@ import { Library, slotProblem, type SavedDesign } from './library';
 import type { DesignOrigin } from './prep-file';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
+import { DEFAULT_TRIGGERS, TRIGGERS, TRIGGER_NAMES, parsePlan, planText, type WakePlan } from './wakes';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -108,11 +109,18 @@ export function applyEdits(source: string, edits: unknown[], name: string): { so
   return { source, count };
 }
 
+/** A delivered wreck an agent read with read_capture: its memory, variables and program (where keys hide). */
+export interface WreckStudy { id: number; from: number; design: string }
+
 export class ToolExecutor {
   ended = false;
+  /** When this faction wants its next wake-up, as end_turn last set it (a match sets it from its schedule at each wake-up). */
+  wakePlan: WakePlan = { every: RULES.wakeInterval, on: [...DEFAULT_TRIGGERS] };
   /** Commands accepted during the current wake-up, in order. */
   commands: Command[] = [];
   dms: { to: number; text: string }[] = [];
+  /** Delivered wrecks the agent read during the current wake-up, once each, in the order first read. */
+  studied: WreckStudy[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
   private registered = new Map<string, { id: number; design: SavedDesign }>();
   private tools: Tool[];
@@ -141,7 +149,7 @@ export class ToolExecutor {
   /** Whether a tool is offered in the match this executor plays. */
   private inMatch(t: Tool): boolean { return !t.prepOnly || (!!t.simulation && !!this.link?.simulate); }
 
-  beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
+  beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.studied = []; this.log = []; }
 
   async call(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const r = await this.dispatch(name, input, trusted);
@@ -553,7 +561,9 @@ export class ToolExecutor {
             (fwd && fwd !== d ? `carried "${fwd.name}" as firmware to write to other bots. read_capture with firmware: true shows that source.\n` : '') +
             `${variables(c.globals)}\n--- memory ---\n${mem.text}\n--- ${a.firmware === true && fwd ? `source of the firmware "${fwd.name}"` : 'source'} ---\n`;
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
-          return typeof src === 'string' ? ok(head + src) : src;
+          if (typeof src !== 'string') return src;
+          if (c.fromFaction !== faction && !this.studied.some((x) => x.id === c.id)) this.studied.push({ id: c.id, from: c.fromFaction, design: built.name });
+          return ok(head + src);
         },
       },
       {
@@ -574,8 +584,17 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: 'Finish this wake-up. The game runs on until the next one.', schema: obj({}) },
-        run: () => { this.ended = true; return ok('turn ended'); },
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}). wake_on: what wakes you sooner, a list from: ${TRIGGER_NAMES.map((t) => `${t} (${TRIGGERS[t]})`).join('; ')}. At first none ([] clears them). Both stay as you set them until you change them.`,
+          schema: obj({ next_wake: { type: 'integer' }, wake_on: { type: 'array', items: { type: 'string' } } }) },
+        run: (a) => {
+          if (this.link && !this.link.oneShot) {
+            const plan = parsePlan(a, this.wakePlan, this.link.match.rules.wakeInterval);
+            if (typeof plan === 'string') return err(plan);
+            this.wakePlan = plan;
+          }
+          this.ended = true;
+          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}.` : 'turn ended');
+        },
       },
     ];
   }

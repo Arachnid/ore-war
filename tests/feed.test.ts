@@ -121,7 +121,7 @@ describe('agent feed of a match', () => {
     expect(calls(red.items)[0].result).toContain('miner');
     expect(red.commands).toEqual(['build miner']);
     expect(red.observation.image).toMatch(/^[A-Za-z0-9+/]+=*$/);
-    expect(feed.wakes(0)[0].commands).toEqual(['run base on the base with blueprints miner, relay, raider, fighter', 'build miner']);
+    expect(feed.wakes(0)[0].commands).toEqual(['run base on the base with blueprints miner, relay, raider, heavy, fighter', 'build miner']);
     expect(feed.wakes(2)[0].observation.image).toBeUndefined();
   });
 
@@ -146,6 +146,9 @@ describe('agent feed of a match', () => {
     expect(feed.wakes(1)[3].dmsReceived.map((d) => d.tick)).toEqual([100, 200]);
     expect(feed.wakes(1)[2].dmsReceived).toEqual([]);
     expect(feed.wakes(0)[0].dmsSent[0].text).toContain(HOSTILE);
+    expect(feed.wakes(0)[0].studied).toEqual([]); // nothing read: older replays have no field
+    const read = new AgentFeed({ ...replay, wakes: replay.wakes.map((w, i) => (i ? w : { ...w, studied: [{ id: 7, from: 1, design: 'raider' }] })) });
+    expect(read.wakes(replay.wakes[0].faction)[0].studied).toEqual([{ id: 7, from: 1, design: 'raider' }]);
     expect(feed.dms.some((d) => d.from === 2)).toBe(true); // the scripted agent says good luck
     for (let i = 1; i < feed.dms.length; i++) expect(feed.dms[i].tick).toBeGreaterThanOrEqual(feed.dms[i - 1].tick);
   });
