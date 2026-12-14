@@ -3,7 +3,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage } from '../../src/server/api';
-import { CLOSING, E, END, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+import { CLOSING, E, END, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, playedBy, post, push, roomOf, tick, until, watch } from './helpers';
 
 afterEach(cleanUp);
 
@@ -240,7 +240,7 @@ describe('checking a commentary', () => {
     // What is asked for goes on to the runner, which has the last word; the spending limit is never above 15.
     const made = await create({ commentary: { model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 500 } } });
     expect((await fake(made.id).look()).request!.commentary).toEqual({ model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 15 }, form: [{ faction: 'Red', model: 'anthropic/claude-test', played: 0, won: 0, recent: [], meetings: [] }] });
-    const less = await create({ commentary: { ...COMMENTARY, budgets: { maxUsd: 0.25 } } });
+    const less = await create({ ...playedBy('anthropic/claude-two'), commentary: { ...COMMENTARY, budgets: { maxUsd: 0.25 } } });
     expect((await fake(less.id).look()).request!.commentary!.budgets).toEqual({ maxUsd: 0.25 });
   });
 });

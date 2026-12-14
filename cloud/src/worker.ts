@@ -11,6 +11,7 @@ import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type Endpoint
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
+import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, posterStamp } from './studio';
@@ -81,6 +82,9 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
   const body = await readLimitedJson(request, limits.maxBodyBytes);
   const { request: match, isPublic } = validateCreate(body, limits);
   const now = Date.now();
+  // A model has one dev box: a match that needs one another match holds, or will hold before this one can be over, is refused.
+  const clash = await findClash(env, limits, match, now);
+  if (clash) return fail(409, clashMessage(clash));
   // The admin is not rate-limited: Access has already said who they are.
   if (admin) return started(await startMatch(env, limits, match, isPublic, now));
 
@@ -597,7 +601,12 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
 /** One cron run: start the fixtures that are due. */
 export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
   const limits = limitsOf(env);
-  return runDueFixtures(env, now, (match, isPublic) => startMatch(env, limits, match, isPublic, Date.now()));
+  return runDueFixtures(env, now, async (match, isPublic) => {
+    // Only running matches count here: the other fixtures were checked against this one when they were scheduled.
+    const clash = await findClash(env, limits, match, Date.now(), { fixtures: false });
+    if (clash) return { ok: false, status: 409, error: clashMessage(clash), busy: true };
+    return startMatch(env, limits, match, isPublic, Date.now());
+  });
 }
 
 export default {

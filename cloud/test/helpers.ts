@@ -37,6 +37,9 @@ export function matchBody(over: Record<string, unknown> = {}): Record<string, un
   };
 }
 
+/** A match's factions with a dev-box player on another model: one model plays one match at a time. */
+export const playedBy = (model: string): Record<string, unknown> => ({ factions: [{ name: 'Red', adapter: 'devbox', model }, { name: 'Blue', adapter: 'scripted' }] });
+
 /** A POST; to an /api/admin address it goes as the admin, signed in through Access, unless `headers` say otherwise. */
 export async function post(path: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return app.fetch(new Request(`${BASE}${path}`, {
