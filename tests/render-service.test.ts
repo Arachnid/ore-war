@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { RenderOptions } from '../src/commentary/render';
 import { gzipSync } from 'node:zlib';
+import { parseReplay } from '../src/replay/reader';
 import { main, renderService } from '../src/server/render-service';
 import type { ShotsFile } from '../src/commentary/shots';
 import { replayDigest } from '../src/commentary/digest';
@@ -109,6 +110,13 @@ describe('the render service', () => {
     expect(given!.size).toEqual({ width: 1200, height: 630 });
     expect([...given!.replay]).toEqual([...gz]);
     expect(given!.file).toMatchObject({ replay: await replayDigest(raw), shots: [{ speed: 0, narration: '', hud: false }] });
+    // The overview: the whole map at the first tick, 16:9.
+    const over = await fetch(`${base}/poster`, { method: 'POST', body: JSON.stringify({ match: 'pic', view: 'overview' }) });
+    expect(over.status).toBe(200);
+    const map = parseReplay(raw).header.map;
+    expect(given!.size).toEqual({ width: 1280, height: 720 });
+    expect(given!.file.shots[0]).toMatchObject({ from: parseReplay(raw).ticks[0].t, speed: 0, hud: false, camera: { fit: { x: 0, y: 0, width: map.width, height: map.height } } });
+    expect((await call(base, '/poster', { match: 'pic', view: 'side' })).status).toBe(400);
     expect((await call(base, '/poster', { match: 'none' })).status).toBe(409);
     expect((await call(base, '/poster', { match: '../x' })).status).toBe(400);
     expect((await call(base, '/poster', 'nope')).status).toBe(400);

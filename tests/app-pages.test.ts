@@ -66,6 +66,7 @@ const summary = () => page.locator('#errors-list li').allInnerTexts();
 describe('home', () => {
   it('shows the standings best first, what is on air, and the latest results with the winner in bold', async () => {
     api.pageSize = 24;
+    api.matches[0].posterUrl = `/api/matches/${fakeId(107)}/poster?v=1`;
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
@@ -88,7 +89,7 @@ describe('home', () => {
     expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 tick 1,200 / 6,000 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
     expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
-    // The match of the day leads the page, above the standings: the newest finished match, its map drawn.
+    // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
     expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
@@ -128,17 +129,20 @@ describe('home', () => {
     expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
   });
 
-  it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
+  it('plays the match of the day, muted, over its voxel overview: its video, else the small viewer; the picture alone for less motion', async () => {
     const id = fakeId(107);
+    api.matches[0].posterUrl = `/api/matches/${id}/poster?v=1`;
     // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
     let frames = 0;
     await page.route(/\/m\/[^/?]+\?frame=small$/, (r) => { frames++; return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>small</title>' }); });
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#motd-play iframe');
     expect(await page.locator('#motd-play iframe').getAttribute('src')).toBe(`/m/${id}?frame=small`);
-    // See-through until the viewer says it is ready; the map is beneath it.
+    // See-through until the viewer says it is ready; beneath it the voxel overview of the map, never the map drawn flat.
     expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    expect(await page.locator('#motd-still').evaluate((i: HTMLImageElement) => i.src)).toBe(`${api.url}/api/matches/${id}/poster?v=1&view=overview`);
+    expect(await page.locator('#motd canvas').count()).toBe(0);
     const small = page.frameLocator('#motd-play iframe').locator('title');
     await small.evaluate(() => window.parent.postMessage({ oreWar: 'ready', mode: 'commentary', cut: true }, location.origin));
     await expect.poll(() => page.locator('#motd-play').getAttribute('class')).not.toContain('waiting');
@@ -161,10 +165,17 @@ describe('home', () => {
     expect(await video.getAttribute('src')).toBe(`/api/matches/${id}/video.mp4`);
     expect(await video.evaluate((v) => [(v as HTMLVideoElement).muted, (v as HTMLVideoElement).autoplay, (v as HTMLVideoElement).loop])).toEqual([true, true, true]);
     expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/m/${id}`);
-    // A video that fails is taken away, and the map stays.
+    // A video that fails is taken away, and the picture stays.
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
     expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+
+    // A match with no overview shows its poster instead.
+    await page.route(/view=overview/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-still').evaluate((i: HTMLImageElement) => i.src)).toBe(`${api.url}/api/matches/${id}/poster?v=1`);
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    await page.unroute(/view=overview/);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${api.url}/`);

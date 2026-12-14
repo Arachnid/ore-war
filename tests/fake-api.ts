@@ -274,7 +274,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const got = api.diffs[url.searchParams.get('commit') ?? ''];
       return got ? send(res, 200, got) : send(res, 404, { error: 'that is the commit the side started from' });
     }
-    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings|\/agents)?$/.exec(path);
+    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings|\/agents|\/poster)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]), match = [...api.running, ...api.matches].find((m) => m.id === id);
       if (!match) return send(res, 404, { error: 'no such match' });
@@ -293,6 +293,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         if (!token || api.tokens.get(id) !== token) return send(res, 403, { error: 'that stop token is not for this match' });
         api.tokens.delete(id);
         return send(res, 202, { ok: true });
+      }
+      if (one[2] === '/poster' && method === 'GET') {
+        // Any picture will do: a grey pixel, for the poster and for the overview beside it.
+        if (!match.posterUrl) return send(res, 404, { error: 'this match has no poster yet' });
+        res.writeHead(200, { 'content-type': 'image/png' });
+        res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64'));
+        return;
       }
       if (one[2] === '/replay' && method === 'GET' && api.replay) { res.writeHead(200, { 'content-type': 'application/gzip' }); res.end(api.replay); return; }
       return send(res, 501, { error: 'the fake API has no replays or live stream' });
