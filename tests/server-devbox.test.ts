@@ -167,4 +167,11 @@ describe('dev-box factions', () => {
       expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
     expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
   });
+
+  it('may be named by their players\' labels, dots and all, but nothing like a path or markup', () => {
+    const o = { mapsDir: `${__dirname}/../maps`, models: false };
+    const named = (name: string) => validateMatchRequest({ map: 'faultline', factions: [{ name, adapter: 'scripted' }, { name: 'b', adapter: 'scripted' }] }, o);
+    for (const name of ['GLM 5.3', 'DeepSeek V4.1 Flash', 'MiniMax M3.1 Flash', 'x'.repeat(40)]) expect(named(name).factions[0].name).toBe(name);
+    for (const name of ['.hidden', '../up', 'a/b', '<b>', 'x'.repeat(41), '']) expect(() => named(name)).toThrow(/name/);
+  });
 });
