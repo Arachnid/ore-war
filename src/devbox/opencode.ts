@@ -21,6 +21,8 @@ export interface OpenCodeOptions {
    *  it, a turn's usage is what that count grew by. Without it, or when it does not answer, the usage is what OpenCode
    *  recorded, which leaves out a call that was stopped half way (as when the game ends the turn during a tool). */
   meter?: string;
+  /** How often the meter is read while a turn with a token limit runs, default 2 s. For tests. */
+  pollMs?: number;
   /** For tests. */
   fetch?: typeof fetch;
 }
@@ -62,7 +64,7 @@ export class OpenCodeHarness implements OutsideHarness {
     return (await res.json()) as T;
   }
 
-  async turn(prompt: string, signal: AbortSignal): Promise<HarnessTurn> {
+  async turn(prompt: string, signal: AbortSignal, tokens?: number): Promise<HarnessTurn> {
     this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
     const id = this.session;
     const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
@@ -70,34 +72,58 @@ export class OpenCodeHarness implements OutsideHarness {
     const stop = () => { void this.call('POST', `/session/${id}/abort`).catch(() => undefined); };
     if (signal.aborted) return {};
     signal.addEventListener('abort', stop, { once: true });
-    let failed: string | undefined;
+    let failed: string | undefined, spent = false;
+    const watch = this.watchTokens(tokens, () => { spent = true; stop(); });
     try { await this.call('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text: prompt }] }); }
-    catch (e) { if (!signal.aborted) failed = (e as Error).message; }
-    finally { signal.removeEventListener('abort', stop); }
+    catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
+    finally { signal.removeEventListener('abort', stop); watch(); }
 
     const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
     const recorded = noUsage();
     const transcript = fresh.flatMap((m) => forReplay(m, recorded));
+    if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the match\'s token budget is spent' }] });
     const usage = (await this.meterSince()) ?? recorded;
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
-    const error = failed ?? (last?.info.error && !signal.aborted ? errorText(last.info.error) : undefined);
+    const error = failed ?? (last?.info.error && !signal.aborted && !spent ? errorText(last.info.error) : undefined);
     return { transcript, usage, ...(error ? { error } : {}) };
+  }
+
+  /**
+   * While a turn with a token limit runs, reads the meter every pollMs and calls `over` once the turn has spent its
+   * limit (prompt and output tokens together). Nothing without a meter or a limit. Answers the function that stops it.
+   */
+  private watchTokens(limit: number | undefined, over: () => void): () => void {
+    if (!this.o.meter || limit === undefined) return () => undefined;
+    const from = this.metered.input + this.metered.output;
+    let done = false, busy = false;
+    const timer = setInterval(() => {
+      if (busy || done) return;
+      busy = true;
+      void this.readMeter().then((now) => {
+        if (!done && typeof now?.input === 'number' && typeof now.output === 'number' && now.input + now.output - from >= limit) { done = true; over(); }
+      }).finally(() => { busy = false; });
+    }, this.o.pollMs ?? 2000);
+    return () => { done = true; clearInterval(timer); };
+  }
+
+  private async readMeter(): Promise<Partial<Usage> | null> {
+    try {
+      const res = await this.http(this.o.meter!);
+      return res.ok ? ((await res.json()) as Partial<Usage>) : null;
+    } catch { return null; }
   }
 
   /** What the meter grew by since it was last read; null without a meter, or when it does not answer sensibly. */
   private async meterSince(): Promise<Usage | null> {
     if (!this.o.meter) return null;
-    try {
-      const res = await this.http(this.o.meter);
-      if (!res.ok) return null;
-      const now = (await res.json()) as Partial<Usage>;
-      const keys = ['calls', 'input', 'cacheRead', 'cacheWrite', 'output'] as const;
-      if (!keys.every((k) => typeof now[k] === 'number' && now[k]! >= this.metered[k])) return null;
-      const grew = noUsage();
-      for (const k of keys) grew[k] = now[k]! - this.metered[k];
-      this.metered = now as Usage;
-      return grew;
-    } catch { return null; }
+    const now = await this.readMeter();
+    if (!now) return null;
+    const keys = ['calls', 'input', 'cacheRead', 'cacheWrite', 'output'] as const;
+    if (!keys.every((k) => typeof now[k] === 'number' && now[k]! >= this.metered[k])) return null;
+    const grew = noUsage();
+    for (const k of keys) grew[k] = now[k]! - this.metered[k];
+    this.metered = now as Usage;
+    return grew;
   }
 }
 

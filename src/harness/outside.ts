@@ -14,8 +14,11 @@ export interface HarnessTurn { transcript?: unknown[]; usage?: Usage; error?: st
 
 /** A harness session that lasts the whole match: one prompt per wake-up, in one conversation. */
 export interface OutsideHarness {
-  /** Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly. */
-  turn(prompt: string, signal: AbortSignal): Promise<HarnessTurn>;
+  /**
+   * Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly.
+   * `tokens`: what the turn may spend (the rest of the match's budget); a harness that can count as it goes stops there.
+   */
+  turn(prompt: string, signal: AbortSignal, tokens?: number): Promise<HarnessTurn>;
 }
 
 export interface OutsideAgentOptions {
@@ -55,7 +58,7 @@ export class OutsideAgent implements Agent {
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
     const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
-    try { r = await this.o.harness.turn(prompt, stop.signal); }
+    try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); }
     const calls = this.o.slot.calls;
