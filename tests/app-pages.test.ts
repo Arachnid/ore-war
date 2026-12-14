@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -480,6 +480,45 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such match.');
     expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
     expect(await page.locator('#report').isHidden()).toBe(true);
+  });
+});
+
+describe("a side's code", () => {
+  const id = fakeId(107), commit = 'c'.repeat(40);
+  it('lists folders and shows files as text with line numbers, with crumbs back up', async () => {
+    api.code = {
+      '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, { name: 'NOTES.md', path: 'NOTES.md', type: 'file' }] },
+      bots: { commit, path: 'bots', entries: [{ name: 'miner.ts', path: 'bots/miner.ts', type: 'file' }] },
+      'bots/miner.ts': 'export function tick(): void {\n  // <img src=x onerror="window.__xss=1">\n}\n',
+    };
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}`);
+    await page.waitForSelector('#tree li');
+    expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
+    expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
+    await page.locator('#tree a', { hasText: 'bots/' }).click();
+    await page.waitForURL(/path=bots$/);
+    await page.waitForSelector('#tree li');
+    expect(await page.locator('#crumbs').innerText()).toBe('repository / bots');
+    await page.locator('#tree a').click();
+    await page.waitForSelector('#file .line');
+    expect(await page.locator('#file .line').count()).toBe(3);
+    expect(await page.locator('#file').innerText()).toContain('<img src=x'); // a model's code stays text
+    expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+    expect(await page.locator('#crumbs a').allInnerTexts()).toEqual(['repository', 'bots']);
+    expect(await page.locator('#kicker a').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-code-desktop.png'), fullPage: true });
+  });
+  it('says why it cannot show code', async () => {
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&path=nope.ts`);
+    await page.waitForSelector('.state.bad');
+    expect(await page.locator('#state').innerText()).toContain('This code cannot be shown: that is not in this commit.');
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=abc`);
+    await page.waitForSelector('#state a');
+    expect(await page.locator('#state p').innerText()).toBe('No code named.');
+    await page.goto(`${api.url}/code?match=${fakeId(999)}&side=0&commit=${commit}`);
+    await expect.poll(() => page.locator('#state p').innerText()).toBe('No such match.');
   });
 });
 
