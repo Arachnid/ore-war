@@ -33,7 +33,7 @@ describe('enemies(): what the side remembers of other factions, for base program
   });
 });
 
-describe('attackers go for the enemy base as last known, not the point opposite home', () => {
+describe('attackers go for the enemy base as last known, and search when none is known', () => {
   // Bases are not mirror images here: the point opposite (2,3) is (29,10), and the enemy base is at (28,2).
   const map = () => world(open(32, 14), { sites: [{ x: 2, y: 3 }, { x: 28, y: 2 }], rules: { spawn: 'middle' } });
 
@@ -49,16 +49,16 @@ describe('attackers go for the enemy base as last known, not the point opposite 
     });
   }
 
-  it('with nothing known, a fighter tries the point opposite home, strikes it off and searches until it finds the base', async () => {
-    // Wider, so that the way to the opposite point (45,17) passes out of sight of the base at (24,17).
+  it('with nothing known, a fighter searches the map (not the point opposite home) until it finds the base', async () => {
+    // Wide, so that the point opposite home (45,17) is out of sight of the base at (24,17).
     const m = world(open(48, 20), { sites: [{ x: 2, y: 2 }, { x: 24, y: 17 }], rules: { spawn: 'middle' } });
     const enemy = m.unit(m.state.factions[1].baseId)!;
     const f = m.spawn(0, await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!), 4, 2);
     const recs = run(m, 1500);
     const first = recs.findIndex((r) => r.shots.some((s) => s[0] === f.id && s[1] === enemy.id));
     expect(first).toBeGreaterThan(0);
-    // It went by the opposite point first.
-    expect(recs.slice(0, first).some((r) => r.units.some((u) => u[0] === f.id && Math.abs(u[3] - 45) <= 2 && Math.abs(u[4] - 17) <= 2))).toBe(true);
+    // It did not head for the opposite point first.
+    expect(recs.slice(0, first).some((r) => r.units.some((u) => u[0] === f.id && Math.abs(u[3] - 45) <= 2 && Math.abs(u[4] - 17) <= 2))).toBe(false);
   });
 
   it('a fighter that sees the base says where on the radio, and another fighter takes it from there', async () => {

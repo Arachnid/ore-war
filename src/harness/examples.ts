@@ -32,10 +32,9 @@ const TARGET = `
 // The enemy base as last known. Your base program says where it is on the radio (a signed word whose payload is
 // x * 128 + y: below 0x4000, so it is never taken for ALERT or another call), and a bot that sees a base itself
 // says so the same way. A target reached with no base in sight is struck off, and not taken again when it is heard.
-// With nothing known yet, the first guess is the point opposite your own base (right on a mirror map, often wrong on
-// a random one, where bases hide among outposts); once that is struck off, search the map.
+// With nothing known yet, search the map: where the enemy base stands can't be worked out from where yours does.
 let tgtX: i32 = -1; let tgtY: i32 = -1; let offX: i32 = -1; let offY: i32 = -1;
-let roamX: i32 = -1; let roamY: i32 = -1; let guessed = false;
+let roamX: i32 = -1; let roamY: i32 = -1;
 function heard(p: i32): void {
   if ((p < 0) | (p >= 0x4000)) return;
   const x = p >> 7, y = p & 127;
@@ -48,7 +47,6 @@ function spotted(x: i32, y: i32): void {
 }
 // One step towards the target, or on the search.
 function hunt(): void {
-  if (!guessed && tgtX < 0 && baseX() >= 0) { guessed = true; tgtX = mapW() - 1 - baseX(); tgtY = mapH() - 1 - baseY(); }
   if (tgtX >= 0 && within(tgtX, tgtY, 2)) { offX = tgtX; offY = tgtY; tgtX = -1; tgtY = -1; }   // no base here (scan would have said)
   if (tgtX >= 0) { go(tgtX, tgtY); return; }
   if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
@@ -79,7 +77,7 @@ function point(): void {
 
 const MOVING = `
 let lastX: i32 = -1; let lastY: i32 = -1; let stuck: i32 = 0;
-// Within r cells both ways. Written without && so that it costs the same steps however the map is turned.
+// Within r cells both ways. Written without && so that it costs the same steps whichever way the target lies.
 function within(x: i32, y: i32, r: i32): bool { return max(abs(x - posX()), abs(y - posY())) <= r; }
 function near(x: i32, y: i32): bool { return within(x, y, 1); }
 function onMap(x: i32, y: i32): bool { return (x >= 0) & (y >= 0) & (x < mapW()) & (y < mapH()); }
@@ -92,10 +90,10 @@ function nextTo(x: i32, y: i32): i32 {
 }
 // A cell known to be no place to go. Ground not yet seen is worth a look.
 function closed(x: i32, y: i32): bool { const t = terrain(x, y); return t != 0 && t != UNKNOWN; }
-// Random choices are made as if facing the middle of the map from home, so that two bases a half or quarter turn
-// apart on a symmetric map make mirror-image choices. quarter() is how far the map is turned from where a base in
-// the north-west corner stands; turnX/turnY turn an offset (dx,dy) from that view to the real map. All of it costs
-// the same steps from every corner: a bot short of steps must not run out at a different point in a turned match.
+// Random choices are made as if facing the middle of the map from home, so that a program makes the same kind of
+// choice wherever its base stands. quarter() says which quarter of the map home is in (0 for the top-left quarter);
+// turnX/turnY turn an offset (dx,dy) from that view to the real map. All of it costs the same steps from every
+// quarter: a bot short of steps must not run out at a different point because of where its base is.
 const TURN: StaticArray<i32> = [1, 0, 0, 1, 0, -1, 1, 0, -1, 0, 0, -1, 0, 1, -1, 0];
 function quarter(): i32 {
   const east = (mapW() - 1 - 2 * baseX() < 0) as i32, south = (mapH() - 1 - 2 * baseY() < 0) as i32;
@@ -107,8 +105,8 @@ function turnY(dx: i32, dy: i32): i32 { const k = quarter() * 4; return TURN[k +
 // straight way to somewhere still far off, when the shortest way it knows goes round. A tree takes several shots, and
 // more while the battery refills; after CHOP_FOR ticks in one place it gives up, goes round, and cuts nothing more
 // for a while. Not for a bot with no
-// gun: fireAt does nothing for it and it simply moves on. Mirror-fair: a target as far one way as the other is never
-// cut towards, since which way is "straight" would then depend on how the map is turned.
+// gun: fireAt does nothing for it and it simply moves on. Even-handed: a target as far one way as the other is never
+// cut towards, since which way is "straight" would then depend on which way home faces.
 const CHOP_FOR: i32 = 90; const CHOP_REST: i32 = 300;
 let chopping: i32 = 0; let noChopUntil: i32 = 0;
 function chop(x: i32, y: i32, d: i32): bool {
