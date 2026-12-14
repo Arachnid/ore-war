@@ -74,7 +74,8 @@ export class Inspector {
   /** The re-simulation's word on whether it matches the recording. */
   private status(s: ResimStatus): void {
     const el = this.el.status, bad = s.mismatches[0];
-    el.hidden = false;
+    // A check that passes is for developers (?debug); spectators hear of it only when it fails.
+    el.hidden = !bad && !new URLSearchParams(location.search).has('debug');
     el.classList.toggle('bad', !!bad);
     el.textContent = bad ? `Re-simulation differs from the recording from tick ${bad.tick}: what the inspector shows after that may be wrong.`
       : s.checked < s.hashes ? `Re-simulation: ${s.checked} of ${s.hashes} checkpoints match so far`
@@ -118,7 +119,8 @@ export class Inspector {
     const faction = this.model.factions[d.faction]?.name ?? `faction ${d.faction}`;
     // A bot by its spectator name and its design; the id stays, as the tools and notes use it.
     const name = d.kind === 'base' ? 'base' : this.model.names.get(d.id) ? `${this.model.botName(d.id)} (${d.built?.name ?? 'bot'})` : d.built?.name ?? 'bot';
-    el.title.textContent = `${d.state === 'wreck' ? 'Wreck of ' : ''}${faction} ${name} #${d.id}`;
+    el.title.textContent = `${d.state === 'wreck' ? 'Wreck of ' : ''}${faction}'s ${name}`;
+    el.title.title = `#${d.id}`;
     el.note.textContent = d.state === 'wreck' ? `Destroyed. The memory and variables it died with.` : `At the end of tick ${d.frame}.`;
     el.program.replaceChildren(...[
       h('dt', {}, d.state === 'wreck' ? 'Ran' : 'Runs'), h('dd', {}, d.program ? `“${d.program.name}”` : 'no program'),
