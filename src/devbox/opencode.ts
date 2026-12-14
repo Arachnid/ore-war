@@ -64,7 +64,7 @@ export class OpenCodeHarness implements OutsideHarness {
     return (await res.json()) as T;
   }
 
-  async turn(prompt: string, signal: AbortSignal, tokens?: number): Promise<HarnessTurn> {
+  async turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void): Promise<HarnessTurn> {
     this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
     const id = this.session;
     const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
@@ -73,7 +73,7 @@ export class OpenCodeHarness implements OutsideHarness {
     if (signal.aborted) return {};
     signal.addEventListener('abort', stop, { once: true });
     let failed: string | undefined, spent = false;
-    const watch = this.watchTokens(tokens, () => { spent = true; stop(); });
+    const watch = this.watchTokens(tokens, () => { spent = true; stop(); }, onSpent);
     try { await this.call('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text: prompt }] }); }
     catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
     finally { signal.removeEventListener('abort', stop); watch(); }
@@ -90,17 +90,22 @@ export class OpenCodeHarness implements OutsideHarness {
 
   /**
    * While a turn with a token limit runs, reads the meter every pollMs and calls `over` once the turn has spent its
-   * limit, counted as the match budget is (budgetTokens: uncached prompt tokens plus output). Nothing without a meter or a limit. Answers the function that stops it.
+   * limit, counted as the match budget is (budgetTokens: uncached prompt tokens plus output), and tells `onSpent` what
+   * the turn has spent at each reading. Nothing without a meter, or with neither a limit nor `onSpent`. Answers the
+   * function that stops it.
    */
-  private watchTokens(limit: number | undefined, over: () => void): () => void {
-    if (!this.o.meter || limit === undefined) return () => undefined;
+  private watchTokens(limit: number | undefined, over: () => void, onSpent?: (spent: number) => void): () => void {
+    if (!this.o.meter || (limit === undefined && !onSpent)) return () => undefined;
     const from = budgetTokens(this.metered);
     let done = false, busy = false;
     const timer = setInterval(() => {
       if (busy || done) return;
       busy = true;
       void this.readMeter().then((now) => {
-        if (!done && typeof now?.input === 'number' && typeof now.output === 'number' && budgetTokens({ input: now.input, cacheRead: now.cacheRead ?? 0, output: now.output }) - from >= limit) { done = true; over(); }
+        if (done || typeof now?.input !== 'number' || typeof now.output !== 'number') return;
+        const n = budgetTokens({ input: now.input, cacheRead: now.cacheRead ?? 0, output: now.output }) - from;
+        onSpent?.(n);
+        if (limit !== undefined && n >= limit) { done = true; over(); }
       }).finally(() => { busy = false; });
     }, this.o.pollMs ?? 2000);
     return () => { done = true; clearInterval(timer); };

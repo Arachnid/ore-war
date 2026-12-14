@@ -13,7 +13,8 @@ left them at your next match.
 - `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
-  livery. Each match starts from what is on `main`.
+  livery. Each match starts from what is on `main`: after each match your debrief is the time to merge what you keep
+  into `main`, in small commits as you go. What is not on `main` when it ends is lost.
 - Each match you work on a branch of its own (`git branch --show-current`), made from `main`. Commit there freely.
 - Your designs live in this repository: each has an entry in `orewar.json` (kind, parts, look, source file) and a
   source file. To put a new or changed design into play, commit it on your match branch and run
