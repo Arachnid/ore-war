@@ -458,15 +458,16 @@ describe('viewer', () => {
     expect(faults).toEqual([]);
   });
 
-  it('has a sound button that turns the game\'s sound off and on, and remembers it', async () => {
-    const button = page.locator('#sound');
-    expect(await button.innerText()).toBe('Sound on');
+  it('has a Mute button in the bar that turns the game\'s sound off and on, and remembers it', async () => {
+    const button = page.locator('#mute');
+    expect(await page.locator('#sound').isHidden()).toBe(true); // the bar's one button stands for it
+    expect(await button.innerText()).toBe('Sound');
     await button.click();
-    expect(await button.innerText()).toBe('Sound off');
+    expect(await button.innerText()).toBe('Muted');
     expect(await page.evaluate(() => localStorage.getItem('orewar.sound'))).toBe('off');
     expect(await arena<boolean>(`return a.sound.enabled;`)).toBe(false);
     await button.click();
-    expect(await button.innerText()).toBe('Sound on');
+    expect(await button.innerText()).toBe('Sound');
     expect(await arena<boolean>(`return a.sound.enabled;`)).toBe(true);
   });
 

@@ -85,7 +85,7 @@ const log = (page: Page): Promise<string[]> => page.evaluate(() => (window as an
 describe('voices in the browser', () => {
   it('plays each line as the cut reaches it, pauses and follows a seek, and is quiet between lines', async () => {
     const page = await open('&voice=/clips/');
-    expect(await page.textContent('#cut-sound')).toBe('Sound on');
+    expect(await page.textContent('#mute')).toBe('Sound');
     // Every clip is asked for ahead, from the folder given.
     expect(await page.evaluate(() => (window as any).__clips.map((c: { src: string }) => c.src))).toEqual(['/clips/s01-l01.mp3', '/clips/s01-l02.mp3', '/clips/s03-l01.mp3']);
     await page.click('#cut-play');
@@ -124,23 +124,24 @@ describe('voices in the browser', () => {
     await pass(page, 0);
     expect(await page.evaluate(() => (window as any).__clips[2].currentTime)).toBe(0.2);
     // Muted: the clip goes on, silent, so that it stays in step.
-    await page.click('#cut-sound');
-    expect([await page.textContent('#cut-sound'), await page.evaluate(() => (window as any).__clips[2].muted)]).toEqual(['Sound off', true]);
+    await page.click('#mute');
+    expect([await page.textContent('#mute'), await page.evaluate(() => (window as any).__clips[2].muted)]).toEqual(['Muted', true]);
     expect(errors).toEqual([]);
     await page.close();
   });
 
-  it('says when the browser refuses sound, and a press on the button brings it', async () => {
+  it('says when the browser refuses sound, and a press on Mute brings it', async () => {
     const page = await open('&voice=/clips/&refuse=1');
     await page.click('#cut-play');
     await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 200);
-    await page.waitForFunction(() => document.getElementById('cut-sound')!.textContent === 'Sound off: press');
+    await page.waitForFunction(() => document.getElementById('mute')!.textContent === 'Press for sound');
     await pass(page, 100);
     expect(await log(page)).toEqual(['refused s01-l01.mp3']); // asked once, not every frame
     await page.evaluate(() => (window as any).__allow());
-    await page.click('#cut-sound');
+    await page.click('#mute');
     expect((await log(page)).slice(1)).toEqual([expect.stringMatching(/^play s01-l01\.mp3 at 0\.[23]\d$/)]);
-    expect(await page.textContent('#cut-sound')).toBe('Sound on');
+    await pass(page, 0);
+    expect(await page.textContent('#mute')).toBe('Sound');
     await page.close();
   });
 

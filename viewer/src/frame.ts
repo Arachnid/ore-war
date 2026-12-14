@@ -1,8 +1,10 @@
-// How the viewer sits on a page. Two sizes: `?frame=small` is the small viewer on a match's page (no controls, no
-// sound: a press anywhere asks the page to open it full screen), and full, which is every other viewer page. Two
+// How the viewer sits on a page. Two sizes: `?frame=small` is the small viewer on a match's page (muted at first,
+// with only Play/Pause and Mute to press; a press anywhere else asks the page to open it full screen), and full,
+// which is every other viewer page. Two
 // views: Commentary plays the commentator's cut, and Timeline is the explorer, free to scrub and look around. A
 // switch between the two is in the bar at the top, with the site's name (a link home) and, when the viewer is in a
-// page that can shrink it again, a Shrink button.
+// page that can shrink it again, a Shrink button. One Mute button in the bar (or on the small viewer) silences
+// the game's sound and the commentators' voices together; the listener's choice is kept between visits.
 //
 // A page that holds the viewer in a frame talks to it with messages of this one shape (same origin only):
 //   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick }
@@ -15,6 +17,7 @@ import type { DirectorView } from './director-view';
 import './frame.css';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
+import type { GameSound } from './sound';
 
 export type Layout = 'small' | 'full';
 export type Mode = 'commentary' | 'timeline';
@@ -30,6 +33,16 @@ export type FrameMessage =
 const SMALL_SPEED = 4;
 /** Narrow or upright screens put the caption and the cut's controls under the map instead of over it. */
 const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
+/** Where the listener's choice of sound is kept (sound.ts keeps it under the same name). */
+const SOUND_KEY = 'orewar.sound';
+const SPEAKER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
+const ICONS = {
+  play: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>',
+  pause: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>',
+  on: `${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
+  off: `${SPEAKER}<path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
+};
+function safeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null { try { return localStorage; } catch { return null; } }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
@@ -59,6 +72,16 @@ export class Frame {
   private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Timeline');
   private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)' });
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
+  /** The small viewer's own buttons, over the press that opens it: Play/Pause and Mute. */
+  private smallControls = el('div', { id: 'small-controls', role: 'group', 'aria-label': 'Playback' });
+  private smallPlay = el('button', { type: 'button', id: 'small-play' });
+  private smallMute = el('button', { type: 'button', id: 'small-mute' });
+  /** Full screen: one button for all the sound, the game's and the commentators'. */
+  private mute = el('button', { type: 'button', id: 'mute' });
+  /** Whether sound is heard now. The small viewer starts silent; full screen, as the listener last chose. */
+  soundOn = false;
+  private shownPlaying: boolean | null = null;
+  private shownSound: string | null = null;
   private chip = el('span', { id: 'small-chip' });
   private below = el('div', { id: 'below' });
   /** On a narrow or upright screen, the score over the map rather than on it. */
@@ -71,7 +94,8 @@ export class Frame {
   /** In a page of this origin that can shrink it again. */
   readonly embedded: boolean;
 
-  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, params: URLSearchParams) {
+  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, params: URLSearchParams,
+    private sound: GameSound | null = null, private store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStorage()) {
     this.layout = params.get('frame') === 'small' ? 'small' : 'full';
     let parentSame = false;
     try { parentSame = window.parent !== window && window.parent.location.origin === location.origin; } catch { /* another origin */ }
@@ -90,7 +114,8 @@ export class Frame {
     this.shrink.append('Shrink', el('kbd', {}, 'Esc'));
     this.shrink.hidden = !this.embedded;
     this.shrink.addEventListener('click', () => this.post({ oreWar: 'shrink' }));
-    this.bar.append(home, this.title, this.modes, this.shrink);
+    this.mute.addEventListener('click', () => this.toggleSound());
+    this.bar.append(home, this.title, this.modes, this.mute, this.shrink);
     const app = document.getElementById('app')!;
     app.prepend(this.bar);
     document.body.classList.add('has-bar');
@@ -102,6 +127,10 @@ export class Frame {
     this.hit.append(this.chip, el('span', { id: 'small-open' }, 'Click to watch full screen'));
     this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
     stage.append(this.hit);
+    this.smallPlay.addEventListener('click', () => this.togglePlay());
+    this.smallMute.addEventListener('click', () => this.toggleSound());
+    this.smallControls.append(this.smallPlay, this.smallMute);
+    stage.append(this.smallControls);
     stage.after(this.below);
     stage.before(this.above);
 
@@ -137,6 +166,11 @@ export class Frame {
       if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null) this.post({ oreWar: 'shrink' });
     });
     this.stacked?.addEventListener?.('change', () => this.place());
+    // A browser lets a page make sound only after a press on it: at the first, try again whatever it held back.
+    const first = () => { this.applySound(); removeEventListener('pointerdown', first, true); removeEventListener('keydown', first, true); };
+    addEventListener('pointerdown', first, true);
+    addEventListener('keydown', first, true);
+    scene.onFrame(() => this.showControls());
     this.setLayout(this.layout);
     this.setMode('timeline', false);
   }
@@ -145,6 +179,7 @@ export class Frame {
    *  unless `start` says Timeline (a link to a moment of the match). `autoplay`: the cut plays at once. */
   attach(director: DirectorView | null, autoplay: boolean, start: Mode = 'commentary'): void {
     this.director = director;
+    this.applySound();
     this.commentary.disabled = !director;
     this.commentary.title = director ? 'The commentator\'s cut of the match' : 'This match has no commentary';
     if (director && start === 'commentary') {
@@ -158,7 +193,8 @@ export class Frame {
     this.layout = layout;
     document.body.classList.toggle('layout-small', layout === 'small');
     document.body.classList.toggle('layout-full', layout === 'full');
-    this.director?.voice?.setMuted(layout === 'small');
+    this.soundOn = layout === 'full' && this.store?.getItem(SOUND_KEY) !== 'off';
+    this.applySound();
     if (layout === 'small' && this.mode === 'timeline' && !this.director) this.playSmall();
     this.place();
   }
@@ -190,6 +226,61 @@ export class Frame {
     if (mode === 'timeline' && this.layout === 'small' && told) this.playSmall();
     this.place();
     if (told) this.post({ oreWar: 'mode', mode, cut: !!d });
+  }
+
+  /** Sound on or off, by the listener: kept for their next visit, full screen or small. */
+  toggleSound(): void {
+    const blocked = this.soundOn && !!this.director?.voice?.isBlocked;
+    if (!blocked) this.soundOn = !this.soundOn; // a press on a sound the browser held back lets it be heard
+    this.store?.setItem(SOUND_KEY, this.soundOn ? 'on' : 'off');
+    this.applySound();
+  }
+
+  private applySound(): void {
+    this.sound?.set(this.soundOn);
+    this.director?.voice?.setMuted(!this.soundOn);
+    this.showControls();
+  }
+
+  /** Playing: the cut in Commentary, the match in Timeline. */
+  get playing(): boolean { return this.mode === 'commentary' && this.director ? this.director.director.playing : this.ctl.state.playing; }
+
+  /** Play or pause what the small viewer shows. */
+  togglePlay(): void {
+    const d = this.director;
+    if (this.mode === 'commentary' && d) {
+      if (d.director.playing) d.pause();
+      else d.director.play();
+    } else if (this.ctl.state.playing) this.ctl.pause();
+    else if (this.layout === 'small') this.playSmall();
+    else this.ctl.play();
+    this.showControls();
+  }
+
+  /** Keep the buttons' faces in step with what is playing and heard (each frame; the DOM is touched on a change only). */
+  private showControls(): void {
+    const playing = this.playing;
+    if (playing !== this.shownPlaying) {
+      this.shownPlaying = playing;
+      this.smallPlay.innerHTML = playing ? ICONS.pause : ICONS.play;
+      this.smallPlay.setAttribute('aria-label', playing ? 'Pause' : 'Play');
+      this.smallPlay.title = playing ? 'Pause' : 'Play';
+    }
+    const blocked = this.soundOn && !!this.director?.voice?.isBlocked;
+    const sound = blocked ? 'blocked' : this.soundOn ? 'on' : 'off';
+    if (sound !== this.shownSound) {
+      this.shownSound = sound;
+      const label = sound === 'on' ? 'Mute' : 'Unmute';
+      const title = sound === 'blocked' ? 'The browser keeps the page silent until you press: press for sound' : sound === 'on' ? 'Mute' : 'Unmute';
+      for (const b of [this.mute, this.smallMute]) {
+        b.innerHTML = sound === 'on' ? ICONS.on : ICONS.off;
+        b.setAttribute('aria-label', label);
+        b.setAttribute('aria-pressed', String(sound !== 'on'));
+        b.title = title;
+        b.classList.toggle('blocked', sound === 'blocked');
+      }
+      this.mute.append(el('span', {}, sound === 'on' ? 'Sound' : sound === 'blocked' ? 'Press for sound' : 'Muted'));
+    }
   }
 
   /** The small viewer with no cut to play shows the match playing, from the start if it is at its end. */

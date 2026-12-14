@@ -139,6 +139,61 @@ describe('viewer, frame', () => {
     await page.close();
   }, 120_000);
 
+  it('small: plays, pauses and mutes from its own buttons without opening; full: one Mute for all the sound, kept for next time', async () => {
+    const page = await open('/host.html');
+    const frame = page.frame({ url: /index\.html/ })!;
+    await ready(frame);
+    await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar)), SLOW).toContain('ready');
+    const sound = () => frame.evaluate(() => { const a = (window as any).__arena; return { on: a.frame.soundOn, game: a.sound.enabled, label: document.getElementById('small-mute')!.getAttribute('aria-label') }; });
+    // Muted at first, playing the cut.
+    expect(await frame.locator('#small-controls').isVisible()).toBe(true);
+    expect(await sound()).toEqual({ on: false, game: false, label: 'Unmute' });
+    await expect.poll(() => frame.locator('#small-play').getAttribute('aria-label'), SLOW).toBe('Pause');
+
+    await frame.locator('#small-play').click();
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(false);
+    await expect.poll(() => frame.locator('#small-play').getAttribute('aria-label'), SLOW).toBe('Play');
+    await frame.locator('#small-play').click();
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(true);
+    await frame.locator('#small-mute').click();
+    expect(await sound()).toEqual({ on: true, game: true, label: 'Mute' });
+    // None of that asked to be opened.
+    expect(await page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'expand').length)).toBe(0);
+
+    // The timeline plays and pauses too.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'mode', mode: 'timeline' }));
+    await expect.poll(() => state(frame).then((s) => s.mode), SLOW).toBe('timeline');
+    await frame.evaluate(() => (window as any).__arena.controller.pause());
+    const moving = () => frame.evaluate(() => (window as any).__arena.controller.state.playing);
+    await frame.locator('#small-play').click();
+    await expect.poll(moving, SLOW).toBe(true);
+    await frame.locator('#small-play').click();
+    await expect.poll(moving, SLOW).toBe(false);
+
+    // Full screen: the bar's Mute stands for the game's and the commentators' sound; their own buttons go.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('full');
+    expect(await frame.locator('#small-controls').isHidden()).toBe(true);
+    expect(await frame.locator('#mute').isVisible()).toBe(true);
+    expect(await frame.locator('#sound').isHidden()).toBe(true);
+    expect(await frame.evaluate(() => (window as any).__arena.frame.soundOn)).toBe(true); // as chosen on the small one
+    expect(await frame.locator('#mute').innerText()).toBe('Sound');
+    await frame.locator('#mute').click();
+    expect(await frame.evaluate(() => [(window as any).__arena.frame.soundOn, (window as any).__arena.sound.enabled, localStorage.getItem('orewar.sound')])).toEqual([false, false, 'off']);
+    expect(await frame.locator('#mute').innerText()).toBe('Muted');
+    expect(await frame.locator('#mute').getAttribute('aria-pressed')).toBe('true');
+    // Small again: silent; full again: as last chosen.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('small');
+    expect((await sound()).on).toBe(false);
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('full');
+    expect((await sound()).on).toBe(false);
+    await frame.locator('#mute').click();
+    expect((await sound()).on).toBe(true);
+    await page.close();
+  }, 120_000);
+
   it('on a phone, puts the score above the map and the quotes, caption and controls under it, with nothing wider than the screen', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
     await ready(page);
