@@ -125,7 +125,7 @@ const opponentTakes = (R: Rules, oneShot: boolean): string => {
 };
 
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play). Ore and crystal in store, bots and everything else you own do not count. Survivors equal on both draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${siegeRules(R)}`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play), then by the ore build cost of other factions' bots their shots destroyed (a bot counts for every faction whose shot hit it on the tick it died; bots taken by flashing or scrapped do not count). Ore and crystal in store, bots and everything else you own do not count. Survivors equal on all three draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${siegeRules(R)}`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,

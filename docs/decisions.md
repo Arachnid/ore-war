@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: at the tick cap, level survivors are split by enemy bots destroyed
+**[Nick]** Test matches 1 and 2 both drew 1000 to 1000 at the cap. Nick chose (decision card) a further tiebreak after base hit points and damage dealt to bases: the ore build cost of other factions' bots a faction's shots destroyed (`FactionState.botValueDestroyed`). A bot that dies counts in full for every other faction whose shot hit it on that tick; bots taken by flashing, scrapped or killed by their own side count for nobody. It is derived from shots already in the state, so it is left out of the state hash and old replays still verify; their recorded places stand. The rulebook says so.
+
 ## 2026-12-13: armour and weapon levels after power and crystal
 
 ### What power changed

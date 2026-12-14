@@ -87,6 +87,9 @@ export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   /** Damage this faction's shots have done to other factions' bases: the tiebreak between survivors with equal base hit points. */
   baseDamage: number;
+  /** The ore build cost of other factions' bots that this faction's shots destroyed (each shooter that hit a bot on the
+   *  tick it died is credited with all of it): the next tiebreak, after `baseDamage`. Not part of the state hash. */
+  botValueDestroyed: number;
   /** Bot designs the base holds for its own program to build and reflash from, by slot. Loaded with the base program. */
   blueprints: number[];
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
