@@ -216,7 +216,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: ROOT, stdio: 'inherit' });
     }
     server = await serveCut(dist, files);
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait${o.fps !== undefined ? '&clock=hand' : ''}`;
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait&bloom=1${o.fps !== undefined ? '&clock=hand' : ''}`;
     try { browser = await pw.chromium.launch(); }
     catch (e) { throw new RenderError(`Chromium could not be started: ${(e as Error).message.split('\n')[0]}\nInstall it with: npx playwright install chromium`); }
     const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();

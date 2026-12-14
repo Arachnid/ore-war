@@ -24,6 +24,7 @@ import { columns, gridMesh, turretSeat, voxelMesh, type MeshData } from './voxel
 import { biomeOf, type BiomePalette } from './biomes';
 import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
+import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName } from './bloom';
 import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, blast, chips, scorch, shake as blastShake, shot } from './fx';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
@@ -90,6 +91,10 @@ export class Scene {
   /** The pieces of what has just been destroyed. */
   private pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), 512);
   private shaken = 0;
+  /** The glow pass (bloom.ts), while it is on; and, when the page left it to us, the watch that turns it off on a slow machine. */
+  private bloom: Bloom | null = null;
+  private bloomWatch: FrameWatch | null = null;
+  private glowNow = 1;
   private depositCells: Map<string, { kind: string }> | null = null;
   private depositAt(x: number, y: number): { kind: string } | undefined {
     this.depositCells ??= new Map(this.model.map.deposits.map((d) => [`${d.x},${d.y}`, d]));
@@ -155,6 +160,9 @@ export class Scene {
     this.renderer.setClearColor(this.biome.clear);
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.autoUpdate = false; // shadows are drawn again only when something has moved (see draw)
+    const mode = bloomMode(new URLSearchParams(location.search).get('bloom'));
+    if (bloomAtStart(mode, rendererName(this.renderer))) this.bloom = new Bloom(this.renderer, this.world, this.eye);
+    if (mode === 'auto' && this.bloom) this.bloomWatch = new FrameWatch();
     const over = document.createElement('canvas');
     over.id = 'map-hud';
     over.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;pointer-events:none';
@@ -205,7 +213,11 @@ export class Scene {
       // A frame that would look the same as the last is not drawn again: a paused map costs next to nothing, which
       // matters on machines that draw in software. Everything the 3D picture shows follows from these.
       const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
-      if (inked || key !== this.lastKey || s.playing || this.renderer.shadowMap.needsUpdate) this.renderer.render(this.world, this.eye);
+      if (inked || key !== this.lastKey || s.playing || this.renderer.shadowMap.needsUpdate) {
+        if (this.bloom) this.bloom.render(); else this.renderer.render(this.world, this.eye);
+      }
+      // Frames too slow while the match plays: the glow goes, for good.
+      if (s.playing && this.bloomWatch?.note(this.deltaMS)) { this.bloom?.dispose(); this.bloom = this.bloomWatch = null; }
       this.lastKey = key;
       requestAnimationFrame(frame);
     };
@@ -227,6 +239,7 @@ export class Scene {
     this.screen.width = width; this.screen.height = height;
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
+    this.bloom?.setSize(width, height, ratio);
     this.hud.canvas.width = Math.round(width * ratio); this.hud.canvas.height = Math.round(height * ratio);
     this.eye.aspect = width / height;
     this.place();
@@ -614,10 +627,12 @@ export class Scene {
   }
 
   /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
+  /** Is the glow pass on (bloom.ts)? */
+  bloomOn(): boolean { return this.bloom !== null; }
   /** `fire`: cubes that shine (fire, bolts, sparks); `smoke`: lit ones (smoke, chips); `shake`: how far blasts throw the camera, in cells. */
   effects(): { building: number[]; pieces: number; glow: number; fire: number; smoke: number; shake: number } {
     const fx = this.fx.counts;
-    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowing.color.r, fire: fx.hot, smoke: fx.lit, shake: this.shaken };
+    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowNow, fire: fx.hot, smoke: fx.lit, shake: this.shaken };
   }
 
   /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
@@ -690,7 +705,11 @@ export class Scene {
       s.turret.mesh.position.set(s.turret.home.x + Math.sin(local) * back, s.turret.home.y, s.turret.home.z + Math.cos(local) * back);
     }
     for (const g of this.ghosts.values()) g.box.scale.setScalar(big);
-    this.glowing.color.setScalar(glow(time));
+    // With the glow pass on, what shines is drawn brighter than white, so that it alone glows.
+    const shine = this.bloom ? SHINE : 1;
+    this.glowNow = glow(time);
+    this.glowing.color.setScalar(this.glowNow * shine);
+    (this.fx.hot.material as MeshBasicMaterial).color.setScalar(shine);
     // A bot just built rises out of the ground.
     const built = new Map<number, number>();
     for (let f = Math.max(0, tick - BUILD_TICKS); f <= tick; f++) for (const e of this.model.eventsAt(f)) if (e.type === 'built' && e.id !== undefined) built.set(e.id, f);
