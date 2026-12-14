@@ -118,3 +118,18 @@ describe('OpenCode as the harness', () => {
     expect((await h.turn('go', new AbortController().signal)).error).toMatch(/answered 500/);
   });
 });
+
+describe('the fetch a turn goes through', () => {
+  it('waits for an answer however long it takes to begin, and still stops when the turn is aborted', async () => {
+    const { patientFetch } = await import('../src/devbox/opencode');
+    const server = http.createServer((_req, res) => { setTimeout(() => res.end('late'), 300); });
+    open = server;
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    expect(await (await patientFetch(url)).text()).toBe('late');
+    const stop = new AbortController();
+    const asked = patientFetch(url, { signal: stop.signal });
+    stop.abort();
+    await expect(asked).rejects.toThrow();
+  });
+});
