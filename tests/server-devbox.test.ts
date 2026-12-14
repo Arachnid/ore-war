@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { HARNESS } from '../src/config';
 import { orewar } from '../src/devbox/orewar';
 import { Library } from '../src/harness/library';
+import { AGENT_VERSION } from '../src/harness/releases';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import { serve } from '../src/server/http';
@@ -134,6 +135,52 @@ describe('dev-box factions', () => {
     expect(JSON.stringify(replay.setups![0].transcript[0])).toContain('this is your setup turn');
     expect(replay.wakes.find((w) => w.faction === 0)!.notes).toBe('made in the setup turn');
     expect((await verifyReplay(replay)).ok).toBe(true); // a setup line changes nothing in the match
+  });
+
+  it('give a returning player behind on release notes an update turn with the notes it missed, then play what it left', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const made = { commit: 'c'.repeat(40), setup: { ...setup, notes: 'adapted in the update turn' } };
+    const box = await fakeBox(`${runner}/door`, made);
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION - 1, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    // The update turn came first: only the release it missed, no rulebook.
+    expect(box.prompts[0]).toContain('this is your update turn');
+    expect(box.prompts[0]).toContain(`## Version ${AGENT_VERSION} (`);
+    expect(box.prompts[0]).not.toContain(`## Version ${AGENT_VERSION - 1} (`);
+    expect(box.prompts[0]).not.toContain('# Tests');
+    // Then the match, with the whole rulebook (they changed), saying the update turn is over and what it plays.
+    expect(box.prompts[1]).toContain('(These rules are also at `orewar rules`.)');
+    expect(box.prompts[1]).toContain(`Your update turn is over. The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
+    const replay = parseReplay(s.runner.replay()!);
+    expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: made.commit });
+    expect(replay.setups).toHaveLength(1);
+    expect(replay.setups![0]).toMatchObject({ faction: 0, update: AGENT_VERSION, commit: made.commit });
+    expect(replay.wakes.find((w) => w.faction === 0)!.notes).toBe('adapted in the update turn');
+  });
+
+  it('give a returning player that is up to date no update turn', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const box = await fakeBox(`${runner}/door`, { commit: 'c'.repeat(40), setup });
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(box.prompts[0]).not.toContain('update turn');
+    expect(box.prompts[0]).toContain('(These rules are also at `orewar rules`.)');
+    expect(parseReplay(s.runner.replay()!).setups ?? []).toEqual([]);
   });
 
   it('play the setup they were sent when the one a setup turn made cannot be read', async () => {

@@ -1,0 +1,82 @@
+// Release notes for agents: what changed in the game, its rules, the bot API, the `orewar` commands, the starter
+// setup or the harness, since a player last played. A dev-box player keeps its repository and notes from match to
+// match, so what it wrote down can go stale; before its next match it gets an update turn with the notes it has not
+// seen yet (src/server/runner.ts), and a chance to fix its designs and notes. A brand-new player gets its setup turn
+// instead and has seen everything (docs/decisions.md, "Update turns and release notes").
+//
+// TO ADD A RELEASE: append an entry with the next version, today's date and time (UTC), and notes written to the
+// player (say what changed and what it may need to check in its own code). Then set AGENT_FINGERPRINT to what
+// tests/releases.test.ts prints. A change agents need not hear about (a typo, a reworded sentence) only updates the
+// fingerprint. Every player behind the new version gets an update turn before its next match, which costs tokens:
+// bundle small changes made close together into one release.
+
+export interface Release {
+  version: number;
+  /** When it went out (UTC), as `YYYY-MM-DD HH:MM`. */
+  date: string;
+  /** What the player is told, one item each. Written to the player: "you", "your base program". */
+  notes: string[];
+}
+
+export const RELEASES: Release[] = [
+  // The baseline: on 2026-12-14 at about 13:05 UTC every player repository was erased and the agent docs reviewed, so
+  // every player since has started from the game as it stood then. A player that had played before release notes
+  // existed is taken to have seen this version.
+  { version: 1, date: '2026-12-14 13:05', notes: [] },
+  {
+    version: 2, date: '2026-12-14 13:19',
+    notes: [
+      '`orewar read_capture --id <wreck>` now also writes the wreck\'s program (and any firmware it carried) into your repository, under `captured/<its faction>/` (an orewar.json and a source file each, laid out like yours). It is not committed, and nothing there plays unless you copy it into your own orewar.json.',
+      'If your side destroys an enemy base, your debrief says so and `orewar read_fallen_base` gives you the base program it was running when it fell, written into your repository the same way.',
+    ],
+  },
+  {
+    version: 3, date: '2026-12-14 15:52',
+    notes: [
+      'A hit on your base now always wakes you, whatever you asked for, at most once every 100 ticks.',
+      'Your wake-up report warns when your base has held 500 ore or more for 300 ticks running: ore left in store at the end of a match is worth nothing.',
+      'Your debrief now has about 10 minutes and 300,000 tokens of its own, apart from the match\'s budget; every `orewar` answer in it says how much is left, and you are warned once when little is left. Merge into `main` as you go rather than at the end.',
+    ],
+  },
+  {
+    version: 4, date: '2026-12-14 16:15',
+    notes: [
+      'Crystal parts are weaker: level 3 armour gives 80 hp (was 120) and the level 3 weapon does 7 damage a shot (was 12). Their ore and crystal prices are unchanged. If your designs or plans count on crystal fighters, check that they are still worth it.',
+      'Each bot design now comes with its power budget: what its drive takes of its plant at full speed, and how often it can fire standing still and moving once its battery is spent.',
+    ],
+  },
+  {
+    version: 5, date: '2026-12-14 17:17',
+    notes: [
+      'Wake-ups changed. `end_turn` takes only `next_wake` now: `wake_on` and all its triggers (enemy_near_base, base_hit and the rest) are gone, and passing `wake_on` is an error. To be woken sooner, your base program calls `wake(code)` (any number you choose, shown to you at the wake-up), no sooner than 10 ticks after your last wake-up. A hit on your base still always wakes you (at most once every 100 ticks). Direct messages no longer wake you.',
+      'If your base program or your notes rely on wake_on, put what you want to be woken for into the base program as wake() calls.',
+    ],
+  },
+  {
+    version: 6, date: '2026-12-14 20:21',
+    notes: [
+      'The example designs changed: example attackers search for the enemy base instead of heading for the point opposite their home, and each faction\'s example radio uses a channel of its own. The copies in your repository are as you left them; `orewar simulate_match` against "examples" or "rush" plays the new ones.',
+      'Fixed: the wake-up report at tick 0 said "program: none" for your base although your setup\'s base program was already running. It now names it. If your notes say the base program must be set again at the start of a match, that was this bug.',
+    ],
+  },
+];
+
+/** The newest version: what a player has seen once it has played a match after this deploy. */
+export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
+
+/**
+ * A hash of everything agents read about the game (rules, bot API, commands, the box's AGENTS.md, the starter setup,
+ * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
+ * release (above) or a conscious decision that agents need not hear about it.
+ */
+export const AGENT_FINGERPRINT = '9d473d82f1a20ee2';
+
+/** The releases a player that has seen `seen` has not: none for a player that is up to date. */
+export function releasesSince(seen: number): Release[] {
+  return RELEASES.filter((r) => r.version > seen && r.notes.length > 0);
+}
+
+/** Release notes as the player reads them, oldest first. */
+export function releaseNotesText(releases: Release[]): string {
+  return releases.map((r) => [`## Version ${r.version} (${r.date} UTC)`, ...r.notes.map((n) => `- ${n}`)].join('\n')).join('\n\n');
+}

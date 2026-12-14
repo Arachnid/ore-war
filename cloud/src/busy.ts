@@ -1,4 +1,4 @@
-// One dev box per model: a model in a match cannot be in another until that one is over, setup turn and debrief
+// One dev box per model: a model in a match cannot be in another until that one is over, setup or update turn and debrief
 // included. These checks refuse a match or a fixture that would need a box another match holds (docs/decisions.md,
 // "One match at a time per model").
 import type { MatchRequest } from '../../src/server/protocol';
@@ -9,8 +9,8 @@ import { devBoxAllowanceMs } from './room';
 /** Room for the boxes to boot and the room to finish after the deadline. */
 export const SPAN_SLACK_MS = 300_000;
 
-/** The longest a match may hold its players' boxes: the wall clock, the stop grace, a new player's setup turn, the
- *  debriefs, and boot time. A fixture is taken to need its boxes for this long from its start time. */
+/** The longest a match may hold its players' boxes: the wall clock, the stop grace, a new player's setup turn (or a
+ *  returning player's update turn, which is shorter), the debriefs, and boot time. A fixture is taken to need its boxes for this long from its start time. */
 export const matchSpanMs = (limits: Limits, request: Pick<MatchRequest, 'factions'>): number =>
   limits.wallClockMs + limits.stopGraceMs + devBoxAllowanceMs(request) + SPAN_SLACK_MS;
 
@@ -26,7 +26,7 @@ const when = (ms: number): string => `${new Date(ms).toISOString().slice(0, 16).
 /** Words for the admin: what is in the way and when the model is free of it. */
 export function clashMessage(c: Clash): string {
   const what = c.kind === 'match' ? `is playing match ${c.id} (started ${when(c.from)})` : `has a match scheduled at ${when(c.from)} (fixture ${c.id})`;
-  return `${c.model} ${what}, which may hold its dev box until ${when(c.until)} with the setup turn and debrief; one model plays one match at a time`;
+  return `${c.model} ${what}, which may hold its dev box until ${when(c.until)} with a setup or update turn and debrief; one model plays one match at a time`;
 }
 
 /**
