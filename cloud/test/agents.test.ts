@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentsPage, CodeTree } from '../../src/server/api';
 import type { HeaderLine } from '../../src/replay/format';
-import { CodeError, MAX_FILE_BYTES, agentsOf, codeAt, commitsSince, replayHeader, type CommitMeta, type ReadableRepo } from '../src/agents';
+import { CodeError, MAX_FILE_BYTES, agentsOf, codeAt, commitsSince, fleetOf, replayHeader, type CommitMeta, type ReadableRepo } from '../src/agents';
 import type { ArtifactsNamespace } from '../src/devbox';
 import { E, get } from './helpers';
+import { repoFiles, starterSetup } from '../../src/harness/repo';
 
 const c = (n: number): string => String(n).repeat(40).slice(0, 40);
 const START = c(1), A = c(2), B = c(3), LATER = c(4);
@@ -130,6 +131,40 @@ describe('the agents and code calls', () => {
     expect((await get(`/api/matches/${ID}/agents`)).status).toBe(500);
     expect((await get(`/api/matches/${ID}/code/0?commit=${A}`)).status).toBe(500);
     const post = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${ID}/code/0`, { method: 'POST' }));
+    expect(post.status).toBe(405);
+  });
+});
+
+describe("a model's fleet", () => {
+  const files = repoFiles({ ...starterSetup(), notes: '# Notes\nMiners first, raiders at the second wake-up.\n' });
+  const repo = (head: string | null, has = files) => ({
+    log: async () => (head ? [{ hash: head }] : []),
+    readFile: async ({ path }: { path: string }) => (has.has(path) ? new Blob([has.get(path)!]) : null),
+    createToken: async () => 'x', info: async () => ({ remote: '' }),
+  });
+  const refused = async (p: Promise<unknown>): Promise<number> => { try { await p; return 0; } catch (e) { expect(e).toBeInstanceOf(CodeError); return (e as CodeError).status; } };
+  it("reads main's designs and a line of notes", async () => {
+    const seen: string[] = [];
+    const fleet = await fleetOf({ get: async (n) => { seen.push(n); return repo(A); }, create: async () => ({}) }, 'anthropic/claude-test');
+    expect(seen).toEqual(['anthropic-claude-test']);
+    expect(fleet.commit).toBe(A);
+    expect(fleet.notes).toBe('Miners first, raiders at the second wake-up.');
+    expect(fleet.designs.some((d) => d.name === 'miner' && d.kind === 'bot')).toBe(true);
+  });
+  it('is a 404 for a model with no repository, no main, or no manifest; 503 with no repositories', async () => {
+    const ns = (r: unknown): ArtifactsNamespace => ({ get: async () => r as never, create: async () => ({}) });
+    expect(await refused(fleetOf(undefined, 'a/b'))).toBe(503);
+    expect(await refused(fleetOf(ns(repo(A)), 'scripted'))).toBe(404);
+    expect(await refused(fleetOf(ns(repo(A)), ''))).toBe(404);
+    expect(await refused(fleetOf({ get: async () => { throw new Error('no such repo'); }, create: async () => ({}) }, 'a/b'))).toBe(404);
+    expect(await refused(fleetOf(ns(repo(null)), 'a/b'))).toBe(404);
+    expect(await refused(fleetOf(ns(repo(A, new Map())), 'a/b'))).toBe(404);
+    const broken = { ...repo(A), readFile: async () => { throw new Error('down'); } };
+    await expect(fleetOf(ns(broken), 'a/b')).rejects.toThrow('down');
+  });
+  it('answers over HTTP', async () => {
+    expect((await get('/api/models/fleet?name=a%2Fb')).status).toBe(503); // no repositories bound in the tests
+    const post = await (await import('./helpers')).app.fetch(new Request('https://ore.example/api/models/fleet?name=a', { method: 'POST' }));
     expect(post.status).toBe(405);
   });
 });

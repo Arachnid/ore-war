@@ -6,7 +6,7 @@ import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePat
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
-import { CodeError, agentsOf, codeAt, replayHeader } from './agents';
+import { CodeError, agentsOf, codeAt, fleetOf, replayHeader } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
@@ -294,6 +294,14 @@ async function code(request: Request, env: Env, id: string, faction: number): Pr
   }
 }
 
+/** `GET /api/models/fleet?name=`: a model's designs, colours and a line of its notes, from its repository's main. */
+async function fleet(env: Env, model: string): Promise<Response> {
+  try { return json(await fleetOf(env.ARTIFACTS, model), 200, { 'cache-control': 'public, max-age=300' }); } catch (e) {
+    if (e instanceof CodeError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
@@ -515,6 +523,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     });
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
+  if (path === '/api/models/fleet') return method === 'GET' ? fleet(env, new URL(request.url).searchParams.get('name') ?? '') : fail(405, 'method not allowed');
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);

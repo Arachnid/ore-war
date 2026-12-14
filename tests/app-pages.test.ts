@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -209,6 +209,24 @@ describe('home', () => {
 });
 
 describe('a model', () => {
+  it("shows its fleet now and a line of its notes, from its repository", async () => {
+    const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
+    const files = repoFiles({ ...starterSetup(), notes: '# Notes\nRaiders <b>wait</b> for the second wake-up.\n', livery: { primary: '#2f6fd0', accent: '#f0c419' } });
+    api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
+    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.waitForSelector('#fleet .bot');
+    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
+    expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
+    expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
+    expect(errors).toEqual([]);
+    await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
+    // A model with no repository: no fleet section.
+    const asked = page.waitForResponse((r) => r.url().includes('/api/models/fleet'));
+    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    expect((await asked).status()).toBe(404);
+    await page.waitForSelector('#name:not(:empty)');
+    expect(await page.locator('#fleet-box').isHidden()).toBe(true);
+  });
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
