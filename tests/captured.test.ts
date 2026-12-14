@@ -88,6 +88,9 @@ describe('read_capture', () => {
     const [p, f] = [m.designs[prog].name, m.designs[fw].name];
     expect(r.files!.map((x) => x.path)).toEqual([`captured/red-team/bots/${p}.ts`, `captured/red-team/bots/${f}.ts`, 'captured/red-team/orewar.json']);
     expect(r.files![0].text).toBe(`${IDLE}\n`);
+    // What it learned of how that design was built: the report may now name the part levels of bots built the same way.
+    expect(tools.studiedParts.get(prog)).toMatch(new RegExp(`^"${p}" \\(.*; as studied in wreck 5\\)$`));
+    expect(tools.studiedParts.size).toBe(1);
     const other = await tools.call('read_capture', { id: 5, save_to: 'study' });
     expect(other.files!.at(-1)!.path).toBe('study/orewar.json');
     const bad = await tools.call('read_capture', { id: 5, save_to: '../x' });

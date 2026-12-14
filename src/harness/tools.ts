@@ -137,6 +137,12 @@ export class ToolExecutor {
   studied: WreckStudy[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
   private registered = new Map<string, { id: number; design: SavedDesign }>();
+  /** Every version of each design given to the match, by name: their ids, oldest first, and the commit each was read from. */
+  private versions = new Map<string, number[]>();
+  private commitOf = new Map<number, string>();
+  /** How other factions' bots were built, as learned from wrecks studied with read_capture, by the design they were
+   *  built as. Kept for the whole match. */
+  readonly studiedParts = new Map<number, string>();
   private tools: Tool[];
 
   /** simulate_match runs so far this session. */
@@ -205,7 +211,24 @@ export class ToolExecutor {
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
     recorder?.design(id, d.look, d.origin);
     this.registered.set(d.name, { id, design: d });
+    const v = this.versions.get(d.name) ?? [];
+    v.push(id); this.versions.set(d.name, v);
+    if (d.origin) this.commitOf.set(id, d.origin.commit.slice(0, 7));
     return id;
+  }
+
+  /** How a report names the program a unit of this faction runs, by its design id: the design's name, which version
+   *  it is when there has been more than one (its commit, for a design from a repository), and whether a newer
+   *  version of it has been saved since. */
+  programLabel(id: number): string {
+    const d = this.link?.match.designs[id];
+    if (!d) return '?';
+    const all = this.versions.get(d.name);
+    if (!all || d.faction !== this.link!.faction) return d.name;
+    const commit = this.commitOf.get(id), latest = this.registered.get(d.name), saved = this.lib.designs.get(d.name);
+    const older = latest?.id !== id || (saved !== undefined && saved !== latest.design);
+    const which = commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '';
+    return `${d.name}${which}${older ? ' (older than saved)' : ''}`;
   }
 
   private send(c: Command): ToolResult | null {
@@ -580,6 +603,10 @@ export class ToolExecutor {
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
           if (typeof src !== 'string') return src;
           if (c.fromFaction !== faction && !this.studied.some((x) => x.id === c.id)) this.studied.push({ id: c.id, from: c.fromFaction, design: built.name });
+          if (c.fromFaction !== faction && built.parts && !this.studiedParts.has(c.partsDesign)) {
+            const parts = Object.entries(built.parts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ');
+            this.studiedParts.set(c.partsDesign, `"${built.name}" (${parts}; as studied in wreck ${c.id})`);
+          }
           return { text: head + src, files: capturedFiles(dir, [d, ...(fwd && fwd !== d ? [fwd] : [])]) };
         },
       },
