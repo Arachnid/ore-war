@@ -6,7 +6,9 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
+import type { ToolResult } from './tools';
 import { Library } from './library';
+import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
@@ -40,7 +42,8 @@ const simulateFromRepo = (d: ToolDef): ToolDef => {
 };
 
 /** `png`: a picture that goes with the text (a look's preview), base64. */
-export interface DoorReply { status: number; text: string; isError?: boolean; png?: string }
+/** `files`: for the agent's repository, which `orewar` writes there. */
+export interface DoorReply { status: number; text: string; isError?: boolean; png?: string; files?: RepoFile[] }
 
 /** One faction's way in. `token` is what its box sends to be let in. */
 export class DoorSlot {
@@ -78,11 +81,11 @@ export class DoorSlot {
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : ''), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}) };
+    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : ''), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
-  private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }> {
+  private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<ToolResult> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
     if (name === 'simulate_match') return this.simulate(tools, repo, input);
     if (name === 'set_livery') return this.livery(tools, repo, input);
@@ -158,7 +161,7 @@ export class TurnDoor {
         let body: { name?: unknown; input?: unknown };
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { send(400, { text: 'the request was not JSON', isError: true }); return; }
         slot.call(body.name, body.input).then(
-          (r) => send(r.status, { text: r.text, ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: r.png } : {}) }),
+          (r) => send(r.status, { text: r.text, ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: r.png } : {}), ...(r.files ? { files: r.files } : {}) }),
           (e) => send(500, { text: `game error: ${(e as Error).message}`, isError: true }),
         );
       });

@@ -10,6 +10,7 @@ import { Library, type PrepFile } from './library';
 import { WakeSchedule } from './wakes';
 import { FactionView, observe } from './observe';
 import { systemPrompt } from './prompt';
+import type { CapturedDesign } from './captured';
 import { PRICES, addUsage, budgetTokens, noUsage, usd, type Price, type Usage } from './spend';
 import { ToolExecutor } from './tools';
 
@@ -74,7 +75,11 @@ export interface MatchResult {
   /** Per faction: wake-ups it was given, and how many of them failed (the agent or its harness could not be used). */
   wakes: number[]; skippedBy: number[]; /** per faction: its first wake-up failed */ firstFailed: boolean[];
   /** Why the match was stopped early, if `shouldStop` ended it. */
-  stopped?: string }
+  stopped?: string;
+  /** Bases destroyed by other factions' shots (not those that conceded): whose, when, by whom, and the base program
+   *  they ran as they fell (null for none). For the debrief, which hands that program to whoever destroyed it. */
+  fallen: FallenBase[] }
+export interface FallenBase { faction: number; name: string; tick: number; by: number[]; program: CapturedDesign | null }
 
 /**
  * Takes secrets (API keys) out of anything that is about to be written down: every string inside `v` has each
@@ -195,7 +200,12 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     if (match.state.tick === 1 && setup.stopOnFailedStart && skippedBy.some((n) => n > 0)) { stopped = 'harness-failed'; break; }
   }
   rec.end(stopped, setup.clock?.());
-  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, ...(stopped ? { stopped } : {}) };
+  const fallen = match.state.factions.flatMap((f, i): FallenBase[] => {
+    if (!f.fell?.by.length) return [];
+    const d = match.designs[f.fell.designId];
+    return [{ faction: i, name: f.name, tick: f.fell.tick, by: [...f.fell.by], program: d ? { name: d.name, kind: d.kind, parts: d.parts, source: d.source } : null }];
+  });
+  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, fallen, ...(stopped ? { stopped } : {}) };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }

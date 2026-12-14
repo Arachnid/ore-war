@@ -16,7 +16,7 @@ export const NOTES = 'NOTES.md';
 const ordinal = (n: number): string => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`; };
 
 /** The debrief prompt for faction `me` (its number), given every faction's name and the match's result. */
-export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number }): string {
+export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number; /** Factions whose bases its side destroyed, whose base programs read_fallen_base gives it. */ fallen?: string[] }): string {
   const { result: r, me, names } = o;
   const place = r.places[me];
   const shared = r.places.filter((p) => p === place).length > 1;
@@ -32,6 +32,7 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     `- Your changes during this match are on the branch ${o.branch ? `\`${o.branch}\`` : 'you have checked out'}. Merge into \`main\` whatever you want later matches to start from, and \`git push origin main\`. Leave out what did not work.`,
     `- Update \`${NOTES}\` on \`main\` with what you learned: what worked, what failed, what you would try next. You will read it at the start of your next match.`,
     '- Push the match branch too, so nothing from this match is lost.',
+    ...(o.fallen?.length ? [`- Your side destroyed ${o.fallen.length > 1 ? `the bases of ${o.fallen.join(' and ')}` : `${o.fallen[0]}'s base`}, so you get ${o.fallen.length > 1 ? 'the base programs they were' : 'the base program it was'} running when it fell. \`orewar read_fallen_base${o.fallen.length > 1 ? ' --faction <name>' : ''}\` shows it and writes it into your repository as a design under \`captured/\` (an orewar.json and its source file, as your own designs are laid out). It is not committed: commit what you want to keep.`] : []),
     ...(o.practice ? [`- Practice is open: up to ${o.practice} \`orewar\` commands, prep's (\`orewar help\` lists them), with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\`. Your library starts as it was at the start of this match; \`orewar save_design --name <design>\` reads a design from your match branch (commit and push it first), so you can try a change before you merge it.`] : []),
     `You have about ${o.minutes} minutes. Anything not pushed to \`main\` is not where your next match starts.`,
   ].join('\n');

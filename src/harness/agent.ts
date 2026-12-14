@@ -31,9 +31,9 @@ export interface LlmAgentOptions {
 }
 /** The tools of a turn: all the loop needs of a ToolExecutor. `ended`: stop the turn after the calls just made. */
 /** `trusted`: what the game adds to a call itself (src/harness/tools.ts Trusted); never from an agent. */
-export interface Toolbox { defs(): ToolDef[]; call(name: string, input: unknown, trusted?: Trusted): Promise<{ text: string; isError?: boolean; png?: Uint8Array }>; readonly ended: boolean }
+export interface Toolbox { defs(): ToolDef[]; call(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult>; readonly ended: boolean }
 
-import type { Trusted } from './tools';
+import type { ToolResult, Trusted } from './tools';
 interface Turn { messages: Msg[]; tokens: number }
 
 /** One model playing one faction for one match (or one prep session). The whole match is one conversation. */
