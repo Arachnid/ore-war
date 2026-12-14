@@ -91,21 +91,24 @@ describe('voices in the browser', () => {
     await page.click('#cut-play');
     await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 500);
     expect(await log(page)).toEqual(['play s01-l01.mp3 at 0.50']);
-    // Paused with the cut, and on again from where the cut is.
+    // Paused with the cut, and on again from where the cut is; then kept in step as the cut moves on.
     await page.click('#cut-play');
     await pass(page, 0);
     await page.click('#cut-play');
+    await pass(page, 0);
+    expect((await log(page)).slice(1)).toEqual(['pause s01-l01.mp3', 'play s01-l01.mp3 at 0.50']);
+    await page.evaluate(() => { (window as any).__clips[0].currentTime = 0.2; }); // a clip that has fallen behind
     await pass(page, 1000);
-    expect((await log(page)).slice(1)).toEqual(['pause s01-l01.mp3', 'play s01-l01.mp3 at 1.50']);
+    expect(await page.evaluate(() => (window as any).__clips[0].currentTime)).toBeCloseTo(1.5, 1);
     // On to the second line: the first stops.
     await pass(page, 500 + LINE_TIMING.gapMs);
     expect((await log(page)).slice(3)).toEqual(['pause s01-l01.mp3', 'play s01-l02.mp3 at 0.00']);
     // A seek to the still (no lines): quiet. Then to the third shot.
-    await page.evaluate(() => (window as any).__arena.director.director.seek(1));
-    await pass(page, 100);
+    await page.evaluate(() => { const d = (window as any).__arena.director; d.director.seek(1); d.pass(100); });
+    await pass(page, 0);
     expect((await log(page)).slice(5)).toEqual(['pause s01-l02.mp3']);
-    await page.evaluate(() => (window as any).__arena.director.director.seek(2));
-    await pass(page, LINE_TIMING.leadMs + 100);
+    await page.evaluate((ms) => { const d = (window as any).__arena.director; d.director.seek(2); d.pass(ms); }, LINE_TIMING.leadMs + 100);
+    await pass(page, 0);
     expect((await log(page)).slice(6)).toEqual(['play s03-l01.mp3 at 0.10']);
     // Muted: the clip goes on, silent, so that it stays in step.
     await page.click('#cut-sound');
