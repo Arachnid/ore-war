@@ -76,7 +76,7 @@ describe('rated series', () => {
   });
 
   it('counts each rated pair once towards the model ratings', async () => {
-    expect(await page<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
     const { id } = (await (await upload()).json()) as CreateSeriesResponse;
 
     const table = await page<RatingsPage>('/api/ratings');
@@ -91,7 +91,7 @@ describe('rated series', () => {
     ]);
     const opus = await page<ModelRatingPage>('/api/ratings/model?name=opus');
     expect(opus.history.map((c) => c.series)).toEqual([id, id]);
-    expect(opus.model.rating).toBeGreaterThan(1000);
+    expect(opus.model!.rating).toBeGreaterThan(1000);
 
     // Removing the series takes its results out again; only the admin can.
     expect((await send('DELETE', `/api/admin/series/${id}`)).status).toBe(401);
@@ -99,7 +99,7 @@ describe('rated series', () => {
     expect((await page<RatingsPage>('/api/ratings')).matches).toBe(3);
     const gone = await send('DELETE', `/api/admin/series/${id}`, await asAdmin());
     expect(gone.status).toBe(200);
-    expect(await page<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
     expect((await get(`/api/series/${id}`)).status).toBe(404);
     expect(await E.REPLAYS.get(`series/${id}.json`)).toBeNull();
   });
@@ -118,7 +118,7 @@ describe('rated series', () => {
     const thin = summarise(ENTRIES, [{ a: 'opus#1', b: 'sonnet#1', games: games(32).slice(0, 8) }], { ...HEAD, seeds: 4 });
     const response = await upload(thin);
     expect(((await response.json()) as CreateSeriesResponse).rated).toBe(0);
-    expect(await page<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
   });
 
   it('refuses what is not a series, and other methods and addresses', async () => {

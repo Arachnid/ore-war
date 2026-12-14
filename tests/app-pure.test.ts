@@ -300,7 +300,7 @@ describe('a result in words', () => {
 describe('the standings request', () => {
   it('reads the table and refuses an answer that is not one', async () => {
     const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
-    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0, unranked: [] });
     await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
   });
 });
@@ -489,7 +489,7 @@ describe('a commentary on a finished match, from the admin page', () => {
 });
 
 describe('the models page', () => {
-  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, created: 0 };
+  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, description: null, created: 0 };
   const form = { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', note: '', enabled: true };
   it('names the endpoint a model plays through', () => {
     expect(endpointOf('custom-lab/llama-4')).toBe('lab');

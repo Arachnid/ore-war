@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { cannedMatches, cannedRatings, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedPlayers, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -53,6 +53,12 @@ describe('home', () => {
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
     expect(rows).toEqual(['1 claude-opus-5-5 1104 ±212 3-1-0 4', '2 claude-sonnet-5-5 1010 ±240 1-1-2 4', '3 scripted 962 ±198 0-0-2 2']);
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    // Below them the models with no rated series yet, by their tentative line, named as players; then players that
+    // have not played.
+    await page.waitForSelector('#unranked-rows tr');
+    const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 gemini-3.5-flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
@@ -86,9 +92,10 @@ describe('home', () => {
   });
 
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
-    api.ratings = []; api.matches = []; api.running = [];
+    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = [];
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated series yet.');
+    expect(await page.locator('#unranked-box').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
@@ -96,7 +103,7 @@ describe('home', () => {
   });
 
   it('reports a failed load and loads again on request', async () => {
-    api.ratingsError = 'the database is asleep'; api.listError = 'no list today';
+    api.ratingsError = 'the database is asleep'; api.listError = 'no list today'; api.playersError = 'no players today';
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state [role="alert"]').innerText()).toBe('Could not load the standings. the database is asleep');
     await expect.poll(() => page.locator('#results-state [role="alert"]').innerText()).toBe('Could not load matches. no list today');
@@ -104,6 +111,9 @@ describe('home', () => {
     await page.locator('#standings-state button').click();
     await page.locator('#results-state button').click();
     await page.waitForSelector('#standings-rows tr');
+    // Without the players the ids stand in for names.
+    expect(await page.locator('#unranked-rows tr').first().innerText()).toContain('kimi-k3.1-pro');
+    api.playersError = null;
     await page.waitForSelector('#results a');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
   });
@@ -119,7 +129,9 @@ describe('a model', () => {
     expect(await page.locator('#rating').innerText()).toBe('1104');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
-    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
+    expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
+    expect(await page.locator('#about').isHidden()).toBe(true);
     expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);
     expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
     expect(await page.locator('#graph circle').count()).toBe(4);
@@ -127,8 +139,13 @@ describe('a model', () => {
     expect(await page.locator('#history a').count()).toBe(4);
     expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series?id=${fakeId(700)}`);
     expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
-    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
+    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/match?id=${fakeId(102)}`);
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
+    // Its single matches too, which are not rated: each opens its report.
+    const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v gemini-3.5-flash As red +20', 'Drew v scripted As red +20', 'Lost v scripted As red +20']);
+    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-model-desktop.png'), fullPage: true });
@@ -142,9 +159,46 @@ describe('a model', () => {
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
   });
 
-  it('says so for a model with no rated matches, for no name, and for a failed load', async () => {
+  it('an unranked model: its name and line, its tentative place and graph, its matches', async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${api.url}/`);
+    await page.locator('#unranked-rows a', { hasText: 'Kimi K3.1 Pro' }).click();
+    await page.waitForSelector('#matches a');
+    expect(await page.locator('#name').innerText()).toBe('Kimi K3.1 Pro');
+    expect(await page.title()).toBe('Ore War: Kimi K3.1 Pro');
+    expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
+    expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
+    expect(await page.locator('#rating').innerText()).toBe('1031');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
+    expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
+    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Tentative rating from 1011 to 1031 over 2 matches, with its uncertainty');
+    expect(await page.locator('#history-box').isHidden()).toBe(true);
+    expect(await page.locator('#matches a').count()).toBe(2);
+    expect(await page.locator('#matches a').first().innerText()).toContain('v gemini-3.5-flash');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-model-unranked-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.reload();
+    await page.waitForSelector('#matches a');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-model-unranked-mobile.png'), fullPage: true });
+  });
+
+  it('a player that has not played: its name and line, and no matches yet', async () => {
+    await page.goto(`${api.url}/models?name=${encodeURIComponent('openai/gpt-6-luna')}`);
+    await expect.poll(() => page.locator('#profile').isVisible()).toBe(true);
+    expect(await page.locator('#name').innerText()).toBe('GPT-6 Luna');
+    expect(await page.locator('#kicker').innerText()).toMatch(/^unranked$/i);
+    expect(await page.locator('#rating').innerText()).toBe('–');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('no matches yet');
+    expect(await page.locator('#graph-box').isHidden()).toBe(true);
+    expect(await page.locator('#matches-none').isVisible()).toBe(true);
+  });
+
+  it('says so for an unknown model, for no name, and for a failed load', async () => {
     await page.goto(`${api.url}/models?name=${encodeURIComponent('<b>nobody</b>')}`);
-    await expect.poll(() => page.locator('#state').innerText()).toContain('No rated results for this model.');
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No such model.');
     expect(await page.locator('#profile').isHidden()).toBe(true);
     await page.goto(`${api.url}/models`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No model named.');

@@ -54,10 +54,29 @@ export function cannedHistory(m: ModelRating): RatingChange[] {
   return Array.from({ length: m.matches }, (_, i): RatingChange => {
     const left = m.matches - 1 - i; // matches still to come after this one
     return {
-      ...(i % 2 ? { match: fakeId(100 + left) } : { match: `${fakeId(700)}.${i}`, series: fakeId(700) }), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, opponents: ['gpt-x'],
+      ...(i % 2 ? { match: fakeId(100 + left) } : { match: `${fakeId(700)}.${i}`, series: fakeId(700) }), finished: m.lastPlayed - i * 86_400_000, model: m.model, factions: ['red'], place: i % 2, result: i % 2 ? 'lost' : 'won', opponents: ['gpt-x'],
       before: m.rating - 30 * (i + 1) + (i % 2 ? 50 : 0), after: m.rating - 30 * i, mu: 25, sigma: m.sigma * (1 + 0.15 * i),
     };
   });
+}
+/** Models with no rated series yet, by their tentative line. */
+export function cannedUnranked(): ModelRating[] {
+  return [rating('moonshotai/kimi-k3.1-pro', 1031, 262, 2, 0, 0), rating('google/gemini-3.5-flash', 978, 251, 1, 2, 2)];
+}
+/** Public players: one that has played (unranked), one that has not. Labels and lines for the pages. */
+export function cannedPublicPlayers(): Player[] {
+  const p = (model: string, label: string, vendor: string, tier: Player['tier'], description: string | null): Player => ({
+    model, repo: model.replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled: true, note: null, description, created: Date.UTC(2026, 11, 13),
+  });
+  return [p('moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro', 'Moonshot AI', 'mid', 'Mid-tier model from Moonshot AI.'), p('openai/gpt-6-luna', 'GPT-6 Luna', 'OpenAI', 'cheap', null)];
+}
+/** A model's single matches, newest first: what each did to its tentative line. */
+export function cannedSingles(m: ModelRating): RatingChange[] {
+  const results: RatingChange['result'][] = ['won', 'drew', 'lost'];
+  return Array.from({ length: Math.min(m.matches, 3) }, (_, i): RatingChange => ({
+    match: fakeId(107 - i), finished: m.lastPlayed - i * 3_600_000, model: m.model, factions: ['red'], place: i === 2 ? 1 : 0, result: results[i],
+    opponents: [i ? 'scripted' : 'google/gemini-3.5-flash'], before: m.rating - 20 * (i + 1), after: m.rating - 20 * i, mu: 25, sigma: m.sigma * (1 + 0.1 * i),
+  }));
 }
 /** A rated series of three setups from two models and one from a third. */
 export function cannedSeries(): SeriesInfo {
@@ -99,7 +118,7 @@ export function cannedNotes(): NotesFile {
 }
 /** A few players: two catalogue models, one held back, and one on a custom endpoint. */
 export function cannedPlayers(): Player[] {
-  const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, created: 1_797_000_000_000 });
+  const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, created: 1_797_000_000_000 });
   return [
     p('anthropic/claude-opus-5.5', 'Claude Opus 5.5', 'Anthropic', 'frontier'),
     p('openai/gpt-5.5', 'GPT-5.5', 'OpenAI', 'frontier'),
@@ -118,6 +137,8 @@ export interface FakeApi {
   matches: MatchInfo[]; running: MatchInfo[]; pageSize: number;
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
+  /** Models with no rated series yet (tentative lines), and the players (GET /api/players; `playersError` fails it). */
+  unranked: ModelRating[]; publicPlayers: Player[]; playersError: string | null;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
@@ -145,7 +166,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -167,14 +188,24 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     }
     if (path === '/api/ratings' && method === 'GET') {
       if (api.ratingsError) return send(res, 500, { error: api.ratingsError });
-      const page: RatingsPage = { models: api.ratings, matches: api.ratings.reduce((n, m) => n + m.matches, 0) / 2 };
+      const page: RatingsPage = { models: api.ratings, matches: api.ratings.reduce((n, m) => n + m.matches, 0) / 2, unranked: api.unranked };
       return send(res, 200, page);
+    }
+    if (path === '/api/players' && method === 'GET') {
+      if (api.playersError) return send(res, 500, { error: api.playersError });
+      return send(res, 200, { players: api.publicPlayers } satisfies PlayersPage);
     }
     if (path === '/api/ratings/model' && method === 'GET') {
       if (api.ratingsError) return send(res, 500, { error: api.ratingsError });
-      const at = api.ratings.findIndex((m) => m.model === url.searchParams.get('name'));
-      if (at < 0) return send(res, 404, { error: 'no rated matches for this model' });
-      const page: ModelRatingPage = { model: api.ratings[at], position: at + 1, history: cannedHistory(api.ratings[at]) };
+      const name = url.searchParams.get('name');
+      const at = api.ratings.findIndex((m) => m.model === name), waiting = api.unranked.findIndex((m) => m.model === name);
+      const player = api.publicPlayers.find((p) => p.model === name) ?? null;
+      if (at < 0 && waiting < 0 && !player) return send(res, 404, { error: 'no matches for this model' });
+      const ranked = at < 0 ? null : api.ratings[at], tentative = ranked ?? (waiting < 0 ? null : api.unranked[waiting]);
+      const page: ModelRatingPage = {
+        model: ranked, position: ranked ? at + 1 : null, history: ranked ? cannedHistory(ranked) : [],
+        tentative, tentativePosition: !ranked && tentative ? waiting + 1 : null, matches: tentative ? cannedSingles(tentative) : [], player,
+      };
       return send(res, 200, page);
     }
     if (path === '/api/series' && method === 'GET') return send(res, 200, { series: [cannedSeries()] });
@@ -205,7 +236,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (one[2] === '/notes' && method === 'GET') return match.commentary?.notesUrl ? send(res, 200, cannedNotes()) : send(res, 404, { error: 'this match has no commentary' });
       if (one[2] === '/ratings' && method === 'GET') {
         const page: MatchRatingsPage = { changes: match.rated ? match.factions.filter((f) => f.model).map((f, i): RatingChange => ({
-          match: id, finished: match.finished ?? 0, model: f.model!, factions: [f.name], place: f.place ?? 0, opponents: [], before: 1000, after: 1000 + (i ? -18 : 24), mu: 25, sigma: 5,
+          match: id, finished: match.finished ?? 0, model: f.model!, factions: [f.name], place: f.place ?? 0, result: f.place ? 'lost' : 'won', opponents: [], before: 1000, after: 1000 + (i ? -18 : 24), mu: 25, sigma: 5,
         })) : [] };
         return send(res, 200, page);
       }
@@ -249,7 +280,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         if (method === 'GET') return send(res, 200, { players: api.players } satisfies PlayersPage);
         const asked = body as CreatePlayerBody;
         if (api.players.some((p) => p.model === asked.model)) return send(res, 409, { error: `${asked.model} is already a player` });
-        const made: Player = { model: asked.model, repo: asked.model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: asked.label, vendor: asked.vendor, tier: asked.tier, enabled: asked.enabled !== false, note: asked.note ?? null, created: Date.now() };
+        const made: Player = { model: asked.model, repo: asked.model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: asked.label, vendor: asked.vendor, tier: asked.tier, enabled: asked.enabled !== false, note: asked.note ?? null, description: asked.description ?? null, created: Date.now() };
         api.players.push(made);
         return send(res, 201, made);
       }

@@ -28,7 +28,7 @@ import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/r
 import { BadRequest, validateCreate } from '../cloud/src/validate';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
-import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage } from '../src/server/ratings';
+import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type Standings } from '../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
 import { acceptWebSocket, type LiteSocket } from './ws-lite';
 
@@ -352,10 +352,12 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   }
 
   /** The ratings from the matches in memory, as the Worker works them out from D1. */
-  const ratings = () => rateAll([
-    ...[...matches.values()].filter((m) => m.info.rated && m.info.status === 'done').map((m) => ({ id: m.info.id, finished: m.info.finished!, factions: m.info.factions })),
-    ...[...series.values()].flatMap((s) => seriesMatches(s.info.id, s.info.created, s.info.summary)),
-  ]);
+  const ratings = (): Standings => {
+    const done = [...matches.values()].map((m) => m.info).filter((m) => m.status === 'done' && m.finished !== null);
+    const pairs = [...series.values()].flatMap((s) => seriesMatches(s.info.id, s.info.created, s.info.summary));
+    const asRated = (m: MatchInfo) => ({ id: m.id, finished: m.finished!, factions: m.factions });
+    return { ...standingsOf(done.filter(tentativeCounts).map(asRated), pairs), ...(done.some((m) => m.rated) ? { rated: rateAll([...done.filter((m) => m.rated).map(asRated), ...pairs]) } : {}) };
+  };
 
   /** Rated series: what the Worker's seriesApi does, in memory. */
   async function seriesApi(req: http.IncomingMessage, res: http.ServerResponse, path: string): Promise<void> {
@@ -386,7 +388,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     const action = found[2];
     if (method !== 'GET') return fail(res, 405, 'method not allowed');
     if (action === undefined) return json(res, 200, s.info);
-    if (action === '/ratings') return json(res, 200, seriesRatingsPage(ratings(), s.info.id));
+    if (action === '/ratings') return json(res, 200, seriesRatingsPage(ratings().rated, s.info.id));
     if (action === '/file') return json(res, 200, s.file);
     fail(res, 404, 'not found');
   }
@@ -396,7 +398,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
     if (path === '/api/ratings/model' && method === 'GET') {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
-      return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
+      return found ? json(res, 200, found) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
     if (path === ADMIN_MATCHES_PATH) {
@@ -416,7 +418,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (action === '/replay' && method === 'GET') return replay(m, res);
     if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(m, action === '/notes' ? 'notes' : 'shots', res);
     if (action === '/stop' && method === 'POST') return stop(m, req, res);
-    if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings(), m.info.id));
+    if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings().rated, m.info.id));
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
     fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop'].includes(action) ? 405 : 404, 'not found');
   }
