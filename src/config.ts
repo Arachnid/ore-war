@@ -233,13 +233,12 @@ export const HARNESS = {
   // updateEvery: the intervals its turn updates are kept at, in wake intervals, shortest first; recordChars: the room
   // the updates get in the tool's answer (the shortest interval that fits is shown).
   simulate: { runs: 12, defaultTicks: 6000, maxTicks: 9000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
-  // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead, and what
-  // wakes it sooner; a trigger wakes it no sooner than minGap ticks after its last wake-up. nearBase: how close an
-  // enemy bot is for enemy_near_base.
-  // baseHitGap: a hit on the base always wakes the agent, even when it did not ask for base_hit, but no sooner than this
-  // many ticks after its last wake-up (Nick, 2026-12-14: a required wake with a cooldown; Opus 5.5 slept 700 ticks
-  // with its base under fire and never woke again). Asked for in wake_on, base_hit keeps minGap.
-  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10, baseHitGap: 100 },
+  // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead; its base
+  // program's wake() wakes it sooner, but no sooner than minGap ticks after its last wake-up.
+  // baseHitGap: a hit on the base always wakes the agent, even when its base program does not call wake(), but no
+  // sooner than this many ticks after its last wake-up (Nick, 2026-12-14: a required wake with a cooldown; Opus 5.5
+  // slept 700 ticks with its base under fire and never woke again).
+  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, baseHitGap: 100 },
   // Tokens one agent may spend in one match, setup and debrief turns apart, counting each prompt token once: prompt
   // tokens not read from the cache, plus output (reasoning included). Nick, 2026-12-14: "give each agent a fixed
   // per-match budget in tokens, and let them manage it"; then (11:27) count input once, as if everything is cached after

@@ -174,7 +174,7 @@ describe('one-shot: what the agent is told', () => {
     const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
     const lib = await Library.withExamples();
     expect(observe(m, new FactionView(0), lib, { image: false, oneShot: true }).text).toContain('This is your only wake-up: the match runs to its end without you. ===');
-    expect(observe(m, new FactionView(0), lib, { image: false }).text).toContain('Next wake-up in 100 ticks. ===');
+    expect(observe(m, new FactionView(0), lib, { image: false }).text).toContain('Next wake-up in 100 ticks, or sooner if your base program calls wake(). ===');
   });
 
   it('send_dm and concede are neither listed nor run in a one-shot match, and is both in an ordinary one', async () => {
