@@ -32,6 +32,8 @@ export function liveText(live: LiveState): { head: string; detail: string } {
   const c = live.commentary;
   const written = c ? `${c.notes} ${c.notes === 1 ? 'note' : 'notes'}, ${c.shots} ${c.shots === 1 ? 'shot' : 'shots'}` : '';
   const commentary = !c ? '' : c.state === 'failed' ? ` · no commentary: ${c.message ?? 'it failed'}` : c.state === 'done' ? ` · commentary: ${written}${c.finished === false ? ' (cut short)' : ''}` : '';
+  // History is still arriving (a match joined late): the viewer is not at the live edge yet, so it does not say LIVE's tick.
+  if (live.catchingUp && (live.phase === 'connecting' || live.phase === 'running')) return { head: 'LIVE', detail: 'catching up…' };
   switch (live.phase) {
     case 'connecting': return { head: 'LIVE', detail: live.error ?? 'connecting…' };
     case 'prep': return { head: 'LIVE', detail: `prep: the agents are writing their programs${spend}` };
@@ -84,9 +86,13 @@ export class LiveView {
     this.box.dataset.phase = live.phase;
     const spent = live.spend.map((x, i) => `${this.factions[i] ?? `faction ${i}`}: ${typeof x === 'number' ? money(x) : 'unknown'}`).join(' · ');
     this.box.title = spent ? `Spend at list prices: ${spent}` : '';
-    this.button.classList.toggle('on', live.following);
-    this.button.title = live.following ? 'Following the newest tick; scrub back or pause to stop' : 'Go to the newest tick and stay with it (End)';
-    this.button.setAttribute('aria-pressed', String(live.following));
+    // Lit only at the live edge: while the history is still arriving it says so instead.
+    const catching = !!live.catchingUp && open, lit = live.following && !catching;
+    this.button.textContent = catching ? 'Catching up…' : 'Live';
+    this.button.classList.toggle('on', lit);
+    this.button.classList.toggle('catching', catching);
+    this.button.title = catching ? 'The match so far is still arriving; it goes to the newest tick once it has' : live.following ? 'Following the newest tick; scrub back or pause to stop' : 'Go to the newest tick and stay with it (End)';
+    this.button.setAttribute('aria-pressed', String(lit));
   }
 }
 

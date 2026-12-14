@@ -246,7 +246,7 @@ describe('the simulate_match tool', () => {
     const custom = await prep({ map: SMALL, rules: { buildRate: 1000 } });
     const r = await custom.tools.call('simulate_match', { ticks: 13, opponent: 'mirror' });
     expect(r.text).toContain('=== Tick 13, the end of the match ===');
-    expect(r.text).toMatch(/Your linked units \(3\):/);          // a 13-tick match, and three miners already built at the faster rate
+    expect(r.text).toMatch(/Your linked units \(3\)\. /);          // a 13-tick match, and three miners already built at the faster rate
     expect(r.text).toContain('Columns x 0..31 left to right');
   });
 
