@@ -12,7 +12,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -41,6 +41,12 @@ describe('place labels', () => {
     expect(placeLabels([0, 1])).toEqual(['1st', '2nd']);
     expect(placeLabels([0, 0])).toEqual(['1st=', '1st=']);
     expect(placeLabels([1, 3, 0, 1])).toEqual(['2nd=', '4th', '1st', '2nd=']);
+  });
+  it('shows equal ratings in the standings as a shared place, and the next place after them', () => {
+    expect(standingPlaces([1200, 1138, 1100])).toEqual(['1', '2', '3']);
+    expect(standingPlaces([1138, 1138, 1138, 1020])).toEqual(['=1', '=1', '=1', '4']);
+    expect(standingPlaces([1300, 1138, 1138])).toEqual(['1', '=2', '=2']);
+    expect(standingPlaces([])).toEqual([]);
   });
   it('is empty for a faction with no place', () => {
     expect(placeLabels([undefined, null, -1, 1.5])).toEqual(['', '', '', '']);

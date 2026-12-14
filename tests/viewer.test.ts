@@ -39,6 +39,7 @@ describe('viewer', () => {
     expect(await page.locator('#factions .faction').count()).toBe(4);
     expect(await page.locator('#factions').innerText()).toMatch(/red[\s\S]*blue[\s\S]*amber[\s\S]*green/);
     expect(await page.locator('#factions .faction .kills').first().innerText()).toMatch(/^kills\s*0 · 0 ore$/);
+    expect(await page.locator('#factions .faction .model').count()).toBe(0); // no model ids beside the names
     expect(await page.locator('#tick').innerText()).toMatch(/^0\s*\/\s*599$/);
   });
 
@@ -52,11 +53,14 @@ describe('viewer', () => {
     const target = await page.evaluate(() => {
       const a = (window as any).__arena;
       const u = a.model.units(300).find((x: any) => x.kind === 'bot');
-      return { ...a.scene.screenOf(u.x, u.y), id: u.id, design: u.design };
+      return { ...a.scene.screenOf(u.x, u.y), id: u.id, design: u.design, name: `${a.model.factions[u.faction].name}'s ${a.model.botName(u.id)}` };
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
+    // By its side and spectator name; the id only in the tooltip.
+    await expect.poll(() => page.locator('#panel h2').innerText(), { timeout: 30_000 }).toContain(target.name);
+    expect(await page.locator('#panel h2').getAttribute('title')).toBe(`#${target.id}`);
+    expect(await page.locator('#panel').innerText()).not.toContain(`#${target.id}`);
     expect(await page.locator('#panel').innerText()).toContain(target.design);
     expect(await page.locator('#panel').innerText()).not.toMatch(/Contact|linked to its base/); // open radio reaches anywhere
     mkdirSync(join(root, 'out'), { recursive: true });
@@ -170,8 +174,9 @@ describe('viewer', () => {
     await page.waitForSelector('#inspector .vars tr');
     await page.waitForSelector('#inspector .hex .row');
     const text = await page.locator('#inspector').innerText();
-    expect(text).toContain(`#${id}`);
-    expect(text).toContain(await page.evaluate((u) => (window as any).__arena.model.botName(u), id)); // and its spectator name
+    expect(text).not.toContain(`#${id}`);
+    expect(await page.locator('#inspector h2').getAttribute('title')).toBe(`#${id}`);
+    expect(text).toContain(await page.evaluate((u) => (window as any).__arena.model.botName(u), id)); // by its spectator name
     expect(text).toMatch(/Program source/);
     expect(text).toMatch(/byte(s)? changed since the tick before/);
     expect(await page.locator('#inspector .pages button').count()).toBe(64);
@@ -196,13 +201,22 @@ describe('viewer', () => {
       a.controller.goTo(e.frame); a.controller.select(e.id);
       return e.id as number;
     });
-    await page.waitForFunction((w) => document.querySelector('#inspector h2')?.textContent?.includes(`Wreck of`) && document.querySelector('#inspector h2')!.textContent!.includes(`#${w}`), wreck);
+    await page.waitForFunction((w) => document.querySelector('#inspector h2')?.textContent?.includes(`Wreck of`) && document.querySelector('#inspector h2')!.getAttribute('title') === `#${w}`, wreck);
     await page.waitForSelector('#inspector .hex .row');
     // the whole replay checks out against its hashes
     await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
+    expect(await page.locator('#resim').isVisible()).toBe(false); // a check that passes is not news to spectators
     await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
     await page.keyboard.press('i');
     await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
+  });
+
+  it('shows the re-simulation check that passed with ?debug', async () => {
+    const p = await browser.newPage();
+    await p.goto(`${url}?debug`);
+    await p.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
+    expect(await p.locator('#resim').isVisible()).toBe(true);
+    await p.close();
   });
 
   it('a link can open at a tick with a unit selected', async () => {
@@ -210,7 +224,7 @@ describe('viewer', () => {
     await page.goto(`${url}?t=450&select=${id}`);
     await page.waitForFunction(() => (window as any).__arena?.ready === true);
     expect(await tick()).toBe(450);
-    expect(await page.locator('#panel').innerText()).toContain(`#${id}`);
+    expect(await page.locator('#panel h2').getAttribute('data-unit')).toBe(String(id));
   });
 
   it('marks events on the timeline, filters them, and a click on a mark goes there', async () => {

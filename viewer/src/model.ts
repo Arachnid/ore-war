@@ -6,6 +6,7 @@ import { DEFAULT_LIVERY, type Livery, type Look } from '../../src/look/types';
 import type { DesignLine, Replay, ReplayLine, StyleLine, TickLine } from '../../src/replay/format';
 import { addLine } from '../../src/replay/reader';
 import { BotNamer } from '../../src/replay/bot-names';
+import { sideNames } from './app/names';
 
 export interface UnitView {
   id: number; kind: 'bot' | 'base'; faction: number; x: number; y: number;
@@ -68,7 +69,9 @@ export class ReplayModel {
   /** `replay` is kept, and `append` adds to it. */
   constructor(readonly replay: Replay) {
     this.map = replay.header.map;
-    this.factions = replay.header.factions.map((f, i) => ({ name: f.name, model: f.model, colour: FACTION_COLOURS[i % FACTION_COLOURS.length] }));
+    // Named as the pages name them: a model's label where the name typed for its side said nothing more.
+    const names = sideNames(replay.header.factions);
+    this.factions = replay.header.factions.map((f, i) => ({ name: names[i], model: f.model, colour: FACTION_COLOURS[i % FACTION_COLOURS.length] }));
     this.depositIndex = new Map(this.map.deposits.map((d, i) => [`${d.x},${d.y}`, i]));
     this.depositSteps = this.map.deposits.map(() => []);
     this.map.rows.forEach((row, y) => { for (let x = 0; x < row.length; x++) if (row[x] === '^') { this.treeCells.push(y * this.map.width + x); this.treeSteps.set(y * this.map.width + x, []); } });

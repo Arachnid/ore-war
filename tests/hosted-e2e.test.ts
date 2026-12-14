@@ -275,7 +275,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.keyboard.press('End');
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#stop').isHidden()).toBe(true);
-    expect(await page.locator('#live').getAttribute('title')).toMatch(/red: unknown · blue: \$0\.00/); // no list price for this model
+    expect(await page.locator('#live').getAttribute('title')).toMatch(/Stand In Model \d+: unknown · Scripted: \$0\.00/); // no list price for this model; sides by their models' names
     await expect.poll(async () => (await info(id)).status, { timeout: 60_000 }).toBe('done');
 
     // The replay verifies, and holds what the agent said with the door token scrubbed out of it.

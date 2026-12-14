@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Player, PlayersPage } from '../../src/server/api';
 import { parseCreatePlayer, parseUpdatePlayer } from '../src/players';
-import { BASE, app, asAdmin, cleanUp } from './helpers';
+import { BASE, app, asAdmin, cleanUp, create, info } from './helpers';
 
 afterEach(cleanUp);
 
@@ -89,5 +89,15 @@ describe('players', () => {
     expect(parseUpdatePlayer({ description: null })).toEqual({ description: null });
     expect(() => parseUpdatePlayer({ description: 'x'.repeat(201) })).toThrow(/description/);
     expect(() => parseUpdatePlayer({ model: 'a/b' })).toThrow(/unknown field/);
+  });
+});
+
+describe('side names', () => {
+  it('names a model\'s side by its player\'s label when the name typed says nothing more, when the match starts', async () => {
+    const plain = await create({ factions: [{ name: 'Claude Haiku 5-5', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5' }, { name: 'Blue', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'Red', adapter: 'scripted' }] });
+    expect((await info(plain.id)).factions.map((f) => f.name)).toEqual(['Claude Haiku 5.5', 'Claude Opus 5.5', 'Red']);
+    // A name of its own stands, as does any side whose model is not a listed player.
+    const own = await create({ factions: [{ name: 'The Swarm', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }, { name: 'Claude Test', adapter: 'devbox', model: 'anthropic/claude-test' }] });
+    expect((await info(own.id)).factions.map((f) => f.name)).toEqual(['The Swarm', 'Claude Test']);
   });
 });
