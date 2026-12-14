@@ -22,7 +22,7 @@ describe('a match from creation to the gallery', () => {
     expect(seen.booted).toBe(true);
     expect(seen.request).toMatchObject({ map: 'faultline', seed: 7, rules: { tickCap: 300 }, spendCapUsd: 5 });
     // A model plays from its dev box: the runner is told where the box is, its door token and the setup to start from.
-    expect(seen.request!.factions[0]).toMatchObject({ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test', box: { branch: `match/${made.id}`, commit: TEST_COMMIT, setup: { baseProgram: 'base' } } });
+    expect(seen.request!.factions[0]).toMatchObject({ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test', box: { branch: `match/${made.id}`, commit: TEST_COMMIT, setup: { baseProgram: 'foreman' } } });
     expect('public' in seen.request!).toBe(false);
 
     expect((await info(made.id)).status).toBe('prep');

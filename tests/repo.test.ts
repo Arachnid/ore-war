@@ -157,7 +157,25 @@ describe('a new player\'s repository', () => {
     const lib = (await Library.withExamples()).toFile('starter');
     const s = starterSetup();
     expect(s.designs).toEqual(lib.designs);
-    expect([s.baseProgram, s.blueprints, s.livery]).toEqual([lib.baseProgram, lib.blueprints, lib.livery]);
+    expect(s.livery).toEqual(lib.livery);
+    // It starts on the base program that runs the factory, with the blueprints its slots expect, then the other bots.
+    expect(s.baseProgram).toBe('foreman');
+    expect(s.blueprints!.slice(0, 3)).toEqual(['miner', 'relay', 'raider']);
+    expect([...s.blueprints!].sort()).toEqual([...lib.blueprints!].sort());
+  });
+
+  it('can carry a signing key of its own, the same in every example that signs', async () => {
+    const { starterSetup } = await import('../src/harness/repo');
+    const s = starterSetup(0xabc);
+    const signing = s.designs.filter((d) => d.source.includes('const KEY'));
+    expect(signing.length).toBeGreaterThan(1);
+    for (const d of signing) {
+      expect(d.source).toContain('const KEY: u32 = 0x00000ABC;');
+      expect(d.source).not.toContain('5EED1234');
+      expect(d.source).toContain('// working after WINDOW ticks. This key was made for your repository');
+    }
+    const lib = await Library.withExamples();
+    for (const d of signing) expect(await lib.save(`${d.name}2`, d.kind, d.parts, d.source)).toMatchObject({ ok: true });
   });
 
   it('is written and pushed by the box at its first start, and left alone after', async () => {
@@ -167,7 +185,9 @@ describe('a new player\'s repository', () => {
     execFileSync('git', ['clone', '-q', origin, work], { stdio: 'pipe' });
     expect(initWorkingCopy(work)).toBe(true);
     expect(git(origin, 'rev-parse', 'main')).toBe(git(work, 'rev-parse', 'HEAD'));
-    expect((await prepFromRepo(gitSnapshot(origin, 'main'), 'm')).baseProgram).toBe('base');
+    const first = await prepFromRepo(gitSnapshot(origin, 'main'), 'm');
+    expect(first.baseProgram).toBe('foreman');
+    expect(first.designs.find((d) => d.name === 'foreman')!.source).not.toContain('0x5EED1234');
     expect(initWorkingCopy(work)).toBe(false);
   });
 });

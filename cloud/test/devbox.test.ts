@@ -144,7 +144,7 @@ describe('dev boxes', () => {
     expect(box.commit).toBe(C1);
     expect(box.setup.commit).toBe(C1);
     expect(box.setup.designs[0].origin).toEqual({ commit: C1, path: expect.stringMatching(/^(bots|base)\/.+\.ts$/), blob: expect.stringMatching(/^[0-9a-f]{40}$/) });
-    expect(box.setup.baseProgram).toBe('base');
+    expect(box.setup.baseProgram).toBe('foreman');
     expect(box.setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1');
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1', false); // refused before it began: still new
@@ -172,7 +172,7 @@ describe('dev boxes', () => {
     const head = await headRead(fakeRepo(files, { 'match/m1': [C2, C1], main: [C1] }), 'match/m1', 'anthropic/claude-haiku-5.5');
     const v = await head.json() as { commit: string; setup: { commit: string; baseProgram: string; designs: { origin: { commit: string } }[] } };
     expect(v.commit).toBe(C2);
-    expect(v.setup.baseProgram).toBe('base');
+    expect(v.setup.baseProgram).toBe('foreman');
     expect(v.setup.designs[0].origin.commit).toBe(C2);
     expect((await headRead(fakeRepo(files, { main: [C1] }), 'match/m1', 'x')).status).toBe(404);
     expect((await headRead(fakeRepo(new Map(), { 'match/m1': [C1] }), 'match/m1', 'x')).status).toBe(422);
