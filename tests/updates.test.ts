@@ -128,7 +128,7 @@ describe('turn updates', () => {
 
   it('says when a table that was there is empty again, and leaves another reader of the view undisturbed', async () => {
     // A bot walks out of radio range and back: "out of contact" appears and must be taken back.
-    const m = world(open(40, 9), { sites: [{ x: 2, y: 4 }, { x: 37, y: 4 }], rules: { radio: 'range' } });
+    const m = world(open(40, 9), { sites: [{ x: 2, y: 4 }, { x: 37, y: 4 }], rules: { radio: 'range', spawn: 'middle' } });
     const walker = await addDesign(m, 0, `export function tick(): void { const t = now(); if (t < 60) move(E); else if (t > 140) move(W); }`, { antenna: 1 });
     m.apply([{ t: 'build', faction: 0, designId: walker }]);
     const view = new FactionView(0), log = new UpdateLog(view, 50), lib = new Library();

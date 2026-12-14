@@ -465,17 +465,20 @@ export class Match {
     }
     for (const u of acting) {
       const id = act(u).fire;
-      if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
-      const st = this.statsOf(u);
+      if (id === undefined || !this.here(u)) continue;
+      // A base fires its gun only when its program asks: rules.turret's range and damage, no power, then a reload
+      // (the base's cooldown, which nothing else of a base uses).
+      const isBase = u.kind === 'base';
+      const st = isBase ? { weaponRange: R.turret.range, weaponDamage: R.turret.damage, weaponEnergy: 0 } : this.statsOf(u);
       const v = this.byId.get(id);
-      if (st.weaponRange === 0) continue;
+      if (st.weaponRange === 0 || (isBase && u.cooldown > 0)) continue;
       this.tally(u, (c) => c.ordered++);
       const miss = (why: number, k: 'range' | 'sight' | 'charge' | 'gone') => { u.miss = why; this.tally(u, (c) => c[k]++); if (k === 'range' || k === 'sight') this.missed?.(u.id, k); };
       if (!v || v === u) { miss(MISS_GONE, 'gone'); continue; }
       if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) { miss(MISS_RANGE, 'range'); continue; }
       if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { miss(MISS_SIGHT, 'sight'); continue; }
       if (!this.canPay(u, st.weaponEnergy)) { miss(MISS_CHARGE, 'charge'); continue; }
-      this.draw(u, this.perWt(st.weaponEnergy));
+      if (isBase) u.cooldown = R.turret.every; else this.draw(u, this.perWt(st.weaponEnergy));
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
@@ -843,6 +846,9 @@ export class Match {
 
   private runFactories(rec: TickRecord): void {
     const s = this.state, R = this.rules;
+    // The enemy bots as they stood before this tick's builds, so that a factory never dodges a bot another base built
+    // this same tick: every base places its bot by the same picture, whatever the faction order.
+    const bots = R.spawn === 'safe' ? s.units.filter((u) => u.kind === 'bot') : [];
     s.factions.forEach((f, fi) => {
       const base = this.byId.get(f.baseId);
       const item = f.queue[0];
@@ -853,7 +859,7 @@ export class Match {
       }
       item.progress += R.buildRate;
       if (item.progress < item.cost) return;
-      const spot = this.spawnCells(base).find(([x, y]) => this.free(x, y));
+      const spot = this.spawnSpot(base, bots);
       if (!spot) return;
       const u = this.spawn(fi, item.designId, spot[0], spot[1], undefined, item.firmware);
       if (item.message) this.handTouch(u.id, base.id, item.message);
@@ -1009,13 +1015,33 @@ export class Match {
   }
   private hasDeposit(x: number, y: number): boolean { return this.state.deposits.some((d) => d.x === x && d.y === y); }
   /** The cells a new bot may appear on, best first: the four beside the base and then the four
-   *  corners, each group starting with the side that faces the middle of the map. No compass
-   *  direction is preferred, so a map turned a quarter turn plays the same game. */
+   *  corners, each group starting with the side that faces the middle of the map, or with rules.spawn
+   *  'safe' the side facing away from it. No compass direction is preferred, so a map turned a
+   *  quarter turn plays the same game. */
   private spawnCells(base: Unit): number[][] {
-    const cx = this.map.width - 1 - 2 * base.x, cy = this.map.height - 1 - 2 * base.y;
+    const away = this.rules.spawn === 'safe' ? -1 : 1;
+    const cx = away * (this.map.width - 1 - 2 * base.x), cy = away * (this.map.height - 1 - 2 * base.y);
     const rank = ([dx, dy]: readonly [number, number]) => [Math.abs(dx) + Math.abs(dy), -(dx * cx + dy * cy), -(dx * cy - dy * cx)];
     return [...SPAWN_CELLS].sort((a, b) => { const p = rank(a), q = rank(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; })
       .map(([dx, dy]) => [base.x + dx, base.y + dy]);
+  }
+
+  /** The free cell beside a base where a new bot appears: with rules.spawn 'safe', the one farthest from the nearest enemy
+   *  bot the base sees among `bots` (ties in spawnCells order, the side away from the middle first); otherwise, or when it
+   *  sees none, the first of spawnCells. */
+  private spawnSpot(base: Unit, bots: readonly Unit[]): number[] | undefined {
+    const cells = this.spawnCells(base).filter(([x, y]) => this.free(x, y));
+    if (this.rules.spawn !== 'safe' || cells.length < 2) return cells[0];
+    const r = this.rules.base.sight;
+    const foes = bots.filter((v) => v.faction !== base.faction && dist2(base.x, base.y, v.x, v.y) <= r * r
+      && lineOfSight(this.notWall, base.x, base.y, v.x, v.y));
+    if (!foes.length) return cells[0];
+    let best = cells[0], bd = -1;
+    for (const c of cells) {
+      const d = Math.min(...foes.map((v) => dist2(c[0], c[1], v.x, v.y)));
+      if (d > bd) { best = c; bd = d; }
+    }
+    return best;
   }
 
   private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
@@ -1064,12 +1090,13 @@ export class Match {
     /** What this unit's map says of a cell: 0 unknown, KNOWN or FOREST. */
     const knows = (c: number): number => (isBot ? this.maps.get(u.id)! : this.factionMaps[u.faction])[c];
     /** Fire and fireAt share one shot a tick. */
-    const shoot = <K extends 'fire' | 'fireAt'>(k: K, v: Acts[K]): number => (isBot && this.statsOf(u).weaponRange > 0 && a().fire === undefined && a().fireAt === undefined ? once(k, v) : 0);
+    const shoot = <K extends 'fire' | 'fireAt'>(k: K, v: Acts[K]): number => (a().fire === undefined && a().fireAt === undefined
+      && (isBot ? this.statsOf(u).weaponRange > 0 : k === 'fire' && R.turret.range > 0 && u.cooldown === 0) ? once(k, v) : 0);
     return {
       selfId: () => u.id, faction: () => u.faction, isBase: () => (isBot ? 0 : 1),
       posX: () => u.x, posY: () => u.y, hp: () => u.hp, charge: () => this.chargeOf(u), crystal: () => u.crystal,
       cargoOre: () => u.ore, cargoCrystal: () => u.cargoCrystal, cargoFree: () => this.cargoFree(u),
-      now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), weaponRange: () => (isBot ? this.statsOf(u).weaponRange : 0), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
+      now: () => s.tick, siegeAt: () => siegeStart(R), siegePct: () => siegePct(R, s.tick), weaponRange: () => (isBot ? this.statsOf(u).weaponRange : R.turret.range), stepsLeft: () => inst.stepsLeft(), towing: () => u.towing,
       random: () => this.rng.next() >>> 1,
       mapW: () => this.map.width, mapH: () => this.map.height,
       terrain: (x, y) => {

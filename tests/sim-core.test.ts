@@ -56,7 +56,8 @@ describe('factory', () => {
       for (let i = 0; i < f; i++) [dx, dy] = [dy, -dx];   // turn it back
       return `${dx},${dy}`;
     });
-    expect(offsets).toEqual(['1,0', '1,0', '1,0', '1,0']);
+    expect(offsets).toEqual(Array(4).fill(offsets[0]));
+    expect(['-1,0', '0,-1']).toContain(offsets[0]); // beside the base, on a side facing away from the middle
   });
   it('rejects building an unknown design or another faction\'s design', async () => {
     const m = world(open(12, 12));
@@ -671,7 +672,8 @@ describe('what is known of the ground', () => {
   });
 
   it('a bot from the factory starts with what its faction knows', async () => {
-    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
+    // Built on the side facing the middle, away from the corner it is asked about.
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }], rules: { spawn: 'middle' } });
     const d = await addDesign(m, 0, `export function tick(): void { logi(1, terrain(0, 0)); logi(2, terrain(20, 4)); }`);
     m.apply([{ t: 'build', faction: 0, designId: d }]);
     const recs = run(m, Math.ceil(designCost(BASIC) / RULES.buildRate) + 3);
