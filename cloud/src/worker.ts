@@ -1,8 +1,9 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
@@ -10,18 +11,19 @@ import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
-import { CLIP } from './studio';
+import { CLIP, makePoster, posterStamp } from './studio';
 import { MATCH_ID as ID, MOVED, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
   id: string; created: number; finished: number | null; status: 'running' | 'done' | 'failed';
   map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
-  public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null;
+  public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null; void_reason?: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
+  poster_key?: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -55,7 +57,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
+    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
@@ -197,13 +199,32 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
 }
 
 /** A voiced line's clip (studio.ts). Its folder is stamped with the voicing, so a clip never changes: kept a year. */
-async function voiceClip(env: Env, id: string, clip: string): Promise<Response> {
+/** One `bytes=a-b`, `a-` or `-n` range of a file of `size` bytes, inclusive; null when none was asked for (or more
+ *  than one, which is answered whole); 'bad' when it lies outside the file. */
+export function rangeOf(header: string | null, size: number): { start: number; end: number } | null | 'bad' {
+  const m = header ? /^bytes=(\d*)-(\d*)$/.exec(header.trim()) : null;
+  if (!m || (m[1] === '' && m[2] === '')) return null;
+  let start: number, end: number;
+  if (m[1] === '') { const n = Number(m[2]); if (n === 0) return 'bad'; start = Math.max(0, size - n); end = size - 1; }
+  else { start = Number(m[1]); end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1); }
+  if (start >= size || end < start) return 'bad';
+  return { start, end };
+}
+
+async function voiceClip(request: Request, env: Env, id: string, clip: string): Promise<Response> {
   if (!CLIP.test(clip)) return fail(404, 'no such clip');
   const row = await rowOf(env, id);
   if (!row?.voice_prefix) return fail(404, row ? 'this match has no voiced commentary' : 'no such match');
   const object = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`);
   if (!object) return fail(404, 'no such clip');
-  return new Response(object.body, { headers: { 'content-type': 'audio/mpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' } });
+  // Ranges, so that a browser can seek in a clip it has not yet loaded whole.
+  const headers = { 'content-type': 'audio/mpeg', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' };
+  const asked = rangeOf(request.headers.get('range'), object.size);
+  if (asked === 'bad') return new Response(null, { status: 416, headers: { ...headers, 'content-range': `bytes */${object.size}` } });
+  if (!asked) return new Response(object.body, { headers: { ...headers, 'content-length': String(object.size) } });
+  const part = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`, { range: { offset: asked.start, length: asked.end - asked.start + 1 } });
+  if (!part) return fail(404, 'no such clip');
+  return new Response(part.body, { status: 206, headers: { ...headers, 'content-length': String(asked.end - asked.start + 1), 'content-range': `bytes ${asked.start}-${asked.end}/${object.size}` } });
 }
 
 /** A cut's video (studio.ts), with ranges so a player can seek in it. `?download=1` asks the browser to save it. */
@@ -224,6 +245,15 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   }
   headers['content-length'] = String(object.size);
   return new Response(object.body, { headers });
+}
+
+/** The match's poster (studio.ts). Its address carries the poster's stamp, so it can be kept a long while. */
+async function poster(env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
+  const object = await env.REPLAYS.get(row.poster_key);
+  if (!object) return fail(404, 'the poster is gone');
+  return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
 
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
@@ -252,7 +282,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
     if (!match) return fail(400, 'cursor: not one this server gave out');
     before = [Number(match[1]), match[2]];
   }
-  const where = "public = 1 AND status = 'done'";
+  // `?scripted=no`: only matches every faction of which a model played; the public pages leave out tests that way.
+  const modelsOnly = params.get('scripted') === 'no';
+  const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '');
   const statement = before
     ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
     : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
@@ -263,7 +296,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   if (!before) {
     // The first page also says what is on now: few rows (the concurrency limit), each asked of its room.
     const limits = limitsOf(env);
-    const running = (await env.DB.prepare("SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ? ORDER BY created DESC LIMIT 20").bind(liveSince(limits, Date.now())).all<Row>()).results;
+    const running = (await env.DB.prepare(`SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ?${modelsOnly ? noScripted : ''} ORDER BY created DESC LIMIT 20`).bind(liveSince(limits, Date.now())).all<Row>()).results;
     body.running = (await Promise.all(running.map(async (row) => (await room(env, row.id).info().catch(() => null)) ?? infoOf(row))))
       .filter((m) => m.status !== 'done' && m.status !== 'failed');
   }
@@ -286,15 +319,35 @@ async function ratings(env: Env): Promise<Standings> {
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
 
+/** `GET /api/admin/suggestions` (the admin only): pairs of enabled players worth a match next (src/server/suggest.ts),
+ *  from every finished match's places and the rated table. */
+async function suggestions(env: Env): Promise<Response> {
+  const [players, done] = await env.DB.batch<{ model: string; label: string } & { id: string; finished: number; factions: string }>([
+    env.DB.prepare('SELECT model, label FROM players WHERE enabled = 1 ORDER BY model'),
+    env.DB.prepare("SELECT id, finished, factions FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
+  ]);
+  const history = done.results.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] }));
+  const page: SuggestionsPage = { suggestions: suggestMatches(players.results, history, (await ratings(env)).rated.table, Date.now()) };
+  return json(page);
+}
+
 async function ratingsApi(request: Request, env: Env, path: string): Promise<Response> {
   if (path !== '/api/ratings' && path !== '/api/ratings/model') return fail(404, 'not found');
   if (request.method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
   if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
-  const [s, player] = await Promise.all([ratings(env), playerFor(env, name)]);
-  const found = modelRatingPage(s, name, player);
+  const [s, player, spend] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name)]);
+  const found = modelRatingPage(s, name, player, spend);
   return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no matches for this model');
+}
+
+/** What a model spent over its finished matches that were not void, for its model page. */
+async function spendOf(env: Env, model: string): Promise<ModelSpend | null> {
+  // LIKE only narrows the rows down (an _ in the name matches any one character); modelSpend matches the name exactly.
+  const rows = await env.DB.prepare("SELECT spend FROM matches WHERE status = 'done' AND void_reason IS NULL AND spend LIKE ?")
+    .bind(`%"model":${JSON.stringify(model)}%`).all<{ spend: string }>();
+  return modelSpend(rows.results.map((r) => { try { return JSON.parse(r.spend) as FactionSpend[]; } catch { return null; } }), model);
 }
 
 async function matchRatings(env: Env, id: string): Promise<Response> {
@@ -407,12 +460,28 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (!ID.test(after[1])) return fail(404, 'no such match');
     return asAdmin(request, env, () => afterword(request, env, after[1]));
   }
+  if (path === ADMIN_SUGGESTIONS_PATH) {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return asAdmin(request, env, () => suggestions(env));
+  }
+  const remake = /^\/api\/admin\/matches\/([^/]+)\/poster$/.exec(path);
+  if (remake) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(remake[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, async () => {
+      const row = await rowOf(env, remake[1]);
+      if (!row) return fail(404, 'no such match');
+      if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a poster');
+      await makePoster(env, row.id);
+      return json({ ok: true }, 202);
+    });
+  }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
-  if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(env, clip[1], clip[2]) : fail(404, 'no such match');
+  if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;
@@ -423,8 +492,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   if (action === '/video' && method === 'GET') return video(request, env, id);
+  if (action === '/poster' && method === 'GET') return poster(env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

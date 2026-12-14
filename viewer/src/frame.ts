@@ -1,0 +1,221 @@
+// How the viewer sits on a page. Two sizes: `?frame=small` is the small viewer on a match's page (no controls, no
+// sound: a press anywhere asks the page to open it full screen), and full, which is every other viewer page. Two
+// views: Commentary plays the commentator's cut, and Timeline is the explorer, free to scrub and look around. A
+// switch between the two is in the bar at the top, with the site's name (a link home) and, when the viewer is in a
+// page that can shrink it again, a Shrink button.
+//
+// A page that holds the viewer in a frame talks to it with messages of this one shape (same origin only):
+//   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick }
+//   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut }
+// The view and size are on <body> as classes (layout-small / layout-full, mode-commentary / mode-timeline), and
+// the styles in frame.css lay the page out from them.
+import { shotAtTick } from '../../src/commentary/shots';
+import type { Controller } from './controller';
+import type { DirectorView } from './director-view';
+import './frame.css';
+import type { ReplayModel } from './model';
+import type { Scene } from './scene';
+
+export type Layout = 'small' | 'full';
+export type Mode = 'commentary' | 'timeline';
+export type FrameMessage =
+  | { oreWar: 'layout'; layout: Layout }
+  | { oreWar: 'mode'; mode: Mode; cut?: boolean }
+  | { oreWar: 'goto'; tick: number }
+  | { oreWar: 'ready'; mode: Mode; cut: boolean }
+  | { oreWar: 'expand' }
+  | { oreWar: 'shrink' };
+
+/** The speed the small viewer plays a match at when it has no cut to play: ticks a second over ten. */
+const SMALL_SPEED = 4;
+/** Narrow or upright screens put the caption and the cut's controls under the map instead of over it. */
+const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
+
+const LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#fff"/><path d="M24 7.6 38.5 16 24 24.4 9.5 16z" fill="#ffd23f"/><path d="M26 27.9 39 20.4v11.3L26 39.2z" fill="#14161a"/></svg>';
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
+  const e = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (text !== undefined) e.textContent = text;
+  return e;
+}
+
+/** A message from a page of this origin in the shape above, or null. */
+export function frameMessage(data: unknown): FrameMessage | null {
+  if (!data || typeof data !== 'object') return null;
+  const m = data as Record<string, unknown>;
+  if (m.oreWar === 'layout' && (m.layout === 'small' || m.layout === 'full')) return { oreWar: 'layout', layout: m.layout };
+  if (m.oreWar === 'mode' && (m.mode === 'commentary' || m.mode === 'timeline')) return { oreWar: 'mode', mode: m.mode };
+  if (m.oreWar === 'goto' && typeof m.tick === 'number' && Number.isFinite(m.tick)) return { oreWar: 'goto', tick: m.tick };
+  return null;
+}
+
+export class Frame {
+  layout: Layout;
+  mode: Mode = 'timeline';
+  private director: DirectorView | null = null;
+  readonly bar = el('header', { id: 'bar' });
+  private title = el('span', { id: 'bar-title' });
+  private modes = el('div', { id: 'modes', role: 'group', 'aria-label': 'View' });
+  private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Commentary');
+  private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Timeline');
+  private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)' });
+  private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
+  private chip = el('span', { id: 'small-chip' });
+  private below = el('div', { id: 'below' });
+  /** The explorer's panels over the map, as drawers (Timeline view): the factions, minimap, unit panel and feed. */
+  private overlay = el('div', { id: 'overlay' });
+  private feedButton = el('button', { type: 'button', id: 'feed-toggle', title: 'The events of the match, newest first', 'aria-pressed': 'false' }, 'Feed');
+  private helpButton = el('button', { type: 'button', id: 'help-toggle', title: 'How to look around (and what the marks mean)', 'aria-label': 'Help', 'aria-pressed': 'false' }, '?');
+  private stacked = window.matchMedia?.(STACKED) ?? null;
+  /** In a page of this origin that can shrink it again. */
+  readonly embedded: boolean;
+
+  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, params: URLSearchParams) {
+    this.layout = params.get('frame') === 'small' ? 'small' : 'full';
+    let parentSame = false;
+    try { parentSame = window.parent !== window && window.parent.location.origin === location.origin; } catch { /* another origin */ }
+    this.embedded = parentSame;
+    document.body.classList.toggle('embedded', this.embedded);
+
+    // The bar: the site's name links home; the match; the view switch; Shrink when there is a page to shrink to.
+    const brand = document.getElementById('brand');
+    const home = el('a', { id: 'home', href: '/', title: 'Ore Wars: the standings', target: this.embedded ? '_top' : '_self' });
+    home.innerHTML = LOGO; // a fixed drawing of ours
+    home.append(el('b', {}, 'ORE WARS'));
+    this.title.textContent = `${model.factions.map((f) => f.name).join(' v ')} · ${model.map.name}`;
+    for (const b of [this.commentary, this.timeline]) {
+      b.addEventListener('click', () => this.setMode(b.dataset.mode as Mode, true));
+      this.modes.append(b);
+    }
+    this.shrink.append('Shrink', el('kbd', {}, 'Esc'));
+    this.shrink.hidden = !this.embedded;
+    this.shrink.addEventListener('click', () => this.post({ oreWar: 'shrink' }));
+    this.bar.append(home, this.title, this.modes, this.shrink);
+    const app = document.getElementById('app')!;
+    app.prepend(this.bar);
+    document.body.classList.add('has-bar');
+    // The old top bar's name links home too; out of a frame, to the whole page.
+    if (this.embedded) brand?.setAttribute('target', '_top');
+
+    // The small viewer: a press anywhere on it opens it.
+    const stage = document.getElementById('stage')!;
+    this.hit.append(this.chip, el('span', { id: 'small-open' }, 'Click to watch full screen'));
+    this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
+    stage.append(this.hit);
+    stage.after(this.below);
+
+    // The explorer's panels go over the map, so that it has the screen: the faction cards at the top, the minimap
+    // at the bottom left, the unit panel on the right while a unit is chosen (or the help is asked for), the feed
+    // on the right when asked for.
+    for (const id of ['top', 'minimap', 'panel', 'feed']) { const e = document.getElementById(id); if (e) this.overlay.append(e); }
+    stage.append(this.overlay);
+    document.body.classList.add('drawers');
+    const toggle = (b: HTMLButtonElement, cls: string) => b.addEventListener('click', () => {
+      const on = !document.body.classList.contains(cls);
+      document.body.classList.toggle(cls, on);
+      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('on', on);
+    });
+    toggle(this.feedButton, 'show-feed');
+    toggle(this.helpButton, 'show-help');
+    document.getElementById('agents-toggle')?.before(this.feedButton);
+    document.getElementById('transport')?.append(this.helpButton);
+    const chosen = () => document.body.classList.toggle('chosen', this.ctl.state.selected !== null);
+    this.ctl.onChange(chosen);
+    chosen();
+
+    window.addEventListener('message', (e) => {
+      if (e.origin !== location.origin) return;
+      const m = frameMessage(e.data);
+      if (!m) return;
+      if (m.oreWar === 'layout') this.setLayout(m.layout);
+      else if (m.oreWar === 'mode') this.setMode(m.mode, true);
+      else if (m.oreWar === 'goto') { this.setMode('timeline', true); this.ctl.pause(); this.ctl.goTo(m.tick); }
+    });
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null) this.post({ oreWar: 'shrink' });
+    });
+    this.stacked?.addEventListener?.('change', () => this.place());
+    this.setLayout(this.layout);
+    this.setMode('timeline', false);
+  }
+
+  /** The cut, once it has been opened (or null: there is none). The viewer goes to Commentary if there is one,
+   *  unless `start` says Timeline (a link to a moment of the match). `autoplay`: the cut plays at once. */
+  attach(director: DirectorView | null, autoplay: boolean, start: Mode = 'commentary'): void {
+    this.director = director;
+    this.commentary.disabled = !director;
+    this.commentary.title = director ? 'The commentator\'s cut of the match' : 'This match has no commentary';
+    if (director && start === 'commentary') {
+      this.setMode('commentary', false);
+      if (autoplay || this.layout === 'small') director.start();
+    } else this.setMode('timeline', false);
+    this.post({ oreWar: 'ready', mode: this.mode, cut: !!director });
+  }
+
+  setLayout(layout: Layout): void {
+    this.layout = layout;
+    document.body.classList.toggle('layout-small', layout === 'small');
+    document.body.classList.toggle('layout-full', layout === 'full');
+    this.director?.voice?.setMuted(layout === 'small');
+    if (layout === 'small' && this.mode === 'timeline' && !this.director) this.playSmall();
+    this.place();
+  }
+
+  /** Change the view. `told`: by a person (or the page), not by the viewer settling itself. */
+  setMode(mode: Mode, told: boolean): void {
+    if (mode === 'commentary' && !this.director) mode = 'timeline';
+    const was = this.mode;
+    this.mode = mode;
+    document.body.classList.toggle('mode-commentary', mode === 'commentary');
+    document.body.classList.toggle('mode-timeline', mode === 'timeline');
+    this.commentary.classList.toggle('on', mode === 'commentary');
+    this.timeline.classList.toggle('on', mode === 'timeline');
+    this.commentary.setAttribute('aria-pressed', String(mode === 'commentary'));
+    this.timeline.setAttribute('aria-pressed', String(mode === 'timeline'));
+    this.chip.textContent = mode === 'commentary' ? 'COMMENTARY' : 'TIMELINE';
+    const d = this.director;
+    if (told && was !== mode && d) {
+      if (mode === 'timeline') {
+        // The explorer is the viewer's own while the cut is paused; it keeps the moment the cut was at.
+        d.pause();
+        this.ctl.openInspector(false);
+      } else {
+        // Back to the cut at the shot that shows this moment.
+        d.director.seek(shotAtTick(d.director.file, this.ctl.state.tick));
+        d.director.play();
+      }
+    }
+    if (mode === 'timeline' && this.layout === 'small' && told) this.playSmall();
+    this.place();
+    if (told) this.post({ oreWar: 'mode', mode, cut: !!d });
+  }
+
+  /** The small viewer with no cut to play shows the match playing, from the start if it is at its end. */
+  private playSmall(): void {
+    if (this.ctl.live?.following) return; // a match in progress plays as it comes
+    if (this.ctl.state.tick >= this.model.length - 1) this.ctl.goTo(0);
+    this.ctl.setSpeed(SMALL_SPEED);
+    this.ctl.play();
+  }
+
+  /** The caption and the cut's controls: under the map on a narrow or upright screen, over it otherwise. */
+  private place(): void {
+    const under = this.layout === 'full' && this.mode === 'commentary' && !!this.stacked?.matches;
+    document.body.classList.toggle('stacked', under);
+    const stage = document.getElementById('stage')!;
+    for (const id of ['cut-notes', 'cut-caption', 'cut-bar']) {
+      const e = document.getElementById(id);
+      if (!e) continue;
+      if (under && e.parentElement !== this.below) this.below.append(e);
+      else if (!under && e.parentElement === this.below) stage.append(e);
+    }
+    this.scene.resize();
+    if (this.mode === 'commentary') this.director?.refresh();
+  }
+
+  private post(m: FrameMessage): void {
+    if (this.embedded) window.parent.postMessage(m, location.origin);
+  }
+}

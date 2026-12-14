@@ -40,6 +40,9 @@ export interface WakeLine {
   k: 'wake'; tick: number; faction: number;
   observation: { text: string; image?: string };
   transcript: unknown[]; commands: Command[]; dms: { to: number; text: string }[]; notes: string; skipped?: string;
+  /** Delivered enemy wrecks the agent read (memory, variables, program) at this wake-up: a spectator event, as a
+   *  captured signing key or plan can come from one. Left out when none. */
+  studied?: { id: number; from: number; design: string }[];
   /** Tokens this wake-up used, when a model was called. */
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
 }

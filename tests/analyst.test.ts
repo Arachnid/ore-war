@@ -404,6 +404,13 @@ describe('agents', () => {
     expect(bare.wake({ faction: 1, index: 1 })).toMatch(/Shown \(in full\): \nCommands accepted: none\.[^]*Transcript: 0 items\./); expect(bare.wakes({ faction: 1 })).toContain('0 tool calls, 0 commands, 0 messages sent');
     expect(bare.wake({ faction: 1, index: 1, show: 'report' })).toMatch(/the report it was shown\.\n$/); expect(bare.events({ type: 'wake' })).toContain("blue's agent woke (0 commands, 0 messages sent)");
   });
+  it('lists each captured enemy wreck an agent read as an event, and counts them', () => {
+    const w = agents.wakes.find((x) => x.faction === 0)!;
+    const made = new Analyst({ ...agents, wakes: agents.wakes.map((x) => (x !== w ? x : { ...x, studied: [{ id: 77, from: 1, design: 'raider' }] })) });
+    expect(made.events({ type: 'studied' })).toContain(`tick ${w.tick} [studied] red's agent read the captured wreck of blue's raider #77 (its memory, variables and program`);
+    expect(made.summary()).toContain('captured wreck read 1');
+    expect(A.summary()).not.toContain('captured wreck read');
+  });
   it('lists direct messages', () => {
     const all = allRows((from) => A.messages({ from }));
     const n = agents.wakes.reduce((k, w) => k + w.dms.length, 0);
@@ -442,9 +449,10 @@ describe('counterfactual re-runs', () => {
     expect(G.counterfactual({ tick: 50 })).toContain('Re-run of ticks 50 to 139 (90 ticks; the match ends there)'); expect(G.counterfactual({ tick: 5, ticks: 3 })).toMatch(/\(3 ticks\) without: nothing[^]*Result: no difference\. Every tick record of the re-run is the record's, and its state after every tick is the re-simulated match's\.$/);
   });
   it('reproduce a stretch of a busy match, agent commands included', () => {
-    // The first 80-tick stretch, counted in steps of 40, that has an agent command and plenty of radio and shooting in it.
+    // The first 80-tick stretch with a state hash in it (one every 100 ticks) that has an agent command and plenty of
+    // radio and shooting in it.
     const busy = (at: number) => scripted.cmds.some((c) => c.tick >= at && c.tick < at + 80) && scripted.ticks.slice(at, at + 80).reduce((n, t) => n + t.tx.length + t.shots.length, 0) > 10;
-    const at = Array.from({ length: 40 }, (_, i) => 200 + i * 40).find(busy);
+    const at = Array.from({ length: 36 }, (_, i) => 120 + i * 50).filter((a) => Math.floor((a + 79) / 100) > Math.floor(a / 100)).find(busy);
     expect(at).toBeDefined();
     identical(S, at!, 80);
   });

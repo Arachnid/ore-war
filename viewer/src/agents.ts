@@ -139,6 +139,7 @@ export class AgentPanel {
     if (e.commands.length) bits.push(h('span', { class: 'chip' }, `${e.commands.length} command${e.commands.length === 1 ? '' : 's'}`));
     if (e.dmsSent.length) bits.push(h('span', { class: 'chip' }, `${e.dmsSent.length} sent`));
     if (e.dmsReceived.length) bits.push(h('span', { class: 'chip' }, `${e.dmsReceived.length} received`));
+    if (e.studied.length) bits.push(h('span', { class: 'chip wreck', title: e.studied.map((s) => `read ${this.name(s.from)}'s ${s.design} #${s.id}`).join('; ') }, `read ${e.studied.length === 1 ? 'a wreck' : `${e.studied.length} wrecks`}`));
     if (e.notesChanged) bits.push(h('span', { class: 'chip' }, 'notes'));
     if (u) bits.push(h('span', { class: 'use', title: `${u.calls} model calls; ${u.input} tokens in (${u.cacheRead} read from cache, ${u.cacheWrite} written to it), ${u.output} out. Running total: ${e.total.usage.input} in, ${e.total.usage.output} out.` },
       `${k(u.input)} in · ${k(u.output)} out${e.cost !== null ? ` · ${money(e.cost)}` : ''}${e.total.cost !== null ? ` (Σ ${money(e.total.cost)})` : ''}`));
@@ -156,6 +157,7 @@ export class AgentPanel {
       clipped(e.observation.text, CLIP_TEXT * 4, 'report-text'),
     ]));
     for (const d of e.dmsReceived) out.push(h('div', { class: 'dm in' }, this.swatch(d.from), h('b', {}, `From ${this.name(d.from)}`), h('span', { class: 't' }, ` (sent at tick ${d.tick})`), clipped(d.text, CLIP_TEXT, 'text', 'div')));
+    for (const s of e.studied) out.push(h('div', { class: 'studied' }, this.swatch(s.from), h('b', {}, 'Read a captured wreck: '), `${this.name(s.from)}'s ${s.design} #${s.id} (memory, variables and program)`));
     for (const item of e.items) out.push(this.item(item));
     if (e.commands.length) out.push(h('h4', {}, 'Commands'), h('ul', { class: 'cmds mono' }, ...e.commands.map((c) => h('li', {}, c))));
     for (const d of e.dmsSent) out.push(h('div', { class: 'dm out' }, this.swatch(d.to), h('b', {}, `To ${this.name(d.to)}`), clipped(d.text, CLIP_TEXT, 'text', 'div')));

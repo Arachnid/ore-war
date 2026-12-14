@@ -48,6 +48,8 @@ export function relayPost(home: { x: number; y: number }, map: { width: number; 
 
 export interface SimFaction {
   name: string; place: number; baseHp: number; eliminatedAt: number;
+  /** Ore value of other factions' bots this one destroyed: the tiebreak at the cap after base hit points. */
+  valueDestroyed: number;
   ore: number; crystal: number;
   built: Record<string, number>; alive: Record<string, number>;
   lost: number; scrapped: number; taken: number; captured: number;
@@ -108,7 +110,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
 
   const baseIds = m.state.factions.map((f) => f.baseId);
   const factions: SimFaction[] = sides.map((s) => ({
-    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
+    name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, valueDestroyed: 0, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
     baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [], misfires: {},
   }));
   // The first side's view of the match, kept as a woken match keeps it, and its turn updates at each interval.
@@ -166,7 +168,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const places = m.placings();
   m.state.factions.forEach((fs, i) => {
     const f = factions[i], b = m.unit(fs.baseId);
-    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.ore = b?.ore ?? 0; f.crystal = b?.crystal ?? 0;
+    f.place = places[i]; f.baseHp = Math.max(0, b?.hp ?? 0); f.eliminatedAt = fs.eliminatedAt; f.valueDestroyed = fs.botValueDestroyed ?? 0; f.ore = b?.ore ?? 0; f.crystal = b?.crystal ?? 0;
     for (const u of m.state.units) {
       if (u.kind !== 'bot' || u.faction !== i) continue;
       bump(f.alive, m.designs[u.programDesign]?.name ?? '?');

@@ -11,6 +11,7 @@
 // match list, two matches ending together cannot race, and a change to the numbers below re-rates everything.
 
 import type { Player } from './api';
+import type { FactionSpend } from './protocol';
 
 /** The numbers of the system. `mu0`, `sigma0`: a model nobody has seen. `beta`: how much one match's result varies
  *  around skill. `tau`: uncertainty added before every match, so a rating never freezes. */
@@ -88,10 +89,26 @@ export function eligible(factions: { model?: string | null }[], isPublic: boolea
 export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
 }
-/** Whether a match that could count does, now that it is over: it finished with a result, and nobody stopped it
- *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine). */
-export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; places: (number | null)[] | null }): boolean {
-  return m.rateable && m.done && m.stopped !== 'stop-requested' && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+/** Whether a match that could count does, now that it is over: it finished with a result, nobody stopped it
+ *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine), and it is
+ *  not void (see voidReason). */
+export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; void?: string | null; places: (number | null)[] | null }): boolean {
+  return m.rateable && m.done && m.stopped !== 'stop-requested' && m.stopped !== 'harness-failed' && !m.void && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+}
+
+/** A side's harness may fail on this share of its wake-ups before the match is void. */
+export const VOID_SKIPPED_SHARE = 0.25;
+/** Why a match is void, or null when it stands. A match is void when a side was not really in it: its first wake-up
+ *  failed, or more than VOID_SKIPPED_SHARE of them did (the model or its harness could not be used). Such a match has
+ *  no result: it is not rated, and the site shows it as void rather than as a win, loss or draw. */
+export function voidReason(names: string[], wakes: number[], skippedBy: number[], firstFailed: boolean[]): string | null {
+  const why: string[] = [];
+  names.forEach((name, i) => {
+    if (!wakes[i]) return;
+    if (firstFailed[i]) why.push(`${name}'s first wake-up failed`);
+    else if (skippedBy[i] / wakes[i] > VOID_SKIPPED_SHARE) why.push(`${skippedBy[i]} of ${name}'s ${wakes[i]} wake-ups failed`);
+  });
+  return why.length ? `Void: ${why.join('; ')}.` : null;
 }
 
 /** A series as things to rate: one result for each pair whose verdict counts (`rated`: enough games on enough maps,
@@ -262,6 +279,28 @@ export interface ModelRatingPage {
   matches: RatingChange[];
   /** Its entry in the players table, when it has one (the Worker fills this in). */
   player: Player | null;
+  /** What it spent over its finished matches (the Worker fills this in); null with none. */
+  spend: ModelSpend | null;
+}
+
+/**
+ * What one model spent over its finished matches, its factions in each added together: model calls, prompt tokens
+ * (cached ones included) and output tokens. `usd` is the sum over the `priced` matches whose cost is known.
+ */
+export interface ModelSpend { matches: number; calls: number; input: number; output: number; usd: number; priced: number }
+
+/** Adds up `model`'s spend in each match's spend (one entry per faction); null when it is in none of them. */
+export function modelSpend(matches: readonly (readonly FactionSpend[] | null)[], model: string): ModelSpend | null {
+  const t: ModelSpend = { matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0 };
+  for (const spend of matches) {
+    const mine = (spend ?? []).filter((f) => f?.model === model && f.usage);
+    if (!mine.length) continue;
+    t.matches++;
+    for (const f of mine) { t.calls += f.usage.calls; t.input += f.usage.input; t.output += f.usage.output; }
+    const usd = mine.map((f) => f.usd);
+    if (usd.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)) { t.usd += usd.reduce((a, b) => a + b, 0); t.priced++; }
+  }
+  return t.matches ? t : null;
 }
 /** `GET /api/matches/:id/ratings`: what the match did to each of its models; empty for a match that is not rated. */
 export interface MatchRatingsPage { changes: RatingChange[] }
@@ -277,7 +316,7 @@ export const matchRatingsPath = (id: string): string => `/api/matches/${id}/rati
 export function ratingsPage(s: Standings): RatingsPage {
   return { models: s.rated.table, matches: new Set(s.rated.changes.map((c) => c.match)).size, unranked: unranked(s) };
 }
-export function modelRatingPage(s: Standings, model: string, player: Player | null = null): ModelRatingPage | null {
+export function modelRatingPage(s: Standings, model: string, player: Player | null = null, spend: ModelSpend | null = null): ModelRatingPage | null {
   const at = s.rated.table.findIndex((m) => m.model === model);
   const tentative = s.tentative.table.find((m) => m.model === model) ?? null;
   if (at < 0 && !tentative && !player) return null;
@@ -287,7 +326,7 @@ export function modelRatingPage(s: Standings, model: string, player: Player | nu
     history: s.rated.changes.filter((c) => c.model === model).reverse(),
     tentative, tentativePosition: waiting < 0 ? null : waiting + 1,
     matches: s.tentative.changes.filter((c) => c.model === model && !c.series).reverse(),
-    player,
+    player, spend,
   };
 }
 export function matchRatingsPage(r: Ratings, id: string): MatchRatingsPage {

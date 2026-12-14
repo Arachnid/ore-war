@@ -5,18 +5,18 @@
 import { dist2, lineOfSight } from '../../src/sim/geometry';
 import type { ReplayModel, UnitView } from './model';
 
-export const TIMELINE_KINDS = ['wake', 'contact', 'reflashed', 'seized', 'delivered', 'baseHit', 'destroyed', 'eliminated'] as const;
+export const TIMELINE_KINDS = ['wake', 'contact', 'reflashed', 'seized', 'delivered', 'studied', 'baseHit', 'destroyed', 'eliminated'] as const;
 export type TimelineKind = (typeof TIMELINE_KINDS)[number];
 export const KIND_LABELS: Record<TimelineKind, string> = {
   wake: 'agent wake-ups', contact: 'first contact', reflashed: 'reflashed by own side', seized: 'seized (changed side)',
-  delivered: 'wrecks hauled in', baseHit: 'base hit', destroyed: 'bot destroyed', eliminated: 'base destroyed',
+  delivered: 'wrecks hauled in', studied: 'captured wreck read', baseHit: 'base hit', destroyed: 'bot destroyed', eliminated: 'base destroyed',
 };
 /** Rows of the strip, top to bottom, and the kinds drawn in each. A base destroyed is drawn across every row. */
 export const LANES: readonly { name: string; kinds: readonly TimelineKind[] }[] = [
   { name: 'agents', kinds: ['wake'] },
   { name: 'contact', kinds: ['contact'] },
   { name: 'flashing', kinds: ['reflashed', 'seized'] },
-  { name: 'hauling', kinds: ['delivered'] },
+  { name: 'hauling', kinds: ['delivered', 'studied'] },
   { name: 'bases hit', kinds: ['baseHit'] },
   { name: 'bots destroyed', kinds: ['destroyed'] },
 ];
@@ -144,7 +144,15 @@ export class TimelineBuilder {
     this.fixed.splice(lo, 0, k);
   }
 
-  private wake(w: ReplayModel['replay']['wakes'][number], frame: number): Raw {
+  /** A wake-up, and each captured enemy wreck its agent read then. */
+  private wake(w: ReplayModel['replay']['wakes'][number], frame: number): Raw[] {
+    const read = (w.studied ?? []).map((s): Raw => ({
+      kind: 'studied', frame, faction: w.faction, other: [s.from], id: s.id,
+      text: `${this.name(w.faction)}'s agent read the captured wreck of ${this.name(s.from)}'s ${s.design} #${s.id}: its memory, variables and program`,
+    }));
+    return [this.wakeLine(w, frame), ...read];
+  }
+  private wakeLine(w: ReplayModel['replay']['wakes'][number], frame: number): Raw {
     const parts = w.skipped ? [`skipped: ${w.skipped}`] : [`${w.commands.length} command${w.commands.length === 1 ? '' : 's'}`, ...(w.dms.length ? [`${w.dms.length} message${w.dms.length === 1 ? '' : 's'} sent`] : [])];
     return { kind: 'wake', frame, faction: w.faction, text: `${this.name(w.faction)}'s agent woke (${parts.join(', ')})` };
   }
@@ -214,11 +222,12 @@ export class TimelineBuilder {
     const lastTick = ticks.length ? ticks[ticks.length - 1].t : -Infinity;
     while (this.wakesDone < wakes.length && wakes[this.wakesDone].tick <= lastTick) {
       const w = wakes[this.wakesDone];
-      this.put(this.wake(w, frameOfTick(m, w.tick)), 0, this.wakesDone++);
+      for (const e of this.wake(w, frameOfTick(m, w.tick))) this.put(e, 0, this.wakesDone);
+      this.wakesDone++;
     }
     // The rest stand where a reading of the replay so far would put them.
     const loose: Keyed[] = [];
-    for (let i = this.wakesDone; i < wakes.length; i++) loose.push({ e: { index: -1, ...this.wake(wakes[i], frameOfTick(m, wakes[i].tick)) }, cls: 0, seq: i });
+    for (let i = this.wakesDone; i < wakes.length; i++) for (const e of this.wake(wakes[i], frameOfTick(m, wakes[i].tick))) loose.push({ e: { index: -1, ...e }, cls: 0, seq: i });
     let k = 0;
     for (const id of this.open.keys()) loose.push({ e: { index: -1, ...this.burst(id) }, cls: 1, seq: LATER + k++ });
     loose.sort(before);

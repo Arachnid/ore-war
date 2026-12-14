@@ -24,27 +24,6 @@ export interface Box {
   stats: Record<StatKey, number[][]>;
 }
 
-/** Per frame where a bot died: the ore it cost, credited to each other faction that shot it in that tick. */
-function kills(model: ReplayModel, sides: number): Map<number, number[]> {
-  const out = new Map<number, number[]>();
-  for (const e of model.events) {
-    if (e.type !== 'died' || e.id === undefined) continue;
-    const dead = model.known(e.id);
-    if (dead?.kind !== 'bot') continue;
-    const by = new Set<number>();
-    for (const [from, to] of model.frame(e.frame).shots ?? []) {
-      const f = to === e.id ? model.known(from)?.faction : undefined;
-      if (f !== undefined && f !== dead.faction && f < sides) by.add(f);
-    }
-    if (!by.size) continue;
-    const cost = model.costOf(dead.partsDesign);
-    let at = out.get(e.frame);
-    if (!at) out.set(e.frame, (at = new Array<number>(sides).fill(0)));
-    for (const f of by) at[f] += cost;
-  }
-  return out;
-}
-
 /** The figures at the last frame, counts of bots built and lost over the match, and at most `samples` readings of each figure. */
 export function boxScore(model: ReplayModel, samples = 240): Box {
   const last = Math.max(model.length - 1, 0);
@@ -61,12 +40,10 @@ export function boxScore(model: ReplayModel, samples = 240): Box {
   if (model.length) frames.push(last);
   const n = rows.length, empty = (): number[][] => rows.map(() => []);
   const stats: Record<StatKey, number[][]> = { hp: empty(), ore: empty(), crystal: empty(), bots: empty(), value: empty(), destroyed: empty() };
-  const credits = [...kills(model, n)].sort((a, b) => a[0] - b[0]), total = new Array<number>(n).fill(0);
-  let next = 0;
   for (const f of frames) {
     const standing = model.standing(f), value = new Array<number>(n).fill(0);
     for (const u of model.frame(f).units) if (!u[1] && u[2] < n) value[u[2]] += model.costOf(u[13]);
-    for (; next < credits.length && credits[next][0] <= f; next++) credits[next][1].forEach((c, i) => (total[i] += c));
+    const total = model.tally(f).destroyed;
     for (let i = 0; i < n; i++) {
       const s = standing[i];
       stats.hp[i].push(s.baseHp); stats.ore[i].push(s.ore); stats.crystal[i].push(s.crystal); stats.bots[i].push(s.bots);

@@ -10,7 +10,22 @@ const DRIFT_S = 0.35;
 const NAME = /^[\w-]+\.mp3$/;
 
 /** What the player needs of an audio element, so a test can stand in for one. */
-export interface Clip { currentTime: number; readonly duration: number; paused: boolean; muted: boolean; play(): Promise<void>; pause(): void; preload: string; src: string }
+export interface Clip {
+  currentTime: number; readonly duration: number; paused: boolean; muted: boolean; play(): Promise<void>; pause(): void; preload: string; src: string;
+  /** As an audio element has them; a stand-in may leave them out, and is then taken as loaded and not seeking. */
+  readonly readyState?: number; readonly seeking?: boolean; readonly seekable?: { length: number; start(i: number): number; end(i: number): number };
+}
+/** HTMLMediaElement.HAVE_FUTURE_DATA: enough is loaded to play on from where it is. */
+const CAN_PLAY = 3;
+const settled = (c: Clip) => !c.seeking && (c.readyState ?? CAN_PLAY) >= CAN_PLAY;
+/** Whether the clip can be moved to `at` seconds: a browser cannot seek in a file served without ranges, and puts it
+ *  back where it was instead. A stand-in that does not say is taken to allow it. */
+function seekableTo(c: Clip, at: number): boolean {
+  const r = c.seekable;
+  if (!r) return true;
+  for (let i = 0; i < r.length; i++) if (r.start(i) <= at && at <= r.end(i)) return true;
+  return false;
+}
 
 export class CutVoice {
   readonly button = document.createElement('button');
@@ -32,8 +47,16 @@ export class CutVoice {
       this.label();
     });
     this.label();
-    // Fetch the first clips ahead, so the first line is not late.
-    for (const [i, s] of file.shots.entries()) for (const [j] of (s.lines ?? []).entries()) if (this.clips.size < 3) this.clip(i, j);
+    // Fetch every clip ahead (a cut's are a few megabytes in all), so that no line waits on the network when it comes.
+    for (const [i, s] of file.shots.entries()) for (const [j] of (s.lines ?? []).entries()) this.clip(i, j);
+  }
+
+  /** Silence the voices, or let them be heard again: as the small viewer on a page does until it is opened. */
+  setMuted(on: boolean): void {
+    this.muted = on;
+    if (this.current) this.current.clip.muted = on;
+    if (!on) this.resume();
+    this.label();
   }
 
   private label(): void {
@@ -90,7 +113,9 @@ export class CutVoice {
       return;
     }
     if (clip.paused) { if (!this.blocked) { clip.currentTime = Math.max(0, at); this.start(clip); } return; }
-    if (Math.abs(clip.currentTime - at) > DRIFT_S) clip.currentTime = Math.max(0, at);
+    // Put it back in step only once it is playing from loaded data: a clip still loading or seeking stands still, and
+    // moving it again each frame would start its seek over each time, so that it never plays.
+    if (settled(clip) && Math.abs(clip.currentTime - at) > DRIFT_S && seekableTo(clip, at)) clip.currentTime = Math.max(0, at);
   }
 
   destroy(): void {

@@ -14,7 +14,7 @@
 //    Gateway. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
-import { produce } from './studio';
+import { makePoster, produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
@@ -51,6 +51,7 @@ interface Meta {
   stopRequested: number | null;
   rateable: boolean;          // may count towards the ratings
   stopped: string | null;     // why the runner ended the match early, from its result
+  void?: string | null;       // why the match has no result (a side's harness failed), from its result
   outcome: 'done' | 'failed' | null; attempts: number;
   purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
   commentary?: Commentary | null;            // null (or missing): none was asked for
@@ -202,7 +203,7 @@ export class MatchRoom extends DurableObject<Env> {
     const m = this.meta!;
     if (m.state === 'starting' || m.state === 'live') return !!m.rateable && m.stopRequested === null;
     const done = m.state === 'done' || (m.state === 'finishing' && m.outcome === 'done');
-    return counts({ rateable: !!m.rateable, done, stopped: m.stopped, places: m.factions.map((_, i) => m.places?.[i] ?? null) });
+    return counts({ rateable: !!m.rateable, done, stopped: m.stopped, void: m.void ?? null, places: m.factions.map((_, i) => m.places?.[i] ?? null) });
   }
 
   info(): MatchInfo | null {
@@ -216,7 +217,7 @@ export class MatchRoom extends DurableObject<Env> {
       factions: m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null })),
       spend: m.spend, public: m.public, rated: this.rated(),
       replayUrl: m.replayKey || m.state === 'live' || m.state === 'finishing' ? replayPath(m.id) : null,
-      error: m.error,
+      error: m.error, void: m.void ?? null,
       commentary: c ? commentaryInfo(m.id, { ...c, usd: c.last?.usd ?? null }) : null,
     };
   }
@@ -355,6 +356,8 @@ export class MatchRoom extends DurableObject<Env> {
         if (typeof event.result.ticks === 'number') m.tick = Math.max(m.tick, event.result.ticks);
         m.places = placesOf(event.result) ?? m.places;
         if (typeof event.result.stopped === 'string') m.stopped = event.result.stopped;
+        // A void match has no places: nobody won or drew a match one side did not play.
+        if (typeof event.result.void === 'string' && event.result.void) { m.void = event.result.void.slice(0, 300); m.places = null; }
       }
       const c = m.commentary;
       if (c && event.commentary && typeof event.commentary === 'object') {
@@ -563,14 +566,15 @@ export class MatchRoom extends DurableObject<Env> {
     }
 
     try {
-      await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?,
+      await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?, void_reason = ?,
           commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ?, tagline = ? WHERE id = ?`)
         .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
-          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0,
+          m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0, m.void ?? null,
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
           c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, c?.tagline ?? null, m.id)
         .run();
-      // The cut's spoken lines, if it has any, go to be voiced.
+      // A finished match gets its poster; the cut's spoken lines, if it has any, go to be voiced.
+      if (outcome === 'done' && m.replayKey) await makePoster(this.env, m.id);
       if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {

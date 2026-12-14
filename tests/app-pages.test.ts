@@ -6,7 +6,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { RULES } from '../src/config';
-import { cannedMatches, cannedPlayers, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -28,19 +28,23 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
   // and not the viewer, which the last step of a create opens with no match behind it.
   const ours = () => !page.url().includes('/m/');
-  page.on('console', (m) => { consoleText.push(m.text()); if (m.type() === 'error' && ours() && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
+  // Nor the fake API's refusal of a live match's socket (it serves none), which the small viewer on a match page asks for.
+  const noSocket = (t: string) => /^WebSocket connection to .*\/live' failed/.test(t);
+  page.on('console', (m) => { consoleText.push(m.text()); if (m.type() === 'error' && ours() && !m.text().startsWith('Failed to load resource') && !noSocket(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => { if (ours()) errors.push(String(e)); });
 });
 
 afterAll(async () => { await browser?.close(); await api?.close(); });
 
+/** How long to wait for the viewer in a page's frame, which shares the page's time with a 3D map. */
+const SLOW = { timeout: 30_000 };
 const rowsOf = (list: string) => page.locator(`${list} article.match`);
 /** Sets faction n's model: picked from the pulldown when it is offered there, else typed under "Other". */
 async function setModel(n: number, id: string): Promise<void> {
@@ -59,22 +63,22 @@ describe('home', () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(rows).toEqual(['1 claude-opus-5-5 1104 ±212 3-1-0 4', '2 claude-sonnet-5-5 1010 ±240 1-1-2 4', '3 scripted 962 ±198 0-0-2 2']);
+    expect(rows).toEqual(['1 Claude Opus 5 5 1104 ±212 3-1-0 4', '2 Claude Sonnet 5 5 1010 ±240 1-1-2 4', '3 Scripted 962 ±198 0-0-2 2']);
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
     // Below them the models with no rated series yet, by their tentative line, named as players; then players that
     // have not played.
     await page.waitForSelector('#unranked-rows tr');
     const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 gemini-3.5-flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 Gemini 3.5 Flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
     expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
-    expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR claude-opus-5-5 v claude-opus-5-5 tick 1,200 / 6,000 · highlands Watch live');
+    expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 tick 1,200 / 6,000 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
     expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
     // The match of the day leads the page, above the standings: the newest finished match, its map drawn.
-    expect(await page.locator('#motd-link').innerText()).toBe('claude-opus-5-5 beat claude-sonnet-5-5');
+    expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
@@ -99,33 +103,29 @@ describe('home', () => {
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
   });
 
-  it('plays the match of the day, muted, over its map: its video, else its cut; the map alone for less motion or no cut', async () => {
+  it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
     const id = fakeId(107);
-    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
-    // A stand-in for the viewer, so that the test says how the cut is going.
-    await page.route(/\/m\/[^/?]+\?/, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>cut</title>' }));
+    // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
+    let frames = 0;
+    await page.route(/\/m\/[^/?]+\?frame=small$/, (r) => { frames++; return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>small</title>' }); });
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#motd-play iframe');
-    const src = (await page.locator('#motd-play iframe').getAttribute('src'))!;
-    expect(src.startsWith(`/m/${id}?shots=`)).toBe(true);
-    expect(src).toContain('&notes=');
-    expect(src).not.toContain('voice=');
-    expect(src.endsWith('&play=1&record=1')).toBe(true);
-    expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/match?id=${id}`);
-    expect(Number(await page.locator('#motd-play').evaluate((e) => getComputedStyle(e).getPropertyValue('--fit')))).toBeCloseTo((await page.locator('#motd-play').evaluate((e) => e.clientWidth)) / 1280, 3);
-    // See-through until the cut is under way; the map is beneath it.
+    expect(await page.locator('#motd-play iframe').getAttribute('src')).toBe(`/m/${id}?frame=small`);
+    // See-through until the viewer says it is ready; the map is beneath it.
     expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
-    const cut = page.frameLocator('#motd-play iframe');
-    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 1200, shot: 0, total: 9000 }; });
+    const small = page.frameLocator('#motd-play iframe').locator('title');
+    await small.evaluate(() => window.parent.postMessage({ oreWar: 'ready', mode: 'commentary', cut: true }, location.origin));
     await expect.poll(() => page.locator('#motd-play').getAttribute('class')).not.toContain('waiting');
-    // A cut that cannot play is taken away, and the map stays.
-    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 0, shot: 0, total: 0, error: 'no' }; });
-    await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
-    expect(await page.locator('#motd-play > *').count()).toBe(0);
-    expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+    // A cut that has ended starts again.
+    await small.evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: true, ms: 9000, shot: 3, total: 9000 }; });
+    await expect.poll(() => frames, { timeout: 10_000 }).toBe(2);
+    expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
+    // A press on it opens the match.
+    await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
+    await page.waitForURL(`${api.url}/m/${id}`);
 
-    api.matches[0].commentary = { ...api.matches[0].commentary, videoUrl: `/api/matches/${id}/video.mp4` };
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: null, shotsUrl: null, videoUrl: `/api/matches/${id}/video.mp4` };
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -135,9 +135,11 @@ describe('home', () => {
     const video = page.locator('#motd-play video');
     expect(await video.getAttribute('src')).toBe(`/api/matches/${id}/video.mp4`);
     expect(await video.evaluate((v) => [(v as HTMLVideoElement).muted, (v as HTMLVideoElement).autoplay, (v as HTMLVideoElement).loop])).toEqual([true, true, true]);
+    expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/m/${id}`);
     // A video that fails is taken away, and the map stays.
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
+    expect(await page.locator('#motd-pic').isVisible()).toBe(true);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${api.url}/`);
@@ -166,8 +168,8 @@ describe('home', () => {
     await page.locator('#standings-state button').click();
     await page.locator('#results-state button').click();
     await page.waitForSelector('#standings-rows tr');
-    // Without the players the ids stand in for names.
-    expect(await page.locator('#unranked-rows tr').first().innerText()).toContain('kimi-k3.1-pro');
+    // Without the players the ids, tidied, stand in for names.
+    expect(await page.locator('#unranked-rows tr').first().innerText()).toContain('Kimi K3.1 Pro');
     api.playersError = null;
     await page.waitForSelector('#results a');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
@@ -176,15 +178,18 @@ describe('home', () => {
 
 describe('a model', () => {
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
+    api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
-    await page.locator('#standings-rows a', { hasText: 'claude-opus-5-5' }).click();
+    await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
     await page.waitForSelector('#history a');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models?name=claude-opus-5-5');
-    expect(await page.locator('#name').innerText()).toBe('claude-opus-5-5');
+    expect(await page.locator('#name').innerText()).toBe('Claude Opus 5 5');
     expect(await page.locator('#rating').innerText()).toBe('1104');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
     expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Per match 48 model calls · 2.1M in · 18k out Cost per match $1.23');
+    api.modelSpend = {};
     expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
     expect(await page.locator('#about').isHidden()).toBe(true);
     expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);
@@ -198,7 +203,7 @@ describe('a model', () => {
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
     // Its single matches too, which are not rated: each opens its report.
     const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v gemini-3.5-flash As red +20', 'Drew v scripted As red +20', 'Lost v scripted As red +20']);
+    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted As red +20', 'Lost v Scripted As red +20']);
     expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -220,7 +225,7 @@ describe('a model', () => {
     await page.locator('#unranked-rows a', { hasText: 'Kimi K3.1 Pro' }).click();
     await page.waitForSelector('#matches a');
     expect(await page.locator('#name').innerText()).toBe('Kimi K3.1 Pro');
-    expect(await page.title()).toBe('Ore War: Kimi K3.1 Pro');
+    expect(await page.title()).toBe('Ore Wars: Kimi K3.1 Pro');
     expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
@@ -230,7 +235,7 @@ describe('a model', () => {
     expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Tentative rating from 1011 to 1031 over 2 matches, with its uncertainty');
     expect(await page.locator('#history-box').isHidden()).toBe(true);
     expect(await page.locator('#matches a').count()).toBe(2);
-    expect(await page.locator('#matches a').first().innerText()).toContain('v gemini-3.5-flash');
+    expect(await page.locator('#matches a').first().innerText()).toContain('v Gemini 3.5 Flash');
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-model-unranked-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
@@ -264,7 +269,7 @@ describe('a model', () => {
     api.ratingsError = null;
     await page.locator('#state button').click();
     await page.waitForSelector('#history a');
-    expect(await page.locator('#name').innerText()).toBe('scripted');
+    expect(await page.locator('#name').innerText()).toBe('Scripted');
   });
 });
 
@@ -314,13 +319,13 @@ describe('a match report', () => {
     await page.locator('#results a').first().click();
     await page.waitForSelector('#notes li');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/match?id=${id}`);
-    expect(await page.locator('#headline').innerText()).toBe('claude-opus-5-5 beat claude-sonnet-5-5');
+    expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
-    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st red claude-opus-5-5 1000 to 1024 (+24)', '2nd blue claude-sonnet-5-5 1000 to 982 (-18)']);
+    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st red claude opus 5 5 1000 to 1024 (+24)', '2nd blue claude sonnet 5 5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
-    expect(await page.locator('#watch').getAttribute('href')).toBe(`/m/${id}`);
-    expect(await page.locator('#cut').getAttribute('href')).toContain(`/m/${id}?shots=`);
-    expect(await page.locator('#cut').getAttribute('href')).toContain(`&voice=${encodeURIComponent(`/api/matches/${id}/voice/`)}`);
+    // The viewer is on the page, small, in a frame: the match and its cut are one page now.
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
+    expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
@@ -367,10 +372,9 @@ describe('a match report', () => {
     await page.goto(`${api.url}/match?id=${fakeId(106)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#box').isHidden()).toBe(true); // no replay to read: no box score
-    expect(await page.locator('#headline').innerText()).toBe('claude-sonnet-5-5 and gpt-x drew');
+    expect(await page.locator('#headline').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
-    expect(await page.locator('#cut').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/match?id=${fakeId(104)}`);
     await page.waitForSelector('#sides li');
@@ -379,8 +383,58 @@ describe('a match report', () => {
     await page.goto(`${api.url}/match?id=${fakeId(108)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#headline').innerText()).toBe('Running now');
-    expect(await page.locator('#watch').innerText()).toBe('Watch live');
+    expect(await page.locator('#watchbox').isVisible()).toBe(true); // followed live in the small viewer
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${fakeId(108)}?frame=small`);
   });
+
+  it('is the page at /m/<id> too; the viewer opens full screen and shrinks back, and a note\'s tick sends it there', async () => {
+    const id = fakeId(107);
+    api.replay = replay;
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: null,
+      production: 'none', voiceUrl: null, video: 'none', videoUrl: null };
+    await page.goto(`${api.url}/m/${id}?t=500`);
+    await page.waitForSelector('#notes li');
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small&t=500`);
+    const frame = page.frame({ url: /frame=small/ })!;
+    await frame.waitForFunction(() => (window as any).__arena?.frame, undefined, { timeout: 60_000 });
+    // No cut: Timeline, and Commentary cannot be chosen, on the page or in the viewer.
+    await expect.poll(() => page.locator('#view-modes [data-mode="timeline"]').getAttribute('aria-pressed'), SLOW).toBe('true');
+    expect(await page.locator('#view-modes [data-mode="commentary"]').isDisabled()).toBe(true);
+    expect(await frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    // Held still: on a slow machine a playing map takes most of the time the page and its frame share.
+    await frame.evaluate(() => (window as any).__arena.controller.pause());
+
+    // A press on the small viewer opens it over the page; Shrink (in the viewer) brings it back.
+    await frame.locator('#small-hit').click();
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full')), SLOW).toBe(true);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
+    const box = (await page.locator('#viewer').boundingBox())!;
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 800]);
+    await frame.locator('#shrink').click();
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full')), SLOW).toBe(false);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
+    // Full screen from the page's button; Esc on the page shrinks it.
+    await page.locator('#expand').click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
+    await page.locator('#headline').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Escape');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
+    // And the browser's back does too.
+    await page.locator('#expand').click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
+    await page.goBack();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
+    expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
+
+    // A note's tick sends the viewer there, on the timeline (as near as it can: the stand-in replay is 400 ticks).
+    await frame.evaluate(() => (window as any).__arena.controller.goTo(10));
+    await page.locator('#notes .tick').nth(1).click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.controller.state.tick), SLOW).toBe(399);
+    expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-viewer-mobile.png'), fullPage: true });
+  }, 180_000);
 
   it('says so for no id and for a match that does not exist', async () => {
     await page.goto(`${api.url}/match`);
@@ -640,14 +694,29 @@ describe('the admin models page', () => {
 });
 
 describe('gallery', () => {
-  it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
+  it('leaves out matches a scripted faction played, until asked for the tests', async () => {
+    api.pageSize = 24;
     await page.goto(`${api.url}/matches`);
+    await page.waitForSelector('#matches article.match');
+    const ids = () => rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id));
+    const allModels = api.matches.filter((m) => m.factions.every((f) => f.adapter !== 'scripted')).map((m) => m.id);
+    expect(await ids()).toEqual(allModels);
+    expect(await page.locator('#tests').innerText()).toBe('Show tests');
+    await page.locator('#tests').click();
+    await page.waitForURL(/\?tests$/);
+    await page.waitForSelector('#matches article.match');
+    expect(await ids()).toEqual(api.matches.map((m) => m.id));
+    expect(await page.locator('#tests').innerText()).toBe('Hide tests');
+    expect(allModels.length).toBeLessThan(api.matches.length);
+  });
+  it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').count()).toBe(3);
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual([fakeId(107), fakeId(106), fakeId(105)]);
     const first = (await rowsOf('#matches').first().innerText()).replace(/\s+/g, ' ');
     expect(first).toContain('faultline');
-    expect(first).toMatch(/red claude-opus-5-5 1st blue claude-sonnet-5-5 2nd/);
+    expect(first).toMatch(/red Claude Opus 5 5 1st blue Claude Sonnet 5 5 2nd/);
     expect(first).toContain('4,312 / 6,000');
     expect(first).toContain('$8.60');
     expect(await rowsOf('#matches').first().locator('time').getAttribute('datetime')).toBe('2026-12-13T18:30:00.000Z');
@@ -656,7 +725,7 @@ describe('gallery', () => {
     expect(await rowsOf('#matches').nth(1).locator('.place').allInnerTexts()).toEqual(['1st=', '1st=']);
     expect(await rowsOf('#matches').nth(1).innerText()).toContain('$3.05+');
     expect(await rowsOf('#matches').nth(2).locator('.place').allInnerTexts()).toEqual(['2nd=', '4th', '1st', '2nd=']);
-    expect(await rowsOf('#matches').nth(2).locator('.model').allInnerTexts()).toEqual(['claude-opus-5-5', 'scripted', 'claude-sonnet-5-5', 'scripted']);
+    expect(await rowsOf('#matches').nth(2).locator('.model').allInnerTexts()).toEqual(['Claude Opus 5 5', 'Scripted', 'Claude Sonnet 5 5', 'Scripted']);
     expect(await page.locator('#state').isHidden()).toBe(true);
     // Starting a match is the admin's: the public pages do not offer it.
     expect(await page.locator('#top a.primary').count()).toBe(0);
@@ -670,7 +739,7 @@ describe('gallery', () => {
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
     api.running[0].commentary = { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null };
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
@@ -691,7 +760,7 @@ describe('gallery', () => {
   });
 
   it('lists running matches apart from the finished ones', async () => {
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#running article.match');
     expect(await rowsOf('#running').count()).toBe(1);
     expect(await rowsOf('#running').first().innerText()).toMatch(/highlands[\s\S]*Running now/);
@@ -703,7 +772,7 @@ describe('gallery', () => {
   });
 
   it('pages through older matches until there are no more', async () => {
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const more = page.locator('#more');
     expect(await more.isVisible()).toBe(true);
@@ -716,24 +785,24 @@ describe('gallery', () => {
     await expect.poll(() => rowsOf('#matches').count()).toBe(7);
     expect(await more.isHidden()).toBe(true);
     expect(await page.locator('#count').innerText()).toBe('7 matches shown.');
-    expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
+    expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches?', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
   });
 
   it('shows names from the server as text, never as HTML', async () => {
     api.pageSize = 10;
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const odd = page.locator(`article.match[data-id="${fakeId(103)}"]`);
     expect(await odd.locator('.name').first().innerText()).toBe('<img src=x onerror="window.__xss=1">');
-    expect(await odd.locator('.model').first().innerText()).toBe('<b>bold</b>');
+    expect(await odd.locator('.model').first().getAttribute('title')).toBe('<b>bold</b>');
     expect(await odd.locator('img, b b').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
   });
 
   it('has an empty state', async () => {
     api.matches = []; api.running = [];
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await expect.poll(() => page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
     expect(await rowsOf('#matches').count()).toBe(0);
     expect(await page.locator('#more').isHidden()).toBe(true);
@@ -742,7 +811,7 @@ describe('gallery', () => {
 
   it('has an error state that can be retried', async () => {
     api.listError = 'the index is <i>unavailable</i>';
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#state button');
     expect(await page.locator('#state [role="alert"]').innerText()).toBe('Could not load matches. the index is <i>unavailable</i>');
     expect(await page.locator('#state i').count()).toBe(0);
@@ -754,7 +823,7 @@ describe('gallery', () => {
 
   it('fits a phone', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-gallery-mobile.png'), fullPage: true });
@@ -1024,6 +1093,30 @@ describe('new match form', () => {
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts[0].map).toBe('random-3p-17-frost-caves');
     expect(api.posts[0].factions).toHaveLength(3);
+    expect(errors).toEqual([]);
+  });
+
+  it('suggests pairs to play, and fills the factions from one', async () => {
+    await openForm();
+    await page.waitForSelector('#suggest:not([hidden])');
+    const items = (await page.locator('#suggestions li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(items[0]).toBe('GPT-5.5 v Claude Sonnet 5.5 form 1000 v form 1000 Never met · Close on form Use');
+    expect(items[1]).toMatch(/^Claude Opus 5\.5 v GPT-5\.5 rated 1080 v form 1010 Close on form · Met 2 times: 1-1 Use$/);
+    await page.locator('#maps input[value="ridge-four"]').check();
+    await page.locator('#add-faction').click();
+    await page.getByRole('button', { name: 'Use GPT-5.5 v Claude Sonnet 5.5' }).click();
+    expect(await page.locator('fieldset.faction').count()).toBe(2);
+    expect(await faction(1).locator('[data-f="pick"]').inputValue()).toBe('openai/gpt-5.5');
+    expect(await faction(2).locator('[data-f="adapter"]').inputValue()).toBe('devbox');
+    expect(await faction(2).locator('[data-f="pick"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.posts[0]).toMatchObject({ map: 'ridge-four', factions: [{ name: 'red', adapter: 'devbox', model: 'openai/gpt-5.5' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }] });
+    // None to give: the section stays away.
+    api.suggestions = [];
+    await openForm();
+    await page.waitForTimeout(300);
+    expect(await page.locator('#suggest').isHidden()).toBe(true);
     expect(errors).toEqual([]);
   });
 

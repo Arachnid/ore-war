@@ -21,6 +21,11 @@ const RENDER_POLL_MS = 20_000;
 /** The video's size: what the render service is asked for. */
 export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
 export const rendererName = (id: string): string => `render:${id}`;
+/** Where a match's poster is kept: stamped, so that a new one has a new address. */
+export const posterKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.jpg`;
+export const posterStamp = (key: string): string => /\/(\d+)\.jpg$/.exec(key)?.[1] ?? '0';
+/** How long a poster may take, the boot included. */
+const POSTER_WAIT_MS = 3 * 60_000;
 export const videoKeyOf = (id: string, stamp: number): string => `video/${id}/${stamp}.mp4`;
 /** What the studio needs of a renderer (renderer.ts; a fake one in tests). */
 export interface RenderTarget {
@@ -145,6 +150,12 @@ async function fail(env: Pick<Env, 'DB'>, p: Production, error: string): Promise
 
 /** Hands a match's newly saved shots file to its studio, which voices it if it has lines. Never throws: a cut that
  *  cannot be voiced is still a cut. */
+/** Have a finished match's poster made (by its studio, at its next alarm). Never fails: a match without one keeps its
+ *  map picture. */
+export async function makePoster(env: Pick<Env, 'STUDIO'>, id: string): Promise<void> {
+  try { await env.STUDIO.get(env.STUDIO.idFromName(id)).poster(id); } catch (e) { console.error(`studio ${id}: no poster: ${(e as Error).message}`); }
+}
+
 export async function produce(env: Pick<Env, 'STUDIO'>, id: string, shotsKey: string): Promise<void> {
   try { await env.STUDIO.get(env.STUDIO.idFromName(id)).start(id, shotsKey); } catch (e) { console.error(`studio ${id}: not started: ${(e as Error).message}`); }
 }
@@ -152,7 +163,7 @@ export async function produce(env: Pick<Env, 'STUDIO'>, id: string, shotsKey: st
 export class Studio extends DurableObject<Env> {
   private p: Production | undefined;
   private readonly speak: Speak;
-  private renderer(): RenderTarget { return this.env.RENDERER.get(this.env.RENDERER.idFromName(rendererName(this.p!.id))) as unknown as RenderTarget; }
+  private renderer(id = this.p!.id): RenderTarget { return this.env.RENDERER.get(this.env.RENDERER.idFromName(rendererName(id))) as unknown as RenderTarget; }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -181,7 +192,37 @@ export class Studio extends DurableObject<Env> {
   /** How the voicing stands. */
   async status(): Promise<Production | null> { return this.p ?? null; }
 
+  /** Make the match's poster at the next alarm, before any voicing; after the video, if one is being made. */
+  async poster(id: string): Promise<void> {
+    await this.ctx.storage.put('posterFor', id);
+    if (this.p?.state === 'rendering') return;
+    const at = await this.ctx.storage.getAlarm();
+    if (at === null || at > Date.now()) await this.ctx.storage.setAlarm(Date.now());
+  }
+
+  /** The render service makes the poster there and then; it is kept in R2 and the match's row points at it. */
+  private async makePoster(id: string): Promise<void> {
+    const r = this.renderer(id);
+    try {
+      await r.boot();
+      const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
+      if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const key = posterKeyOf(id, Date.now());
+      await this.env.REPLAYS.put(key, await res.arrayBuffer(), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      await this.env.DB.prepare('UPDATE matches SET poster_key = ? WHERE id = ?').bind(key, id).run();
+    } catch (e) {
+      console.error(`studio ${id}: the poster was not made: ${(e as Error).message}`);
+    } finally {
+      try { await r.halt(); } catch { /* stopped already */ }
+    }
+  }
+
   async alarm(): Promise<void> {
+    const wanted = await this.ctx.storage.get<string>('posterFor');
+    if (wanted && this.p?.state !== 'rendering') {
+      await this.ctx.storage.delete('posterFor');
+      await this.makePoster(wanted);
+    }
     const p = this.p;
     if (!p) return;
     if (p.state === 'rendering') return this.pollRender();
@@ -202,6 +243,8 @@ export class Studio extends DurableObject<Env> {
     p.video = state;
     if (state !== 'rendering') { p.state = p.voicing === 'failed' ? 'failed' : 'done'; p.error = error ?? p.error; }
     await this.ctx.storage.put('p', p);
+    // A poster asked for while the video was made is made now.
+    if (state !== 'rendering' && await this.ctx.storage.get('posterFor')) await this.ctx.storage.setAlarm(Date.now());
     await this.env.DB.prepare(`UPDATE matches SET video = ?, video_error = ?, video_key = COALESCE(?, video_key) WHERE id = ?`).bind(state, error, key, p.id).run();
   }
 

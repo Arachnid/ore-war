@@ -332,12 +332,26 @@ describe('the gallery', () => {
     expect((await E.DB.prepare('SELECT 1').first())).toBeTruthy();
     await E.DB.exec('DELETE FROM matches');
   });
+  it('leaves out matches a scripted faction played, when asked', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, ?, 1, 'h', 'k')");
+    const model = (name: string) => ({ name, adapter: 'devbox', model: `x/${name}`, place: 0 }), scripted = (name: string) => ({ name, adapter: 'scripted', model: 'scripted', place: 1 });
+    await E.DB.batch([
+      insert.bind('a000000000000000', 5000, JSON.stringify([model('a'), model('b')])),
+      insert.bind('b000000000000000', 5001, JSON.stringify([model('a'), scripted('b')])),
+      insert.bind('c000000000000000', 5002, JSON.stringify([scripted('a'), scripted('b')])),
+    ]);
+    const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
+    expect(await ids('')).toEqual(['c000000000000000', 'b000000000000000', 'a000000000000000']);
+    expect(await ids('?scripted=no')).toEqual(['a000000000000000']);
+    await E.DB.exec('DELETE FROM matches');
+  });
 });
 
 describe('pages', () => {
-  it('serves the watch page for /m/:id, the viewer\'s files beside it, and other paths from the assets', async () => {
-    expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /');
-    expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /');
+  it('serves the match page for /m/:id, the viewer there with a query, their files beside them, and other paths from the assets', async () => {
+    expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /match');
+    expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /match');
+    expect(await (await get('/m/abcdefgh12345678?frame=small')).text()).toBe('asset /');
     expect(await (await get('/m/assets/main-abc.js')).text()).toBe('asset /assets/main-abc.js');
     expect(await (await get('/')).text()).toBe('asset /home');
     expect(await (await get('/matches')).text()).toBe('asset /matches');

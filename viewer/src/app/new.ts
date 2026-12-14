@@ -3,7 +3,8 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, type Adapter, type CreateMatchResponse } from './api';
+import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
+import type { Player } from './players';
 import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
 import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
@@ -222,10 +223,42 @@ let factionGroups = modelGroups(null, KNOWN_MODELS, null), commentatorGroups = m
 async function loadModels(): Promise<void> {
   const [players, endpoints] = await Promise.all([listPlayers().catch(() => null), listEndpoints().catch(() => null)]);
   if (!players?.length) return;
+  void loadSuggestions(players);
   factionGroups = modelGroups(players, KNOWN_MODELS, endpoints);
   commentatorGroups = modelGroups(players, KNOWN_MODELS, endpoints, { commentator: true });
   for (const row of rows()) syncRow(row);
   syncCommentary();
+}
+
+// ---- suggestions: pairs worth a match next, from their skill and whether they have met ----
+
+/** Two factions, one model each: what "Use" does with a suggestion. The map and limits stay as they are. */
+function useSuggestion(s: Suggestion): void {
+  while (rows().length > 2) rows().at(-1)!.remove();
+  while (rows().length < 2) addFaction();
+  [s.a, s.b].forEach((model, i) => {
+    const row = rows()[i];
+    part<HTMLSelectElement>(row, 'adapter').value = 'devbox';
+    part(row, 'model').value = model;
+    syncRow(row);
+  });
+  fitFactions();
+  rows()[0].scrollIntoView({ block: 'start' });
+  part<HTMLSelectElement>(rows()[0], 'pick').focus({ preventScroll: true });
+}
+
+async function loadSuggestions(players: Player[]): Promise<void> {
+  let list: Suggestion[];
+  try { list = await listSuggestions(); } catch { return; }
+  const name = (m: string) => players.find((p) => p.model === m)?.label ?? m;
+  $('suggestions').replaceChildren(...list.map((s) => {
+    const title = `${name(s.a)} v ${name(s.b)}`;
+    const use = h('button', { type: 'button', class: 'small', 'aria-label': `Use ${title}` }, 'Use');
+    use.addEventListener('click', () => useSuggestion(s));
+    const num = (i: 0 | 1) => `${s.rated[i] ? 'rated' : 'form'} ${s.shown[i]}`;
+    return h('li', {}, h('b', {}, title), h('span', { class: 'sub' }, `${num(0)} v ${num(1)}`), h('span', { class: 'sub' }, s.reasons.join(' · ')), use);
+  }));
+  $('suggest').hidden = list.length === 0;
 }
 
 // ---- reading, checking, sending ----

@@ -1,0 +1,119 @@
+/* How the viewer sits on a page (frame.ts): the bar at the top, the small viewer, and what each view shows. */
+#bar { display: none; }
+body.layout-full #app, body.layout-small #app { display: flex; flex-direction: column; }
+body.layout-full #stage, body.layout-small #stage { flex: 1 1 0; }
+body.layout-full #app > :not(#stage) { flex: none; }
+body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 12px; background: #14161a; border-bottom: 3px solid var(--accent); font-family: "IBM Plex Sans", system-ui, sans-serif; }
+#home { display: flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font: 800 20px/1 Archivo, "Arial Black", system-ui, sans-serif; letter-spacing: -0.02em; white-space: nowrap; }
+#home:hover { color: var(--accent); }
+#home svg { width: 22px; height: 22px; flex: none; }
+#bar-title { color: #c4c7cc; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#modes { display: flex; margin: 0 auto; border: 1px solid #fff; flex: none; }
+#modes button { min-height: 36px; padding: 4px 16px; border: 0; border-radius: 0; background: transparent; color: #fff; font: 500 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
+#modes button.on { background: var(--accent); color: #14161a; font-weight: 600; }
+#modes button:disabled { color: #6b7280; cursor: default; }
+#shrink { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px; border: 1px solid #fff; border-radius: 0; background: #fff; color: #14161a; font: 600 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
+#shrink[hidden] { display: none; }
+#shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #5b6068; }
+/* The bar has the site's name: the old one in the faction row goes. */
+body.has-bar #brand { display: none; }
+#below { display: none; }
+
+/* Commentary: the cut alone over the map, like television. The explorer's controls and panels go. */
+body.mode-commentary #top, body.mode-commentary #transport, body.mode-commentary #hud, body.mode-commentary #notes,
+body.mode-commentary #notes-toggle, body.mode-commentary #agents, body.mode-commentary #inspector, body.mode-commentary #viewnote,
+body.mode-commentary #resim, body.mode-commentary #banner, body.mode-commentary #watch-cut { display: none !important; }
+body.mode-commentary #cut-bar { left: 0; right: 0; bottom: 0; transform: none; border: 0; border-radius: 0; padding: 8px 14px; gap: 12px; background: rgba(20, 22, 26, 0.92); }
+body.mode-commentary #cut-bar input { flex: 1; width: auto; }
+body.mode-commentary #cut-caption { bottom: 64px; }
+body.mode-commentary #cut-notes { bottom: 124px; }
+/* Timeline: the explorer. The cut's own pictures and words stay off the map. */
+body.mode-timeline #cut-title, body.mode-timeline #cut-caption, body.mode-timeline #cut-bar, body.mode-timeline #cut-score,
+body.mode-timeline #cut-lower, body.mode-timeline #cut-quote, body.mode-timeline #cut-callouts, body.mode-timeline #cut-notes { display: none !important; }
+
+/* On a narrow or upright screen the caption and the cut's controls go under the map, not over it. */
+body.stacked #below { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #14161a; border-top: 1px solid var(--edge); }
+body.stacked #below > * { position: static !important; transform: none !important; width: auto !important; max-width: none !important; }
+body.stacked #cut-caption { font-size: 16px; text-align: left; border: 0; padding: 0; background: none; }
+body.stacked #cut-notes { border: 0; padding: 0; background: none; }
+body.stacked #cut-bar { padding: 0 !important; background: none !important; flex-wrap: wrap; }
+body.stacked #cut-bar span { min-width: 0; }
+body.stacked #cut-score { top: 8px; width: calc(100% - 16px); }
+body.stacked #cut-score .side { min-width: 0; flex: 1; }
+body.stacked #cut-score .stats { flex-wrap: wrap; gap: 0 8px; font-size: 11px; }
+body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
+body.stacked #cut-lower .name { font-size: 22px; }
+body.stacked #cut-quote { width: calc(100% - 24px); top: 120px; }
+body.stacked #cut-quote blockquote { font-size: 17px; }
+body.stacked #cut-title h1 { font-size: 24px; }
+@media (max-width: 700px) {
+  body.layout-full #bar { gap: 8px; padding: 6px 8px; }
+  #bar-title, #home b, #shrink kbd { display: none; }
+  #modes { margin-left: auto; margin-right: 0; }
+  #modes button { padding: 4px 10px; min-height: 42px; }
+  #shrink { min-height: 44px; padding: 4px 10px; }
+}
+
+/* The small viewer: the map, the caption and nothing to press but the whole of it. */
+#small-hit { display: none; }
+body.layout-small #bar, body.layout-small #top, body.layout-small #transport, body.layout-small #hud, body.layout-small #notes,
+body.layout-small #notes-toggle, body.layout-small #agents, body.layout-small #inspector, body.layout-small #viewnote,
+body.layout-small #resim, body.layout-small #banner, body.layout-small #notes-msg, body.layout-small #cut-bar, body.layout-small #cut-lower,
+body.layout-small #cut-quote, body.layout-small #cut-notes, body.layout-small #watch-cut, body.layout-small #live, body.layout-small #message button { display: none !important; }
+body.layout-small #small-hit { display: block; position: absolute; inset: 0; z-index: 20; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: transparent; cursor: zoom-in; }
+body.layout-small #small-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
+#small-chip { position: absolute; left: 10px; top: 10px; background: var(--accent); color: #14161a; padding: 5px 8px; font: 600 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: 0.06em; }
+#small-open { position: absolute; right: 10px; top: 10px; background: rgba(20, 22, 26, 0.82); color: #fff; padding: 5px 9px; font: 500 13px/1 "IBM Plex Sans", system-ui, sans-serif; }
+body.layout-small #cut-caption { bottom: 14px; font-size: 14px; padding: 5px 12px; max-width: 88%; }
+body.layout-small #cut-score { top: 40px; transform: translateX(-50%) scale(0.8); transform-origin: top center; }
+body.layout-small #cut-title h1 { font-size: 24px; }
+@media (max-width: 480px) {
+  #small-open { display: none; }
+  body.layout-small #cut-score { display: none; }
+  body.layout-small #cut-caption { font-size: 12px; bottom: 8px; }
+}
+
+/* Timeline: the explorer's panels as drawers over the map (frame.ts moves them into #overlay). */
+body.drawers #hud { display: none; }
+#overlay { position: absolute; inset: 0; z-index: 1; pointer-events: none; }
+body.drawers #inspector { z-index: 2; }
+#overlay > * { pointer-events: auto; }
+body.mode-commentary #overlay, body.layout-small #overlay { display: none; }
+body.drawers #top { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); padding: 0; background: none; border: 0; gap: 6px; }
+body.drawers #top #factions { flex-wrap: wrap; justify-content: center; }
+body.drawers .faction { min-width: 180px; background: rgba(18, 21, 26, 0.92); }
+body.drawers #minimap { position: absolute; left: 8px; bottom: 8px; background: #101317; border: 1px solid var(--edge-hi); border-radius: 3px; }
+body.drawers #panel, body.drawers #feed { display: none; position: absolute; right: 8px; overflow: auto; padding: 8px 10px; background: rgba(16, 19, 23, 0.96); border: 1px solid var(--edge-hi); border-radius: 3px; }
+body.drawers #panel { top: 76px; width: min(440px, calc(100% - 16px)); max-height: calc(100% - 84px); }
+body.drawers #panel .cols { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+body.drawers.chosen #panel, body.drawers.show-help #panel { display: block; }
+body.drawers #feed { bottom: 8px; width: min(340px, calc(100% - 16px)); max-height: min(320px, 45%); }
+body.drawers.show-feed #feed { display: block; }
+body.drawers.show-feed.chosen #panel, body.drawers.show-feed.show-help #panel { max-height: calc(55% - 92px); }
+#feed-toggle.on, #help-toggle.on { background: var(--accent) !important; color: #111 !important; border-color: var(--accent) !important; font-weight: 700; }
+body.drawers #resim { left: 196px; }
+/* The notes panel sits on the left: the minimap goes under it. */
+body.drawers #notes:not([hidden]) ~ #overlay #minimap { display: none; }
+
+/* The timeline has a row of its own over the buttons: beside them it was left a few dozen pixels. */
+body.drawers #transport { flex-wrap: wrap; row-gap: 4px; }
+body.drawers #timeline { order: -1; flex: 1 1 100%; }
+
+@media (max-width: 700px) {
+  body.drawers #transport { gap: 6px; padding: 6px 8px; }
+  body.drawers #timeline { height: 52px; }
+  body.drawers #tick { min-width: 0; flex: 1; text-align: center; }
+  body.drawers #speeds button:not(.on):not([data-speed="1"]):not([data-speed="4"]):not([data-speed="16"]) { display: none; }
+  body.drawers #views { border-left: 0; padding-left: 0; }
+  body.drawers #fit { display: none; }
+  body.drawers #minimap { display: none; }
+  body.drawers #top { top: 4px; }
+  body.drawers .faction { min-width: 0; max-width: none; flex: 1 1 150px; }
+  body.drawers .faction .model { display: none; }
+  body.drawers .faction .stats { flex-wrap: wrap; white-space: normal; gap: 0 8px; }
+  body.drawers #tick { white-space: nowrap; font-size: 12px; }
+  body.drawers #resim { left: 8px; }
+  body.drawers #panel { top: auto; bottom: 0; right: 0; width: 100%; max-height: 55%; border-radius: 0; }
+  body.drawers #feed { right: 0; bottom: 0; width: 100%; border-radius: 0; }
+  #notes, #agents { width: 100% !important; }
+}

@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<title>Ore War</title>
+<title>Ore Wars</title>
 <style>
   :root { --bg: #0e1013; --bar: #1a1e24; --edge: #323a45; --edge-hi: #48525f; --text: #e6eaf0; --dim: #9aa5b4; --accent: #ffd23f; color-scheme: dark; }
   * { box-sizing: border-box; }
@@ -15,7 +15,7 @@
   #app { display: grid; grid-template-rows: auto 1fr auto auto; height: 100%; }
 
   #top { display: flex; align-items: stretch; gap: 10px; padding: 6px 10px; background: linear-gradient(#232830, var(--bar)); border-bottom: 2px solid var(--edge); }
-  #brand { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); }
+  #brand { display: flex; text-decoration: none; color: inherit; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); }
   #brand b { letter-spacing: 0.14em; font-size: 14px; color: var(--accent); }
   #brand span { color: var(--dim); font-size: 11px; }
   #factions { display: flex; gap: 8px; flex: 1; min-width: 0; }
@@ -27,6 +27,9 @@
   .faction .name { font-weight: 700; }
   .faction .model { color: var(--dim); font-size: 11px; overflow: hidden; text-overflow: ellipsis; }
   .faction .place { margin-left: auto; color: var(--accent); font-weight: 700; }
+  .faction .kills { margin-left: auto; color: var(--dim); font-size: 11px; white-space: nowrap; flex-shrink: 0; }
+  .faction .kills b { color: var(--text); font-weight: 600; }
+  .faction .kills + .place { margin-left: 8px; }
   .faction .stats { color: var(--dim); font-size: 11.5px; gap: 10px; }
   .faction .stats b { color: var(--text); font-weight: 600; }
   .bar { height: 5px; background: #000; border-radius: 2px; margin: 3px 0; overflow: hidden; }
@@ -138,7 +141,7 @@
 <body>
 <div id="app">
   <header id="top">
-    <div id="brand"><b>ORE WAR</b><span id="mapname"></span></div>
+    <a id="brand" href="/" title="Ore Wars: the standings"><b>ORE WARS</b><span id="mapname"></span></a>
     <div id="factions"></div>
   </header>
   <main id="stage">

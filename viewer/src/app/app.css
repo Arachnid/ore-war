@@ -254,16 +254,15 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 .profile .about { font-size: 18px; margin: 0 0 16px; }
 .profile .modelid { font: 14px var(--mono); color: var(--dim); margin: 6px 0 16px; overflow-wrap: anywhere; }
 
-/* The match of the day, playing muted over its map: a video or the viewer's cut, with a link to the report over it.
-   The cut stays see-through until it is under way, so a cut that cannot play leaves the map. */
+/* The match of the day, playing muted over its map: a video, or the viewer's small frame (?frame=small).
+   It stays see-through until it is ready, so one that cannot play leaves the map. */
 .motd .stage { position: relative; aspect-ratio: 16 / 9; background: #1b1f24; overflow: hidden; }
 .motd .stage .pic { position: absolute; inset: 0; aspect-ratio: auto; }
 .motd .stage canvas { max-height: 100%; max-width: 100%; height: auto; }
 .motd .play { position: absolute; inset: 0; overflow: hidden; transition: opacity 0.4s; }
 .motd .play.waiting { opacity: 0; pointer-events: none; }
-.motd .play iframe, .motd .play video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; pointer-events: none; }
-/* The viewer is laid out for a full screen: it runs at 1280 by 720 and is shrunk to the box (home.ts sets --fit). */
-.motd .play iframe { width: 1280px; height: 720px; transform: scale(var(--fit, 0.5)); transform-origin: 0 0; }
+.motd .play iframe, .motd .play video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; }
+.motd .play video { pointer-events: none; }
 .motd .play .cover { position: absolute; inset: 0; }
 .motd .play .cover:focus-visible { outline: 4px solid var(--accent); outline-offset: -4px; }
 .map.random .rnd { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
@@ -277,3 +276,40 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 .late #late .row { flex-wrap: wrap; }
 .late #l-match { flex: 1; min-width: 200px; }
 .late .grid { max-width: 520px; }
+.suggestions { list-style: none; margin: 0 0 24px; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; }
+.suggestions li { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; align-items: center; background: var(--card); padding: 10px 12px; }
+.suggestions li b { font-weight: 600; }
+.suggestions li .sub { grid-column: 1; font-size: 13px; color: var(--dim); }
+.suggestions li button { grid-column: 2; grid-row: 1 / span 3; }
+
+/* A match's page: the viewer small at the top beside the result (watchbox.ts), opened over the whole screen on a press. */
+#report .lead { display: grid; grid-template-columns: minmax(0, 760px) minmax(0, 1fr); gap: 32px; align-items: start; margin: 8px 0 0; }
+#report .lead .score { margin-top: 0; }
+#report .lead .links a { font-size: 15px; }
+#report .lead .links { gap: 16px; }
+.watchbox .viewer { position: relative; aspect-ratio: 16 / 9; background: #0e1013; }
+.watchbox .viewer iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; display: block; }
+.watchbox .viewer.full { position: fixed; inset: 0; z-index: 100; aspect-ratio: auto; width: 100vw; height: 100vh; height: 100dvh; }
+body.viewer-full { overflow: hidden; }
+.viewbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-top: 10px; }
+.modes { display: flex; border: 1px solid var(--text); }
+.modes button { min-height: 44px; border: 0; padding: 6px 16px; }
+.modes button.on { background: var(--text); color: #fff; font-weight: 600; }
+.modes button.on:hover { background: var(--text); color: #fff; }
+.modes button:disabled { color: var(--dim); }
+.viewbar .note { font-size: 14px; }
+#expand { margin-left: auto; gap: 8px; }
+#expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+@media (max-width: 900px) {
+  #report .lead { grid-template-columns: 1fr; gap: 20px; }
+  .watchbox { margin: 0 -32px; }
+  .viewbar { padding: 0 32px; }
+  .viewbar .note { display: none; }
+  .modes button { padding: 6px 12px; }
+}
+@media (max-width: 700px) {
+  .watchbox { margin: 0 -20px; }
+  .viewbar { padding: 0 20px; gap: 8px; }
+  .modes button { padding: 6px 10px; }
+  #expand { padding: 8px 12px; }
+}

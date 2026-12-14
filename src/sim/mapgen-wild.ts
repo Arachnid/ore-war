@@ -10,6 +10,10 @@
 //   rivers   one to three rivers winding from edge to edge, crossed at fords, over rolling noise terrain
 //   caves    cellular-automaton caverns (rock is the default; tunnels and chambers are carved out)
 //   open     noise massifs and lakes on wide ground
+// Where the bases start must not be guessable from one's own base. So a map lays out more candidate sites than it
+// has factions (one to three more), scattered round the map rather than evenly round a ring, and the seed picks which
+// of them the bases take: the enemy may be across the map or round the side. The rest are outposts: a clearing
+// with an ore and crystal stash, worth taking, that looks from afar like any other site.
 // Every site gets the same home package at as near the same walking distances as the ground allows (as Age of
 // Empires' random maps give each player its own resources), rich deposits sit on the line where two neighbouring
 // sites are equally far, and a few neutral deposits go where every site is about equally far. Sites are chosen so
@@ -41,7 +45,17 @@ const SITE_CLEAR = 4.5;
 /** Most spacingSpread a finished map may have (on foot, trees standing). */
 const MAX_SPACING = 0.15;
 /** Home package for every site: kind, amount, and the walking distance it is placed nearest to. */
-const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6], ['crystal', 300, 7], ['crystal', 300, 9]];
+const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6], ['crystal', 150, 8]];
+/** What an outpost (a candidate site no base took) holds, as HOME: crystal lies mostly away from the bases. */
+const OUTPOST: [PlacedDeposit['kind'], number, number][] = [['ore', 900, 4], ['crystal', 600, 6]];
+/** Candidate sites beyond one per faction: at least the first, up to the first plus the second. */
+const EXTRA_SITES: Record<number, [number, number]> = { 2: [2, 2], 3: [1, 1], 4: [1, 1] };
+/** Real sites must be at least this share of the map's diagonal apart, in a straight line. */
+const MIN_APART = 0.32;
+/** Steps nearer one base than the other at which an outpost counts wholly as that base's. */
+const OUTPOST_LEAN = 16;
+/** Candidate sites stand at least this far out from the middle, as a share of the way to the edge. */
+const RIM = 0.35;
 
 export interface Balance {
   /** Spread of each site's walking distance to its nearest enemy, (max - min) / mean. */
@@ -83,11 +97,13 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   const profile = PROFILE[biome];
   const forestBias = terrain(c, style, profile, r);
 
-  const sites = placeSites(c, n, r);
-  if (!sites) return null;
-  for (const [sx, sy] of sites) disc(c, sx, sy, SITE_CLEAR, LAND);
-  connect(c, sites);
-  const deposits = placeDeposits(c, sites, r);
+  const placed = placeSites(c, n, r);
+  if (!placed) return null;
+  const { sites, outposts } = placed;
+  const all = [...sites, ...outposts];
+  for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
+  connect(c, all);
+  const deposits = placeDeposits(c, sites, outposts, r);
   if (!deposits) return null;
   // Trees lengthen some ways and not others, so each belt and grove must leave the sites evenly spaced on foot
   // (trees standing), or a little better spaced than they were.
@@ -98,14 +114,14 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   const start = spacing();
   const keep = () => spacing() <= Math.max(MAX_SPACING, start);
   const gates = addGates(c, sites, deposits, keep);
-  addForests(c, sites, deposits, profile.forest, gates, forestBias, keep);
-  if (!checkMap(c, sites, deposits)) return null;
+  addForests(c, all, deposits, profile.forest, gates, forestBias, keep);
+  if (!checkMap(c, all, deposits)) return null;
   // Generate and test: the finished ground must space the sites evenly on foot.
   if (spacing() > MAX_SPACING) return null;
   const rows: string[] = [];
   for (let y = 0; y < H; y++) { let row = ''; for (let x = 0; x < W; x++) row += CHARS[c.grid[y * W + x]]; rows.push(row); }
   return {
-    map: { name: '', width: W, height: H, biome, rows, deposits, sites: sites.map(([x, y]) => ({ x, y })) },
+    map: { name: '', width: W, height: H, biome, rows, deposits, sites: sites.map(([x, y]) => ({ x, y })), outposts: outposts.map(([x, y]) => ({ x, y })) },
     balance: measureBalance(c, sites, deposits),
   };
 }
@@ -244,7 +260,6 @@ function river(c: Ctx, r: () => number) {
 
 // ---------------------------------------------------------------- sites
 
-/** Picks n sites far apart, as evenly spaced on foot as the ground allows, each with room round it. */
 /** How uneven the sites' spacing is: for each site its distances to the others, nearest first; for each rank, the
  *  spread across sites ((max - min) / min), summed. With two sites it is 0. With three it is 0 only when all three
  *  are equally far apart: a site further from both others than they are from each other did far better in scripted
@@ -259,41 +274,77 @@ export function spacingSpread(d: number[][]): number {
   return total;
 }
 
-function placeSites(c: Ctx, n: number, r: () => number): [number, number][] | null {
+/** Picks n base sites and the outposts beside them: see the comment inside. */
+function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, number][]; outposts: [number, number][] } | null {
   const { W, H, grid } = c;
-  const margin = 6, cx = (W - 1) / 2, cy = (H - 1) / 2;
-  // Candidate layouts: the sites spread evenly round an ellipse about the middle (a random turn, a random size, each
-  // site nudged a little), so they start equally far from the middle and from each other. The ground then decides
-  // how far apart they are on foot, so each candidate is walked and the most evenly spaced kept. The site's own
-  // clearing is cut first, so any spot will do.
-  let best: { sites: [number, number][]; score: number } | null = null;
-  for (let k = 0; k < 48; k++) {
-    const turn = r() * 2 * Math.PI, size = 0.78 + 0.22 * r();
-    const rx = (W / 2 - margin) * size, ry = (H / 2 - margin) * size;
-    const sites: [number, number][] = [];
-    for (let i = 0; i < n; i++) {
-      const a = turn + (2 * Math.PI * i) / n;
-      const x = Math.round(cx + rx * Math.cos(a) + (r() - 0.5) * 4), y = Math.round(cy + ry * Math.sin(a) + (r() - 0.5) * 4);
-      sites.push([Math.max(margin, Math.min(W - 1 - margin, x)), Math.max(margin, Math.min(H - 1 - margin, y))]);
+  const margin = 6, cx = (W - 1) / 2, cy = (H - 1) / 2, diag = Math.hypot(W, H);
+  const [lo, more] = EXTRA_SITES[n] ?? [1, 1];
+  const count = n + lo + Math.floor(r() * (more + 1));
+  const gap = 0.3 * Math.min(W, H), apart = (n === 2 ? MIN_APART : 0.32) * diag;
+  // Candidate layouts: `count` spots scattered over the outer part of the map (not the middle, which is for fighting
+  // over), well apart. Each is walked as the map will be (clearings cut and every candidate joined up), and every way of seating the
+  // factions on them is judged: bases far enough apart in a straight line, and as evenly spaced on foot as the
+  // ground allows. One of the good seatings is drawn at random, so that which candidates are bases follows from
+  // nothing a player can see.
+  const good: { all: [number, number][]; seats: number[]; score: number }[] = [];
+  let best: { all: [number, number][]; seats: number[]; score: number } | null = null;
+  for (let k = 0; k < 48 && good.length < 12; k++) {
+    const all: [number, number][] = [];
+    const ok = (x: number, y: number) => !all.some(([ax, ay]) => Math.hypot(ax - x, ay - y) < gap);
+    if (n >= 3) {
+      // Three or four bases must be evenly spaced on foot, or one does far better (see spacingSpread), and spots
+      // scattered at random almost never are. So the bases go round a ring as before, but each turned and moved in
+      // or out at random, and the outposts are scattered between.
+      const turn = r() * 2 * Math.PI;
+      for (let i = 0; i < n; i++) {
+        const a = turn + (2 * Math.PI * (i + (r() - 0.5) * 0.3)) / n, size = 0.7 + 0.3 * r();
+        const x = Math.round(cx + (W / 2 - margin) * size * Math.cos(a)), y = Math.round(cy + (H / 2 - margin) * size * Math.sin(a));
+        all.push([Math.max(margin, Math.min(W - 1 - margin, x)), Math.max(margin, Math.min(H - 1 - margin, y))]);
+      }
     }
+    for (let t = 0; t < 400 && all.length < count; t++) {
+      const x = margin + Math.floor(r() * (W - 2 * margin)), y = margin + Math.floor(r() * (H - 2 * margin));
+      const u = (x - cx) / (W / 2 - margin), v = (y - cy) / (H / 2 - margin);
+      if (Math.hypot(u, v) < RIM || !ok(x, y)) continue;
+      all.push([x, y]);
+    }
+    if (all.length < count) continue;
     const g = grid.slice();
-    for (const [sx, sy] of sites) disc(c, sx, sy, SITE_CLEAR, LAND);
-    const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
+    for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
+    connect(c, all);
+    const dist = all.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
     grid.set(g);
-    const d = sites.map(([ax, ay], i) => sites.map(([bx, by], j) => {
-      if (i === j) return 0;
-      const v = dist[i][by * W + bx];
-      return v >= 0 ? v : 1.6 * Math.hypot(ax - bx, ay - by); // joined later by connect(); judge by straight line
-    }));
-    const score = spacingSpread(d);
-    if (!best || score < best.score) best = { sites, score };
+    const steps = (i: number, j: number) => dist[i][all[j][1] * W + all[j][0]];
+    for (const seats of n >= 3 ? [[...Array(n).keys()]] : subsets(count, n)) {
+      if (seats.some((i, a) => seats.some((j, b) => a < b && Math.hypot(all[i][0] - all[j][0], all[i][1] - all[j][1]) < apart))) continue;
+      // Outposts are spoils: a base with more of them near it than its rival does far better (scripted games), so
+      // with two bases they must split evenly, or the odd one lie about halfway.
+      const lean = n === 2 ? Math.abs(all.reduce((sum, _p, o) => seats.includes(o) ? sum : sum + Math.max(-1, Math.min(1, (dist[seats[1]][all[o][1] * W + all[o][0]] - dist[seats[0]][all[o][1] * W + all[o][0]]) / OUTPOST_LEAN)), 0)) : 0;
+      const score = spacingSpread(seats.map((i) => seats.map((j) => (i === j ? 0 : steps(i, j))))) + lean;
+      const seating = { all, seats, score };
+      if (!best || score < best.score) best = seating;
+      if (score <= (n === 2 ? 0.5 : MAX_SPACING * 0.7)) good.push(seating);
+    }
   }
-  return best!.sites;
+  const chosen = n === 2 && good.length ? good[Math.floor(r() * good.length)] : best;
+  if (!chosen) return null;
+  // The bases in a random order, so that site 0 says nothing either.
+  const seats = [...chosen.seats];
+  for (let i = seats.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [seats[i], seats[j]] = [seats[j], seats[i]]; }
+  return { sites: seats.map((i) => chosen.all[i]), outposts: chosen.all.filter((_p, i) => !seats.includes(i)) };
+}
+
+/** Every way of choosing k of 0..n-1, each in increasing order. */
+export function subsets(n: number, k: number): number[][] {
+  if (k === 0) return [[]];
+  const out: number[][] = [];
+  for (let i = k - 1; i < n; i++) for (const rest of subsets(i, k - 1)) out.push([...rest, i]);
+  return out;
 }
 
 // ---------------------------------------------------------------- deposits
 
-function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): PlacedDeposit[] | null {
+function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, number][], r: () => number): PlacedDeposit[] | null {
   const { W, H, grid } = c;
   const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
   const out: PlacedDeposit[] = [];
@@ -304,7 +355,7 @@ function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): Plac
       const nx = x + dx, ny = y + dy;
       if (nx < 0 || ny < 0 || nx >= W || ny >= H || grid[ny * W + nx] !== LAND) return false;
     }
-    return !sites.some(([sx, sy]) => Math.max(Math.abs(sx - x), Math.abs(sy - y)) < 3)
+    return ![...sites, ...outposts].some(([sx, sy]) => Math.max(Math.abs(sx - x), Math.abs(sy - y)) < 3)
       && ![...taken].some((t) => Math.max(Math.abs(t % W - x), Math.abs(Math.floor(t / W) - y)) < 3);
   };
   const put = (i: number, kind: PlacedDeposit['kind'], amount: number) => { taken.add(i); out.push({ x: i % W, y: Math.floor(i / W), kind, amount }); };
@@ -321,6 +372,20 @@ function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): Plac
       }
       if (bestI < 0 || bestErr > 3) return null;
       put(bestI, kind, amount);
+    }
+  }
+  // Outposts: a stash each, at the cell nearest its target distance that no base is nearer to (by 3 or more).
+  for (const [ox, oy] of outposts) {
+    const d0 = walk(W, H, (j) => grid[j] === LAND, ox, oy);
+    for (const [kind, amount, target] of OUTPOST) {
+      let bestI = -1, bestErr = Infinity;
+      for (let i = 0; i < W * H; i++) {
+        const d = d0[i];
+        if (d < 3 || !roomy(i) || !dist.every((o) => o[i] < 0 || o[i] - d >= 3)) continue;
+        const err = Math.abs(d - target) + r() * 0.5;
+        if (err < bestErr) { bestErr = err; bestI = i; }
+      }
+      if (bestI >= 0 && bestErr <= 4) put(bestI, kind, amount);
     }
   }
   // Own-side ore, about a third of the way to the nearest enemy.

@@ -29,6 +29,8 @@ export interface WakeEntry {
   skipped?: string;
   commands: string[];
   dmsSent: Dm[]; dmsReceived: Dm[];
+  /** Captured enemy wrecks its agent read at this wake-up. */
+  studied: { id: number; from: number; design: string }[];
   notes: string; notesChanged: boolean;
   usage?: Usage; cost: number | null;
   /** This faction's spend up to and including this wake-up. */
@@ -256,7 +258,7 @@ export class AgentFeed {
     const entry: WakeEntry = {
       index: list.length, tick: w.tick, faction: f, observation: w.observation ?? { text: '' }, ...(w.skipped ? { skipped: w.skipped } : {}),
       commands: (w.commands ?? []).map((c) => commandText(c, design)),
-      dmsSent: sent, dmsReceived: [], notes: w.notes ?? '', notesChanged: (w.notes ?? '') !== before,
+      dmsSent: sent, dmsReceived: [], studied: w.studied ?? [], notes: w.notes ?? '', notesChanged: (w.notes ?? '') !== before,
       ...(w.usage ? { usage: w.usage } : {}), cost: w.usage ? usd(w.usage, price) : null,
       total: { usage: { ...total }, cost: total.calls ? usd(total, price) : null },
       get items() { return (items ??= transcriptItems(w.transcript ?? [], w.observation?.text ?? '')); },

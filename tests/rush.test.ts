@@ -55,7 +55,7 @@ describe('the mirror-rush example', () => {
   });
 
   it('the rusher builds two miners, then nothing but fighters', async () => {
-    const m = world(open(32, 14), { sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }], deposits: [{ x: 7, y: 4, kind: 'ore', amount: 3000 }] });
+    const m = world(open(32, 14), { sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }], deposits: [{ x: 7, y: 4, kind: 'ore', amount: 3000 }], rules: { spawn: 'middle' } });
     const ids = [await addDesign(m, 0, ex('miner').source, ex('miner').parts!), await addDesign(m, 0, ex('fighter').source, ex('fighter').parts!)];
     m.apply([{ t: 'baseProgram', faction: 0, designId: await addDesign(m, 0, ex('rusher').source, {}, 'base'), blueprints: ids }]);
     m.unit(m.state.factions[0].baseId)!.ore = 2 * designCost(ex('miner').parts!) + 3 * designCost(ex('fighter').parts!);
@@ -74,12 +74,13 @@ describe('the mirror-rush example', () => {
   // With fuel the rush beat the foreman in most games. With power the foreman's raiders are never short and never go
   // home, and the two are level (rush 7, foreman 9 over 16 games): what holds in every game is that a base comes down,
   // and soon, and that the rush can still win from either site.
-  it('against the foreman on faultline a base comes down well before the cap, and the rush wins its share', async () => {
+  // Since bases shoot back and build away from the middle (2026-12-14) games run longer: over 16 games rush 4, foreman 12,
+  // one reaching the cap, median base kill at tick 1151.
+  it('against the foreman on faultline no game is a draw, and the rush wins its share', async () => {
     let wins = 0;
-    for (const seed of [1, 2, 3, 4]) {                   // odd seeds start from one site, even from the other
+    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {       // odd seeds start from one site, even from the other
       const o = await playGame(faultline(), seed, 3000, {}, ['rush', 'foreman']);
-      expect(o.end, `seed ${seed}`).toBe('elimination');
-      expect(o.ticks, `seed ${seed}`).toBeLessThan(2000);
+      expect(o.end, `seed ${seed}`).not.toBe('draw');        // a base comes down, or one is ahead on hit points
       if (o.baseHp[1] === 0 && o.baseHp[0] > 0) wins++;
     }
     expect(wins).toBeGreaterThanOrEqual(1);

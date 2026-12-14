@@ -4,7 +4,7 @@ Date: 2026-12-13. Status: draft for the owner's review. The direction is the own
 
 ## Goal
 
-An agent works on Ore War the way an engineer works on a project: a persistent git repo for its bots, tests and notes that carries over from match to match, a Linux box with a shell, the compiler and a simulator, and a standard harness (not one we wrote) driving the model. The game stays what it is: bots are AssemblyScript compiled to wasm by the game, run inside the deterministic simulator under the step budget, and talk only through game mechanics.
+An agent works on Ore Wars the way an engineer works on a project: a persistent git repo for its bots, tests and notes that carries over from match to match, a Linux box with a shell, the compiler and a simulator, and a standard harness (not one we wrote) driving the model. The game stays what it is: bots are AssemblyScript compiled to wasm by the game, run inside the deterministic simulator under the step budget, and talk only through game mechanics.
 
 ## What does not change
 

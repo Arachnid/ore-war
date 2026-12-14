@@ -7,6 +7,8 @@
 //   POST /render {match, width?, height?, fps?}   202; 409 while one is being made
 //   GET  /health                                  {state, ms, total, error?}: idle | rendering | done | failed
 //   GET  /video                                   the MP4, once done
+//   POST /poster {match}                          200 image/jpeg: the match's poster (poster.ts), made there and then;
+//                                                 409 while a video is being made
 //
 // Nothing here runs model-written text: the cut is checked as `arena render` checks it, and clip names must be
 // plain file names before they are fetched or written.
@@ -14,7 +16,12 @@ import { createReadStream, mkdirSync, mkdtempSync, statSync, writeFileSync } fro
 import http from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gunzipSync } from 'node:zlib';
+import { replayDigest } from '../commentary/digest';
+import { POSTER, posterCut } from '../commentary/poster';
+import { Previewer } from '../commentary/preview';
 import { render, type RenderOptions, type RenderResult } from '../commentary/render';
+import { parseReplay } from '../replay/reader';
 import type { ShotsFile } from '../commentary/shots';
 import type { MatchInfo } from './api';
 
@@ -28,6 +35,28 @@ export interface RenderServiceOptions {
   fetcher?: typeof fetch;
   /** For tests: what records (default `render`). */
   record?: (o: RenderOptions, log: (line: string) => void) => Promise<RenderResult>;
+  /** For tests: what takes a still of a one-shot cut of a replay (default the viewer in Chromium, preview.ts). */
+  still?: (replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => Promise<Uint8Array>;
+}
+
+/** A JPEG of a cut's first shot, as the viewer draws it. */
+async function viewerStill(dist: string | undefined, replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }): Promise<Uint8Array> {
+  const p = await Previewer.open(replay, { dist, ...size });
+  try { return await p.still(file, 0, 'middle', 'jpeg'); } finally { await p.close(); }
+}
+
+/** A match's poster: the replay fetched from the site, its liveliest moment framed (poster.ts) and drawn. */
+export async function makePoster(site: string, id: string, still: NonNullable<RenderServiceOptions['still']>, get: typeof fetch = fetch): Promise<Uint8Array> {
+  const info = await (await okFrom(get, `${site}/api/matches/${id}`)).json() as MatchInfo;
+  if (!info.replayUrl) throw new Refused(409, 'this match has no replay');
+  const stored = new Uint8Array(await (await okFrom(get, `${site}${info.replayUrl}`)).arrayBuffer());
+  const raw = stored[0] === 0x1f && stored[1] === 0x8b ? new Uint8Array(gunzipSync(stored)) : stored;
+  return still(stored, posterCut(parseReplay(raw), await replayDigest(raw)), POSTER);
+}
+async function okFrom(get: typeof fetch, url: string): Promise<Response> {
+  const res = await get(url);
+  if (!res.ok) throw new Error(`${new URL(url).pathname}: the site answered ${res.status}`);
+  return res;
 }
 export const RENDER_DEFAULTS = { width: 1280, height: 720, fps: 30 } as const;
 const CLIP = /^[\w-]+\.mp3$/, ID = /^[a-z0-9]{1,40}$/;
@@ -65,7 +94,8 @@ export async function fetchCut(site: string, id: string, dir: string, get: typeo
 
 export function renderService(o: RenderServiceOptions): { server: http.Server; job: () => RenderJob } {
   const log = o.log ?? ((l: string) => console.log(l)), record = o.record ?? render;
-  let job: RenderJob = { state: 'idle', ms: 0, total: 0 };
+  const still = o.still ?? ((replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => viewerStill(o.dist, replay, file, size));
+  let job: RenderJob = { state: 'idle', ms: 0, total: 0 }, posing = false;
 
   async function make(id: string, size: { width: number; height: number; fps: number }): Promise<void> {
     const dir = mkdtempSync(join(tmpdir(), 'render-'));
@@ -96,12 +126,37 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
       createReadStream(job.video).pipe(res);
       return;
     }
+    if (path === '/poster' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', (c) => { raw += c; if (raw.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        void (async () => {
+          try {
+            if (job.state === 'rendering') throw new Refused(409, 'a video is being made');
+            if (posing) throw new Refused(409, 'a poster is being made already');
+            let body: { match?: unknown };
+            try { body = JSON.parse(raw); } catch { throw new Refused(400, 'the body must be JSON'); }
+            if (typeof body.match !== 'string' || !ID.test(body.match)) throw new Refused(400, 'match: must be a match id');
+            posing = true;
+            const jpeg = await makePoster(o.site, body.match, still, o.fetcher).finally(() => { posing = false; });
+            log(`poster ${body.match}: ${jpeg.length} bytes`);
+            res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(jpeg.length) });
+            res.end(jpeg);
+          } catch (e) {
+            if (!(e instanceof Refused)) log(`poster: failed: ${(e as Error).stack ?? e}`);
+            send(e instanceof Refused ? e.status : 500, { error: ((e as Error).message ?? String(e)).split('\n')[0].slice(0, 300) });
+          }
+        })();
+      });
+      return;
+    }
     if (path === '/render' && req.method === 'POST') {
       let raw = '';
       req.on('data', (c) => { raw += c; if (raw.length > 4096) req.destroy(); });
       req.on('end', () => {
         try {
           if (job.state === 'rendering') throw new Refused(409, 'a video is being made already');
+          if (posing) throw new Refused(409, 'a poster is being made');
           let body: { match?: unknown; width?: unknown; height?: unknown; fps?: unknown };
           try { body = JSON.parse(raw); } catch { throw new Refused(400, 'the body must be JSON'); }
           if (typeof body.match !== 'string' || !ID.test(body.match)) throw new Refused(400, 'match: must be a match id');

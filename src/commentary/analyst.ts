@@ -46,7 +46,7 @@ export const LIMITS = {
   rerun: 100, rerunMax: 300, removals: 16,
 } as const;
 
-export const EVENT_TYPES = ['built', 'died', 'eliminated', 'flashed', 'delivered', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
+export const EVENT_TYPES = ['built', 'died', 'eliminated', 'flashed', 'delivered', 'studied', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
 
 type Args = Record<string, unknown>;
 /** A fault in the question: becomes an "error: " answer. */
@@ -153,6 +153,7 @@ export class Analyst {
     });
     count('wake', replay.wakes.length); count('command', replay.cmds.reduce((a, c) => a + c.commands.length, 0));
     count('direct message', replay.wakes.reduce((a, w) => a + (w.dms?.length ?? 0), 0));
+    count('captured wreck read', replay.wakes.reduce((a, w) => a + (w.studied?.length ?? 0), 0));
   }
 
   /** The re-simulation behind inspections and counterfactuals. */
@@ -319,6 +320,7 @@ export class Analyst {
         const w = wakes[wi];
         const did = w.skipped ? `skipped: ${oneLine(w.skipped)}` : `${plural(w.commands?.length ?? 0, 'command')}, ${plural(w.dms?.length ?? 0, 'message')} sent`;
         out.push({ t: w.tick, type: 'wake', factions: [w.faction], units: [], text: `${this.fname(w.faction)}'s agent woke (${did})` });
+        for (const r of w.studied ?? []) out.push({ t: w.tick, type: 'studied', factions: [w.faction, r.from], units: [r.id], text: `${this.fname(w.faction)}'s agent read the captured wreck of ${this.fname(r.from)}'s ${r.design} #${r.id} (its memory, variables and program: where signing keys and plans can be found)` });
       }
       for (const list of this.cmds.get(t) ?? []) for (const c of list)
         out.push({ t, type: 'command', factions: [c.faction], units: 'unitId' in c ? [c.unitId] : [], text: `${this.fname(c.faction)}'s agent ordered: ${this.commandText(c)}` });

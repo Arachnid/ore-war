@@ -5,12 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <link rel="icon" type="image/svg+xml" href="/favicon.svg">
-<title>Ore War: match</title>
+<title>Ore Wars: match</title>
 </head>
 <body>
 <a class="skip" href="#main">Skip to the match</a>
 <header id="top">
-  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WAR</a>
+  <a id="brand" href="/" data-route="home"><svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#14161a"/><path d="M24 7.600 38.500 16 24 24.400 9.500 16z" fill="#ffd23f"/><path d="M26 27.900 39 20.400v11.300L26 39.200z" fill="#fff"/><path d="M30.500 29.800 34.500 27.500v4.600l-4 2.300z" fill="#14161a"/></svg>ORE WARS</a>
   <nav aria-label="Pages">
     <a href="/" data-route="home">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
@@ -21,8 +21,20 @@
   <article id="report" hidden>
     <p id="kicker" class="kicker"></p>
     <h1 id="headline"></h1>
-    <ul id="sides" class="score"></ul>
-    <p class="links"><a id="watch" class="button primary">Play the match</a><a id="cut" class="button" hidden>Watch the cut</a><a id="video" class="button" hidden>Video</a><a id="replay" class="button" hidden download>Download replay</a></p>
+    <div class="lead">
+      <div id="watchbox" class="watchbox" hidden>
+        <div id="viewer" class="viewer"><iframe id="viewer-frame" title="The match" allow="fullscreen; autoplay"></iframe></div>
+        <div class="viewbar">
+          <div id="view-modes" class="modes" role="group" aria-label="View"><button type="button" data-mode="commentary" aria-pressed="false">Commentary</button><button type="button" data-mode="timeline" aria-pressed="false">Timeline</button></div>
+          <span id="view-note" class="note"></span>
+          <button type="button" id="expand" class="primary"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>Full screen</button>
+        </div>
+      </div>
+      <div class="aside">
+        <ul id="sides" class="score"></ul>
+        <p class="links"><a id="video" hidden>Video (MP4)</a><a id="replay" hidden download>Download replay</a></p>
+      </div>
+    </div>
     <section id="box" hidden aria-labelledby="box-title">
       <h2 id="box-title">Box score</h2>
       <table class="standings boxscore">

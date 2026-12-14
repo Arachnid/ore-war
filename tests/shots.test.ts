@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -360,6 +360,22 @@ describe('Director', () => {
     expect(d.starts[0]).toBe(0);
     expect(d.state).toMatchObject({ phase: 'shot', shot: 0, title: '', caption: 'Both sides build.', moving: true });
     expect(d.total).toBe(9000);
+  });
+});
+
+describe('shotAtTick', () => {
+  const cut = file([shot({ from: 100, to: 199 }), shot({ from: 0, to: 49 }), shot({ from: 400, to: 499 }), shot({ from: 300, to: 350 })]) as ShotsFile;
+  it('is the first shot that shows the tick', () => {
+    expect(shotAtTick(cut, 150)).toBe(0);
+    expect(shotAtTick(cut, 0)).toBe(1);
+    expect(shotAtTick(cut, 499)).toBe(2);
+  });
+  it('else the one that starts soonest after it, else the last', () => {
+    expect(shotAtTick(cut, 60)).toBe(0);
+    expect(shotAtTick(cut, 250)).toBe(3);
+    expect(shotAtTick(cut, 360)).toBe(2);
+    expect(shotAtTick(cut, 900)).toBe(3);
+    expect(shotAtTick({ ...cut, shots: [] }, 5)).toBe(0);
   });
 });
 

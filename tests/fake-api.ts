@@ -9,9 +9,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MOVED, pagePath } from '../cloud/src/routes';
 import type { CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
+import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
 import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
-import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
+import type { MatchRatingsPage, ModelRating, ModelRatingPage, ModelSpend, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
@@ -116,6 +117,13 @@ export function cannedNotes(): NotesFile {
     ],
   };
 }
+export function cannedSuggestions(): Suggestion[] {
+  return [
+    { a: 'openai/gpt-5.5', b: 'anthropic/claude-sonnet-5.5', score: 1.1, quality: 0.8, shown: [1000, 1000], rated: [false, false], met: 0, record: [0, 0, 0], lastMet: null, reasons: ['Never met', 'Close on form'] },
+    { a: 'anthropic/claude-opus-5.5', b: 'openai/gpt-5.5', score: 0.6, quality: 0.5, shown: [1080, 1010], rated: [true, false], met: 2, record: [1, 1, 0], lastMet: 1_797_000_000_000, reasons: ['Close on form', 'Met 2 times: 1-1'] },
+  ];
+}
+
 /** A few players: two catalogue models, one held back, and one on a custom endpoint. */
 export function cannedPlayers(): Player[] {
   const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, created: 1_797_000_000_000 });
@@ -140,6 +148,8 @@ export interface FakeApi {
   ratings: ModelRating[]; ratingsError: string | null;
   /** Models with no rated series yet (tentative lines), and the players (GET /api/players; `playersError` fails it). */
   unranked: ModelRating[]; publicPlayers: Player[]; playersError: string | null;
+  /** What /api/ratings/model says each model spent; none by default. */
+  modelSpend: Record<string, ModelSpend>;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
@@ -151,6 +161,8 @@ export interface FakeApi {
   createError: string | null;
   /** Every match request received, parsed, in order. */
   posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
+  /** What GET /api/admin/suggestions answers. */
+  suggestions: Suggestion[];
   /** Commentaries asked for afterwards, in order. */
   commentaryPosts: { id: string; model: string }[];
   /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
@@ -169,7 +181,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -185,8 +197,11 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path === '/api/matches' && method === 'GET') {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
-      const page: GalleryPage = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
-      if (from === 0) page.running = api.running;
+      // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      const listed = api.matches.filter(kept);
+      const page: GalleryPage = { matches: listed.slice(from, from + api.pageSize), cursor: from + api.pageSize < listed.length ? String(from + api.pageSize) : null };
+      if (from === 0) page.running = api.running.filter(kept);
       return send(res, 200, page);
     }
     if (path === '/api/ratings' && method === 'GET') {
@@ -208,6 +223,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const page: ModelRatingPage = {
         model: ranked, position: ranked ? at + 1 : null, history: ranked ? cannedHistory(ranked) : [],
         tentative, tentativePosition: !ranked && tentative ? waiting + 1 : null, matches: tentative ? cannedSingles(tentative) : [], player,
+        spend: api.modelSpend[name ?? ''] ?? null,
       };
       return send(res, 200, page);
     }
@@ -284,6 +300,10 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.createError) return send(res, 409, { error: api.createError });
       return send(res, 202, { ok: true, model: body.model });
     }
+    if (path === '/api/admin/suggestions' && method === 'GET') {
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      return send(res, 200, { suggestions: api.suggestions } satisfies SuggestionsPage);
+    }
     if (path === '/api/admin/players' || path.startsWith('/api/admin/players/')) {
       const body = method === 'POST' || method === 'PATCH' ? JSON.parse(await read(req)) : null;
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
@@ -325,7 +345,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
-    const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
+    const to = pagePath(path, url.searchParams, '/index.html', '/home.html', '/match.html');
     if (MOVED[path]) { res.writeHead(301, { location: MOVED[path] }); res.end(); return; }
     // A page's address without .html, as the assets serve it.
     const file = resolve(root, '.' + (/^\/[a-z-]+$/.test(to) && existsSync(resolve(root, `.${to}.html`)) ? `${to}.html` : to));
@@ -342,5 +362,5 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dist = join(fileURLToPath(new URL('..', import.meta.url)), 'viewer', 'dist');
   if (!existsSync(join(dist, 'home.html'))) { console.error('Build the pages first: npm run build:viewer'); process.exit(1); }
-  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore War pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
+  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore Wars pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
 }

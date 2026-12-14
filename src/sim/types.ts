@@ -12,6 +12,9 @@ export interface MapFile {
   /** Ore and crystal deposits: both are finite and are gone when mined out. */
   deposits: { x: number; y: number; kind: 'ore' | 'crystal'; amount: number }[];
   sites: { x: number; y: number }[];
+  /** Random maps: candidate sites no base took, each with a stash. Nothing in the game reads them; they are where a
+   *  base could have been, for anyone drawing the map. */
+  outposts?: { x: number; y: number }[];
 }
 export interface GameMap {
   name: string; width: number; height: number;

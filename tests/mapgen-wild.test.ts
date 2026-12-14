@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { generateMap, surveyMap, walk } from '../src/sim/mapgen';
-import { STYLES, generateWild, measureBalance, spacingSpread } from '../src/sim/mapgen-wild';
+import { STYLES, generateWild, measureBalance, spacingSpread, subsets } from '../src/sim/mapgen-wild';
 import { loadMap } from '../src/sim/map';
 import type { MapFile } from '../src/sim/types';
 
@@ -44,13 +44,20 @@ describe('asymmetric random maps', () => {
       expect(s.cutOffByTrees, where).toBeLessThanOrEqual(12);
       expect(s.nearestKept, where).toBe(true);
       for (const site of map.sites) for (let dy = -1; dy <= 1; dy++) expect(map.rows[site.y + dy].slice(site.x - 1, site.x + 2), where).toBe('...');
-      // The home package: each site has ore 1,500 and 800 and two crystal 300s, all within 12 steps.
+      // The home package: each site has ore 1,500 and 800 and a crystal 150, all within 12 steps.
       const steps = stepsFromSites(map);
       for (let i = 0; i < factions; i++) {
         const home = map.deposits.map((d, k) => ({ d, steps: steps[i][k] })).filter((x) => x.steps <= 12);
-        for (const [kind, amount] of [['ore', 1500], ['ore', 800], ['crystal', 300]] as const)
+        for (const [kind, amount] of [['ore', 1500], ['ore', 800], ['crystal', 150]] as const)
           expect(home.some((x) => x.d.kind === kind && x.d.amount === amount), `${where} site ${i} ${kind} ${amount}`).toBe(true);
       }
+      // One or more outposts: open clearings, not bases, most with a stash of their own.
+      expect(map.outposts!.length, where).toBeGreaterThanOrEqual(1);
+      for (const o of map.outposts!) {
+        for (let dy = -1; dy <= 1; dy++) expect(map.rows[o.y + dy].slice(o.x - 1, o.x + 2), where).toBe('...');
+        expect(map.sites.some((p) => p.x === o.x && p.y === o.y), where).toBe(false);
+      }
+      expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount === 600).length, where).toBeGreaterThanOrEqual(1);
       // The sites are about equally far apart on foot with every tree standing.
       const g = grid(map), walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0, a.x, a.y));
       expect(spacingSpread(map.sites.map((_a, i) => map.sites.map((b) => walked[i][b.y * g.W + b.x]))), where).toBeLessThanOrEqual(0.15);
@@ -58,6 +65,25 @@ describe('asymmetric random maps', () => {
       const b = measureBalance(grid(map), map.sites.map((p) => [p.x, p.y]), map.deposits);
       expect(b.score, where).toBeLessThan(1);
     });
+  });
+
+  it('does not give away the enemy base: with two factions it is seldom opposite one\'s own', () => {
+    let opposite = 0, outposts = 0;
+    const seeds = 16;
+    for (let seed = 1; seed <= seeds; seed++) {
+      const m = generateMap({ seed, factions: 2 });
+      const [a, b] = m.sites;
+      if (Math.hypot(m.width - 1 - a.x - b.x, m.height - 1 - a.y - b.y) <= 12) opposite++;
+      outposts += m.outposts!.length;
+    }
+    expect(opposite).toBeLessThanOrEqual(seeds / 2);
+    expect(outposts / seeds).toBeGreaterThanOrEqual(2);
+  });
+
+  it('lists every way of choosing k of n', () => {
+    expect(subsets(4, 2)).toEqual([[0, 1], [0, 2], [1, 2], [0, 3], [1, 3], [2, 3]]);
+    expect(subsets(3, 3)).toEqual([[0, 1, 2]]);
+    expect(subsets(5, 0)).toEqual([[]]);
   });
 
   it('keeps the most balanced of its candidates', () => {

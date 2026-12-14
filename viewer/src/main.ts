@@ -4,6 +4,7 @@ import { Controller } from './controller';
 import { GameSound } from './sound';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
+import { Frame } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
 import { offerCut, settled } from './hosted';
@@ -18,6 +19,9 @@ import { TimelineView } from './timeline-view';
 import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
+// The page's size from the start (frame.ts keeps it once the viewer is up), so a small viewer that has nothing to
+// show yet, or never will, shows only its message.
+if (params.get('record') !== '1' && params.get('record') !== 'wait') document.body.classList.add(params.get('frame') === 'small' ? 'layout-small' : 'layout-full');
 const message = document.getElementById('message')!;
 /** A dropped file larger than this is no shots file (the director refuses one over 2 MB as it is). */
 const MAX_DROPPED = 4_000_000;
@@ -51,10 +55,14 @@ async function start(bytes: Uint8Array): Promise<void> {
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
   await explore(model, () => new WorkerResim(new Worker(new URL('./resim-worker.ts', import.meta.url), { type: 'module' }), bytes), undefined, null, bytes);
   // ?shots=<url> plays a cut of the match over the explorer (director-view.ts); scripts find it at __arena.director.
-  const arena = (window as unknown as { __arena: CutHost & { director?: DirectorView | null } }).__arena;
+  const arena = (window as unknown as { __arena: CutHost & { director?: DirectorView | null; frame: Frame | null } }).__arena;
   // A recording starts by itself: the notes it was given are there before it does (or have been refused).
   if (params.get('record') === '1' || params.get('record') === 'wait') await Promise.race([notesAsked, new Promise((ok) => setTimeout(ok, NOTES_WAIT_MS))]);
   arena.director = await openCut(params, bytes, arena, message);
+  // A link to a moment opens there, on the timeline (the cut, put on its first shot as it opened, moved the map).
+  const moment = params.has('t') && params.get('play') !== '1' && Number.isFinite(Number(params.get('t')));
+  arena.frame?.attach(arena.director, params.get('play') === '1', moment ? 'timeline' : 'commentary');
+  if (moment && arena.director) arena.controller.goTo(Number(params.get('t')));
   // A shots file dropped on the page plays over this replay at once, in place of any cut there was. It is told
   // from a notes file as notes-view.ts tells them (`shots` and no `notes`); every other file is left to that.
   window.addEventListener('drop', async (e) => {
@@ -67,6 +75,7 @@ async function start(bytes: Uint8Array): Promise<void> {
       if (!cut) return; // refused, with the reasons on the page: a cut that was playing stays
       arena.director?.destroy();
       arena.director = cut;
+      arena.frame?.attach(cut, true);
       delete message.dataset.cut;
       message.hidden = true;
     } finally { URL.revokeObjectURL(url); }
@@ -180,7 +189,11 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   ui.flush();
   agents.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, sound, ready: true };
+  // How the viewer sits on its page (frame.ts): not for a recording, which shows the map and the cut alone.
+  const record = params.get('record') === '1' || params.get('record') === 'wait';
+  const frame = record ? null : new Frame(model, controller, scene, params);
+  if (session) frame?.attach(null, false); // a match in progress has no cut yet
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
 }
 
 async function load(url: string): Promise<void> {
@@ -206,11 +219,13 @@ async function watch(id: string): Promise<void> {
       // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
       const c = info.commentary;
       if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));
-      // A finished match with a cut opens on it, waiting on its title card for Play (whose press also lets the
-      // browser play the commentators' voices). `?cut=0` opens the explorer alone.
+      // A finished match with a cut opens on it, playing (the sound button says if the browser keeps the voices
+      // back until a press). `?cut=0` opens the explorer alone; a link to a moment (`?t=`) opens there, on the
+      // timeline, with the cut a switch away.
       if (c?.shotsUrl && !params.has('shots') && params.get('cut') !== '0') {
         params.set('shots', shotsPath(encodeURIComponent(id)));
         if (c.voiceUrl) params.set('voice', voicePath(encodeURIComponent(id)));
+        if (!params.has('t')) params.set('play', '1');
       }
       await load(info.replayUrl);
       if (c?.shotsUrl && !params.has('shots')) offerCut(id, !!c.notesUrl);

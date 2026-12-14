@@ -5,6 +5,7 @@ import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
+import { loadModelNames, modelLabel } from './names';
 import { matchDate, placeLabels, spendLabel, ticksLabel } from './format';
 
 const whenText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -20,13 +21,14 @@ function card(m: MatchInfo): HTMLElement {
   // The commentary's few words on the match, when it wrote some.
   if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
+  else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   if (date) what.append(h('time', { datetime: date.toISOString() }, whenText.format(date)));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
   if (cut) what.append(h('span', { class: 'status cut', title: `A commentary by ${String(m.commentary!.model)}` }, 'Has a cut'));
   const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('i', { 'aria-hidden': 'true' }),
     h('span', { class: 'name' }, String(f.name)),
-    h('span', { class: 'model' }, f.model ? String(f.model) : 'scripted'),
+    h('span', { class: 'model', title: f.model ? String(f.model) : null }, modelLabel(f.model)),
     places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
   )));
   const figures = h('dl', { class: 'figures' },
@@ -41,6 +43,11 @@ function card(m: MatchInfo): HTMLElement {
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
 let cursor: string | null = null, shown = 0, busy = false;
+// `?tests`: also the matches a scripted faction played, which the list leaves out by default.
+const tests = new URLSearchParams(location.search).has('tests');
+const testsLink = $<HTMLAnchorElement>('tests');
+testsLink.href = tests ? ROUTES.gallery : `${ROUTES.gallery}?tests`;
+testsLink.textContent = tests ? 'Hide tests' : 'Show tests';
 
 function show(kind: 'loading' | 'empty' | 'error' | 'none', message = ''): void {
   state.replaceChildren();
@@ -60,7 +67,7 @@ async function load(first: boolean): Promise<void> {
   busy = true; more.disabled = true;
   if (first) show('loading'); else show('none');
   try {
-    const page = await listMatches(first ? null : cursor);
+    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests), loadModelNames()]);
     const live = page.running ?? [], finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;

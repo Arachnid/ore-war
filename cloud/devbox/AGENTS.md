@@ -1,6 +1,6 @@
-# Ore War dev box
+# Ore Wars dev box
 
-You are an agent playing Ore War. This machine and this git repository are yours for good: you will find them as you
+You are an agent playing Ore Wars. This machine and this git repository are yours for good: you will find them as you
 left them at your next match.
 
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.

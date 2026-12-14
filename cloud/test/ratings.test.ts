@@ -14,7 +14,7 @@ type Faction = { name: string; model?: string };
 async function played(factions: Faction[], places: number[], over: Record<string, unknown> = {}, result: Record<string, unknown> = {}): Promise<MatchInfo> {
   const made = await create({ factions, ...over });
   const models = factions.map((f) => (f.model ? `claude-${f.model.split('/').pop()}-5` : 'scripted'));
-  const spend = factions.map((f, i) => ({ name: f.name, model: models[i], usd: 0.1 }));
+  const spend = factions.map((f, i) => ({ name: f.name, model: models[i], usd: 0.1, usage: { calls: 10, input: 1000, cacheRead: 0, cacheWrite: 0, output: 100 } }));
   await push(made.id, [
     { type: 'lines', lines: [{ k: 'header', version: 2, seed: 7, factions: factions.map((f, i) => ({ name: f.name, site: i, model: models[i] })) }] },
     { type: 'lines', lines: [{ k: 'end', tick: 50, places }] },
@@ -47,6 +47,23 @@ describe('model ratings', () => {
     expect([opus.model, opus.position, opus.tentativePosition, opus.player]).toEqual([null, null, 1, null]);
     expect(opus.tentative!.rating).toBe(table.unranked[0].rating);
     expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
+    // What it spent, over its finished matches: the model page shows it per match.
+    expect(opus.spend).toEqual({ matches: 3, calls: 30, input: 3000, output: 300, usd: expect.closeTo(0.3), priced: 3 });
+  });
+
+  it('a void match has no places, is not rated, says why, and is not in the tentative line', async () => {
+    const why = "Void: Red's first wake-up failed.";
+    const v = await played([OPUS, SONNET], [1, 0], {}, { ticks: 1, stopped: 'harness-failed', void: why });
+    expect(v.void).toBe(why);
+    expect(v.factions.map((f) => f.place)).toEqual([null, null]);
+    expect(v.rated).toBe(false);
+    const row = await E.DB.prepare('SELECT void_reason FROM matches WHERE id = ?').bind(v.id).first<{ void_reason: string | null }>();
+    expect(row!.void_reason).toBe(why);
+    const listed = ((await page<{ matches: MatchInfo[] }>('/api/matches')).matches).find((m) => m.id === v.id)!;
+    expect([listed.void, listed.factions.map((f) => f.place)]).toEqual([why, [null, null]]);
+    expect((await page<RatingsPage>('/api/ratings')).unranked).toEqual([]);
+    const ok = await played([OPUS, SONNET], [0, 1]);
+    expect(ok.void ?? null).toBeNull();
   });
 
   it('a private match, or one still running, is not in the tentative line', async () => {

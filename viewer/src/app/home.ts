@@ -4,6 +4,7 @@ import './app.css';
 import { ROUTES, listMatches, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
 import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
+import { loadModelNames, modelLabel } from './names';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -72,75 +73,76 @@ function onAir(m: MatchInfo | undefined): void {
   bar.hidden = !m;
   if (!m) return;
   bar.href = ROUTES.watch(String(m.id));
-  $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted').join(' v ');
+  $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v ');
   const ticks = typeof m.ticks === 'number' ? `tick ${m.ticks.toLocaleString('en-US')}${typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : ''} · ` : '';
   $('onair-where').textContent = `${ticks}${String(m.map)}`;
 }
 
-const fit = (box: HTMLElement): void => box.style.setProperty('--fit', String(box.clientWidth / 1280));
-let fitting = false;
-/** The watch kept on a playing cut; cleared when the match of the day changes. */
+/** The watch kept on the playing match; cleared when the match of the day changes. */
 let watching: ReturnType<typeof setInterval> | undefined;
-/** How long a cut may take to get under way before the map is left in its place. */
-const CUT_START_MS = 30_000;
+let listening: ((e: MessageEvent) => void) | undefined;
+/** How long the viewer may take to say it is ready before the map is left in its place. */
+const READY_MS = 30_000;
 /** A cut that has ended starts again after this long. */
 const CUT_AGAIN_MS = 4_000;
 
-interface CutProgress { done: boolean; ms: number; error?: string }
-
-/** Watches the cut's own progress (the viewer's `__cut`, same origin): shows it once it is under way, starts it again
- *  when it ends, and takes it away, leaving the map, if it cannot play or does not start. */
-function watchCut(box: HTMLElement, frame: HTMLIFrameElement, src: string): void {
-  let since = Date.now(), ended = 0;
+/** The viewer's small frame: shown once it says it is ready, opened full size when it is pressed, started again when
+ *  its cut ends (the cut's own `__cut`, same origin), and taken away, leaving the map, if it never gets ready. */
+function watchFrame(box: HTMLElement, frame: HTMLIFrameElement, src: string, open: string): void {
+  let ready = false, ended = 0;
+  const since = Date.now();
+  listening = (e: MessageEvent) => {
+    if (e.origin !== location.origin || e.source !== frame.contentWindow) return;
+    const kind = (e.data as { oreWar?: unknown } | null)?.oreWar;
+    if (kind === 'ready') { ready = true; box.classList.remove('waiting'); }
+    else if (kind === 'expand') location.assign(open);
+  };
+  window.addEventListener('message', listening);
   watching = setInterval(() => {
-    let cut: CutProgress | undefined;
-    try { cut = (frame.contentWindow as unknown as { __cut?: CutProgress } | null)?.__cut; } catch { cut = undefined; }
-    if (cut?.error || (!cut?.ms && Date.now() - since > CUT_START_MS)) { stopPlaying(); return; }
-    if (cut && cut.ms > 0) box.classList.remove('waiting');
-    if (cut?.done) {
-      ended ||= Date.now();
-      if (Date.now() - ended > CUT_AGAIN_MS) { ended = 0; since = Date.now(); frame.src = src; }
-    }
+    if (!ready) { if (Date.now() - since > READY_MS) stopPlaying(); return; }
+    let done = false;
+    try { done = !!(frame.contentWindow as unknown as { __cut?: { done?: boolean } } | null)?.__cut?.done; } catch { /* not ours */ }
+    if (!done) { ended = 0; return; }
+    ended ||= Date.now();
+    if (Date.now() - ended > CUT_AGAIN_MS) { ended = 0; ready = false; box.classList.add('waiting'); frame.src = src; }
   }, 500);
 }
 
 function stopPlaying(): void {
   clearInterval(watching);
   watching = undefined;
+  if (listening) window.removeEventListener('message', listening);
+  listening = undefined;
   const box = $('motd-play');
   box.hidden = true;
   box.replaceChildren();
   if ($('motd-pic').hidden) $('motd-stage').hidden = true;
 }
 
-/** The match of the day plays by itself, muted, over its map: its video, or its cut in the viewer. Not for someone
- *  who asked for less motion, and not without a cut: then its map stands still. Returns whether it plays. */
+/** The match of the day plays by itself, muted, over its map: its video, or the viewer's small frame (the cut, or
+ *  the match at speed). Not for someone who asked for less motion: then its map stands still. Whether it plays. */
 function autoplay(m: MatchInfo): boolean {
   stopPlaying();
   const box = $('motd-play');
-  const play = autoplayOf(m, (id, notes) => ROUTES.cut(id, notes, false));
+  const play = autoplayOf(m, (id) => `${ROUTES.watch(id)}?frame=small`);
   const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
   if (!play || still) return false;
   const label = `${resultWords(m.factions).text || 'The match of the day'}: playing, muted`;
-  // The picture is not to be used in place (a voxel viewer in a small box); a press opens the report.
-  const open = h('a', { class: 'cover', href: ROUTES.report(String(m.id)), 'aria-label': label });
   box.hidden = false;
+  box.classList.add('waiting');
   if (play.kind === 'video') {
     const video = h('video', { src: play.src, autoplay: '', muted: '', loop: '', playsinline: '', 'aria-hidden': 'true' });
     video.muted = true; // the attribute alone is not always honoured
     video.addEventListener('playing', () => box.classList.remove('waiting'), { once: true });
     video.addEventListener('error', stopPlaying, { once: true });
-    box.classList.add('waiting');
-    box.replaceChildren(video, open);
+    // A video is only a picture: a press on it opens the match.
+    box.replaceChildren(video, h('a', { class: 'cover', href: ROUTES.watch(String(m.id)), 'aria-label': label }));
     return true;
   }
-  // The viewer is laid out for a whole screen: it runs at 1280 wide and is shrunk to fit the box.
-  const frame = h('iframe', { src: play.src, title: label, tabindex: '-1', 'aria-hidden': 'true' });
-  box.classList.add('waiting');
-  box.replaceChildren(frame, open);
-  fit(box);
-  if (!fitting && typeof ResizeObserver === 'function') { fitting = true; new ResizeObserver(() => fit(box)).observe(box); }
-  watchCut(box, frame, play.src);
+  // The small viewer takes its own presses: it asks to be opened, and this page opens the match.
+  const frame = h('iframe', { src: play.src, title: label });
+  box.replaceChildren(frame);
+  watchFrame(box, frame, play.src, ROUTES.watch(String(m.id)));
   return true;
 }
 
@@ -172,7 +174,7 @@ async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
-    const page = await listMatches();
+    const [page] = await Promise.all([listMatches(), loadModelNames()]);
     onAir((page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting'));
     feature(matchOfTheDay(page.matches));
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);

@@ -48,6 +48,9 @@ export interface MatchSetup {
   shouldStop?: () => string | false | undefined;
   /** Called after every tick. A promise is waited for, which lets a server answer requests during a long match. */
   onTick?: (tick: number) => void | Promise<void>;
+  /** End the match at tick 0, with `stopped` 'harness-failed', when any faction's first wake-up fails: a match one side
+   *  never played is void, and going on would only spend the other side's money. */
+  stopOnFailedStart?: boolean;
 }
 export interface MatchResult {
   replay: Uint8Array;
@@ -56,6 +59,8 @@ export interface MatchResult {
   /** Each faction's place, 0 best; factions that drew share a place. See Match.placings. */
   places: number[];
   ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[];
+  /** Per faction: wake-ups it was given, and how many of them failed (the agent or its harness could not be used). */
+  wakes: number[]; skippedBy: number[]; /** per faction: its first wake-up failed */ firstFailed: boolean[];
   /** Why the match was stopped early, if `shouldStop` ended it. */
   stopped?: string }
 
@@ -109,6 +114,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
 
   let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());
+  const wakes = setup.factions.map(() => 0), skippedBy = setup.factions.map(() => 0), firstFailed = setup.factions.map(() => false);
   while (!match.finished()) {
     const tick = match.state.tick;
     const due = tick % match.rules.wakeInterval === 0;
@@ -133,12 +139,14 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
       started = true;
       for (const { side, obs, record } of reports) {
         const fi = side.view.faction;
-        if (record.skipped) { skipped++; side.view.undeliver(); } // what it was shown is shown again next time
+        wakes[fi]++;
+        if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); } // what it was shown is shown again next time
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
           transcript: record.transcript, commands: side.tools.commands, dms: side.tools.dms, notes: side.lib.notes,
+          ...(side.tools.studied.length ? { studied: side.tools.studied } : {}),
           ...(record.skipped ? { skipped: record.skipped } : {}),
           ...(record.usage?.calls ? { usage: record.usage } : {}),
         };
@@ -152,9 +160,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     for (const side of sides) side.view.track(match);
     const wait = setup.onTick?.(match.state.tick);
     if (wait) await wait;
+    // After the first tick, so that the replay has one to verify.
+    if (match.state.tick === 1 && setup.stopOnFailedStart && skippedBy.some((n) => n > 0)) { stopped = 'harness-failed'; break; }
   }
   rec.end(stopped);
-  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, ...(stopped ? { stopped } : {}) };
+  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, ...(stopped ? { stopped } : {}) };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
