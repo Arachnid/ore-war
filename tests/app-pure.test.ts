@@ -12,7 +12,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -604,5 +604,23 @@ describe('when the next match starts', () => {
     expect(whenNext(Date.UTC(2026, 11, 14, 14, 0), now, 'UTC')).toBe('today 14:00');
     expect(whenNext(Date.UTC(2026, 11, 15, 9, 30), now, 'UTC')).toBe('tomorrow 09:30');
     expect(whenNext(Date.UTC(2026, 11, 17, 18, 5), now, 'UTC')).toBe('Thu 17 Dec 18:05');
+  });
+});
+
+describe('the match story in paragraphs', () => {
+  it("keeps the writer's own paragraphs, tidied", () => {
+    expect(storyParagraphs('Red raids early.\n\n  Blue   holds.\n \nThen it ends.')).toEqual(['Red raids early.', 'Blue holds.', 'Then it ends.']);
+    expect(storyParagraphs('Short and whole.')).toEqual(['Short and whole.']);
+    expect(storyParagraphs('  ')).toEqual([]);
+  });
+  it('cuts one long block between sentences into parts of about the size asked', () => {
+    const sentence = (i: number) => `Sentence ${i} says something about the match that a reader should know.`; // 70 characters
+    const block = Array.from({ length: 18 }, (_, i) => sentence(i)).join(' ');
+    const parts = storyParagraphs(block);
+    expect(parts).toHaveLength(3);
+    expect(parts.join(' ')).toBe(block);
+    for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
+    expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
+    expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
   });
 });
