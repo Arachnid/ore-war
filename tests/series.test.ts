@@ -10,7 +10,7 @@ import type { AddressInfo } from 'node:net';
 import { ACCESS_ID_ENV, ACCESS_SECRET_ENV, main } from '../src/cli';
 import { rateAll, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatingsPage } from '../src/server/ratings';
 import {
-  SERIES, SERIES_ID, SERIES_LIMITS, parseSeries, schedule, seriesFilePath, seriesListPath, seriesPath, summarise, summaryOf,
+  SERIES, SERIES_ID, SERIES_LIMITS, gameScore, parseSeries, schedule, tally, seriesFilePath, seriesListPath, seriesPath, summarise, summaryOf,
   type CreateSeriesResponse, type SeriesFile, type SeriesGame, type SeriesInfo, type SeriesListPage,
 } from '../src/server/series';
 
@@ -86,6 +86,34 @@ describe('reading an uploaded series', () => {
     bad((s) => { s.pairs[0].games[3].killedAt = -2; }, 'pairs[0].games[3].killedAt must be');
     bad((s) => { s.pairs[0].games[1] = s.pairs[0].games[0]; }, 'pairs[0]: games (map, seed and site) must not repeat');
     bad((s) => { s.pairs[1] = { ...s.pairs[0], a: s.pairs[0].b, b: s.pairs[0].a }; }, 'pairs must not repeat');
+  });
+});
+
+describe('games decided by the tiebreak', () => {
+  const at = (result: 1 | 0 | -1, destroyed?: [number, number]) => ({ result, hp: [1000, 1000] as [number, number], killedAt: -1, ...(destroyed ? { destroyed } : {}) });
+  it('a tiebreak win scores less than a whole win, and a close one is a draw', () => {
+    expect(SERIES.tiebreakWin).toBe(0.75);
+    expect(gameScore(at(1, [2570, 1000]))).toBe(0.75);
+    expect(gameScore(at(-1, [1000, 2570]))).toBe(0.25);
+    expect(gameScore(at(-1, [2365, 2570]))).toBe(0.5);   // within 15%: Sonnet v Gemini, 86yu24nhpfchwrhc
+    expect(gameScore(at(1))).toBe(0.5);                  // no values recorded: nothing to go on
+    expect(gameScore({ result: 1, hp: [400, 0], killedAt: 900 })).toBe(1);
+    expect(gameScore({ result: 1, hp: [700, 300], killedAt: -1 })).toBe(1);   // ahead on hit points: a whole win
+    expect(gameScore(at(0, [5, 5]))).toBe(0.5);
+  });
+  it('the tally scores them so, from either side, and counts a close one as a draw', () => {
+    const gs = [at(1, [2000, 1000]), at(1, [2000, 1900]), { result: 1 as const, hp: [400, 0] as [number, number], killedAt: 900 }];
+    expect(tally(gs)).toMatchObject({ n: 3, wins: 2, draws: 1, losses: 0, score: 0.75 });
+    expect(tally(gs, true)).toMatchObject({ wins: 0, draws: 1, losses: 2, score: 0.25 });
+  });
+  it('an uploaded series may hold a tiebreak game with equal hit points, and keeps its values', () => {
+    const s = copy(file()) as any;
+    s.pairs[0].games[31] = { ...s.pairs[0].games[31], result: 1, hp: [400, 400], killedAt: -1, destroyed: [900, 300] };
+    const parsed = parseSeries(s);
+    expect(parsed.pairs[0].games[31].destroyed).toEqual([900, 300]);
+    expect(parsed.pairs[0].wins).toBe(31);
+    const bad = copy(s); bad.pairs[0].games[31].destroyed = [1];
+    expect(() => parseSeries(bad)).toThrow('pairs[0].games[31].destroyed must be a list of 2 to 2');
   });
 });
 

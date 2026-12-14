@@ -61,7 +61,7 @@ export function playPair(a: SeriesEntry, b: SeriesEntry, o: SeriesOptions, onGam
     const game: SeriesGame = {
       map: map.name, seed: f.seed, site: f.site, ticks: r.ticks,
       result: r.places[0] < r.places[1] ? 1 : r.places[0] > r.places[1] ? -1 : 0,
-      hp: [fa.baseHp, fb.baseHp], killedAt: Math.max(fa.eliminatedAt, fb.eliminatedAt),
+      hp: [fa.baseHp, fb.baseHp], killedAt: Math.max(fa.eliminatedAt, fb.eliminatedAt), destroyed: [fa.valueDestroyed, fb.valueDestroyed],
     };
     games.push(game);
     onGame?.(game, i, fixtures.length);

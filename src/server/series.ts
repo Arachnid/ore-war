@@ -10,6 +10,10 @@ export const SERIES = {
   minGames: 20, minMaps: 2,
   /** Two-sided confidence of the intervals, as a normal quantile: 1.96 is 95%. */
   z: 1.96,
+  /** A game both bases survived with equal hit points is decided by a tiebreak (value of enemy bots destroyed). For the
+   *  series' sums such a win scores `tiebreakWin` (the loser the rest), not a whole win, and one whose two values are
+   *  within `tiebreakDrawPct`% of the larger is a draw: at that margin the tiebreak says little about the setups. */
+  tiebreakWin: 0.75, tiebreakDrawPct: 15,
 } as const;
 
 /** One game of the schedule. `site` is where the pair's first entry starts; the other gets the other site. */
@@ -22,6 +26,21 @@ export interface SeriesGame {
   hp: [number, number];
   /** The tick a base fell, or -1 if both stood at the cap. */
   killedAt: number;
+  /** Ore value of the other side's bots each destroyed, first entry then second: the tiebreak at the cap. Missing in
+   *  series played before it was recorded. */
+  destroyed?: [number, number];
+}
+
+/** What a game scores for the pair's first entry, 0..1: 1 a win, 0.5 a draw, 0 a loss, except that a win on the
+ *  tiebreak (both bases standing at the cap with equal hit points) scores SERIES.tiebreakWin, or is a draw when the two
+ *  values destroyed are close (SERIES.tiebreakDrawPct). */
+export function gameScore(g: Pick<SeriesGame, 'result' | 'hp' | 'killedAt' | 'destroyed'>): number {
+  if (g.result === 0) return 0.5;
+  const tiebreak = g.killedAt < 0 && g.hp[0] === g.hp[1];
+  if (!tiebreak) return g.result > 0 ? 1 : 0;
+  const [a, b] = g.destroyed ?? [0, 0], big = Math.max(a, b);
+  if (!g.destroyed || Math.abs(a - b) * 100 <= SERIES.tiebreakDrawPct * big) return 0.5;
+  return g.result > 0 ? SERIES.tiebreakWin : 1 - SERIES.tiebreakWin;
 }
 
 export interface Interval { lo: number; hi: number }
@@ -68,11 +87,13 @@ export function meanInterval(xs: number[], z: number = SERIES.z): { mean: number
 }
 
 /** Sum up games from the first entry's side (`flip`: from the second's). */
-export function tally(games: Pick<SeriesGame, 'result' | 'hp'>[], flip = false): Tally {
+export function tally(games: Pick<SeriesGame, 'result' | 'hp' | 'killedAt' | 'destroyed'>[], flip = false): Tally {
   const sign = flip ? -1 : 1;
   const n = games.length;
-  const wins = games.filter((g) => g.result * sign > 0).length, losses = games.filter((g) => g.result * sign < 0).length, draws = n - wins - losses;
-  const score = n ? (wins + draws / 2) / n : 0.5;
+  // Each game's score from this side; a close tiebreak counts as a draw here too.
+  const scores = games.map((g) => (flip ? 1 - gameScore(g) : gameScore(g)));
+  const wins = scores.filter((s) => s > 0.5).length, losses = scores.filter((s) => s < 0.5).length, draws = n - wins - losses;
+  const score = n ? scores.reduce((a, s) => a + s, 0) / n : 0.5;
   const interval = wilson(score, n);
   const m = meanInterval(games.map((g) => (g.hp[0] - g.hp[1]) * sign));
   return {
@@ -110,7 +131,7 @@ export interface SeriesFile {
 
 const verdicts = (vs: Tally['verdict'][]) => ({ ahead: vs.filter((v) => v === 'ahead').length, even: vs.filter((v) => v === 'even').length, behind: vs.filter((v) => v === 'behind').length });
 const flipped = (v: Tally['verdict']): Tally['verdict'] => (v === 'ahead' ? 'behind' : v === 'behind' ? 'ahead' : 'even');
-const turned = (g: SeriesGame): Pick<SeriesGame, 'result' | 'hp'> => ({ result: -g.result as 1 | 0 | -1, hp: [g.hp[1], g.hp[0]] });
+const turned = (g: SeriesGame): Pick<SeriesGame, 'result' | 'hp' | 'killedAt' | 'destroyed'> => ({ result: -g.result as 1 | 0 | -1, hp: [g.hp[1], g.hp[0]], killedAt: g.killedAt, ...(g.destroyed ? { destroyed: [g.destroyed[1], g.destroyed[0]] as [number, number] } : {}) });
 
 /** What a series was played over. */
 export interface SeriesHead { maps: string[]; seeds: number; firstSeed: number; ticks: number; rules: Record<string, unknown> }
@@ -216,9 +237,13 @@ export function parseSeries(body: unknown): SeriesFile {
       if (!maps.includes(map)) bad(`${at}.map is not one of the series' maps`);
       const hp = list(g.hp, `${at}.hp`, 2, 2).map((x) => whole(x, `${at}.hp`, 0, 1_000_000)) as [number, number];
       const result = whole(g.result, `${at}.result`, -1, 1) as 1 | 0 | -1;
-      // With two factions the better place is the base with more hit points left; a base that fell has none.
-      if (result !== Math.sign(hp[0] - hp[1])) bad(`${at}.result does not follow from its hit points`);
-      return { map, seed: whole(g.seed, `${at}.seed`, 0, 2 ** 31), site: whole(g.site, `${at}.site`, 0, 1) as 0 | 1, ticks: whole(g.ticks, `${at}.ticks`, 0, head.ticks), result, hp, killedAt: whole(g.killedAt, `${at}.killedAt`, -1, head.ticks) };
+      const killedAt = whole(g.killedAt, `${at}.killedAt`, -1, head.ticks);
+      const destroyed = g.destroyed === undefined ? undefined : list(g.destroyed, `${at}.destroyed`, 2, 2).map((x) => whole(x, `${at}.destroyed`, 0, 100_000_000)) as [number, number];
+      // With two factions the better place is the base with more hit points left; a base that fell has none. Equal
+      // hit points at the cap go to the tiebreak, which may name either.
+      const tiebreak = killedAt < 0 && hp[0] === hp[1];
+      if (!tiebreak && result !== Math.sign(hp[0] - hp[1])) bad(`${at}.result does not follow from its hit points`);
+      return { map, seed: whole(g.seed, `${at}.seed`, 0, 2 ** 31), site: whole(g.site, `${at}.site`, 0, 1) as 0 | 1, ticks: whole(g.ticks, `${at}.ticks`, 0, head.ticks), result, hp, killedAt, ...(destroyed ? { destroyed } : {}) };
     });
     distinct(games.map((g) => `${g.map}/${g.seed}/${g.site}`), `${where}: games (map, seed and site)`);
     return { a, b, games };
