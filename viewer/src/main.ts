@@ -11,6 +11,7 @@ import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo 
 import { offerCut, settled } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
+import { loadModelNames } from './app/names';
 import { NotesView } from './notes-view';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
@@ -51,6 +52,7 @@ function askForFile(why: string): void {
 }
 
 async function start(bytes: Uint8Array): Promise<void> {
+  await named;
   let model: ReplayModel;
   try { model = new ReplayModel(parseReplay(bytes)); } catch (e) { askForFile(`That file could not be read: ${(e as Error).message}.`); return; }
   if (!model.length) { askForFile('That replay has no ticks in it.'); return; }
@@ -238,6 +240,7 @@ async function watch(id: string): Promise<void> {
     return;
   }
   // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
+  await named;
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
   follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);
 }
@@ -249,10 +252,17 @@ async function watch(id: string): Promise<void> {
 // first). Otherwise ?replay=<url>. ?clock=hand stops playback following the
 // frames drawn: see Controller.handClock.
 const match = params.get('match') ?? /^\/m\/([^/]+)\/?$/.exec(location.pathname)?.[1] ?? null;
+// The players' labels name the sides as the pages do (model.ts). They are asked for only where the site's API is
+// there to answer: a hosted match, or a replay from its API. Elsewhere, or if the list is slow or missing, the
+// tidied model ids name them.
+const NAMES_WAIT_MS = 2_000;
+const fromApi = (url: string | null) => !!url && new URL(url, location.href).origin === location.origin && new URL(url, location.href).pathname.startsWith('/api/');
+const named = match || fromApi(params.get('replay')) || fromApi(params.get('live'))
+  ? Promise.race([loadModelNames(), new Promise((ok) => setTimeout(ok, NAMES_WAIT_MS))]) : Promise.resolve();
 const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
 if (match) void watch(match);
 else if (params.get('live')) {
   say('LIVE · connecting…');
-  DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand', join: number('join') })
-    .then((source) => follow(source), () => askForFile('That replay could not be fetched.'));
+  void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand', join: number('join') })
+    .then((source) => follow(source), () => askForFile('That replay could not be fetched.')));
 } else void load(params.get('replay') ?? 'replay.gz');
