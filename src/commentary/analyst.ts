@@ -275,6 +275,12 @@ export class Analyst {
             return (base ? `${rows.filter((r) => r[KIND] === 0 && r[FACTION] === i).length}/${base[ORE]}/${base[CHARGE]}/${base[HP]}` : 'out').padEnd(20);
           }).join('').trimEnd());
         }
+        // The table's samples miss the store a base held when it fell, often hundreds of ticks after the last one
+        // (and spent since): say it, so that what is told of the loser's ore is what it had at the end.
+        for (const u of this.info.values()) {
+          const r = u.kind === 'base' && u.last < this.last ? this.row(u.last, u.id) : undefined;
+          if (r) out.push(`  ${this.fname(u.faction)}'s base fell at tick ${u.last + 1} with ${r[ORE]} ore and ${r[CHARGE]} crystal in store, ${this.ticks[u.last].units.filter((b) => b[KIND] === 0 && b[FACTION] === u.faction).length} bots alive.`);
+        }
       }
       const met = this.firstContacts();
       out.push('First contacts:' + (met.length ? '' : ' none: no unit ever stood within sight of another faction\'s.'));
