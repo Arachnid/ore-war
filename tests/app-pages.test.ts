@@ -1476,6 +1476,12 @@ describe('how it works and the rulebook', () => {
     expect(await page.locator('img.icon').count()).toBe(4 + 10 + 10);
     expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
     await expect.poll(() => page.locator('#example-code').innerText()).toContain('export function tick(): void'); // shown, not folded away
+    // The mining comes first; the radio signing and the movement helpers are folded below it, so the whole file is there.
+    expect(await page.locator('#example-code').innerText()).not.toContain('const KEY');
+    expect(await page.locator('#example-code').innerText()).toMatch(/^\/\/ Miner:/);
+    expect(await page.locator('#example-radio-fold').getAttribute('open')).toBeNull();
+    expect(await page.locator('#example-radio').textContent()).toContain('function verify(');
+    expect(await page.locator('#example-helpers').textContent()).toContain('function go(');
     expect(await page.locator('#example-code .hl-keyword').allInnerTexts()).toEqual(expect.arrayContaining(['export', 'function', 'const']));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
@@ -1489,6 +1495,14 @@ describe('how it works and the rulebook', () => {
     await page.goto(`${api.url}/rules`);
     await page.waitForSelector('#rulebook h2');
     expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs']));
+    // A link to every section, each heading its anchor.
+    const heads = await page.locator('#rulebook h2').allInnerTexts();
+    expect(await page.locator('#toc a').allInnerTexts()).toEqual(heads);
+    expect(await page.locator('#toc a', { hasText: 'Sight and contact' }).getAttribute('href')).toBe('#sight-and-contact');
+    expect(await page.locator('#rulebook h2#sight-and-contact').count()).toBe(1);
+    await page.locator('#toc a', { hasText: 'Programs' }).click();
+    await expect.poll(() => page.locator('#programs').evaluate((h) => Math.round(h.getBoundingClientRect().top))).toBeLessThan(120);
+    expect(await page.locator('#toc').evaluate((t) => Math.round(t.getBoundingClientRect().top))).toBe(0); // held at the top on a wide screen
     expect(await page.locator('#rulebook pre').last().innerText()).toContain('selfId(): i32');
     expect(await page.locator('#rulebook').innerText()).toContain('The last faction with a base standing wins.');
     await page.setViewportSize({ width: 390, height: 800 });

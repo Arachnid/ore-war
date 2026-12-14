@@ -22,7 +22,7 @@ import { highlight, highlightLines, highlightable } from '../viewer/src/app/high
 import { ICONS, SAMPLE_BOTS } from '../viewer/src/app/icon-looks';
 import { iconFiles, trim } from '../viewer/vite.config';
 import { repairLook } from '../src/look/repair';
-import { blocks } from '../viewer/src/app/rulebook';
+import { blocks, exampleParts, slug } from '../viewer/src/app/rulebook';
 import { gameRules } from '../src/harness/prompt';
 import { PART_NAMES, RULES } from '../src/config';
 import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
@@ -741,5 +741,26 @@ describe('the match story in paragraphs', () => {
     for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
     expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
     expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
+  });
+});
+
+describe('the rulebook\'s anchors and the example\'s parts', () => {
+  it('makes an anchor of a heading', () => {
+    expect(slug('Reaching a bot in the field, and losing one')).toBe('reaching-a-bot-in-the-field-and-losing-one');
+    expect(slug('Sight and contact')).toBe('sight-and-contact');
+    expect(slug('!!')).toBe('section');
+  });
+  it('puts the program first and the radio and other helpers aside, losing no line', () => {
+    const src = [
+      '// Miner: mines.', '', '// Signing.', 'const KEY: u32 = 1;', 'function sign(p: u32): i32 {', '  return p as i32;', '}',
+      'let lastX = 0;', '// A step.', 'function go(x: i32): void {', '  move(x);', '}', 'const CALL = 12;', '', 'export function tick(): void {', '  go(sign(CALL));', '}', '',
+    ].join('\n');
+    const p = exampleParts(src);
+    expect(p.head).toBe('// Miner: mines.');
+    expect(p.radio).toBe('// Signing.\nconst KEY: u32 = 1;\nfunction sign(p: u32): i32 {\n  return p as i32;\n}');
+    expect(p.helpers).toBe('let lastX = 0;\n// A step.\nfunction go(x: i32): void {\n  move(x);\n}');
+    expect(p.main).toBe('const CALL = 12;\n\nexport function tick(): void {\n  go(sign(CALL));\n}');
+    // No exported program to put first: all of it is shown as it is.
+    expect(exampleParts('function a() {}\n')).toEqual({ head: '', main: 'function a() {}', radio: '', helpers: '' });
   });
 });
