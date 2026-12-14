@@ -125,8 +125,11 @@ export class Analyst {
   private lastRerun?: { key: string; run: Rerun };
   private hashAfter = new Map<number, string>();
 
-  /** `resim`: a re-simulation of the same replay to use; left out, one is made when a question first needs it. */
-  constructor(readonly replay: Replay, resim?: Resim) {
+  /** `resim`: a re-simulation of the same replay to use; left out, one is made when a question first needs it.
+   *  `view`: answer as one faction may be answered after its match (its debrief): only events it took part in, only
+   *  its own units' lives, and other factions' designs by name and parts only where `known` has them (designs it
+   *  studied in a wreck it hauled in). */
+  constructor(readonly replay: Replay, resim?: Resim, readonly view?: { faction: number; known: ReadonlySet<number> }) {
     this.engine = resim;
     this.ticks = replay.ticks;
     this.n = this.ticks.length;
@@ -196,14 +199,29 @@ export class Analyst {
     if (id !== undefined && !this.info.has(id)) throw new Bad(`there is no unit ${id} in the record (unit ids are the numbers after # in other answers)`);
     return id;
   }
-  private design(id: number): string { const d = this.replay.designs.find((x) => x.id === id); return d ? `"${clip(d.name, LIMITS.name)}"` : id < 0 ? 'no program' : `design ${id}`; }
+  private design(id: number): string {
+    const d = this.replay.designs.find((x) => x.id === id);
+    if (d && this.hidden(id)) return `a design of ${this.fname(d.faction)}'s`;
+    return d ? `"${clip(d.name, LIMITS.name)}"` : id < 0 ? 'no program' : `design ${id}`;
+  }
+  /** A design that the faction this answers for may not see: another faction's, not studied. */
+  private hidden(id: number): boolean {
+    const v = this.view, d = v && this.replay.designs.find((x) => x.id === id);
+    return !!d && d.faction !== v!.faction && !v!.known.has(id);
+  }
+  /** Whether the faction this answers for may follow a unit: it was its own at some time. */
+  private mine(id: number): boolean {
+    const v = this.view;
+    if (!v || this.info.get(id)?.faction === v.faction) return true;
+    return this.ticks.some((t) => t.units.some((r) => r[ID] === id && r[FACTION] === v.faction));
+  }
   private row(t: number, id: number): number[] | undefined { return this.ticks[t]?.units.find((r) => r[ID] === id); }
   /** A unit for a reader: "#412 (red miner)". Its side is taken at tick `t` when it was on the map then. */
   private label(id: number, t?: number): string {
     const u = this.info.get(id);
     if (!u) return `#${id}`;
     const r = t === undefined ? undefined : this.row(t, id) ?? this.row(t - 1, id);
-    return `#${id} (${this.fname(r ? r[FACTION] : u.faction)} ${u.kind === 'base' ? 'base' : this.design(u.parts).replace(/"/g, '')})`;
+    return `#${id} (${this.fname(r ? r[FACTION] : u.faction)} ${u.kind === 'base' ? 'base' : this.hidden(u.parts) ? 'bot' : this.design(u.parts).replace(/"/g, '')})`;
   }
   private factionAt(t: number, id: number): number | undefined { return (this.row(t, id) ?? this.row(t - 1, id))?.[FACTION] ?? this.info.get(id)?.faction; }
   private warning(): string {
@@ -341,7 +359,7 @@ export class Analyst {
         let text: string;
         switch (e.type) {
           case 'built': text = `${f} built ${who} from ${this.design(e.designId ?? -1)}`; break;
-          case 'died': { const by = shooters(e.id); text = `${who} was destroyed${at}${by.length ? `, shot this tick by ${clip(by.join(', '), 120)}` : ''}`; break; }
+          case 'died': { const by = shooters(e.id); for (const s of rec.shots) if (s[1] === e.id) factions.push(this.factionAt(t, s[0]) ?? -1); text = `${who} was destroyed${at}${by.length ? `, shot this tick by ${clip(by.join(', '), 120)}` : ''}`; break; }
           case 'eliminated': text = `${f}'s base #${e.id} was destroyed: ${f} is eliminated`; break;
           case 'flashed': text = e.from !== undefined && e.from !== e.faction ? `${f} flashed ${this.fname(e.from)}'s #${e.id}${at}: it changed side and now runs ${this.design(e.designId ?? -1)}` : `${f} reflashed its own #${e.id} in the field${at} with ${this.design(e.designId ?? -1)}`; break;
           case 'delivered': text = `${f} hauled the wreck of ${who} into its base`; break;
@@ -359,6 +377,14 @@ export class Analyst {
     return (this.evs = out);
   }
 
+  /** Whether the faction this answers for may hear of an event: one it took part in; of agents' wake-ups, commands
+   *  and studies, only its own. */
+  private seen(e: Ev): boolean {
+    const v = this.view?.faction;
+    if (v === undefined) return true;
+    return e.type === 'wake' || e.type === 'command' || e.type === 'studied' ? e.factions[0] === v : e.factions.includes(v);
+  }
+
   /** What happened in a range of ticks, oldest first. `type`: one of EVENT_TYPES or a list of them (left out:
    *  all but logs and shots, which are many); `faction`, `unit`: only what involved them. Paged by `from`. */
   events(a: Args = {}): string {
@@ -368,7 +394,7 @@ export class Analyst {
       for (const t of given ?? []) if (!(EVENT_TYPES as readonly string[]).includes(t)) throw new Bad(`there is no event type "${clip(t, 40)}". Types: ${EVENT_TYPES.join(', ')}`);
       const faction = this.factionArg(a), unit = this.unitArg(a, 'unit', false);
       const types = new Set(given ?? EVENT_TYPES.filter((t) => t !== 'log' && t !== 'shot'));
-      const rows = this.allEvents().filter((e) => e.t >= from && e.t <= to && types.has(e.type) && (faction === undefined || e.factions.includes(faction)) && (unit === undefined || e.units.includes(unit)))
+      const rows = this.allEvents().filter((e) => e.t >= from && e.t <= to && types.has(e.type) && this.seen(e) && (faction === undefined || e.factions.includes(faction)) && (unit === undefined || e.units.includes(unit)))
         .map((e) => `tick ${e.t} [${e.type}] ${e.text}`);
       const what = [given ? `of type ${given.join(', ')}` : 'of every type but log and shot', ...(faction === undefined ? [] : [`involving ${this.fname(faction)}`]), ...(unit === undefined ? [] : [`involving ${this.label(unit)}`])].join(', ');
       return this.page(`Events in ticks ${from} to ${to}, ${what}: ${rows.length}.`, rows, a, 'None.');
@@ -383,6 +409,7 @@ export class Analyst {
   unitLife(a: Args = {}): string {
     return this.answer(() => {
       const id = this.unitArg(a)!, u = this.info.get(id)!;
+      if (!this.mine(id)) throw new Bad(`unit ${id} was never yours: you can follow only your own units`);
       const [lo, hi] = this.range(a);
       const from = Math.max(lo, u.first), to = Math.min(hi, u.last);
       if (from > to) throw new Bad(`unit ${id} is in the record only from tick ${u.first} to tick ${u.last}`);

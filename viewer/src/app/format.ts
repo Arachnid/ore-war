@@ -16,6 +16,14 @@ export function placeLabel(place: number | null | undefined, all: readonly (numb
 }
 export const placeLabels = (places: readonly (number | null | undefined)[]): string[] => places.map((p) => placeLabel(p, places));
 
+/** Places in a table sorted best first: equal ratings share a place, shown "=1", and the next place skips past them. */
+export function standingPlaces(ratings: readonly number[]): string[] {
+  return ratings.map((r) => {
+    const first = ratings.indexOf(r), shared = ratings.lastIndexOf(r) !== first;
+    return `${shared ? '=' : ''}${first + 1}`;
+  });
+}
+
 /** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
 export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
   const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0); // below nothing is a miscount, not a refund

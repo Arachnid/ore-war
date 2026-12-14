@@ -6,3 +6,21 @@ export function tidyModelId(model: string): string {
   const words = bare.split(/[-_]+/).filter(Boolean);
   return words.map((w, i) => (i === 0 && /^[a-z]{2,3}$/.test(w) ? w.toUpperCase() : w[0].toUpperCase() + w.slice(1))).join(' ') || model;
 }
+
+/** Whether a side's name says nothing its model's label does not: a colour or a letter (red, B), or a shortening of the
+ *  label (Kimi for Kimi K3.1 Pro, Haiku 4-5 for Claude Haiku 4.5). */
+export function plainSideName(name: string, label: string): boolean {
+  if (/^(red|blue|green|amber|yellow|purple|orange|[a-d])$/i.test(name.trim())) return true;
+  const words = (s: string) => s.toLowerCase().split(/[\s/._-]+/).filter(Boolean);
+  const all = new Set(words(label)), own = words(name);
+  return own.length > 0 && own.every((w) => all.has(w));
+}
+
+/** What to call each side of a match: its model's label (from `labelOf`) where the side's own name adds nothing, else
+ *  that name; a side `labelOf` gives no label (null) keeps its name. If two sides would then share a name (two scripted
+ *  sides), the sides' own names stand. Shared by the pages, the viewer and the Worker, which names a match's sides
+ *  this way when it starts. */
+export function sideNames(factions: readonly { name: string; model?: string | null }[], labelOf: (model: string | null | undefined) => string | null): string[] {
+  const out = factions.map((f) => { const label = labelOf(f.model); return label !== null && plainSideName(String(f.name), label) ? label : String(f.name); });
+  return new Set(out).size === out.length ? out : factions.map((f) => String(f.name));
+}
