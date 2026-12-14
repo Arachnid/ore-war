@@ -260,7 +260,11 @@ export const HARNESS = {
   // its own token budget, counted as the match's is (budgetTokens) and apart from it (Nick, 2026-12-14). Nick, 15:22:
   // debrief 300k tokens, setup 1M and at least 10 minutes, both with warnings when low (Gemini 4 Hydrogen spent its
   // 200k debrief mid-work and never merged; its setup ran out of time reading the help). 15 minutes is my choice.
-  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000 },
+  // A returning player behind on release notes (src/harness/releases.ts) gets an update turn before its match instead:
+  // lighter than a setup turn, since it only adapts what it has (Nick, 2026-12-14: "a lighter setup phase"). It never
+  // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
+  // debrief's tokens, a little less time, room for a practice run or two.
+  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
