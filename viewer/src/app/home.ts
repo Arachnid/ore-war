@@ -64,7 +64,7 @@ function feature(m: MatchInfo | null): void {
   const box = $('motd');
   box.hidden = !m;
   if (!m) return;
-  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl) : null;
+  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl, !!m.commentary.voiceUrl) : null;
   const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
   $<HTMLAnchorElement>('motd-watch').href = href;
   link.href = pic.href = ROUTES.report(String(m.id));

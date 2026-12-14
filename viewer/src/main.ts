@@ -4,7 +4,7 @@ import { Controller } from './controller';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
-import { matchPath, notesPath, replayPath, type MatchInfo } from '../../src/server/api';
+import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
 import { offerCut, settled } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
@@ -77,7 +77,7 @@ async function start(bytes: Uint8Array): Promise<void> {
 async function afterCommentary(id: string): Promise<void> {
   const c = (await settled(id))?.commentary;
   if (!c) return;
-  if (c.shotsUrl) offerCut(id, !!c.notesUrl);
+  if (c.shotsUrl) offerCut(id, !!c.notesUrl, !!c.voiceUrl);
   if (!c.notesUrl) return;
   const page = window as unknown as { __arena?: { ready?: boolean; notes?: NotesView } };
   for (let i = 0; i < 100 && !page.__arena?.ready; i++) await new Promise((ok) => setTimeout(ok, 200));
@@ -197,6 +197,12 @@ async function watch(id: string): Promise<void> {
       // A match with a commentary: its notes are loaded with it, and its cut is one press away (unless it is playing).
       const c = info.commentary;
       if (c?.notesUrl && !params.has('notes')) params.set('notes', notesPath(encodeURIComponent(id)));
+      // A finished match with a cut opens on it, waiting on its title card for Play (whose press also lets the
+      // browser play the commentators' voices). `?cut=0` opens the explorer alone.
+      if (c?.shotsUrl && !params.has('shots') && params.get('cut') !== '0') {
+        params.set('shots', shotsPath(encodeURIComponent(id)));
+        if (c.voiceUrl) params.set('voice', voicePath(encodeURIComponent(id)));
+      }
       await load(info.replayUrl);
       if (c?.shotsUrl && !params.has('shots')) offerCut(id, !!c.notesUrl);
       return;

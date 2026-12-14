@@ -1,0 +1,102 @@
+// The commentators' voices while a cut plays in the browser: each spoken line's clip (`audio`, a name under the
+// cut's voice folder, `&voice=<url>`) is played when the director reaches the line, from as far into it as the
+// cut is, so a seek or a pause keeps picture and sound together. A browser lets a page make sound only after a
+// press on it: when it refuses, the sound button says so and a press turns the sound on.
+// Clip names come from the server's shots file; each is checked to be a plain file name before it is fetched.
+import { lineStarts, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+
+/** A clip is put back in step with the cut only when it has drifted this far from where the cut is (seconds). */
+const DRIFT_S = 0.35;
+const NAME = /^[\w-]+\.mp3$/;
+
+/** What the player needs of an audio element, so a test can stand in for one. */
+export interface Clip { currentTime: number; readonly duration: number; paused: boolean; muted: boolean; play(): Promise<void>; pause(): void; preload: string; src: string }
+
+export class CutVoice {
+  readonly button = document.createElement('button');
+  private clips = new Map<string, Clip>();
+  private current: { key: string; clip: Clip } | null = null;
+  private starts: number[][];
+  /** The listener asked for silence; or the browser refused sound until the page is pressed. */
+  private muted = false;
+  private blocked = false;
+
+  constructor(private file: ShotsFile, private base: string, private make: () => Clip = () => new Audio()) {
+    this.starts = file.shots.map((s) => lineStarts(s));
+    this.button.id = 'cut-sound';
+    this.button.addEventListener('click', () => {
+      if (this.blocked) { this.blocked = false; this.muted = false; }
+      else this.muted = !this.muted;
+      if (this.current) this.current.clip.muted = this.muted;
+      this.resume();
+      this.label();
+    });
+    this.label();
+    // Fetch the first clips ahead, so the first line is not late.
+    for (const [i, s] of file.shots.entries()) for (const [j] of (s.lines ?? []).entries()) if (this.clips.size < 3) this.clip(i, j);
+  }
+
+  private label(): void {
+    this.button.textContent = this.blocked ? 'Sound off: press' : this.muted ? 'Sound off' : 'Sound on';
+    this.button.title = this.blocked ? 'The browser keeps the page silent until you press it: press for the commentators' : this.muted ? 'Hear the commentators' : 'Silence the commentators';
+    this.button.setAttribute('aria-pressed', String(!this.muted && !this.blocked));
+  }
+
+  private clip(shot: number, line: number): Clip | null {
+    const name = this.file.shots[shot]?.lines?.[line]?.audio;
+    if (!name || !NAME.test(name)) return null;
+    let c = this.clips.get(name);
+    if (!c) {
+      c = this.make();
+      c.preload = 'auto';
+      c.src = this.base + name;
+      this.clips.set(name, c);
+    }
+    return c;
+  }
+
+  /** A press may have lifted the browser's refusal: try the clip in hand again. */
+  private resume(): void {
+    const c = this.current?.clip;
+    if (c && c.paused && !this.muted && this.wanted) this.start(c);
+  }
+  private wanted = false;
+
+  private start(c: Clip): void {
+    c.muted = this.muted;
+    c.play().then(() => { if (this.blocked) { this.blocked = false; this.label(); } }).catch((e: Error) => {
+      if (e?.name === 'NotAllowedError' && !this.blocked) { this.blocked = true; this.label(); }
+    });
+  }
+
+  /** Every frame: play the line the cut is on, from where the cut is in it; nothing while paused or between lines. */
+  show(s: DirectorState & { playing: boolean }): void {
+    const line = s.phase === 'shot' ? s.line : null;
+    const clip = line ? this.clip(s.shot, line.index) : null;
+    const at = line ? (s.shotMs - (this.starts[s.shot]?.[line.index] ?? 0)) / 1000 : 0;
+    const key = clip && line ? `${s.shot}:${line.index}` : null;
+    // Past the end of its clip the line is over: nothing to play (the caption may stay a little longer).
+    const over = clip !== null && Number.isFinite(clip.duration) && at >= clip.duration;
+    this.wanted = s.playing && !!key && !over;
+    if (this.current && (this.current.key !== key || !this.wanted)) {
+      if (this.current.key !== key) { this.current.clip.pause(); this.current = null; }
+      else if (!this.current.clip.paused) this.current.clip.pause();
+    }
+    if (!this.wanted || !clip || !key) return;
+    if (!this.current) {
+      this.current = { key, clip };
+      clip.currentTime = Math.max(0, at);
+      if (!this.blocked) this.start(clip);
+      return;
+    }
+    if (clip.paused) { if (!this.blocked) { clip.currentTime = Math.max(0, at); this.start(clip); } return; }
+    if (Math.abs(clip.currentTime - at) > DRIFT_S) clip.currentTime = Math.max(0, at);
+  }
+
+  destroy(): void {
+    for (const c of this.clips.values()) { c.pause(); c.src = ''; }
+    this.clips.clear();
+    this.current = null;
+    this.button.remove();
+  }
+}

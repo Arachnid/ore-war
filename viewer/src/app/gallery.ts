@@ -33,7 +33,7 @@ function card(m: MatchInfo): HTMLElement {
   );
   const watch = h('a', { class: 'button watch', href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${factions.map((f) => f.name).join(', ')}` }, 'Watch');
   const names = factions.map((f) => f.name).join(', ');
-  const watchCut = cut && h('a', { class: 'button cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
+  const watchCut = cut && h('a', { class: 'button cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
   return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, what, sides, figures, h('div', { class: 'links' }, watch, watchCut)));
 }
 

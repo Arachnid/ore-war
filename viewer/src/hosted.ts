@@ -10,7 +10,7 @@ const STYLE = `
 `;
 
 /** Put the link in the top bar. `notes`: the match has a notes file too, which the cut shows its notes from. */
-export function offerCut(id: string, notes: boolean): HTMLAnchorElement {
+export function offerCut(id: string, notes: boolean, voice = false): HTMLAnchorElement {
   const old = document.getElementById('watch-cut');
   if (old) return old as HTMLAnchorElement;
   const style = document.createElement('style');
@@ -18,7 +18,7 @@ export function offerCut(id: string, notes: boolean): HTMLAnchorElement {
   document.head.append(style);
   const a = document.createElement('a');
   a.id = 'watch-cut';
-  a.href = cutPath(encodeURIComponent(id), notes);
+  a.href = cutPath(encodeURIComponent(id), notes, voice);
   a.textContent = 'Watch the cut';
   a.title = 'Play the commentator\'s cut of this match: its shots, with captions';
   (document.getElementById('stop') ?? document.getElementById('live') ?? document.getElementById('brand')!).after(a);
