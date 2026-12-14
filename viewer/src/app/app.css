@@ -51,7 +51,7 @@ button.small { min-height: 44px; padding: 4px 12px; }
 /* gallery */
 .matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .match { display: grid; grid-template-columns: 176px minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 8px 20px; align-items: center; border-bottom: 1px solid var(--edge); padding: 14px 0; }
-.match .thumb { display: block; aspect-ratio: 1200 / 630; background: #1b1f24; }
+.match .thumb { display: block; aspect-ratio: 1200 / 630; background: var(--bar); }
 .match .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .match .result { display: block; font: 500 20px/1.2 var(--display); text-decoration: none; overflow-wrap: anywhere; }
 .match .result b { font-weight: 800; }
@@ -148,7 +148,7 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .results { list-style: none; margin: 0; padding: 0; }
 .results a, .results .plain { display: flex; gap: 16px; align-items: baseline; padding: 14px 0; border-bottom: 1px solid var(--edge); text-decoration: none; }
 .results .when { font: 600 14px var(--mono); min-width: 84px; }
-.results .thumb { flex: none; width: 96px; aspect-ratio: 1200 / 630; align-self: center; background: #1b1f24 center / cover no-repeat; }
+.results .thumb { flex: none; width: 96px; aspect-ratio: 1200 / 630; align-self: center; background: var(--bar) center / cover no-repeat; }
 .results .sub { display: block; font-size: 14px; color: var(--dim); }
 .rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 24px 32px; list-style: none; margin: 0; padding: 0; counter-reset: rule; }
 .rules li { counter-increment: rule; }
