@@ -1,5 +1,5 @@
 {
-  "map": "../maps/faultline.json",
+  "map": "random-2p-41",
   "seed": 7,
   "out": "../out/live-duel",
   "rules": { "tickCap": 3000 },
