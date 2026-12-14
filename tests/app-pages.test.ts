@@ -81,14 +81,14 @@ describe('home', () => {
     expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 2-0-0 2', '2 Gemini 3.5 Flash 978 1-2-2 5']);
     expect(await page.locator('#unranked-title').innerText()).toBe('Unranked');
     expect(await page.locator('#idle').innerText()).toBe('Not yet played: GPT-6 Luna.');
-    expect(await page.locator('#idle a').getAttribute('href')).toBe('/models?name=openai%2Fgpt-6-luna');
-    expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
+    expect(await page.locator('#idle a').getAttribute('href')).toBe('/models/openai/gpt-6-luna');
+    expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models/moonshotai/kimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
     expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 tick 1,200 / 6,000 · highlands Watch live');
-    expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
-    expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
     expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
@@ -227,7 +227,7 @@ describe('a model', () => {
     const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
     const files = repoFiles({ ...starterSetup(), notes: '# Notes\nRaiders <b>wait</b> for the second wake-up.\n', livery: { primary: '#2f6fd0', accent: '#f0c419' } });
     api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
-    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.waitForSelector('#fleet .bot');
     expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
     expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
@@ -236,7 +236,7 @@ describe('a model', () => {
     await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
     // A model with no repository: no fleet section.
     const asked = page.waitForResponse((r) => r.url().includes('/api/models/fleet'));
-    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    await page.goto(`${api.url}/models/claude-sonnet-5-5`);
     expect((await asked).status()).toBe(404);
     await page.waitForSelector('#name:not(:empty)');
     expect(await page.locator('#fleet-box').isHidden()).toBe(true);
@@ -246,7 +246,7 @@ describe('a model', () => {
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
     await page.waitForSelector('#history a');
-    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models?name=claude-opus-5-5');
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models/claude-opus-5-5');
     expect(await page.locator('#name').innerText()).toBe('Claude Opus 5 5');
     expect(await page.locator('#rating').innerText()).toBe('1104');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
@@ -261,14 +261,14 @@ describe('a model', () => {
     expect(await page.locator('#graph circle').count()).toBe(4);
     expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated results, with its uncertainty');
     expect(await page.locator('#history a').count()).toBe(4);
-    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series?id=${fakeId(700)}`);
+    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series/${fakeId(700)}`);
     expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
-    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/match?id=${fakeId(102)}`);
+    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
     // Its single matches too, which are not rated: each opens its report.
     const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
     expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted As red +20', 'Lost v Scripted As red +20']);
-    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -277,7 +277,7 @@ describe('a model', () => {
 
   it('fits a phone, the graph scrolling in its own box', async () => {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    await page.goto(`${api.url}/models/claude-sonnet-5-5`);
     await page.waitForSelector('#history a');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
@@ -310,7 +310,7 @@ describe('a model', () => {
   });
 
   it('a player that has not played: its name and line, and no matches yet', async () => {
-    await page.goto(`${api.url}/models?name=${encodeURIComponent('openai/gpt-6-luna')}`);
+    await page.goto(`${api.url}/models/openai/gpt-6-luna`);
     await expect.poll(() => page.locator('#profile').isVisible()).toBe(true);
     expect(await page.locator('#name').innerText()).toBe('GPT-6 Luna');
     expect(await page.locator('#kicker').innerText()).toMatch(/^unranked$/i);
@@ -321,14 +321,14 @@ describe('a model', () => {
   });
 
   it('says so for an unknown model, for no name, and for a failed load', async () => {
-    await page.goto(`${api.url}/models?name=${encodeURIComponent('<b>nobody</b>')}`);
+    await page.goto(`${api.url}/models/${encodeURIComponent('<b>nobody</b>')}`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such model.');
     expect(await page.locator('#profile').isHidden()).toBe(true);
     await page.goto(`${api.url}/models`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No model named.');
     expect(await page.locator('#state a').getAttribute('href')).toBe('/');
     api.ratingsError = 'the database is asleep';
-    await page.goto(`${api.url}/models?name=scripted`);
+    await page.goto(`${api.url}/models/scripted`);
     await expect.poll(() => page.locator('#state [role="alert"]').innerText()).toBe('Could not load the model. the database is asleep');
     api.ratingsError = null;
     await page.locator('#state button').click();
@@ -339,7 +339,7 @@ describe('a model', () => {
 
 describe('a series', () => {
   it('opens from a model result and shows model and pair verdicts', async () => {
-    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.locator('#history a').first().click();
     await page.waitForSelector('#series:not([hidden])');
     expect(await page.locator('#headline').innerText()).toBe('claude-opus-5-5 v claude-sonnet-5-5 v gpt-x');
@@ -349,7 +349,7 @@ describe('a series', () => {
     expect(await page.locator('#pairs-rows tr').count()).toBe(3);
     expect(await page.locator('#pairs-rows tr').nth(1).innerText()).toContain('Not separated');
     expect(await page.locator('#pairs-rows tr').nth(2).locator('td').last().innerText()).toBe('No');
-    expect(await page.locator('#pairs-rows a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
+    expect(await page.locator('#pairs-rows a').first().getAttribute('href')).toBe('/models/claude-opus-5-5');
     expect(await page.locator('#file').getAttribute('href')).toBe(`/api/series/${fakeId(700)}/file`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -358,14 +358,14 @@ describe('a series', () => {
 
   it('fits a phone', async () => {
     await page.setViewportSize({ width: 390, height: 800 });
-    await page.goto(`${api.url}/series?id=${fakeId(700)}`);
+    await page.goto(`${api.url}/series/${fakeId(700)}`);
     await page.waitForSelector('#series:not([hidden])');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-series-mobile.png'), fullPage: true });
   });
 
   it('says so for an unknown series and for none named', async () => {
-    await page.goto(`${api.url}/series?id=nope`);
+    await page.goto(`${api.url}/series/nope`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such series.');
     await page.goto(`${api.url}/series`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No series named.');
@@ -382,11 +382,11 @@ describe('a match report', () => {
     await page.goto(`${api.url}/`);
     await page.locator('#results a').first().click();
     await page.waitForSelector('#notes li', { state: 'attached' });
-    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/match?id=${id}`);
+    expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/m/${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
     expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st claude opus 5 5 1000 to 1024 (+24)', '2nd claude sonnet 5 5 1000 to 982 (-18)']);
-    expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
+    expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models/claude-opus-5-5');
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
@@ -413,8 +413,9 @@ describe('a match report', () => {
 
   it('shows the box score and the bases\' hit points from the replay', async () => {
     api.replay = replay;
-    await page.goto(`${api.url}/match?id=${fakeId(107)}`);
+    await page.goto(`${api.url}/match?id=${fakeId(107)}`); // an old link: it moves to the match's path
     await page.waitForSelector('#box-rows tr');
+    expect(new URL(page.url()).pathname).toBe(`/m/${fakeId(107)}`);
     const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
     expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
     expect(rows[0][0]).toBe('red');
@@ -487,8 +488,8 @@ describe('a match report', () => {
     expect(await rows.nth(1).locator('.msg').innerText()).toBe('<b>Raiders</b> wait'); // a model's words stay text
     expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
     expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
-    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${a}&diff=1`); // what it changed
-    expect(await red.locator('.code a').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${b}`);
+    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/m/${id}/commit/0/${a}`); // what it changed
+    expect(await red.locator('.code a').getAttribute('href')).toBe(`/m/${id}/code/0/${b}`);
     // The house bot: no model, no repository.
     expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
@@ -515,18 +516,18 @@ describe('a match report', () => {
   });
 
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
-    await page.goto(`${api.url}/match?id=${fakeId(106)}`);
+    await page.goto(`${api.url}/m/${fakeId(106)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#box').isHidden()).toBe(true); // no replay to read: no box score
     expect(await page.locator('#headline').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
-    await page.goto(`${api.url}/match?id=${fakeId(104)}`);
+    await page.goto(`${api.url}/m/${fakeId(104)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#headline').innerText()).toBe('Failed');
     expect(await page.locator('#replay').isHidden()).toBe(true);
-    await page.goto(`${api.url}/match?id=${fakeId(108)}`);
+    await page.goto(`${api.url}/m/${fakeId(108)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#headline').innerText()).toBe('Running now');
     expect(await page.locator('#watchbox').isVisible()).toBe(true); // followed live in the small viewer
@@ -586,7 +587,7 @@ describe('a match report', () => {
   it('says so for no id and for a match that does not exist', async () => {
     await page.goto(`${api.url}/match`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No match named.');
-    await page.goto(`${api.url}/match?id=nosuchmatch000000`);
+    await page.goto(`${api.url}/m/nosuchmatch00000`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such match.');
     expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
     expect(await page.locator('#report').isHidden()).toBe(true);
@@ -601,12 +602,12 @@ describe("a side's code", () => {
       bots: { commit, path: 'bots', entries: [{ name: 'miner.ts', path: 'bots/miner.ts', type: 'file' }] },
       'bots/miner.ts': 'export function tick(): void {\n  // <img src=x onerror="window.__xss=1">\n}\n',
     };
-    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}`);
+    await page.goto(`${api.url}/m/${id}/code/0/${commit}`);
     await page.waitForSelector('#tree li');
     expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
     expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
     await page.locator('#tree a', { hasText: 'bots/' }).click();
-    await page.waitForURL(/path=bots$/);
+    await page.waitForURL(/\/bots$/);
     await page.waitForSelector('#tree li');
     expect(await page.locator('#crumbs').innerText()).toBe('repository / bots');
     await page.locator('#tree a').click();
@@ -633,7 +634,7 @@ describe("a side's code", () => {
       { path: 'old.ts', change: 'removed', adds: 0, dels: 1, hunks: [{ lines: [{ k: 'del', text: 'x', a: 1 }] }] },
       { path: 'art.png', change: 'added', adds: 0, dels: 0, hunks: [], note: 'not text' },
     ] } };
-    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&diff=1`);
+    await page.goto(`${api.url}/m/${id}/commit/0/${commit}`);
     await page.waitForSelector('.difffile');
     expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's commit");
     expect(await page.locator('#crumbs').isHidden()).toBe(true);
@@ -641,7 +642,7 @@ describe("a side's code", () => {
     expect(await page.locator('#diff > p.note').last().innerText()).toBe('2 more files changed, not shown here.');
     const files = page.locator('.difffile');
     expect(await files.locator('h2 a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual([
-      `/code?match=${id}&side=0&commit=${commit}&path=bots%2Fminer.ts`, `/code?match=${id}&side=0&commit=${parent}&path=old.ts`, `/code?match=${id}&side=0&commit=${commit}&path=art.png`,
+      `/m/${id}/code/0/${commit}/bots/miner.ts`, `/m/${id}/code/0/${parent}/old.ts`, `/m/${id}/code/0/${commit}/art.png`,
     ]);
     const first = files.first();
     expect(await first.locator('.change').innerText()).toMatch(/changed/i);
@@ -656,28 +657,28 @@ describe("a side's code", () => {
     expect(await files.nth(2).locator('.note').innerText()).toBe('Not shown: not text.');
     // The diff links to the code at its commit, and the code back to the diff.
     await expect.poll(() => page.locator('#commit').innerText()).toContain('Miners first');
-    expect(await page.locator('#commit a.what').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${commit}`);
+    expect(await page.locator('#commit a.what').getAttribute('href')).toBe(`/m/${id}/code/0/${commit}`);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-code-diff-desktop.png'), fullPage: true });
     api.code = { '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }] } };
     await page.locator('#commit a.what').click();
     await page.waitForSelector('#tree li');
-    await expect.poll(() => page.locator('#commit a.what').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${commit}&diff=1`);
+    await expect.poll(() => page.locator('#commit a.what').getAttribute('href')).toBe(`/m/${id}/commit/0/${commit}`);
     expect(errors).toEqual([]);
     // The start commit has no diff: say so, and offer its code.
-    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${parent}&diff=1`);
+    await page.goto(`${api.url}/m/${id}/commit/0/${parent}`);
     await page.waitForSelector('.state.bad');
     expect(await page.locator('#state p').innerText()).toBe('This commit cannot be shown: that is the commit the side started from.');
-    expect(await page.locator('#state a').first().getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${parent}`);
+    expect(await page.locator('#state a').first().getAttribute('href')).toBe(`/m/${id}/code/0/${parent}`);
   });
   it('says why it cannot show code', async () => {
-    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&path=nope.ts`);
+    await page.goto(`${api.url}/m/${id}/code/0/${commit}/nope.ts`);
     await page.waitForSelector('.state.bad');
     expect(await page.locator('#state').innerText()).toContain('This code cannot be shown: that is not in this commit.');
-    await page.goto(`${api.url}/code?match=${id}&side=0&commit=abc`);
+    await page.goto(`${api.url}/m/${id}/code/0/abc`);
     await page.waitForSelector('#state a');
     expect(await page.locator('#state p').innerText()).toBe('No code named.');
-    await page.goto(`${api.url}/code?match=${fakeId(999)}&side=0&commit=${commit}`);
+    await page.goto(`${api.url}/m/${fakeId(999)}/code/0/${commit}`);
     await expect.poll(() => page.locator('#state p').innerText()).toBe('No such match.');
   });
 });
@@ -747,7 +748,7 @@ describe('the admin fixtures desk', () => {
     const past = (await page.locator('#past li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
     expect(past[0]).toContain('the runner did not start: <b>503</b> FAILED');
     expect(past[1]).toContain('STARTED');
-    expect(await page.locator('#past a').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#past a').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#past a').count()).toBe(1);
     await page.screenshot({ path: join(root, 'out/app-admin-desktop.png'), fullPage: true });
 
@@ -769,7 +770,7 @@ describe('the admin fixtures desk', () => {
     const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
     expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
     expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Again$/);
-    expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // The commentator comes from the listed models, the rest of the catalogue after them.
     expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');
     await page.locator('#l-pick').selectOption('openai/gpt-5.5');
@@ -785,7 +786,7 @@ describe('the admin fixtures desk', () => {
     expect(await page.locator('#late-state').innerText()).toMatch(/Give the match's id/);
     await page.locator('#l-pick').selectOption('__other');
     await page.locator('#l-model').fill('lab/commentator');
-    await page.locator('#l-match').fill(`https://x.test/match?id=${fakeId(105)}`);
+    await page.locator('#l-match').fill(`https://x.test/m/${fakeId(105)}`);
     await page.locator('#late-go').click();
     await expect.poll(() => page.locator('#late-state').innerText()).toMatch(/Started with commentator/);
     expect(api.commentaryPosts[1]).toEqual({ id: fakeId(105), model: 'lab/commentator' });
@@ -969,7 +970,7 @@ describe('gallery', () => {
     const first = (await rowsOf('#matches').first().innerText()).replace(/\s+/g, ' ');
     expect(first).toMatch(/^Claude Opus 5 5 beat Claude Sonnet 5 5 faultline · 4,312 ticks · /);
     expect(await rowsOf('#matches').first().locator('.result b').innerText()).toBe('Claude Opus 5 5');
-    expect(await rowsOf('#matches').first().locator('.result').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await rowsOf('#matches').first().locator('.result').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(first).toMatch(/red Claude Opus 5 5 1st blue Claude Sonnet 5 5 2nd/);
     expect(first).not.toContain('$');
     expect(await rowsOf('#matches').first().locator('time').getAttribute('datetime')).toBe('2026-12-13T18:30:00.000Z');

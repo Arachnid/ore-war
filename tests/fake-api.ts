@@ -6,7 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { MOVED, pagePath } from '../cloud/src/routes';
+import { movedTo, pagePath } from '../cloud/src/routes';
 import type { AgentsPage, CodeDiff, CodeTree, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
 import type { Fleet } from '../src/harness/repo';
@@ -383,7 +383,8 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html', '/match.html');
-    if (MOVED[path]) { res.writeHead(301, { location: MOVED[path] }); res.end(); return; }
+    const moved = movedTo(path, url.searchParams);
+    if (moved) { res.writeHead(301, { location: moved }); res.end(); return; }
     // A page's address without .html, as the assets serve it.
     const file = resolve(root, '.' + (/^\/[a-z-]+$/.test(to) && existsSync(resolve(root, `.${to}.html`)) ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }

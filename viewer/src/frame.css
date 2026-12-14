@@ -108,14 +108,17 @@ body.drawers #top { position: absolute; top: 8px; left: 50%; transform: translat
 body.drawers #top #factions { flex-wrap: wrap; justify-content: center; }
 body.drawers .faction { min-width: 180px; background: rgba(18, 21, 26, 0.92); }
 body.drawers #minimap { position: absolute; left: 8px; bottom: 8px; background: #101317; border: 1px solid var(--edge-hi); border-radius: 3px; }
-body.drawers #panel, body.drawers #feed { display: none; position: absolute; right: 8px; overflow: auto; padding: 8px 10px; background: rgba(16, 19, 23, 0.96); border: 1px solid var(--edge-hi); border-radius: 3px; }
+body.drawers #panel, body.drawers #feed, body.drawers #radio { display: none; position: absolute; right: 8px; overflow: auto; padding: 8px 10px; background: rgba(16, 19, 23, 0.96); border: 1px solid var(--edge-hi); border-radius: 3px; }
 body.drawers #panel { top: 76px; width: min(440px, calc(100% - 16px)); max-height: calc(100% - 84px); }
 body.drawers #panel .cols { grid-template-columns: minmax(0, 1fr); gap: 8px; }
 body.drawers.chosen #panel, body.drawers.show-help #panel { display: block; }
 body.drawers #feed { bottom: 8px; width: min(340px, calc(100% - 16px)); max-height: min(320px, 45%); }
 body.drawers.show-feed #feed { display: block; }
-body.drawers.show-feed.chosen #panel, body.drawers.show-feed.show-help #panel { max-height: calc(55% - 92px); }
-#feed-toggle.on, #help-toggle.on { background: var(--accent) !important; color: #111 !important; border-color: var(--accent) !important; font-weight: 700; }
+body.drawers #radio { bottom: 8px; width: min(460px, calc(100% - 16px)); max-height: min(320px, 45%); }
+body.drawers.show-radio #radio { display: block; }
+body.drawers.show-feed.chosen #panel, body.drawers.show-feed.show-help #panel,
+body.drawers.show-radio.chosen #panel, body.drawers.show-radio.show-help #panel { max-height: calc(55% - 92px); }
+#feed-toggle.on, #radio-toggle.on, #help-toggle.on { background: var(--accent) !important; color: #111 !important; border-color: var(--accent) !important; font-weight: 700; }
 body.drawers #resim { left: 196px; }
 /* The notes panel sits on the left: the minimap goes under it. */
 body.drawers #notes:not([hidden]) ~ #overlay #minimap { display: none; }
@@ -139,6 +142,6 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body.drawers #tick { white-space: nowrap; font-size: 12px; }
   body.drawers #resim { left: 8px; }
   body.drawers #panel { top: auto; bottom: 0; right: 0; width: 100%; max-height: 55%; border-radius: 0; }
-  body.drawers #feed { right: 0; bottom: 0; width: 100%; border-radius: 0; }
+  body.drawers #feed, body.drawers #radio { right: 0; bottom: 0; width: 100%; border-radius: 0; }
   #notes, #agents { width: 100% !important; }
 }

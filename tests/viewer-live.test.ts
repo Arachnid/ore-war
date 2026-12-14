@@ -47,7 +47,7 @@ function picture(model: ReplayModel, timeline: readonly unknown[], feed: AgentFe
     length: n, end: model.replay.end ?? null, events: model.events, texts: model.events.map((e) => model.eventText(e)),
     frames: frames.map((f) => ({
       f, tick: model.tickOf(f), units: model.units(f), wrecks: model.wrecks(f), deposits: model.deposits(f), standing: model.standing(f), at: model.eventsAt(f),
-      radio: ids.slice(0, 12).map((id) => model.recentRadio(id, f, 7)), lines: ids.slice(0, 12).map((id) => model.recentLines(id, f, 7)),
+      radio: model.radioLog(f, 20), lines: ids.slice(0, 12).map((id) => model.recentLines(id, f, 7)),
     })),
     known: ids.map((id) => model.known(id)), designs: model.replay.designs.map((d) => model.design(d.id)?.name),
     timeline,

@@ -1,26 +1,16 @@
-// One side's code at a commit of its match branch, read-only, at /code?match=&side=&commit=&path=: a folder lists
-// its files and folders, a file is shown highlighted with line numbers. With &diff=1 it shows what the commit changed
-// instead, linking on to the code at that commit. Everything here was written by a model: it goes on the page as
+// One side's code at a commit of its match branch, read-only, at /m/<id>/code/<side>/<commit>[/<path>]: a folder
+// lists its files and folders, a file is shown highlighted with line numbers. At /m/<id>/commit/<side>/<commit> it
+// shows what the commit changed instead, linking on to the code at that commit. Everything here was written by a model: it goes on the page as
 // text, never as HTML.
 import './fonts';
 import './app.css';
 import './code.css';
+import { codeAddressOf, type CodeAddress } from '../../../src/pages';
 import { agentsPath, codePagePath, codePath, diffPagePath, diffPath, type AgentsPage, type CodeDiff, type CodeTree, type FileDiff } from '../../../src/server/api';
 import { ApiError, ROUTES, getMatch, type MatchInfo } from './api';
 import { $, h } from './dom';
 import { highlightLines, nodesOf } from './highlight';
 import { loadModelNames, modelLabel } from './names';
-
-const COMMIT = /^[0-9a-f]{40}$/;
-
-export interface CodeAddress { match: string; side: number; commit: string; path: string; diff: boolean }
-
-/** What the address asks for, or null when it does not name a match, a side and a whole commit. */
-export function addressOf(query: URLSearchParams): CodeAddress | null {
-  const match = query.get('match') ?? '', side = Number(query.get('side')), commit = query.get('commit') ?? '', path = (query.get('path') ?? '').replace(/^\/+|\/+$/g, '');
-  if (!/^[a-z0-9]{16}$/.test(match) || !Number.isInteger(side) || side < 0 || !COMMIT.test(commit)) return null;
-  return { match, side, commit, path, diff: query.get('diff') === '1' };
-}
 
 /** The folders above a path, each a link: the top of the repository first. */
 function crumbs(a: CodeAddress, isFile: boolean): HTMLElement[] {
@@ -87,7 +77,7 @@ function showDiff(a: CodeAddress, d: CodeDiff): void {
 }
 
 async function load(): Promise<void> {
-  const state = $('state'), a = addressOf(new URLSearchParams(location.search));
+  const state = $('state'), a = codeAddressOf(location.pathname);
   const back = h('a', { class: 'button', href: ROUTES.gallery }, 'See all matches');
   if (!a) { state.replaceChildren(h('p', {}, 'No code named.'), back); return; }
   try {

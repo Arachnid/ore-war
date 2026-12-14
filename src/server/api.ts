@@ -127,7 +127,7 @@ export const adminFixturePath = (id: string): string => `${ADMIN_FIXTURES_PATH}/
 export interface StopReply { ok: true }
 export type ApiError = ErrorReply;
 
-export const watchPath = (id: string): string => `/m/${id}`;
+export const watchPath = (id: string): string => `/m/${id}`; // the match's page: src/pages.ts matchPagePath
 export const matchPath = (id: string): string => `/api/matches/${id}`;
 export const replayPath = (id: string): string => `/api/matches/${id}/replay`;
 /** `GET` answers the notes file (src/commentary/notes.ts) as JSON; 404 when the match has none. */
@@ -144,13 +144,10 @@ export const agentsPath = (id: string): string => `/api/matches/${id}/agents`;
 /** `GET ?commit=&path=`: a file of a side's repository at a commit of its match branch (text), or with no path (or a
  *  folder's) a CodeTree. Read-only: the repositories themselves stay private. */
 export const codePath = (id: string, faction: number): string => `/api/matches/${id}/code/${faction}`;
-/** The page that shows a side's code at a commit. */
-export const codePagePath = (id: string, faction: number, commit: string, path = ''): string =>
-  `/code?match=${id}&side=${faction}&commit=${commit}${path ? `&path=${encodeURIComponent(path)}` : ''}`;
 /** `GET ?commit=`: a CodeDiff, what a commit made since the match began changed from the one before it. */
 export const diffPath = (id: string, faction: number): string => `/api/matches/${id}/diff/${faction}`;
-/** The page that shows what a side's commit changed; it links on to the code at that commit. */
-export const diffPagePath = (id: string, faction: number, commit: string): string => `/code?match=${id}&side=${faction}&commit=${commit}&diff=1`;
+/** The pages that show a side's code at a commit and what a commit changed: src/pages.ts. */
+export { codePagePath, diffPagePath } from '../pages';
 
 /** A commit on a side's match branch. `at`: when it was committed (ms since 1970). */
 export interface RepoCommit { hash: string; message: string; at: number }

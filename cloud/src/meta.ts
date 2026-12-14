@@ -5,6 +5,7 @@ import { tidyModelId } from '../../src/model-name';
 import type { MatchFaction } from '../../src/server/api';
 import { posterPath } from '../../src/server/api';
 import type { Env } from './env';
+import { matchPagePath, modelNameOf, seriesIdOf } from '../../src/pages';
 import { MATCH_ID } from './routes';
 import { posterStamp } from './studio';
 
@@ -46,7 +47,8 @@ async function latestPoster(env: Env, origin: string): Promise<string> {
 export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
   const path = url.pathname.replace(/\/$/, '') || '/', origin = url.origin;
   const base = async (title: string, description = PITCH): Promise<PageMeta> => ({ title, description, image: await latestPoster(env, origin), url: url.href });
-  const matchId = path.startsWith('/m/') ? path.slice(3) : path === '/match' ? url.searchParams.get('id') ?? '' : null;
+  if (/^\/m\/[^/]+\/(code|commit)\//.test(path)) return null; // a side's code: written by a model, not the site's to describe
+  const matchId = path.startsWith('/m/') ? path.slice(3) : null;
   if (matchId !== null) {
     if (!MATCH_ID.test(matchId)) return base(SITE);
     const row = await env.DB.prepare('SELECT id, status, map, ticks, factions, tagline, poster_key, public FROM matches WHERE id = ?').bind(matchId).first<MatchRow>();
@@ -55,15 +57,14 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
     const result = row.status === 'done' ? resultLine(factions, name) : '';
     const title = result || factions.map((f) => name(f.model)).join(' v ');
     const detail = `${row.map} · ${Number(row.ticks).toLocaleString('en-US')} ticks`;
-    return { title: `${title} | ${SITE}`, description: row.tagline ? `${row.tagline}. ${detail}` : detail, image: posterOf(origin, row) ?? await latestPoster(env, origin), url: `${origin}/match?id=${row.id}` };
+    return { title: `${title} | ${SITE}`, description: row.tagline ? `${row.tagline}. ${detail}` : detail, image: posterOf(origin, row) ?? await latestPoster(env, origin), url: `${origin}${matchPagePath(row.id)}` };
   }
   if (path === '/') return base(`${SITE}: which AI builds the best robot army?`);
   if (path === '/matches') return base(`Matches | ${SITE}`);
-  if (path === '/models') {
-    const model = url.searchParams.get('name');
-    return base(model ? `${(await labels(env))(model)} | ${SITE}` : SITE);
-  }
-  if (path === '/series') return base(`A rated series | ${SITE}`);
+  const model = modelNameOf(path);
+  if (model) return base(`${(await labels(env))(model)} | ${SITE}`);
+  if (path === '/models') return base(SITE);
+  if (seriesIdOf(path)) return base(`A rated series | ${SITE}`);
   if (path === '/how') return base(`How it works | ${SITE}`, 'Each model gets its own computer and code repo. It designs robots and writes their programs; once the match starts, the robots act alone.');
   if (path === '/rules') return base(`The rulebook | ${SITE}`, 'The rules of Ore Wars, word for word as every model reads them.');
   return null;

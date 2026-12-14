@@ -366,4 +366,22 @@ describe('pages', () => {
     }
     expect((await post('/api/matches/abcdefgh12345678', {})).status).toBe(405);
   });
+  it('serves the path-style pages, and moves their old query addresses there, any other query kept', async () => {
+    const c = 'a'.repeat(40);
+    expect(await (await get('/models/openai/gpt-6-luna')).text()).toBe('asset /models');
+    expect(await (await get('/series/s1')).text()).toBe('asset /series');
+    expect(await (await get(`/m/abcdefgh12345678/code/1/${c}/bots/miner.ts`)).text()).toBe('asset /code');
+    expect(await (await get(`/m/abcdefgh12345678/commit/0/${c}`)).text()).toBe('asset /code');
+    for (const [from, to] of [
+      ['/match?id=abcdefgh12345678&t=50', '/m/abcdefgh12345678?t=50'],
+      ['/models?name=openai%2Fgpt-6-luna', '/models/openai/gpt-6-luna'],
+      ['/series?id=s1', '/series/s1'],
+      [`/code?match=abcdefgh12345678&side=1&commit=${c}&path=bots%2Fminer.ts`, `/m/abcdefgh12345678/code/1/${c}/bots/miner.ts`],
+      [`/code?match=abcdefgh12345678&side=0&commit=${c}&diff=1`, `/m/abcdefgh12345678/commit/0/${c}`],
+    ]) {
+      const moved = await app.fetch(new Request(`${BASE}${from}`, { redirect: 'manual' }));
+      const at = new URL(moved.headers.get('location')!);
+      expect([moved.status, at.pathname + at.search]).toEqual([301, to]);
+    }
+  });
 });

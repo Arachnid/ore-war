@@ -15,7 +15,7 @@ import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
-import { MATCH_ID as ID, MOVED, canonicalUrl, pagePath } from './routes';
+import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
@@ -601,7 +601,8 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
-  if (MOVED[path]) return Response.redirect(new URL(MOVED[path], url).href, 301);
+  const moved = movedTo(path, url.searchParams);
+  if (moved) return Response.redirect(new URL(moved, url).href, 301);
   // The assets serve index.html at `/` (and redirect `/index.html` there), home.html at `/home`, and the other
   // pages under their own names (`/matches`, `/new`).
   const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/home');

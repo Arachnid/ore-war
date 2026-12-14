@@ -13,7 +13,7 @@ import { mapNamed } from './random-map';
 
 /** The map files' index, fetched once, for the rows that have no poster yet. */
 let mapIndex: Promise<MapIndex | null> | null = null;
-const maps = (): Promise<MapIndex | null> => (mapIndex ??= fetch(new URL('maps/index.json', document.baseURI)).then((r) => (r.ok ? r.json() as Promise<MapIndex> : null)).catch(() => null));
+const maps = (): Promise<MapIndex | null> => (mapIndex ??= fetch('/maps/index.json').then((r) => (r.ok ? r.json() as Promise<MapIndex> : null)).catch(() => null));
 
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
 const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';

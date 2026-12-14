@@ -77,11 +77,12 @@
   #hud { display: grid; grid-template-columns: 176px minmax(0, 1fr) minmax(220px, 300px); gap: 8px; height: 204px; padding: 8px 10px; background: linear-gradient(var(--bar), #14171c); border-top: 1px solid var(--edge); }
   #hud > * { background: #101317; border: 1px solid var(--edge); border-radius: 3px; min-height: 0; }
   #minimap { width: 176px; height: 178px; align-self: start; cursor: pointer; image-rendering: pixelated; }
+  #radio { display: none; }
   #panel, #feed { overflow: auto; padding: 8px 10px; }
   #panel h2 { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; font-size: 15px; }
   #panel h2 .swatch { width: 12px; height: 12px; background: var(--c); border: 1px solid #000; }
   #panel h2 small { color: var(--dim); font-weight: 400; font-size: 12px; }
-  #panel .cols { display: grid; grid-template-columns: minmax(170px, 210px) minmax(230px, 1.2fr) minmax(0, 1fr); gap: 14px; }
+  #panel .cols { display: grid; grid-template-columns: minmax(170px, 210px) minmax(0, 1fr); gap: 14px; }
   #panel .parts { color: var(--dim); font-size: 12px; margin: -3px 0 6px; }
   #panel h2 .source { margin: 0 0 0 auto; font-size: 12px; font-weight: 400; }
   #panel h3, #feed h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
@@ -98,6 +99,17 @@
   #panel button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; padding: 2px 8px; cursor: pointer; margin-top: 6px; }
   #feed li { padding: 1px 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #feed li:hover { color: var(--accent); }
+  #radio h3 { margin: 0 0 4px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
+  #radio ul { list-style: none; margin: 0; padding: 0; }
+  #radio li { padding: 1px 0; cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #radio li:hover { color: var(--accent); }
+  #radio li.picked { background: rgba(255, 255, 255, 0.06); }
+  #radio li .t { color: var(--dim); display: inline-block; min-width: 3.6em; }
+  #radio li i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--c); }
+  #radio li .w { color: var(--dim); }
+  #radio li .clash { color: #fca5a5; }
+  #radio li .heard { font-weight: 600; margin-right: 5px; }
+  #radio .hint { color: var(--dim); }
   #feed li i { display: inline-block; width: 8px; height: 8px; margin-right: 6px; background: var(--c); }
 
   #panel h2 .inspect { margin: 0 0 0 6px; font-size: 12px; font-weight: 400; }
@@ -180,6 +192,7 @@
     <canvas id="minimap" width="176" height="178" aria-label="Minimap"></canvas>
     <section id="panel"></section>
     <section id="feed"></section>
+    <section id="radio"></section>
   </footer>
 </div>
 <dialog id="source"><header><span id="source-title"></span><button id="source-close">Close</button></header><pre id="source-text"></pre></dialog>
