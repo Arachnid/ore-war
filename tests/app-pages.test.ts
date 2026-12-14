@@ -6,7 +6,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { RULES } from '../src/config';
-import { cannedMatches, cannedPlayers, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -1024,6 +1024,30 @@ describe('new match form', () => {
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts[0].map).toBe('random-3p-17-frost-caves');
     expect(api.posts[0].factions).toHaveLength(3);
+    expect(errors).toEqual([]);
+  });
+
+  it('suggests pairs to play, and fills the factions from one', async () => {
+    await openForm();
+    await page.waitForSelector('#suggest:not([hidden])');
+    const items = (await page.locator('#suggestions li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(items[0]).toBe('GPT-5.5 v Claude Sonnet 5.5 form 1000 v form 1000 Never met · Close on form Use');
+    expect(items[1]).toMatch(/^Claude Opus 5\.5 v GPT-5\.5 rated 1080 v form 1010 Close on form · Met 2 times: 1-1 Use$/);
+    await page.locator('#maps input[value="ridge-four"]').check();
+    await page.locator('#add-faction').click();
+    await page.getByRole('button', { name: 'Use GPT-5.5 v Claude Sonnet 5.5' }).click();
+    expect(await page.locator('fieldset.faction').count()).toBe(2);
+    expect(await faction(1).locator('[data-f="pick"]').inputValue()).toBe('openai/gpt-5.5');
+    expect(await faction(2).locator('[data-f="adapter"]').inputValue()).toBe('devbox');
+    expect(await faction(2).locator('[data-f="pick"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.posts[0]).toMatchObject({ map: 'ridge-four', factions: [{ name: 'red', adapter: 'devbox', model: 'openai/gpt-5.5' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }] });
+    // None to give: the section stays away.
+    api.suggestions = [];
+    await openForm();
+    await page.waitForTimeout(300);
+    expect(await page.locator('#suggest').isHidden()).toBe(true);
     expect(errors).toEqual([]);
   });
 

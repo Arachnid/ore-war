@@ -3,6 +3,7 @@ import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMa
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
+import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
@@ -286,6 +287,18 @@ async function ratings(env: Env): Promise<Standings> {
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
 
+/** `GET /api/admin/suggestions` (the admin only): pairs of enabled players worth a match next (src/server/suggest.ts),
+ *  from every finished match's places and the rated table. */
+async function suggestions(env: Env): Promise<Response> {
+  const [players, done] = await env.DB.batch<{ model: string; label: string } & { id: string; finished: number; factions: string }>([
+    env.DB.prepare('SELECT model, label FROM players WHERE enabled = 1 ORDER BY model'),
+    env.DB.prepare("SELECT id, finished, factions FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
+  ]);
+  const history = done.results.map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] }));
+  const page: SuggestionsPage = { suggestions: suggestMatches(players.results, history, (await ratings(env)).rated.table, Date.now()) };
+  return json(page);
+}
+
 async function ratingsApi(request: Request, env: Env, path: string): Promise<Response> {
   if (path !== '/api/ratings' && path !== '/api/ratings/model') return fail(404, 'not found');
   if (request.method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
@@ -406,6 +419,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'POST' && method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
     if (!ID.test(after[1])) return fail(404, 'no such match');
     return asAdmin(request, env, () => afterword(request, env, after[1]));
+  }
+  if (path === ADMIN_SUGGESTIONS_PATH) {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return asAdmin(request, env, () => suggestions(env));
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
