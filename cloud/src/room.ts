@@ -18,6 +18,7 @@ import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
+import { HARNESS } from '../../src/config';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
 export interface RoomInit {
@@ -86,6 +87,15 @@ function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
+/**
+ * Time a match with dev boxes gets beyond the wall-clock limit: a new player's setup turn before it and the debriefs
+ * after it run outside the ticks, and 30 wake-ups of up to 180 s each already fill 90 minutes. Given to every
+ * dev-box match, since which player is new is known only once its box has booted.
+ */
+export function devBoxAllowanceMs(request: Pick<MatchRequest, 'factions'>): number {
+  return request.factions.some((f) => f.adapter === 'devbox') ? HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs : 0;
+}
+
 export class MatchRoom extends DurableObject<Env> {
   private meta: Meta | undefined;
   private readonly sql: SqlStorage;
@@ -130,7 +140,7 @@ export class MatchRoom extends DurableObject<Env> {
     const players = request.factions.filter((f) => f.adapter === 'devbox').map((f) => repoName(f.model ?? ''));
     if (new Set(players).size < players.length) return { ok: false, status: 400, error: 'a dev-box player can play only one faction in a match' };
     this.meta = {
-      id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs,
+      id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs + devBoxAllowanceMs(request),
       map: request.map, seed: request.seed, tickCap: request.rules?.tickCap ?? null, public: init.public,
       factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
       state: 'starting', phase: 'starting', tick: 0, spend: null, spendUsd: null,

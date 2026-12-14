@@ -4,6 +4,7 @@ import { Container } from '@cloudflare/containers';
 import { AI_HOST, AI_URL, aiFetch } from './ai';
 import { BOX_HOST, boxFetch } from './devbox';
 import { limitsOf, type Env } from './env';
+import { HARNESS } from '../../src/config';
 import type { RunnerTarget } from './runner';
 
 export const RUNNER_PORT = 8080;
@@ -21,7 +22,8 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
     // The room destroys the Container when the match is over. `sleepAfter` and the deadline set at boot are the
     // backstops if it never does. `sleepAfter` alone is not enough: a request in flight that never ends holds it off.
     const limits = limitsOf(env);
-    const lifeS = Math.ceil((limits.wallClockMs + limits.stopGraceMs) / 1000) + 600;
+    // The room's deadline can be later by a dev-box match's allowance for its setup turn and debriefs.
+    const lifeS = Math.ceil((limits.wallClockMs + limits.stopGraceMs + HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs) / 1000) + 600;
     super(ctx, env, { sleepAfter: lifeS });
     this.lifeS = lifeS;
   }
