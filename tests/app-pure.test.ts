@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
@@ -14,7 +14,7 @@ import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/a
 import type { Fixture } from '../src/server/api';
 import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
-import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
+import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
 import { partTiles } from '../viewer/src/app/parts';
@@ -151,6 +151,12 @@ describe('setup form validation', () => {
     for (const bad of ['', '0', '-1', '50.01', '5.555', 'five', '1e2']) expect(fields(form({ factions: model, spendCapUsd: bad })), bad).toEqual(['spendCapUsd']);
     for (const ok of ['0.5', '5', '50', '12.25']) expect(fields(form({ factions: model, spendCapUsd: ok })), ok).toEqual([]);
     expect(fields(form({ spendCapUsd: 'nonsense' }))).toEqual([]); // no model plays, so nothing is spent
+    // Held to the gateway's own cap per match, where that is lower.
+    const capped = validate(form({ factions: model, spendCapUsd: '12.25' }), maps, { maxSpendUsd: 12 });
+    expect(capped.map((e) => e.field)).toEqual(['spendCapUsd']);
+    expect(capped[0].message).toMatch(/no more than 12, the AI Gateway's own cap per match, for example 5\./);
+    expect(validate(form({ factions: model, spendCapUsd: '12' }), maps, { maxSpendUsd: 12 })).toEqual([]);
+    expect(validate(form({ factions: model, spendCapUsd: '50' }), maps, { maxSpendUsd: 80 })).toEqual([]);
     for (const bad of ['-1', '1.5', 'x', '4294967296']) expect(fields(form({ seed: bad })), bad).toEqual(['seed']);
     expect(fields(form({ seed: '4294967295' }))).toEqual([]);
     expect(LIMITS.maxTicks).toBe(9000);
@@ -216,26 +222,13 @@ describe('building the request', () => {
   });
 });
 
-describe('the cost estimate', () => {
-  it('counts wake-ups and prices known models', () => {
-    const e = estimate(3000, ['anthropic/claude-opus-5.5', 'gpt-x', 'gpt-x']);
-    expect(e.wakes).toBe(30);
-    expect(e.output).toEqual([{ model: 'anthropic/claude-opus-5.5', usd: ((30 * 12000 + 60000) * 20) / 1e6 }]);
-    expect(e.unpriced).toEqual(['gpt-x']);
-    expect(estimate(250, []).wakes).toBe(3);
-  });
-  it('says it in plain words', () => {
-    expect(estimateNote(3000, [])).toEqual(['Scripted factions call no model, so this match costs nothing.']);
-    const note = estimateNote(9000, ['anthropic/claude-sonnet-5.5', 'gpt-x']).join('\n');
-    expect(note).toContain('90 wake-ups');
-    expect(note).toContain('anthropic/claude-sonnet-5.5: at most about $11.40 of output');
-    expect(note).toContain('No list price is built in for gpt-x');
-    expect(note).toContain('stops at the next wake-up');
-  });
-});
-
 describe('the API client', () => {
   const answer = (status: number, body: unknown) => async () => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status });
+  it("reads the gateway's cap per match, and null when there is none", async () => {
+    expect(await gatewayMatchCap(answer(200, { matchUsd: 12 }))).toBe(12);
+    expect(await gatewayMatchCap(answer(200, { matchUsd: null, error: 'no token' }))).toBeNull();
+    expect(await gatewayMatchCap(answer(200, { matchUsd: 0 }))).toBeNull();
+  });
   it('keeps the watch address on this site', () => {
     expect(ROUTES.watch('abcdefgh12345678')).toBe('/m/abcdefgh12345678');
     expect([matchPath('abc'), replayPath('abc')]).toEqual(['/api/matches/abc', '/api/matches/abc/replay']);
@@ -661,7 +654,7 @@ describe('how it works and the rulebook', () => {
     expect(tiles.map((t) => t.name)).toEqual(PART_NAMES);
     const by = Object.fromEntries(tiles.map((t) => [t.name, t]));
     expect(by.weapon.levels).toEqual([
-      { level: 1, stat: 'range 2, 5 dmg', ore: 35, crystal: 0 }, { level: 2, stat: 'range 3, 5 dmg', ore: 60, crystal: 0 }, { level: 3, stat: 'range 3, 12 dmg', ore: 70, crystal: 50 },
+      { level: 1, stat: 'range 2, 5 dmg', ore: 35, crystal: 0 }, { level: 2, stat: 'range 3, 5 dmg', ore: 60, crystal: 0 }, { level: 3, stat: 'range 3, 7 dmg', ore: 70, crystal: 50 },
     ]);
     expect(by.antenna.levels).toEqual([{ level: 1, stat: 'the whole map', ore: 10, crystal: 0 }]);
     expect(by.hitch.levels.map((l) => l.stat)).toEqual(['tows one wreck']);

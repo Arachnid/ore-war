@@ -83,6 +83,8 @@ export class Runner {
   private boxStart: ({ commit: string; setup: PrepFile } | undefined)[] = [];
   /** What a faction is told at its first wake-up after its setup turn. */
   private setupOver: (string | undefined)[] = [];
+  /** The rules a new player's setup turn was sent, in the same harness session as its match. */
+  private setupRules: (string | undefined)[] = [];
   /** Setup turns, written into the replay after its header. */
   private setupLines: SetupLine[] = [];
   private secrets: string[] = [];
@@ -302,6 +304,8 @@ export class Runner {
     };
     const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
     this.log(`match ${this.id}: ${f.name}: setup turn ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
+    // The match's first wake-up then sends only what differs, as long as the session got the rules at all.
+    if (r.transcript?.length) this.setupRules[i] = rules;
     let error = r.error ? this.scrub(r.error).slice(0, 300) : undefined;
     try {
       const made = await readHead(box.head!);
@@ -313,7 +317,7 @@ export class Runner {
     }
     // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
     const at = this.boxStart[i]?.commit ?? box.commit;
-    this.setupOver[i] = `Your setup turn is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and wake_on, with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
+    this.setupOver[i] = `Your setup turn is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
     this.setupLines.push({ k: 'setup', faction: i, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
@@ -329,7 +333,7 @@ export class Runner {
       ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
         const opening = this.setupOver[i];
-        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}) });
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}), ...(this.setupRules[i] !== undefined ? { rulesSeen: this.setupRules[i] } : {}) });
         this.boxAgents.push({ agent, faction: i, setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },

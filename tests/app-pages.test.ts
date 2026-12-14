@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -66,6 +66,7 @@ const summary = () => page.locator('#errors-list li').allInnerTexts();
 describe('home', () => {
   it('shows the standings best first, what is on air, and the latest results with the winner in bold', async () => {
     api.pageSize = 24;
+    api.matches[0].posterUrl = `/api/matches/${fakeId(107)}/poster?v=1`;
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
@@ -88,7 +89,7 @@ describe('home', () => {
     expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 tick 1,200 / 6,000 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
     expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
-    // The match of the day leads the page, above the standings: the newest finished match, its map drawn.
+    // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
     expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
@@ -128,17 +129,20 @@ describe('home', () => {
     expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
   });
 
-  it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
+  it('plays the match of the day, muted, over its voxel overview: its video, else the small viewer; the picture alone for less motion', async () => {
     const id = fakeId(107);
+    api.matches[0].posterUrl = `/api/matches/${id}/poster?v=1`;
     // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
     let frames = 0;
     await page.route(/\/m\/[^/?]+\?frame=small$/, (r) => { frames++; return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>small</title>' }); });
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#motd-play iframe');
     expect(await page.locator('#motd-play iframe').getAttribute('src')).toBe(`/m/${id}?frame=small`);
-    // See-through until the viewer says it is ready; the map is beneath it.
+    // See-through until the viewer says it is ready; beneath it the voxel overview of the map, never the map drawn flat.
     expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    expect(await page.locator('#motd-still').evaluate((i: HTMLImageElement) => i.src)).toBe(`${api.url}/api/matches/${id}/poster?v=1&view=overview`);
+    expect(await page.locator('#motd canvas').count()).toBe(0);
     const small = page.frameLocator('#motd-play iframe').locator('title');
     await small.evaluate(() => window.parent.postMessage({ oreWar: 'ready', mode: 'commentary', cut: true }, location.origin));
     await expect.poll(() => page.locator('#motd-play').getAttribute('class')).not.toContain('waiting');
@@ -161,10 +165,17 @@ describe('home', () => {
     expect(await video.getAttribute('src')).toBe(`/api/matches/${id}/video.mp4`);
     expect(await video.evaluate((v) => [(v as HTMLVideoElement).muted, (v as HTMLVideoElement).autoplay, (v as HTMLVideoElement).loop])).toEqual([true, true, true]);
     expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/m/${id}`);
-    // A video that fails is taken away, and the map stays.
+    // A video that fails is taken away, and the picture stays.
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
     expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+
+    // A match with no overview shows its poster instead.
+    await page.route(/view=overview/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-still').evaluate((i: HTMLImageElement) => i.src)).toBe(`${api.url}/api/matches/${id}/poster?v=1`);
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    await page.unroute(/view=overview/);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${api.url}/`);
@@ -1194,12 +1205,25 @@ describe('new match form', () => {
   it('updates the cost note as the form changes', async () => {
     await openForm();
     const note = () => page.locator('#estimate').innerText();
-    expect(await note()).toMatch(/40 wake-ups[\s\S]*anthropic\/claude-sonnet-5\.5: at most about \$5\.40 of output/);
-    await page.locator('#tick-cap').fill('9000');
-    expect(await note()).toMatch(/90 wake-ups[\s\S]*\$11\.40/);
+    expect(await note()).toMatch(/^anthropic\/claude-sonnet-5\.5: likely \$0\.81 to \$2\.70, at most about \$8\.61\./);
+    expect(await note()).toMatch(/The match: likely \$0\.81 to \$2\.70, at most about \$5\.00, where the spend cap stops it/);
+    expect(await note()).toMatch(/first match also has its setup turn: likely/);
+    await page.locator('#spend-cap').fill('20');
+    expect(await note()).not.toMatch(/spend cap stops it/);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
-    expect(await note()).toBe('Scripted factions call no model, so this match costs nothing.');
+    expect(await note()).toBe('Scripted factions call no model, so the match costs nothing.');
     expect(await page.locator('#spend-cap').isDisabled()).toBe(true);
+  });
+
+  it("holds the spend cap to the gateway's own cap per match, and starts at it", async () => {
+    api.gatewayCap = 12;
+    await openForm();
+    await expect.poll(() => page.locator('#spend-cap').inputValue()).toBe('12');
+    expect(await page.locator('#spend-cap-hint').innerText()).toMatch(/At most 12: the AI Gateway refuses/);
+    expect(await page.locator('#estimate').innerText()).not.toMatch(/spend cap stops it/); // a lone Sonnet side fits under $12
+    await page.locator('#spend-cap').fill('20');
+    await page.locator('#start').click();
+    expect(await page.locator('#spend-cap-error').innerText()).toMatch(/no more than 12, the AI Gateway's own cap per match/);
   });
 
   it('starts a match: posts exactly the request and keeps the stop token', async () => {
@@ -1306,7 +1330,7 @@ describe('new match form', () => {
     expect(await page.locator('#c-pick optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Frontier', 'Mid', 'Other catalogue models']);
     expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
     expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
-    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is counted apart from the match: one session of at most 200 tool calls/);
+    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary by anthropic\/claude-opus-5\.5: likely \$\d+\.\d\d to \$\d+\.\d\d, at most \$5\.00 \(its spending limit\)/);
 
     // What is wrong with it, by field.
     await page.locator('#c-pick').selectOption('__other');

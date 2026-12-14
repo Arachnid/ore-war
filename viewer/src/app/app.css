@@ -130,7 +130,6 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--ba
 .motd { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; margin-bottom: 40px; }
 .motd > * { flex: 1 1 420px; min-width: 0; }
 .motd .pic { display: grid; place-items: center; background: #1b1f24; aspect-ratio: 16 / 9; }
-.motd canvas { max-width: 100%; max-height: 100%; image-rendering: pixelated; }
 .motd h2 { font-size: 44px; line-height: 1.02; letter-spacing: -0.02em; overflow-wrap: anywhere; }
 .motd h2 a { text-decoration: none; }
 .motd .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 16px 0 0; }
@@ -277,7 +276,7 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
    It stays see-through until it is ready, so one that cannot play leaves the map. */
 .motd .stage { position: relative; aspect-ratio: 16 / 9; background: #1b1f24; overflow: hidden; }
 .motd .stage .pic { position: absolute; inset: 0; aspect-ratio: auto; }
-.motd .stage canvas { max-height: 100%; max-width: 100%; height: auto; }
+.motd .stage .pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .motd .play { position: absolute; inset: 0; overflow: hidden; transition: opacity 0.4s; }
 .motd .play.waiting { opacity: 0; pointer-events: none; }
 .motd .play iframe, .motd .play video { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; object-fit: cover; }
