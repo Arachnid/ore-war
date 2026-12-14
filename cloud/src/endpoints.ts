@@ -88,6 +88,16 @@ interface Provider { id: string; slug: string; name: string; base_url: string; e
 interface ProviderConfig { id: string; provider_slug: string; alias: string; secret_id: string }
 interface Secret { id: string; name: string; status?: string }
 
+/** An AI Gateway policy, as far as its spend cap goes. */
+export interface Policy { enabled?: boolean; actor?: string; action?: { type?: string; amount?: number } }
+/** The smallest enabled spend cap that applies to each match on its own: a policy whose actor splits by the `match`
+ *  metadata that every model call of a match carries. Null when there is none. */
+export function matchCapOf(policies: readonly Policy[]): number | null {
+  const caps = policies.filter((p) => p.enabled !== false && typeof p.actor === 'string' && p.actor.includes('{metadata.match}')
+    && p.action?.type === 'limit' && typeof p.action.amount === 'number' && p.action.amount > 0).map((p) => p.action!.amount!);
+  return caps.length ? Math.min(...caps) : null;
+}
+
 /** The Cloudflare API, as far as custom endpoints need it. `fetcher` is swapped in tests. */
 export class Endpoints {
   private readonly token: string;
@@ -118,6 +128,11 @@ export class Endpoints {
       throw new EndpointError(res.status === 404 ? 404 : 502, `Cloudflare refused ${method} ${path.replace(/\/[0-9a-f-]{20,}/g, '/…')}: ${why}`);
     }
     return parsed.result as T;
+  }
+
+  /** The gateway's spend cap per match (matchCapOf its policies). */
+  async matchCap(): Promise<number | null> {
+    return matchCapOf(await this.call<Policy[]>('GET', `/ai-gateway/gateways/${encodeURIComponent(this.gateway)}/policies?per_page=100`));
   }
 
   private async providers(): Promise<Provider[]> {

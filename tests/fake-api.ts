@@ -172,6 +172,8 @@ export interface FakeApi {
   posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
   /** What GET /api/admin/suggestions answers. */
   suggestions: Suggestion[];
+  /** What GET /api/admin/gateway-cap answers: the gateway's spend cap per match, or null for none. */
+  gatewayCap: number | null;
   /** Commentaries asked for afterwards, in order. */
   commentaryPosts: { id: string; model: string }[];
   /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
@@ -190,7 +192,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -326,6 +328,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.createError) return send(res, 409, { error: api.createError });
       return send(res, 202, { ok: true, model: body.model });
     }
+    if (path === '/api/admin/gateway-cap' && method === 'GET') return send(res, 200, { matchUsd: api.gatewayCap });
     if (path === '/api/admin/suggestions' && method === 'GET') {
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
       return send(res, 200, { suggestions: api.suggestions } satisfies SuggestionsPage);

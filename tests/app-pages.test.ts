@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -1194,12 +1194,25 @@ describe('new match form', () => {
   it('updates the cost note as the form changes', async () => {
     await openForm();
     const note = () => page.locator('#estimate').innerText();
-    expect(await note()).toMatch(/40 wake-ups[\s\S]*anthropic\/claude-sonnet-5\.5: at most about \$5\.40 of output/);
-    await page.locator('#tick-cap').fill('9000');
-    expect(await note()).toMatch(/90 wake-ups[\s\S]*\$11\.40/);
+    expect(await note()).toMatch(/^anthropic\/claude-sonnet-5\.5: likely \$0\.81 to \$2\.70, at most about \$8\.61\./);
+    expect(await note()).toMatch(/The match: likely \$0\.81 to \$2\.70, at most about \$5\.00, where the spend cap stops it/);
+    expect(await note()).toMatch(/first match also has its setup turn: likely/);
+    await page.locator('#spend-cap').fill('20');
+    expect(await note()).not.toMatch(/spend cap stops it/);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
-    expect(await note()).toBe('Scripted factions call no model, so this match costs nothing.');
+    expect(await note()).toBe('Scripted factions call no model, so the match costs nothing.');
     expect(await page.locator('#spend-cap').isDisabled()).toBe(true);
+  });
+
+  it("holds the spend cap to the gateway's own cap per match, and starts at it", async () => {
+    api.gatewayCap = 12;
+    await openForm();
+    await expect.poll(() => page.locator('#spend-cap').inputValue()).toBe('12');
+    expect(await page.locator('#spend-cap-hint').innerText()).toMatch(/At most 12: the AI Gateway refuses/);
+    expect(await page.locator('#estimate').innerText()).not.toMatch(/spend cap stops it/); // a lone Sonnet side fits under $12
+    await page.locator('#spend-cap').fill('20');
+    await page.locator('#start').click();
+    expect(await page.locator('#spend-cap-error').innerText()).toMatch(/no more than 12, the AI Gateway's own cap per match/);
   });
 
   it('starts a match: posts exactly the request and keeps the stop token', async () => {
@@ -1306,7 +1319,7 @@ describe('new match form', () => {
     expect(await page.locator('#c-pick optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Frontier', 'Mid', 'Other catalogue models']);
     expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
     expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
-    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is counted apart from the match: one session of at most 200 tool calls/);
+    expect(await page.locator('#estimate').innerText()).toMatch(/The commentary by anthropic\/claude-opus-5\.5: likely \$\d+\.\d\d to \$\d+\.\d\d, at most \$5\.00 \(its spending limit\)/);
 
     // What is wrong with it, by field.
     await page.locator('#c-pick').selectOption('__other');

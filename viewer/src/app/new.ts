@@ -3,14 +3,15 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
+import { ROUTES, createFixture, createMatch, gatewayMatchCap, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
 import type { Player } from './players';
 import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
 import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
 import { RANDOM, RANDOM_BIOMES, RANDOM_STYLES, makeRandomMap, newSeed } from './random-map';
-import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
+import { estimate, estimateLines } from '../../../src/harness/estimate';
+import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
@@ -245,6 +246,7 @@ function useSuggestion(s: Suggestion): void {
     syncRow(row);
   });
   fitFactions();
+  updateEstimate();
   rows()[0].scrollIntoView({ block: 'start' });
   part<HTMLSelectElement>(rows()[0], 'pick').focus({ preventScroll: true });
 }
@@ -276,14 +278,27 @@ function readForm(): MatchForm {
   };
 }
 
+// ---- the gateway's own cap ----
+
+/** The AI Gateway's spend cap per match, once read: the form's spend cap is held to it, and starts at it. */
+let gatewayCap: number | null = null;
+async function loadGatewayCap(): Promise<void> {
+  try { gatewayCap = await gatewayMatchCap(); } catch { gatewayCap = null; }
+  if (gatewayCap === null) return;
+  const was = spendCap.value.trim();
+  if (was === String(LIMITS.defaultSpendUsd) || Number(was) > gatewayCap) spendCap.value = String(gatewayCap);
+  $('spend-cap-hint').textContent = `All factions together, at list prices. At most ${gatewayCap}: the AI Gateway refuses a match's model calls past that.`;
+  updateEstimate();
+}
+
 function updateEstimate(): void {
   const f = readForm();
-  const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
-  const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
-  const lines = estimateNote(ticks, models);
-  if (f.commentary?.on) lines.push(`The commentary is counted apart from the match: one session of at most ${LIMITS.commentaryToolCalls} tool calls, which stops once it has cost its spending limit (where its model has a list price).`);
-  $('estimate').replaceChildren(...lines.map((line) => h('li', {}, line)));
-  spendCap.disabled = models.length === 0;
+  const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim()).filter((m) => m);
+  const amount = (t: string | undefined) => (t !== undefined && /^\d{1,4}(\.\d{1,2})?$/.test(t.trim()) ? Number(t.trim()) : undefined);
+  const cap = amount(f.spendCapUsd), cUsd = amount(f.commentary?.maxUsd) ?? LIMITS.commentaryUsd;
+  const e = estimate({ models, ...(cap !== undefined ? { spendCapUsd: cap } : {}), commentary: f.commentary?.on && f.commentary.model.trim() ? { model: f.commentary.model.trim(), maxUsd: cUsd } : null });
+  $('estimate').replaceChildren(...estimateLines(e).map((line) => h('li', {}, line)));
+  spendCap.disabled = f.factions.every((x) => x.adapter === 'scripted');
 }
 
 /** The input a field error belongs to, and the paragraph under it that says so. */
@@ -358,7 +373,7 @@ form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (sending) return;
   const values = readForm();
-  const errors = validate(values, randomMap ? [...maps, randomMap] : maps);
+  const errors = validate(values, randomMap ? [...maps, randomMap] : maps, gatewayCap === null ? {} : { maxSpendUsd: gatewayCap });
   const when = whenNow.checked ? null : runAtOf(whenAt.value, Date.now());
   if (when && 'error' in when) errors.push({ field: 'when', message: when.error });
   showErrors(errors);
@@ -393,9 +408,10 @@ form.addEventListener('input', updateEstimate);
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
 syncCommentary();
 addFaction('devbox'); addFaction('scripted');
-cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value = cPick.value; cModel.hidden = cPick.value !== OTHER; if (!cModel.hidden) cModel.focus(); });
+cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value = cPick.value; cModel.hidden = cPick.value !== OTHER; if (!cModel.hidden) cModel.focus(); updateEstimate(); });
 fitFactions();
 void loadMaps();
 void loadModels();
+void loadGatewayCap();
 // The game's own setting, so a match left as it is plays as long as the rules say.
 if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks);
