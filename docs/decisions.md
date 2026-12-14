@@ -847,3 +847,8 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 
 - Nick: "Implement concession." The `concede` tool (match only; not in a one-shot match, where nobody is woken again) takes `confirm: "concede"`. It records a `concede` command, which sets the base to 0 hp, so the tick's death step eliminates it like any fallen base: the match is that faction's loss, and the replay re-simulates. A `conceded` event comes just before the `eliminated` one. The agent's turn ends with it.
 - Nick asked whether the commentary already skips long sieges. Largely yes: a cut is a few minutes of shots, so a 3,000-tick match is always compressed, and the prompt already said "travel and build-up go fast". But nothing named a decided siege, so the prompt now says to skip to its last moments or show it at top speed.
+
+## Rated play on fresh random 2-site maps (2026-12-14)
+
+- In the match review Nick agreed that rated play should use random 2-site maps, so a setup tuned to one fixed map's corners (the stock raider "goes to the far corner") gains nothing. A map named `random-2p`, with no seed (a biome or style may follow, as in `random-2p-mirror`), now means a random map of that kind with a new seed. The seed is picked when the series or fixture starts, and the full name (`random-2p-<seed>`), which makes the same map again, is what gets recorded (src/server/map-pick.ts).
+- This works in a series config's `maps` (each entry gets its own seed) and in a scheduled fixture (the map is picked when the cron starts it). The admin form's own random default belongs to the random maps thread.

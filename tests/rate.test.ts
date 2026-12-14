@@ -220,6 +220,16 @@ describe('arena rate', () => {
     expect(more.pairs.length).toBe(3);
   });
 
+  it('"random-2p" in the maps plays a random map with a seed of its own, picked for this series', async () => {
+    const dir = tmp();
+    const cfg = config(dir, { maps: ['random-2p', 'random-2p'], seeds: 1, ticks: 40, entries: [{ model: 'a', preps: ['examples'] }, { model: 'b', preps: ['examples'] }] });
+    const r = await cli('rate', cfg);
+    expect(r.code, r.out).toBe(0);
+    const s: SeriesFile = JSON.parse(readFileSync(join(dir, 'out', 'series.json'), 'utf8'));
+    expect(s.maps).toHaveLength(2);
+    for (const m of s.maps) expect(m).toMatch(/^random-2p-\d+$/);
+  });
+
   it('explains a config it cannot use', async () => {
     const dir = tmp();
     const entries = [{ model: 'a', preps: ['examples'] }, { model: 'b', preps: ['examples'] }];

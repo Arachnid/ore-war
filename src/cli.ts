@@ -1,4 +1,5 @@
 // arena prep | run | rate | revise | publish | view | verify | commentate | render | script | voice
+import { freshMap } from './server/map-pick';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -345,7 +346,8 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
   try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
   const dir = dirname(resolve(path));
   if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
-  const maps = cfg.maps.map((m) => {
+  // "random-2p" in the list: a random map with a seed of its own, new for each series.
+  const maps = cfg.maps.map((m) => freshMap(m)).map((m) => {
     const file = resolve(dir, m), map = readMapRef(dir, m, 'map');
     try { loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
   });
