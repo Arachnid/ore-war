@@ -6,6 +6,10 @@ import type { Shot, ShotsFile } from './shots';
 
 /** The poster's size: what link previews ask for. */
 export const POSTER = { width: 1200, height: 630 } as const;
+/** The overview's size: the 16:9 box the front page shows a match in before it plays. */
+export const OVERVIEW = { width: 1280, height: 720 } as const;
+/** Which still: the poster's liveliest moment, or the whole map as the match opens. */
+export type StillView = 'poster' | 'overview';
 /** Ticks either side of a tick whose shots count towards it. */
 const WINDOW = 15;
 /** Cells round what is framed, and the fewest cells across. */
@@ -55,5 +59,14 @@ export function posterFrame(replay: Pick<Replay, 'ticks' | 'header'>, tick: numb
 export function posterCut(replay: Pick<Replay, 'ticks' | 'header'>, digest: string): ShotsFile {
   const tick = posterTick(replay);
   const shot: Shot = { from: tick, to: tick, speed: 0, holdMs: 1000, camera: { fit: posterFrame(replay, tick) }, narration: '', hud: false };
+  return { version: 1, replay: digest, author: 'poster', title: '', shots: [shot] } as ShotsFile;
+}
+
+/** A cut of one still shot of the whole map at the match's first tick: what stands in on the front page while the
+ *  match itself loads, so the picture there is voxels from the first moment. */
+export function overviewCut(replay: Pick<Replay, 'ticks' | 'header'>, digest: string): ShotsFile {
+  const tick = replay.ticks[0]?.t ?? 0;
+  const { width, height } = replay.header.map;
+  const shot: Shot = { from: tick, to: tick, speed: 0, holdMs: 1000, camera: { fit: { x: 0, y: 0, width, height } }, narration: '', hud: false };
   return { version: 1, replay: digest, author: 'poster', title: '', shots: [shot] } as ShotsFile;
 }

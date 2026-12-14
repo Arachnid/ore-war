@@ -5,8 +5,6 @@ import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, mode
 import { $, h } from './dom';
 import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
-import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
-import { mapNamed } from './random-map';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
@@ -195,14 +193,29 @@ function feature(m: MatchInfo | null): void {
   cutLink.hidden = !cut;
   if (cut) cutLink.href = cut;
   if (autoplay(m)) stage.hidden = false;
-  void fetch(new URL('maps/index.json', document.baseURI)).then((res) => (res.ok ? res.json() as Promise<MapIndex> : null)).then((index) => {
-    const map = mapNamed(index, String(m.map));
-    if (!map) return;
-    const canvas = $<HTMLCanvasElement>('motd-map');
-    canvas.setAttribute('aria-label', describeMap(map));
-    drawPreview(canvas, mapPreview(map), 420);
-    pic.hidden = stage.hidden = false;
-  }).catch(() => { /* no picture: the words stand alone */ });
+  still(m, pic, stage);
+}
+
+/** The picture under the playing match, and the whole of it for someone who asked for less motion: the voxel map as
+ *  the match opens (the overview the render service makes beside the poster), else the poster. A match with neither
+ *  shows none: the dark stage stands until the match plays. Never the map drawn flat. */
+function still(m: MatchInfo, pic: HTMLElement, stage: HTMLElement): void {
+  const img = $<HTMLImageElement>('motd-still');
+  pic.hidden = true;
+  img.onload = img.onerror = null;
+  img.removeAttribute('src');
+  if (!m.posterUrl) return;
+  img.alt = `${String(m.map)}, the match's map`;
+  const poster = String(m.posterUrl), overview = new URL(poster, location.href);
+  overview.searchParams.set('view', 'overview');
+  img.onload = () => { pic.hidden = stage.hidden = false; };
+  img.onerror = () => {
+    if (img.src === overview.href) { img.src = poster; return; }
+    img.onload = img.onerror = null;
+    pic.hidden = true;
+    if ($('motd-play').hidden) stage.hidden = true;
+  };
+  img.src = overview.href;
 }
 
 async function results(): Promise<void> {

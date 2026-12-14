@@ -14,7 +14,7 @@ import { commentaryInfo } from './room';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
-import { CLIP, makePoster, posterStamp } from './studio';
+import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { MATCH_ID as ID, MOVED, canonicalUrl, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -253,12 +253,14 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   return new Response(object.body, { headers });
 }
 
-/** The match's poster (studio.ts). Its address carries the poster's stamp, so it can be kept a long while. */
-async function poster(env: Env, id: string): Promise<Response> {
+/** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
+ *  poster's stamp, so it can be kept a long while. */
+async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
-  const object = await env.REPLAYS.get(row.poster_key);
-  if (!object) return fail(404, 'the poster is gone');
+  const overview = new URL(request.url).searchParams.get('view') === 'overview';
+  const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
 
@@ -558,7 +560,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   if (action === '/video' && method === 'GET') return video(request, env, id);
-  if (action === '/poster' && method === 'GET') return poster(env, id);
+  if (action === '/poster' && method === 'GET') return poster(request, env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
   if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
