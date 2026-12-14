@@ -318,7 +318,7 @@ describe('a match report', () => {
     api.pageSize = 24;
     await page.goto(`${api.url}/`);
     await page.locator('#results a').first().click();
-    await page.waitForSelector('#notes li');
+    await page.waitForSelector('#notes li', { state: 'attached' });
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/match?id=${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
@@ -329,7 +329,13 @@ describe('a match report', () => {
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
+    // The story leads: the tagline and the summary, with the notes folded under them until asked for.
+    expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
     expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
+    expect(await page.locator('#story').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(await page.locator('#notes').isVisible()).toBe(false);
+    expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
+    await page.locator('#analysis-title').click();
     expect(await page.locator('#notes .tick').allInnerTexts()).toEqual(['500', '1,600', '4,250']);
     expect(await page.locator('#notes .tick').nth(1).getAttribute('href')).toBe(`/m/${id}?t=1600`);
     expect(await page.locator('#notes li').nth(1).innerText()).toContain('Blue runs out of <b>ore</b>.'); // a model's words stay text
@@ -366,6 +372,10 @@ describe('a match report', () => {
     await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    // On a phone every column stays and the chart is drawn to fit, not scrolled.
+    expect(await page.locator('#box thead th').evaluateAll((ths) => ths.filter((th) => (th as HTMLElement).offsetParent !== null).length)).toBe(6);
+    await expect.poll(() => page.locator('#hp').getAttribute('viewBox')).toMatch(/^0 0 3\d\d 220$/);
+    expect(await page.locator('#chart').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-box-mobile.png'), fullPage: true });
   });
 
@@ -394,7 +404,7 @@ describe('a match report', () => {
     api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: null,
       production: 'none', voiceUrl: null, video: 'none', videoUrl: null };
     await page.goto(`${api.url}/m/${id}?t=500`);
-    await page.waitForSelector('#notes li');
+    await page.waitForSelector('#notes li', { state: 'attached' });
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small&t=500`);
     const frame = page.frame({ url: /frame=small/ })!;
     await frame.waitForFunction(() => (window as any).__arena?.frame, undefined, { timeout: 60_000 });
@@ -429,6 +439,7 @@ describe('a match report', () => {
 
     // A note's tick sends the viewer there, on the timeline (as near as it can: the stand-in replay is 400 ticks).
     await frame.evaluate(() => (window as any).__arena.controller.goTo(10));
+    await page.locator('#analysis-title').click();
     await page.locator('#notes .tick').nth(1).click();
     await expect.poll(() => frame.evaluate(() => (window as any).__arena.controller.state.tick), SLOW).toBe(399);
     expect(new URL(page.url()).pathname).toBe(`/m/${id}`);

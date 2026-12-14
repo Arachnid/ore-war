@@ -25,14 +25,20 @@ function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly Ra
 }
 
 function showNotes(id: string, file: NotesFile): void {
+  // The story first: the commentator's few words and its summary. The moment-by-moment notes fold away.
+  const tagline = $('tagline'), words = String(file.tagline ?? '').trim();
+  tagline.textContent = words;
+  tagline.hidden = !words;
   $('summary').textContent = String(file.summary ?? '');
+  $('analysis-title').textContent = `Full analysis · ${file.notes.length} ${file.notes.length === 1 ? 'moment' : 'moments'}`;
+  $('analysis').hidden = file.notes.length === 0;
   $('notes').replaceChildren(...file.notes.map((n) => {
     const tick = Number(n.tick), link = h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Show the match at tick ${n.tick}` }, tick.toLocaleString('en-US'));
     // The viewer on this page goes there; the address still works on its own, to share.
     link.addEventListener('click', (e) => { if (!viewer || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); viewer.goTo(tick); });
     return h('li', {}, link, h('p', {}, h('b', {}, String(n.title)), ' ', String(n.text)));
   }));
-  $('author').textContent = file.author ? `By ${String(file.author)}.` : '';
+  $('author').textContent = file.author ? `By ${modelLabel(String(file.author))}.` : '';
   $('story').hidden = false;
 }
 
