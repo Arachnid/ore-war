@@ -167,6 +167,9 @@ export class Match {
    *  Shots by bots out of contact are not counted: their owner could not know of them. Not part of a snapshot or of the
    *  state hash. */
   combat: Map<string, Combat>[] = [];
+  /** Each faction's linked bots' last landed shot at a unit, by program design: the tick. Kept for the whole match
+   *  (the wake report flags an armed design that has gone a long time without one). Harness-only, like `combat`. */
+  landedAt: Map<string, number>[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
     if (!u.linked) return;
     const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
@@ -496,6 +499,7 @@ export class Match {
       if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += dmg;
       else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
       this.tally(u, (c) => { c.landed++; c.damage += dmg; });
+      if (u.linked) (this.landedAt[u.faction] ??= new Map()).set(this.designs[u.programDesign]?.name ?? '?', t);
       rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
