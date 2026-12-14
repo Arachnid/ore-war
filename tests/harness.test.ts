@@ -418,7 +418,8 @@ describe('observation', () => {
   it('a bot flashed in the field by its own side is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
-    const PATCH = `let marker: i32 = 0; export function tick(): void { marker += 7; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
+    // It flashes only in its first two ticks, so that the carrier does not flash the same bot again and again.
+    const PATCH = `let marker: i32 = 0; export function tick(): void { marker += 7; if (marker > ${7 * RULES.flashTicks}) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
     const hauler = await addDesign(m, 0, IDLE, ANT);
     const patch = m.registerDesign({ ...m.designs[await addDesign(m, 0, PATCH, ANT)], name: 'patched' });
     const mine = m.spawn(0, hauler, 3, 3);                 // docked at our base, and in contact

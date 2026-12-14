@@ -49,8 +49,13 @@ export const RULES = {
   pathDirCost: 60,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
-  flashTicks: 20, // ticks in a row a bot must spend beside another to overwrite its program
-  flashPower: 40,  // watts drawn while flashing: 800 Wt for the whole of it, which a full level 1 battery and plant cover
+  // Flashing (2026-12-14, Nick: a bot closing to melee range should be an immediate threat, so that boarding is a real
+  // strategy and bots learn to keep their distance). 2 ticks in a row beside the same bot: the target's program sees
+  // the boarder on the first and has that one tick to step away, so a bot that reacts and is at least as fast escapes,
+  // while one that is slower, pinned, busy mining or firing, or not watching is taken. It was 20 ticks at 40 W, which
+  // only ever caught bots that sat still. Replays keep the numbers they were recorded with (their header's rules).
+  flashTicks: 2,   // ticks in a row a bot must spend beside another to overwrite its program
+  flashPower: 150, // watts drawn while flashing: 300 Wt for the whole of it, less than a shot, so any battery pays
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   // A forest cell ('^') blocks movement, sight and shots like a mountain until bots shoot it down with fireAt: 6 shots
   // of either weapon level. Felled, it is open ground for the rest of the match.
