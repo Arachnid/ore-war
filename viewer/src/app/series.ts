@@ -3,6 +3,7 @@ import './fonts';
 import './app.css';
 import { ApiError, ROUTES, getSeries, type SeriesInfo } from './api';
 import { $, h } from './dom';
+import { seriesIdOf } from '../../../src/pages';
 import { pct, seriesTitle, verdictWord } from './format';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
@@ -34,7 +35,7 @@ function show(s: SeriesInfo): void {
 }
 
 async function load(): Promise<void> {
-  const state = $('state'), id = new URLSearchParams(location.search).get('id');
+  const state = $('state'), id = seriesIdOf(location.pathname);
   const back = h('a', { class: 'button', href: ROUTES.home }, 'See the standings');
   if (!id) { state.replaceChildren(h('p', {}, 'No series named.'), back); return; }
   try { show(await getSeries(id)); } catch (e) {
