@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
+import { HARNESS } from '../src/config';
 import { FactionView, observe } from '../src/harness/observe';
 import type { Library } from '../src/harness/library';
 import { factionSight, restoreView, snapshotView, type FactionSight } from '../src/replay/faction';
@@ -176,7 +177,7 @@ describe('faction views of a recorded match', () => {
 
   it('match the report each agent was given at every wake-up', () => {
     const r = new Resim(replay);
-    let ghosts = 0, foes = 0, remembered = 0, inSightUnlinked = 0, wakes = 0;
+    let ghosts = 0, foes = 0, remembered = 0, inSightUnlinked = 0, wakes = 0, lastSeenFoes = 0;
     // Latest first, so that every view comes from a seek back through a snapshot.
     for (const w of [...replay.wakes].reverse()) {
       if (w.tick < 1) continue;
@@ -192,9 +193,15 @@ describe('faction views of a recorded match', () => {
 
       const lost = t.get('Out of contact') ?? [];
       const now = lost.filter((l) => l[4] === 'in sight now');
-      expect(lost.filter((l) => l[4] !== 'in sight now').map((l) => ({ id: Number(l[0]), design: l[1], x: Number(l[2]), y: Number(l[3]), tick: Number(l[4].replace('tick ', '')) }))).toEqual(sight.ghosts);
+      const own = sight.ghosts.filter((g) => g.faction === undefined), theirs = new Map(sight.ghosts.filter((g) => g.faction !== undefined).map((g) => [g.id, g]));
+      expect(lost.filter((l) => l[4] !== 'in sight now').map((l) => ({ id: Number(l[0]), design: l[1], x: Number(l[2]), y: Number(l[3]), tick: Number(l[4].replace('tick ', '')) }))).toEqual(own);
+      // Other factions' units out of sight: every one the report lists is drawn where and when it says.
+      const gone = t.get("Other factions' units last seen, out of sight now") ?? [];
+      for (const l of gone) expect(theirs.get(Number(l[0]))).toMatchObject({ kind: l[2], x: Number(l[3]), y: Number(l[4]), tick: Number(l[6].replace('tick ', '')) });
+      if (gone.length < HARNESS.lastSeenInReport) expect(gone.length).toBe(theirs.size);
+      lastSeenFoes += theirs.size;
       for (const l of now) { expect(sight.units).toContain(Number(l[0])); expect(units.get(Number(l[0]))!.slice(3, 5)).toEqual([Number(l[2]), Number(l[3])]); }
-      ghosts += sight.ghosts.length; inSightUnlinked += now.length;
+      ghosts += own.length; inSightUnlinked += now.length;
 
       const others = sight.units.filter((id) => units.get(id)![2] !== w.faction);
       expect((t.get("Other factions' units in sight now") ?? []).map((l) => Number(l[0]))).toEqual(others);
@@ -211,6 +218,7 @@ describe('faction views of a recorded match', () => {
     expect(wakes).toBe(64);
     expect(inSightUnlinked).toBeGreaterThanOrEqual(0);
     expect(ghosts).toBeGreaterThan(0);
+    expect(lastSeenFoes).toBeGreaterThan(0);
     expect(foes).toBeGreaterThan(0);
     expect(remembered).toBeGreaterThan(0);
     expect(r.status().mismatches).toEqual([]);

@@ -1,7 +1,7 @@
 // The map: terrain, deposits, wrecks, units and what they are doing, at the controller's playback position.
 // Draws the true state of the match, or (controller.state.view) the match as one faction knew it: fog over the
 // cells off its map, the ground out of its sight dimmed, only what its base and linked bots can see drawn live,
-// its own bots out of contact as grey ghosts where it last knew them, and deposits with the amounts it last saw.
+// its own bots out of contact and other factions' units out of sight as grey ghosts where it last knew them, and deposits with the amounts it last saw.
 //
 // It is a 3D scene (three.js): the ground, the units and the deposits are blocks, lit by one sun; the marks that
 // lie on the ground (rings, shots, the edge of sight) are flat ink (ink.ts); bars, labels and badges are drawn on
@@ -540,7 +540,7 @@ export class Scene {
       let s = this.ghosts.get(g.id);
       if (!s) {
         const box = new Group(), known = this.model.known(g.id);
-        if (known?.parts) box.add(this.body({ kind: 'bot', faction: known.faction, partsDesign: known.partsDesign }, tick, this.ghostly).group);
+        if (known?.parts || known?.kind === 'base') box.add(this.body({ kind: known.kind, faction: known.faction, partsDesign: known.partsDesign }, tick, this.ghostly).group);
         else box.add(new Mesh(this.shape('wreck', () => this.lump(0x4a4f57, 6, 2.6, 3)), this.ghostly));
         this.world.add(box);
         s = { box, x: g.x, y: g.y };

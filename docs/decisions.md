@@ -2,6 +2,11 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: enemies are remembered where last seen
+**[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
+- **[call]** The simulator keeps, per faction, other factions' units as its base or linked bots last saw them (`FactionMemory.enemies`: place, hp, tick). A bot's row goes when the side sees its wreck (wrecks keep the bot's id) or sees it in its own colours (taken over); a base's when its site is in plain view and empty. A bot's last place being in view does not drop it: it is where it was last seen, which is usually at the edge of sight.
+- **[call]** Shown in the wake-up report (a table, bases first then the latest seen, at most 20 rows), on read_map and the report's text map ('E' a base, 'e' a bot), in the map image (hollow squares in their faction colour) and as ghosts in the viewer's faction view. Not part of the state hash.
+
 ## 2026-12-14: radio reaches the whole map
 **[Nick]** No radio range: messages have no signal strength and reach across the map; bases and agents see through every live bot; same-tick words on one channel garble (XOR), Nick's card; the antenna stays a part, so a bot can be radio-less.
 - **[call]** `RULES.radio` is 'open'. A transmission costs a flat `txFlat` 75 Wt (a base pays nothing), reaches every unit with an antenna on that channel, and all words sent on a channel in one tick are XORed for everyone. Bearing is the sender's, or -1 when words were mixed; radioStrength() answers 0. transmit()'s power argument is optional and ignored, so older programs still compile.

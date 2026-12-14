@@ -4,14 +4,15 @@
 // agent's wake-up report is tracked tick by tick through the re-simulation, so remembered deposits, own bots out
 // of contact and what is in sight come from the very code the agent's report came from. Nothing here reads the
 // true state of a unit the faction could not see.
-import { FactionView } from '../harness/observe';
+import { FactionView, lastSeen, type EnemyRow } from '../harness/observe';
 import { lineOfSight } from '../sim/geometry';
 import type { Match } from '../sim/sim';
 import { KIND } from '../sim/vision';
 
-/** One of the faction's own bots it has lost contact with and cannot see: where and when it last knew of it.
- *  The bot may have moved on, changed sides or been destroyed since; the faction has not been told. */
-export interface Ghost { id: number; x: number; y: number; tick: number; design: string }
+/** A unit the faction cannot see now, where and when it last knew of it: one of its own bots out of contact, or
+ *  (with `faction` and `kind`) another faction's unit where it was last seen. It may have moved on, changed sides or
+ *  been destroyed since; the faction has not been told. */
+export interface Ghost { id: number; x: number; y: number; tick: number; design: string; faction?: number; kind?: 'bot' | 'base' }
 /** A deposit the faction has seen, with the amount it last saw there. `inSight`: it is looking at it now. */
 export interface KnownDeposit { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number; inSight: boolean }
 /** Plain data, so it can cross from a worker. Cells are row by row, index y * width + x. */
@@ -29,13 +30,13 @@ export interface FactionSight {
   units: number[];
   /** Wrecks in sight, ascending. A wreck under tow is seen with the bot that tows it. */
   wrecks: number[];
-  /** Its own bots out of contact and out of sight, at their last known position. */
+  /** Its own bots out of contact and out of sight, and other factions' units out of sight, at their last known position. */
   ghosts: Ghost[];
   deposits: KnownDeposit[];
 }
 
 /** What a faction's view holds between ticks, copied so that it can be put back after a seek. */
-export interface ViewSnapshot { deposits: [number, { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }][]; own: [number, FactionView['own'] extends Map<number, infer R> ? R : never][]; eventsRead: number }
+export interface ViewSnapshot { deposits: [number, { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }][]; own: [number, FactionView['own'] extends Map<number, infer R> ? R : never][]; eventsRead: number; enemies?: [number, EnemyRow][] }
 // `eventsRead` is private to FactionView (how far through the faction's events it has read). It is read and set
 // here rather than adding to the harness; tests/faction-view.test.ts fails if the field is renamed.
 type Internals = { eventsRead: number };
@@ -44,6 +45,7 @@ export function snapshotView(v: FactionView): ViewSnapshot {
   return {
     deposits: [...v.deposits].map(([k, d]) => [k, { ...d }]),
     own: [...v.own].map(([k, r]) => [k, { ...r }]),
+    enemies: [...v.enemies].map(([k, r]) => [k, { ...r }]),
     eventsRead: (v as unknown as Internals).eventsRead,
   };
 }
@@ -51,6 +53,7 @@ export function restoreView(faction: number, s: ViewSnapshot): FactionView {
   const v = new FactionView(faction);
   for (const [k, d] of s.deposits) v.deposits.set(k, { ...d });
   for (const [k, r] of s.own) v.own.set(k, { ...r });
+  for (const [k, r] of s.enemies ?? []) v.enemies.set(k, { ...r });
   (v as unknown as Internals).eventsRead = s.eventsRead;
   return v;
 }
@@ -80,6 +83,7 @@ export function factionSight(m: Match, view: FactionView): FactionSight {
   }
   const ghosts: Ghost[] = [];
   for (const row of view.own.values()) if (!units.has(row.id)) ghosts.push({ id: row.id, x: row.x, y: row.y, tick: row.tick, design: row.design });
+  for (const e of lastSeen(view, s.tick)) if (!units.has(e.id)) ghosts.push({ id: e.id, x: e.x, y: e.y, tick: e.tick, design: '', faction: e.faction, kind: e.kind });
   const asc = (a: number, b: number) => a - b;
   return {
     faction: fi, frame: s.tick - 1, tick: s.tick, width: W, height: H,

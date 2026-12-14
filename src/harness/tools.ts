@@ -504,7 +504,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_map', description: `The map as your faction knows it: ${MAP_KEY}. With no arguments, everything known so far; x, y, width and height choose a part. A large map comes in parts, and the answer says where the next begins. It shows terrain only: units and deposits are in the report.`,
+        def: { name: 'read_map', description: `The map as your faction knows it: ${MAP_KEY}. With no arguments, everything known so far; x, y, width and height choose a part. A large map comes in parts, and the answer says where the next begins. It shows terrain and other factions' units (in sight, or where last seen); your own units and deposits are in the report.`,
           schema: obj({ x: INT, y: INT, width: INT, height: INT }) },
         run: (a) => {
           for (const k of ['x', 'y', 'width', 'height']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
@@ -519,7 +519,7 @@ export class ToolExecutor {
           const last = Math.min(y1, y0 + fits - 1);
           const more = last < y1 ? ` Rows ${last + 1}..${y1} did not fit: call read_map again with y: ${last + 1}.` : '';
           return ok(`${box.cells} of ${W * H} cells known. Showing x ${x0}..${x1} left to right, y ${y0}..${last} on the left; ${MAP_KEY}.${more}\n` +
-            knownRows(match, faction, x0, y0, x1, last).join('\n'));
+            knownRows(match, faction, x0, y0, x1, last, true).join('\n'));
         },
       },
       {
