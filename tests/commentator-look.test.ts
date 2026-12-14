@@ -16,7 +16,7 @@ describe('a commentator that can see', () => {
   it('looks at its shots, is refused finish until each is looked at as it stands, and sends the pictures', async () => {
     const looks: { shots: number; shot: number; moment: string }[] = [];
     const model = new Scripted([
-      [use('add_note', NOTE), use('add_shot', SHOT), use('add_shot', { ...SHOT, from: 30 }), use('set_summary', { text: 'S.' }), use('set_title', { text: 'T' })],
+      [use('add_note', NOTE), use('add_shot', SHOT), use('add_shot', { ...SHOT, from: 30 }), use('set_summary', { text: 'S.' }), use('set_title', { text: 'T' }), use('set_tagline', { text: 'Three quiet signals' })],
       [use('look_at_shot', { shot: 1 }), use('finish')],
       [use('look_at_shot', { shot: 2, moment: 'end' }), use('edit_shot', { shot: 1, narration: 'They dig on.' }), use('finish')],
       [use('look_at_shot', { shot: 1, moment: 'later' }), use('look_at_shot', { shot: 9 }), use('look_at_shot', { shot: 1, moment: 'start' }), use('finish')],
@@ -31,7 +31,7 @@ describe('a commentator that can see', () => {
     const sent = r.transcript.flatMap((m) => ((m as { role?: string; content?: unknown[] }).role === 'user' ? ((m as { content: { type: string; text: string; pngBase64?: string }[] }).content ?? []) : []))
       .filter((b) => b.type === 'tool_result');
     const texts = sent.map((b) => b.text);
-    expect(texts.slice(5)).toEqual([
+    expect(texts.slice(6)).toEqual([
       'Shot 1 at its middle, as the recording will show it.', expect.stringMatching(/^error: not finished yet: shot 2 has not been looked at as it stands \(look_at_shot/),
       'Shot 2 at its end, as the recording will show it.', expect.stringMatching(/^changed shot 1/), expect.stringMatching(/^error: not finished yet: shot 1 has not been looked at as it stands/),
       'error: moment must be "start", "middle" or "end"', 'error: shot must be a whole number from 1 to 2 (there are 2 shots)',
@@ -44,7 +44,7 @@ describe('a commentator that can see', () => {
   });
 
   it('is not offered to a commentator that cannot see, and finish does not wait for it', async () => {
-    const model = new Scripted([[use('add_note', NOTE), use('add_shot', SHOT), use('set_summary', { text: 'S.' }), use('set_title', { text: 'T' }), use('finish')], [say('done')]]);
+    const model = new Scripted([[use('add_note', NOTE), use('add_shot', SHOT), use('set_summary', { text: 'S.' }), use('set_title', { text: 'T' }), use('set_tagline', { text: 'Three quiet signals' }), use('finish')], [say('done')]]);
     const r = await runCommentary({ replay: bytes, adapter: model, model: 'm' });
     expect(r.finished).toBe(true);
     expect(model.requests[0].tools.map((t) => t.name)).not.toContain('look_at_shot');

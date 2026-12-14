@@ -4,6 +4,8 @@
 // A notes file is untrusted (a model wrote it): `validateNotes` checks every field against the bounds here and
 // gives back a fresh copy with nothing in it but the known fields. Works in Node and in a browser.
 // Format: docs/superpowers/specs/2026-12-13-m4-commentary.md, section 3.1.
+import { TAGLINE_LIMITS } from './tagline';
+
 export const NOTE_KINDS = ['tactic', 'protocol', 'deception', 'diplomacy', 'economy', 'combat', 'bug', 'turning-point', 'other'] as const;
 export type NoteKind = (typeof NOTE_KINDS)[number];
 /** seen: read straight from the record. inferred: follows from it. guess: the author's reading. */
@@ -18,6 +20,8 @@ export interface NotesFile {
   author: string;
   /** The match in a paragraph. */
   summary: string;
+  /** The match in a few words, for lists (e.g. "Lone raider topples idle base"). Older files have none. */
+  tagline?: string;
   /** Sorted by tick, then id. */
   notes: Note[];
 }
@@ -43,7 +47,7 @@ export interface Note {
 /** The bounds a notes file is held to. Lengths are in characters (code points); the rest are counts.
  *  The first five are the spec's; the others keep a hostile or broken file small. */
 export const NOTES_LIMITS = {
-  summary: 2000, title: 80, text: 1200, cells: 16, evidence: 300,
+  summary: 2000, tagline: TAGLINE_LIMITS.chars, taglineWords: TAGLINE_LIMITS.words, title: 80, text: 1200, cells: 16, evidence: 300,
   author: 100, notes: 1000, factions: 16, units: 64, evidenceItems: 16,
 } as const;
 
@@ -54,7 +58,7 @@ const chars = (s: string) => [...s].length;
 const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 const show = (v: unknown) => { const s = JSON.stringify(v) ?? String(v); return s.length > 40 ? s.slice(0, 40) + '…' : s; };
 
-const FILE_FIELDS = ['version', 'replay', 'author', 'summary', 'notes'];
+const FILE_FIELDS = ['version', 'replay', 'author', 'summary', 'tagline', 'notes'];
 const NOTE_FIELDS = ['id', 'tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence'];
 
 /**
@@ -93,6 +97,12 @@ export function validateNotes(input: unknown): NotesResult {
   if (!/^[0-9a-f]{64}$/.test(replay)) errors.push('replay must be the SHA-256 of the uncompressed replay: 64 hex digits');
   const author = text(input.author, 'author', L.author, true);
   const summary = text(input.summary, 'summary', L.summary, false);
+  let tagline: string | undefined;
+  if (input.tagline !== undefined) {
+    tagline = text(input.tagline, 'tagline', L.tagline, false).trim().replace(/\s+/g, ' ');
+    if (tagline.split(' ').length > L.taglineWords) errors.push(`tagline has ${tagline.split(' ').length} words; at most ${L.taglineWords} are allowed`);
+    if (!tagline) tagline = undefined;
+  }
 
   const notes: Note[] = [];
   if (!Array.isArray(input.notes)) errors.push('notes must be a list');
@@ -149,7 +159,7 @@ export function validateNotes(input: unknown): NotesResult {
   if (errors.length) return { ok: false, errors };
   const sorted = [...notes].sort((a, b) => a.tick - b.tick || a.id - b.id);
   if (sorted.some((n, i) => n !== notes[i])) warnings.push('notes were not in order of tick, then id; they were sorted');
-  return { ok: true, file: { version: 1, replay, author, summary, notes: sorted }, warnings };
+  return { ok: true, file: { version: 1, replay, author, summary, ...(tagline ? { tagline } : {}), notes: sorted }, warnings };
 }
 
 /** A notes file from its text: JSON, then `validateNotes`. */

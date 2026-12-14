@@ -15,6 +15,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { produce } from './studio';
+import { taglineOf } from '../../src/commentary/tagline';
 import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
@@ -58,6 +59,8 @@ interface Meta {
 interface Commentary {
   state: MatchCommentary['state']; model: string; error: string | null;
   notesKey: string | null; shotsKey: string | null;
+  /** The notes' tagline, once they are saved. */
+  tagline?: string | null;
   last: CommentaryStatus | null;             // the runner's latest word on it
 }
 
@@ -76,10 +79,10 @@ export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
 export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `replays/${id}.${what}.json`;
 
 /** A commentary as the API gives it, from what is stored of it (the room's meta, or the D1 row). */
-export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null;
+export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null; tagline?: string | null;
   production?: MatchCommentary['production']; productionError?: string | null; voicePrefix?: string | null;
   video?: MatchCommentary['video']; videoError?: string | null; videoKey?: string | null }): MatchCommentary {
-  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null,
+  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null, tagline: c.tagline ?? null,
     ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}),
     ...(c.video !== undefined ? { video: c.video, videoError: c.videoError ?? null, videoUrl: c.videoKey ? videoPath(id) : null } : {}) };
 }
@@ -486,6 +489,7 @@ export class MatchRoom extends DurableObject<Env> {
       const text = await timeout(response.text(), REPLAY_TIMEOUT_MS, `the ${what}`);
       if (text.length > FILE_MAX_CHARS) throw new Error(`the ${what} file is too large`);
       JSON.parse(text); // it is served as JSON, so it must be JSON
+      if (what === 'notes') c.tagline = taglineOf(text);
       await this.env.REPLAYS.put(fileKeyOf(m.id, what), text, { httpMetadata: { contentType: 'application/json' }, customMetadata: { match: m.id } });
       c[key] = fileKeyOf(m.id, what);
       this.save();
@@ -560,11 +564,11 @@ export class MatchRoom extends DurableObject<Env> {
 
     try {
       await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?,
-          commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ? WHERE id = ?`)
+          commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ?, tagline = ? WHERE id = ?`)
         .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
           m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0,
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
-          c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, m.id)
+          c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, c?.tagline ?? null, m.id)
         .run();
       // The cut's spoken lines, if it has any, go to be voiced.
       if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
