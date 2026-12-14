@@ -186,14 +186,17 @@ function feature(m: MatchInfo | null): void {
   const box = $('motd'), stage = $('motd-stage');
   box.hidden = !m;
   if (!m) { stopPlaying(); return; }
-  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl, !!m.commentary.voiceUrl) : null;
-  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
-  $<HTMLAnchorElement>('motd-watch').href = href;
-  link.href = pic.href = ROUTES.report(String(m.id));
+  // The site's two words for watching: Highlights (the commentary's cut) and Full match (the timeline). The match's
+  // page plays the cut when there is one; at a moment (`?t=`) it opens on the timeline.
+  const href = ROUTES.report(String(m.id)), cut = !!m.commentary?.shotsUrl;
+  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), watch = $<HTMLAnchorElement>('motd-watch'), full = $<HTMLAnchorElement>('motd-full');
+  watch.href = href;
+  watch.textContent = cut ? 'Highlights' : 'Full match';
+  link.href = pic.href = href;
   link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
   $('motd-detail').textContent = resultDetail(m);
-  cutLink.hidden = !cut;
-  if (cut) cutLink.href = cut;
+  full.hidden = !cut;
+  full.href = `${href}?t=0`;
   if (autoplay(m)) stage.hidden = false;
   still(m, pic, stage);
 }

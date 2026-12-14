@@ -1,4 +1,4 @@
-// What the page of a hosted match adds for its commentary: a "Watch the cut" link once the match has shots, and
+// What the page of a hosted match adds for its commentary: a "Highlights" link once the match has shots, and
 // the wait, after a match followed live has ended, for the server to say what became of its commentary.
 // The link opens this same page on the finished match with `?shots=` and `&notes=` (director-view.ts plays it).
 import { cutPath, matchPath, type MatchInfo } from '../../src/server/api';
@@ -19,7 +19,7 @@ export function offerCut(id: string, notes: boolean, voice = false): HTMLAnchorE
   const a = document.createElement('a');
   a.id = 'watch-cut';
   a.href = cutPath(encodeURIComponent(id), notes, voice);
-  a.textContent = 'Watch the cut';
+  a.textContent = 'Highlights';
   a.title = 'Play the commentator\'s cut of this match: its shots, with captions';
   (document.getElementById('stop') ?? document.getElementById('live') ?? document.getElementById('brand')!).after(a);
   return a;

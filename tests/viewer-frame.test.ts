@@ -126,7 +126,10 @@ describe('viewer, frame', () => {
     await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar)), SLOW).toContain('ready');
     expect(await state(frame)).toMatchObject({ layout: 'small', mode: 'commentary', playing: true });
     expect(await frame.locator('#bar').isHidden()).toBe(true);
-    expect(await frame.locator('#small-chip').innerText()).toBe('COMMENTARY');
+    expect(await frame.locator('#small-chip').innerText()).toBe('HIGHLIGHTS');
+    // One way to open it: the chip and the press, no second line over the map saying so.
+    expect(await frame.locator('#small-hit').innerText()).toBe('HIGHLIGHTS');
+    expect(await frame.locator('#modes button').allTextContents()).toEqual(['Highlights', 'Full match']);
 
     await frame.locator('#small-hit').click();
     await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1)), SLOW).toEqual({ oreWar: 'expand' });

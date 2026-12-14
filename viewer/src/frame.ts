@@ -1,7 +1,8 @@
 // How the viewer sits on a page. Two sizes: `?frame=small` is the small viewer on a match's page (muted at first,
 // with only Play/Pause and Mute to press; a press anywhere else asks the page to open it full screen), and full,
 // which is every other viewer page. Two
-// views: Commentary plays the commentator's cut, and Timeline is the explorer, free to scrub and look around. A
+// views: Highlights (mode `commentary`) plays the commentator's cut, and Full match (mode `timeline`) is the
+// explorer, free to scrub and look around. A
 // switch between the two is in the bar at the top, with the site's name (a link home) and, when the viewer is in a
 // page that can shrink it again, a Shrink button. One Mute button in the bar (or on the small viewer) silences
 // the game's sound and the commentators' voices together; the listener's choice is kept between visits.
@@ -70,8 +71,8 @@ export class Frame {
   readonly bar = el('header', { id: 'bar' });
   private title = el('span', { id: 'bar-title' });
   private modes = el('div', { id: 'modes', role: 'group', 'aria-label': 'View' });
-  private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Commentary');
-  private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Timeline');
+  private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Highlights');
+  private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Full match');
   private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)' });
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
   /** The small viewer's own buttons, over the press that opens it: Play/Pause and Mute. */
@@ -128,7 +129,7 @@ export class Frame {
 
     // The small viewer: a press anywhere on it opens it.
     const stage = document.getElementById('stage')!;
-    this.hit.append(this.chip, el('span', { id: 'small-open' }, 'Click to watch full screen'));
+    this.hit.append(this.chip);
     this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
     stage.append(this.hit);
     this.smallPlay.addEventListener('click', () => this.togglePlay());
@@ -244,7 +245,7 @@ export class Frame {
     this.timeline.classList.toggle('on', mode === 'timeline');
     this.commentary.setAttribute('aria-pressed', String(mode === 'commentary'));
     this.timeline.setAttribute('aria-pressed', String(mode === 'timeline'));
-    this.chip.textContent = mode === 'commentary' ? 'COMMENTARY' : 'TIMELINE';
+    this.chip.textContent = mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH';
     const d = this.director;
     if (told && was !== mode && d) {
       if (mode === 'timeline') {

@@ -92,7 +92,9 @@ describe('home', () => {
     // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
     expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    expect(await page.locator('#motd-cut').isHidden()).toBe(true);
+    // With no commentary, one button: the full match.
+    expect(await page.locator('#motd-watch').innerText()).toBe('Full match');
+    expect(await page.locator('#motd-full').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
     // The question is the page's one h1, at the top above the match of the day, the pitch as its subline.
@@ -131,6 +133,17 @@ describe('home', () => {
     expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
     expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
     expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
+  });
+
+  it('names the ways to watch the match of the day as the rest of the site does: Highlights and Full match', async () => {
+    const id = fakeId(107);
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-full').isVisible()).toBe(true);
+    expect(await page.locator('#motd .links a').allInnerTexts()).toEqual(['Highlights', 'Full match']);
+    // The match's page plays the cut; at a moment it opens on the timeline.
+    expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await page.locator('#motd-full').getAttribute('href')).toBe(`/m/${id}?t=0`);
   });
 
   it('plays the match of the day, muted, over its voxel overview: its video, else the small viewer; the picture alone for less motion', async () => {
