@@ -463,7 +463,7 @@ describe('a match report', () => {
     const talker: Policy = async (o, tools, wake) => {
       if (wake === 0) {
         await tools.call('write_notes', { text: 'Miners first; the raiders wait for the second wake-up before they go east.' });
-        await tools.call('send_dm', { to: 1, text: 'Truce until tick 300? You keep north, I keep south.' });
+        await tools.call('send_dm', { to: 1, text: 'Truce until the siege? You keep north, I keep south.' });
       }
       await defaultPolicy(o, tools, wake);
     };
@@ -483,13 +483,13 @@ describe('a match report', () => {
     await page.goto(`${api.url}/m/${id}`);
     await page.waitForSelector('#agents-sides .agent');
     const red = page.locator('#agents-sides .agent').first(), blue = page.locator('#agents-sides .agent').nth(1);
-    expect(await red.locator('h3').innerText()).toMatch(/^Claude Opus 5 5\s+RED$/i);
+    expect(await red.locator('h3').innerText()).toBe('Claude Opus 5 5'); // no faction name under it: it only repeats the model's
     expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42`);
     expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
     expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
     expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
     expect(await red.locator('canvas.portrait').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(10);
-    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until tick 300? You keep north, I keep south.”');
+    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until the siege? You keep north, I keep south.”');
     expect(await red.locator('blockquote cite').innerText()).toBe('to blue, 0:00');
     expect((await red.locator('h4').allInnerTexts()).map((t) => t.toLowerCase())).toEqual(['2 commits in the match', '1 commit after the match']);
     const rows = red.locator('.commits li');
@@ -502,7 +502,7 @@ describe('a match report', () => {
     expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/m/${id}/commit/0/${a}`); // what it changed
     expect(await red.locator('.code a').getAttribute('href')).toBe(`/m/${id}/code/0/${b}`);
     // The house bot: no model, no repository.
-    expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
+    expect(await blue.locator('h3').innerText()).toBe('House bot');
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
     expect(await blue.locator('h4').count()).toBe(0);
     expect(await blue.locator('.code').count()).toBe(0);
