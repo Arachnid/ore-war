@@ -96,13 +96,16 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
   const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
-  const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y']];
+  const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y', 'ore if delivered', 'crystal']];
   for (const v of seen.sort((a, b) => a.id - b.id)) {
     if ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction !== fi) {
       const kind = v.kind === KIND.BASE ? 'base' : 'bot';
       foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp]);
       data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp });
-    } else if (v.kind === KIND.WRECK) wrecks.push([v.id, name(v.faction), v.x, v.y]);
+    } else if (v.kind === KIND.WRECK) {
+      const w = s.wrecks.find((x) => x.id === v.id);
+      wrecks.push([v.id, name(v.faction), v.x, v.y, w ? m.wreckValue(w) : '?', w?.cargoCrystal ?? '?']);
+    }
   }
   put('foes', foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
   // Out of sight now: bases first, then the most recently seen.
@@ -113,7 +116,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     put('lastseen', `Other factions' units last seen, out of sight now (${gone.length}${shown.length < gone.length ? `, ${shown.length} shown: bases, then the latest seen` : ''}). A bot may have moved on or been destroyed since; it is dropped when your side sees its wreck, and a base when its site is seen empty:\n` +
       table([['id', 'faction', 'kind', 'x', 'y', 'hp', 'seen'], ...shown.map((e) => [e.id, name(e.faction), e.kind, e.x, e.y, e.hp, `tick ${e.tick}`])]));
   }
-  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now:\n${table(wrecks)}`);
+  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now (a wreck delivered to your base gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo):\n${table(wrecks)}`);
 
   const deps = [...view.deposits.values()].sort((a, b) => a.y - b.y || a.x - b.x);
   put('deposits', deps.length
@@ -144,7 +147,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     else if (e.type === 'scrapped') events.push(`tick ${e.tick}: unit ${e.id} scrapped at your base for ${e.amount} ore`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
-    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
+    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)})${e.ore === undefined ? '' : `, bringing ${e.ore} ore${e.crystal ? ` and ${e.crystal} crystal` : ''}`}. Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);

@@ -35,6 +35,23 @@ describe('observation report: events, radio and wrecks', () => {
     expect(text).toContain('your base took 12 damage');
     expect(text).toContain('Radio: 3 word(s) heard by your base since the last wake-up (channel 1: 1, channel 3: 2). See radio_log.');
     expect(text).toContain('Delivered wrecks you can study: 77');
+    f.events.push({ tick: t + 1, type: 'captured', id: 78, fromFaction: 1, ore: 45, crystal: 10 });
+    expect(see().text).toContain(`wreck 78 delivered to your base (built by f1 (faction 1)), bringing 45 ore and 10 crystal. Study it`);
+  });
+
+  it('gives each wreck in sight the ore and crystal it would bring home, and a delivery what it brought', async () => {
+    const { m, step, see } = await scene();
+    const base = m.unit(m.state.factions[0].baseId)!;
+    const bot = m.spawn(1, await addDesign(m, 1, IDLE), base.x + 3, base.y);
+    bot.ore = 12; bot.cargoCrystal = 4;
+    bot.hp = 0;
+    step(1);
+    const w = m.state.wrecks.find((x) => x.id === bot.id)!;
+    const value = Math.floor(w.cost * m.rules.scrapPct / 100) + 12;
+    expect(m.wreckValue(w)).toBe(value);
+    const part = see().parts!.find((p) => p.key === 'wrecks')!.text;
+    expect(part).toContain(`gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo`);
+    expect(part).toMatch(new RegExp(`^${bot.id} +f1 \\(faction 1\\) +${w.x} +${w.y} +${value} +4$`, 'm'));
   });
 
   it('tallies its linked bots\' shots by design, with why those that did not land missed, once', async () => {

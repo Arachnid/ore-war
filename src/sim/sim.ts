@@ -921,14 +921,18 @@ export class Match {
     for (const u of going) this.look(u);
   }
 
+  /** The ore a wreck gives the base it is delivered to: scrapPct% of its build cost, plus the ore in its cargo. */
+  wreckValue(w: Pick<Wreck, 'cost' | 'ore'>): number { return Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore; }
+
   private deliver(w: Wreck, base: Unit, rec: TickRecord): void {
     const s = this.state;
     const f = s.factions[base.faction];
-    base.ore += Math.floor((w.cost * this.rules.scrapPct) / 100) + w.ore;
+    const ore = this.wreckValue(w);
+    base.ore += ore;
     base.crystal += w.cargoCrystal;
     f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, memory: w.memory, globals: w.globals, tick: s.tick });
     // Only the receiving side hears about this. The wreck's original owner is told nothing.
-    f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction });
+    f.events.push({ tick: s.tick, type: 'captured', id: w.id, designId: w.designId, fromFaction: w.faction, ore, crystal: w.cargoCrystal });
     rec.ev.push({ type: 'delivered', id: w.id, faction: base.faction });
     s.wrecks.splice(s.wrecks.indexOf(w), 1);
   }
