@@ -170,7 +170,9 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .facts dd { margin: 0; font: 600 16px var(--mono); }
 .body section + section { margin-top: 40px; }
 .scroll { overflow-x: auto; }
-.graph { display: block; width: 100%; min-width: 560px; height: auto; }
+.scroll .graph { min-width: 560px; }
+.chart { width: 100%; }
+.graph { display: block; width: 100%; height: auto; }
 .graph text { font: 13px var(--mono); fill: var(--dim); }
 .results .delta { margin-left: auto; font-family: var(--mono); white-space: nowrap; }
 .results .up { color: var(--good); }
@@ -195,7 +197,11 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .picks button { min-height: 36px; padding: 4px 12px; font-size: 14px; }
 .picks button[aria-pressed="true"] { background: var(--accent); border-color: var(--text); font-weight: 700; }
 .boxscore .side { font: 700 18px var(--display); text-transform: capitalize; border-left: 6px solid var(--c); }
+.standfirst { font: 700 24px/1.25 var(--display); max-width: 760px; margin: 0 0 12px; }
 .summary { font-size: 18px; max-width: 760px; margin: 0 0 16px; }
+.analysis { max-width: 860px; margin: 0 0 8px; }
+.analysis > summary { cursor: pointer; font: 600 15px var(--mono); padding: 10px 0; border-top: 1px solid var(--edge); }
+.analysis[open] > summary { margin-bottom: 4px; }
 .notes { list-style: none; margin: 0; padding: 0; max-width: 860px; }
 .notes li { display: flex; gap: 20px; border-top: 1px solid var(--edge); padding: 12px 0; }
 .notes li:last-child { border-bottom: 1px solid var(--edge); }
@@ -240,6 +246,10 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
   main { padding: 20px 20px 48px; }
   h1 { font-size: 36px; }
   .hm { display: none; }
+  .boxscore th, .boxscore td { padding: 10px 4px; font-size: 15px; }
+  .boxscore .side { font-size: 16px; border-left-width: 4px; padding-left: 6px; }
+  .boxscore .of { display: none; }
+  .standfirst { font-size: 20px; }
   .hero { font-size: 36px; }
   .motd h2 { font-size: 32px; }
   .profile h1 { font-size: 40px; }

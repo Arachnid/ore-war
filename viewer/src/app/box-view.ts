@@ -16,24 +16,36 @@ const count = (n: number): string => n.toLocaleString('en-US');
 function draw(box: Box): void {
   $('box-rows').replaceChildren(...box.rows.map((r) => h('tr', {},
     h('th', { scope: 'row', class: 'side', style: `--c:${cssColour(r.colour)}` }, r.name),
-    h('td', { class: 'num' }, r.baseHp > 0 ? `${count(r.baseHp)} / ${count(box.baseMax)}` : 'Destroyed'),
+    h('td', { class: 'num' }, r.baseHp > 0 ? h('span', {}, count(r.baseHp), h('span', { class: 'of' }, ` / ${count(box.baseMax)}`)) : 'Destroyed'),
     h('td', { class: 'num' }, count(r.bots)),
-    h('td', { class: 'num hm' }, count(r.built)),
-    h('td', { class: 'num hm' }, count(r.lost)),
-    h('td', { class: 'num hm' }, count(r.ore)))));
+    h('td', { class: 'num' }, count(r.built)),
+    h('td', { class: 'num' }, count(r.lost)),
+    h('td', { class: 'num' }, count(r.ore)))));
   const picks = $('stat-picks');
   picks.replaceChildren(...STATS.map((s) => {
     const b = h('button', { type: 'button', 'data-stat': s.key, 'aria-pressed': 'false' }, s.label);
     b.addEventListener('click', () => plot(box, s.key));
     return b;
   }));
-  plot(box, 'hp');
   $('box').hidden = false;
+  shown = 'hp';
+  plot(box, 'hp');
+  // The chart is drawn at the width it has, so its labels stay readable on a phone; drawn again when that changes.
+  let wide = $('chart').clientWidth;
+  new ResizeObserver(() => {
+    const now = $('chart').clientWidth;
+    if (now && now !== wide) { wide = now; plot(box, shown); }
+  }).observe($('chart'));
 }
+
+let shown: StatKey = 'hp';
+/** The chart's drawing width: the space it has, between a phone's and the page's. */
+const chartWidth = (): number => Math.max(300, Math.min(960, $('chart').clientWidth || 760));
 
 /** Draws one figure on the chart and marks its button as the one shown. */
 function plot(box: Box, key: StatKey): void {
-  const label = STATS.find((s) => s.key === key)!.label, chart = statChart(box, key), graph = $('hp') as unknown as SVGSVGElement;
+  shown = key;
+  const label = STATS.find((s) => s.key === key)!.label, chart = statChart(box, key, chartWidth()), graph = $('hp') as unknown as SVGSVGElement;
   for (const b of $('stat-picks').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.stat === key));
   $('chart-title').textContent = `${label} by tick`;
   const end = box.stats[key].map((s) => s[s.length - 1] ?? 0);

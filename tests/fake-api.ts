@@ -109,7 +109,7 @@ export function cannedSeries(): SeriesInfo {
 /** A commentary's notes: a summary and three notes in tick order, one with markup in it to show it stays text. */
 export function cannedNotes(): NotesFile {
   return {
-    version: 1, replay: 'a'.repeat(64), author: 'claude-opus-5-5', summary: 'Red built fighters early and blue never recovered.',
+    version: 1, replay: 'a'.repeat(64), author: 'claude-opus-5-5', summary: 'Red built fighters early and blue never recovered.', tagline: 'Early fighters, dry factory',
     notes: [
       { id: 1, tick: 500, kind: 'combat', title: 'First wave', text: 'Red reaches the pass.' },
       { id: 2, tick: 1600, kind: 'economy', title: 'Dry factory', text: 'Blue runs out of <b>ore</b>.' },
