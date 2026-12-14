@@ -2,6 +2,7 @@
 // program and source, the firmware it carries, its module-level variables and a hex view of its 64 KB memory, one
 // 1 KB page at a time, with the bytes changed since the frame before marked. Everything a program put in memory
 // was written by a model: it goes on the page as text, never as HTML.
+import { paint } from './app/highlight';
 import type { Controller } from './controller';
 import type { ReplayModel } from './model';
 import type { Inspection, ResimStatus } from './resim-client';
@@ -125,7 +126,7 @@ export class Inspector {
       d.firmware ? h('dt', {}, 'Firmware') : null, d.firmware ? h('dd', {}, `carries “${d.firmware.name}” to flash`) : null,
       d.stopped ? h('dt', {}, 'Stopped') : null, d.stopped ? h('dd', { class: 'trap' }, d.stopped) : null].filter((x): x is HTMLElement => !!x));
     el.sourceBox.hidden = !d.program;
-    if (d.program && d.program.id !== this.sourceOf) { el.source.textContent = d.program.source; this.sourceOf = d.program.id; }
+    if (d.program && d.program.id !== this.sourceOf) { paint(el.source, d.program.source); this.sourceOf = d.program.id; }
     el.vars.replaceChildren(d.globals.length
       ? h('table', { class: 'mono' }, ...d.globals.map((g) => h('tr', { class: g.changed ? 'changed' : '' }, h('td', {}, g.name), h('td', {}, showValue(g.value)))))
       : h('div', { class: 'hint' }, d.program ? 'The program has no module-level variables.' : 'No program, so no variables.'));

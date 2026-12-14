@@ -62,6 +62,15 @@ describe('viewer', () => {
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
   });
 
+  it('shows the program source coloured', async () => {
+    await page.locator('#panel button.source').click();
+    await expect.poll(() => page.locator('#source-text .hl-keyword').count(), { timeout: 30_000 }).toBeGreaterThan(0);
+    expect(await page.locator('#source-text .hl-comment, #source-text .hl-call').count()).toBeGreaterThan(0);
+    await page.screenshot({ path: join(root, 'out/viewer-source.png') });
+    await page.locator('#source-close').click();
+    expect(await page.locator('dialog#source').evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
+  });
+
   it('clicking empty ground clears the selection', async () => {
     const empty = await page.evaluate(() => {
       const a = (window as any).__arena;

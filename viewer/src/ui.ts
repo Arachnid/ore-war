@@ -3,6 +3,7 @@
 // the page as text, never as HTML.
 import { COLOURS } from '../../src/palette';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
+import { paint } from './app/highlight';
 import { TILT_DEFAULT, type Controller } from './controller';
 import { Inspector } from './inspector';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
@@ -202,7 +203,7 @@ export class Ui {
     const d = this.model.design(designId);
     if (!d) return;
     $('source-title').textContent = `${d.name} — written by ${this.name(d.faction)}`;
-    $('source-text').textContent = d.source;
+    paint($('source-text'), d.source);
     $<HTMLDialogElement>('source').showModal();
   }
 
