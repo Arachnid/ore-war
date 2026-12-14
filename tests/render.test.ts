@@ -1,7 +1,7 @@
 // arena render: a three-shot cut of a short scripted match is recorded as a WebM video that is as long as the cut,
 // with its narration as WebVTT beside it; a cut that is wrong, or for another replay, fails with the reason and
 // writes nothing; and the server the browser is pointed at gives out the build and its three files, no more.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -138,6 +138,16 @@ describe('arena render', () => {
     const probe = (file: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-select_streams', 'v:0', '-show_entries', 'stream=codec_name,width,height,nb_read_frames,r_frame_rate', '-of', 'json', file], { encoding: 'utf8' })).streams[0];
     expect(probe(out)).toMatchObject({ codec_name: 'vp9', width: 320, height: 180, nb_read_frames: '81', r_frame_rate: '10/1' });
     expect(probe(mp4)).toMatchObject({ codec_name: 'h264', width: 320, height: 180, nb_read_frames: '81', r_frame_rate: '10/1' });
+    // The game's sound, as long as the cut, and not silence: there is fighting in it.
+    expect(said).toContain('render: game sound laid on the video');
+    const sound = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a:0', '-show_entries', 'stream=codec_name:format=duration', '-of', 'json', mp4], { encoding: 'utf8' }));
+    expect(sound.streams[0].codec_name).toBe('aac');
+    const level = spawnSync('ffmpeg', ['-v', 'info', '-i', mp4, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    expect(Number(/max_volume: (-?[\d.]+) dB/.exec(level)![1])).toBeGreaterThan(-30);
+    // and none when asked for none
+    const quiet = join(video, 'quiet.mp4');
+    expect((await arena('render', replay, '--shots', shots, '--out', join(video, 'quiet.webm'), '--mp4', quiet, '--width', '320', '--height', '180', '--fps', '5', '--sound', 'false')).code).toBe(0);
+    expect(execFileSync('ffprobe', ['-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=codec_type', '-of', 'csv=p=0', quiet], { encoding: 'utf8' }).trim()).toBe('');
     expect(readFileSync(`${out}.vtt`, 'utf8')).toBe(vtt(cut));
     // The cut moves between frames: the first shot plays 120 ticks in two seconds, so frames a second apart differ.
     const frame = (n: number) => execFileSync('ffmpeg', ['-v', 'error', '-i', mp4, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { maxBuffer: 1 << 24 });
@@ -152,7 +162,7 @@ describe('arena render', () => {
     const file = shotsFile('spoken.shots.json', spoken), out = join(video, 'voiced.webm'), mp4 = join(video, 'voiced.mp4');
     const { code, said } = await arena('render', replay, '--shots', file, '--out', out, '--mp4', mp4, '--width', '320', '--height', '180', '--fps', '10', '--voice', voices);
     expect(code, said).toBe(0);
-    expect(said).toContain('render: voices laid on the video');
+    expect(said).toContain('render: voices and game sound laid on the video');
     const streams = (f: string) => JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'stream=codec_type,codec_name:format=duration', '-of', 'json', f], { encoding: 'utf8' }));
     const total = cutMs(spoken) / 1000;
     for (const [f, audio] of [[out, 'opus'], [mp4, 'aac']]) {

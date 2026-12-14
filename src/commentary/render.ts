@@ -129,6 +129,9 @@ export interface RenderOptions {
   fps?: number;
   /** The folder of the cut's voiced lines (see voice.ts): their audio becomes the video's sound. Needs ffmpeg. */
   voice?: string;
+  /** The game's own sound (viewer/src/sound.ts): guns, blasts and the place, under the voices. On unless false,
+   *  for a video recorded frame by frame (`fps`): one recorded in real time may drop frames, and stays as it was. */
+  sound?: boolean;
   /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
   dist?: string;
   loadMs?: number; marginMs?: number;
@@ -247,6 +250,9 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       frames = await stepFrames(page, o.fps, total, margin, video, mp4, o.ffmpeg ?? 'ffmpeg', broken, log);
       recordMs = Date.now() - began;
     }
+    // The game's sound, as the page noted it frame by frame against the cut's clock (viewer/src/sound.ts).
+    const sfx = join(tmp, 'sound.wav'), sounded = o.sound !== false && frames !== undefined;
+    if (sounded) writeFileSync(sfx, Buffer.from(await Promise.race([broken, page.evaluate((ms) => (window as unknown as { __arena: { sound: { track(ms: number): Promise<string> } } }).__arena.sound.track(ms), (frames! * 1000) / o.fps!)]), 'base64')); // as long as the video, its last frame included
     await browser.close();
     browser = null;
     if (!existsSync(video) || !statSync(video).size) throw new RenderError('the browser recorded no video');
@@ -254,19 +260,21 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     const captions = `${out}.vtt`;
     if (mp4 && frames === undefined) { mkdirSync(dirname(mp4), { recursive: true }); toMp4(video, mp4, o.ffmpeg); }
     let final = video;
-    if (o.voice !== undefined) {
-      // The voices, each line where the cut says it, as one track as long as the cut, put into each video.
-      const track = join(tmp, 'voices.wav'), ff = o.ffmpeg ?? 'ffmpeg';
+    if (o.voice !== undefined || sounded) {
+      // The voices, each line where the cut says it, and the game's sound under them, as one track as long as the cut.
+      const ff = o.ffmpeg ?? 'ffmpeg', voices = join(tmp, 'voices.wav'), track = join(tmp, 'track.wav');
       try {
-        soundtrack(file, o.voice, track, ff);
+        if (o.voice !== undefined) soundtrack(file, o.voice, voices, ff);
+        if (o.voice !== undefined && sounded) mixTracks(voices, sfx, track, ff);
+        else copyFileSync(o.voice !== undefined ? voices : sfx, track);
         final = join(tmp, 'voiced.webm');
         muxAudio(video, track, final, ff);
         if (mp4) { const silent = join(tmp, 'silent.mp4'); copyFileSync(mp4, silent); muxAudio(silent, track, mp4, ff); }
       } catch (e) {
         if (mp4) rmSync(mp4, { force: true });
-        throw new RenderError(`the voices could not be put on the video: ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 400) || (e as Error).message}`);
+        throw new RenderError(`the sound could not be put on the video: ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 400) || (e as Error).message}`);
       }
-      log(`render: voices laid on the video`);
+      log(`render: ${o.voice !== undefined && sounded ? 'voices and game sound' : o.voice !== undefined ? 'voices' : 'game sound'} laid on the video`);
     }
     mkdirSync(dirname(out), { recursive: true });
     copyFileSync(final, out);
@@ -283,6 +291,15 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
 }
 
 type Page = Awaited<ReturnType<Awaited<ReturnType<Playwright['chromium']['launch']>>['newPage']>>;
+
+/** How loud the game's sound is under the commentators' voices. */
+export const SOUND_UNDER_VOICES = 0.6;
+/** Mix the voices over the game's sound, as long as the longer of the two. Needs ffmpeg. */
+export function mixTracks(voices: string, sound: string, out: string, ffmpeg = 'ffmpeg'): void {
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', voices, '-i', sound, '-filter_complex',
+    `[1:a]aresample=44100,aformat=channel_layouts=stereo,volume=${SOUND_UNDER_VOICES}[g];[0:a][g]amix=inputs=2:normalize=0:duration=longest[out]`,
+    '-map', '[out]', '-c:a', 'pcm_s16le', out], { stdio: ['ignore', 'ignore', 'pipe'] });
+}
 
 /** ffmpeg's arguments to make a video from JPEG frames on its input: a VP9 WebM at `webm`, and an H.264 MP4 at `mp4` too if asked. */
 export function frameEncodeArgs(fps: number, webm: string, mp4?: string): string[] {

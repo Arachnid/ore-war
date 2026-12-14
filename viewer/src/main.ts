@@ -1,6 +1,7 @@
 import { parseReplay } from '../../src/replay/reader';
 import { AgentPanel } from './agents';
 import { Controller } from './controller';
+import { GameSound } from './sound';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
@@ -145,6 +146,14 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const feed = session?.feed ?? new AgentFeed(model.replay);
   const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
   scene.onFrame(() => agents.flush());
+  // The game's sound (sound.ts): live, what each frame passed; for a video (?record), noted against the cut's clock.
+  const sound = new GameSound(model);
+  document.getElementById('agents-toggle')?.after(sound.button);
+  if (params.get('record') !== null) sound.record();
+  scene.onFrame(() => {
+    const s = controller.state, cut = (window as unknown as { __cut?: { ms?: number } }).__cut;
+    sound.frame(s.playing ? controller.time : s.tick, s.playing, s.speed, scene.ear(), (x, y) => scene.audible(x, y), cut?.ms);
+  });
   // Commentary notes over the replay: ?notes=<url>, or a notes file dropped on the page.
   const notes = new NotesView(model, controller, scene, bytes ?? null);
   if (params.get('notes')) notesAsked = notes.fromUrl(params.get('notes')!).catch(() => false);
@@ -171,7 +180,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   ui.flush();
   agents.flush();
 
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, sound, ready: true };
 }
 
 async function load(url: string): Promise<void> {

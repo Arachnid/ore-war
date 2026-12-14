@@ -438,6 +438,18 @@ describe('viewer', () => {
     expect(g).toBeLessThanOrEqual(1);
   });
 
+  it('has a sound button that turns the game\'s sound off and on, and remembers it', async () => {
+    const button = page.locator('#sound');
+    expect(await button.innerText()).toBe('Sound on');
+    await button.click();
+    expect(await button.innerText()).toBe('Sound off');
+    expect(await page.evaluate(() => localStorage.getItem('orewar.sound'))).toBe('off');
+    expect(await arena<boolean>(`return a.sound.enabled;`)).toBe(false);
+    await button.click();
+    expect(await button.innerText()).toBe('Sound on');
+    expect(await arena<boolean>(`return a.sound.enabled;`)).toBe(true);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {
