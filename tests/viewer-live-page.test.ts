@@ -112,7 +112,7 @@ describe('viewer, live', () => {
     await page.evaluate(() => (window as any).__arena.controller.setView(0));
     await until('a.sight.now().sight && a.sight.now().sight.frame === 199 && !a.sight.now().error');
     // The note is drawn on the next frame: wait for it rather than read it once.
-    await expect.poll(() => page.locator('#viewnote').innerText()).toMatch(/^As \w+ knew it/);
+    await expect.poll(() => page.locator('#viewnote').innerText()).toMatch(/^As [\w ]+ knew it/);
     await page.evaluate(() => { const c = (window as any).__arena.controller; c.setView('truth'); c.openInspector(false); });
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-live.png') });
