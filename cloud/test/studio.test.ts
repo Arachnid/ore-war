@@ -44,6 +44,8 @@ describe('the studio', () => {
     expect(await audioOf(new Response(bytes).body)).toEqual(bytes);
     expect(await audioOf({ audio: 'https://r2.example/a.mp3' }, fetcher)).toEqual(bytes);
     expect(await audioOf({ result: { audio: btoa('\x01\x02\x03') } })).toEqual(bytes);
+    expect(await audioOf({ state: 'Completed', result: { audio: 'https://r2.example/a.mp3' } }, fetcher)).toEqual(bytes);
+    await expect(audioOf({ state: 'Queued', result: {} })).rejects.toThrow(/says Queued/);
     await expect(audioOf({ audio: 'https://r2.example/gone.mp3' }, fetcher)).rejects.toThrow(/HTTP 403/);
     await expect(audioOf({ nothing: 1 })).rejects.toThrow(/no audio/);
   });

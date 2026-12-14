@@ -51,7 +51,9 @@ export async function audioOf(out: unknown, fetcher: typeof fetch = fetch): Prom
   if (out instanceof Uint8Array) return out;
   if (out instanceof ArrayBuffer) return new Uint8Array(out);
   if (out instanceof ReadableStream) return new Uint8Array(await new Response(out).arrayBuffer());
-  const o = out as { audio?: unknown; result?: { audio?: unknown } } | null;
+  // Through the binding (checked live, 2026-12-14): { state: 'Completed', result: { audio: '<a signed link>' } }.
+  const o = out as { state?: unknown; audio?: unknown; result?: { audio?: unknown } } | null;
+  if (typeof o?.state === 'string' && o.state !== 'Completed') throw new Error(`the speech service says ${o.state.slice(0, 40)}`);
   const audio = o?.audio ?? o?.result?.audio;
   if (typeof audio === 'string' && /^https:\/\//.test(audio)) {
     const res = await fetcher(audio);
