@@ -55,7 +55,7 @@ describe('the studio', () => {
     expect(() => linesOf({ ...FILE, cast: [{ name: 'Jax' }] })).toThrow(/Jax has no voice/);
     const v = voicedFile(FILE, [[0, 0, 900], [0, 1, 1000], [0, 2, 1100], [2, 0, 500], [2, 1, 600]]);
     expect(v.shots[0].lines).toEqual([{ speaker: 0, text: 'One.', ms: 900, audio: 's01-l01.mp3' }, { speaker: 1, text: 'Two.', ms: 1000, audio: 's01-l02.mp3' }, { speaker: 0, text: 'Three.', ms: 1100, audio: 's01-l03.mp3' }]);
-    expect(v.shots[0].speed).toBeLessThan(10); // slowed: three lines will not fit in one second of ticks
+    expect(v.shots[0].speed).toBe(FILE.shots[0].speed); // kept: the director slows a shot whose lines run long as it plays
     expect(v.shots[1]).toEqual(FILE.shots[1]);
   });
 

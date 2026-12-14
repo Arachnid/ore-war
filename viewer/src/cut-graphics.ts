@@ -1,7 +1,7 @@
 // The broadcast graphics of a cut, over the map while it plays: a scoreboard (each base's hit points, ore, crystal
 // and bots at the tick on screen), a lower third introducing a faction, a card with a faction's own words, and
-// short labels pinned to units or cells. The director says which are up (DirectorState: hud, card, quote,
-// callouts); this draws them. Every word here that a model or a player wrote goes on the page as text.
+// short labels pinned to units or cells, and, on a shot drawn as one faction saw the match, a badge saying whose eyes
+// these are. The director says which are up (DirectorState: hud, card, quote, callouts, view); this draws them. Every word here that a model or a player wrote goes on the page as text.
 import { RULES } from '../../src/config';
 import { quoteSource, shortModel } from '../../src/commentary/cards';
 import type { DirectorState } from '../../src/commentary/shots';
@@ -27,7 +27,11 @@ const STYLE = `
   #cut-callouts { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
   #cut-callouts .call { position: absolute; transform: translate(-50%, calc(-100% - 26px)); background: rgba(14, 16, 19, 0.92); border: 1px solid #ffc107; color: #fff; border-radius: 3px; padding: 3px 9px; font-size: 14px; font-weight: 600; white-space: nowrap; }
   #cut-callouts .call::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 22px; margin-left: -1px; background: #ffc107; }
-  #cut-score[hidden], #cut-lower[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
+  #cut-eyes { position: absolute; top: 118px; left: 50%; transform: translateX(-50%); z-index: 5; display: grid; justify-items: center; gap: 1px; background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-top: 4px solid var(--c); border-radius: 3px; padding: 5px 14px 6px; pointer-events: none; max-width: 60%; }
+  #cut-eyes.alone { top: 14px; }
+  #cut-eyes .who { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+  #cut-eyes .key { font-size: 12px; color: var(--dim); white-space: nowrap; }
+  #cut-score[hidden], #cut-lower[hidden], #cut-eyes[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
   body.record #cut-score { top: 18px; }
 `;
 
@@ -44,6 +48,8 @@ export class CutGraphics {
   private lower = el('div');
   private quote = el('div');
   private calls = el('div');
+  private eyes = el('div');
+  private eyesKey = '';
   private sides: { root: HTMLElement; bar: HTMLElement; stats: HTMLElement; key: string }[] = [];
   private lowerKey = '';
   private quoteKey = '';
@@ -69,7 +75,8 @@ export class CutGraphics {
     this.lower.id = 'cut-lower'; this.lower.hidden = true;
     this.quote.id = 'cut-quote'; this.quote.hidden = true;
     this.calls.id = 'cut-callouts';
-    stage.append(this.score, this.lower, this.quote, this.calls);
+    this.eyes.id = 'cut-eyes'; this.eyes.hidden = true;
+    stage.append(this.score, this.lower, this.quote, this.calls, this.eyes);
   }
 
   /** Show what the director wants at this moment. `time`: the playback position, with fraction, for callouts on moving units. */
@@ -78,6 +85,20 @@ export class CutGraphics {
     this.lowerThird(s);
     this.quoteCard(s);
     this.callouts(s, time);
+    this.whoseEyes(s);
+  }
+
+  /** On a shot drawn as a faction saw it, say whose view it is and how to read it: the map is that faction's own. */
+  private whoseEyes(s: DirectorState): void {
+    const f = typeof s.view === 'number' && s.phase === 'shot' ? this.model.factions[s.view] : undefined, key = f ? `${s.view}|${s.hud}` : '';
+    if (key === this.eyesKey) return;
+    this.eyes.classList.toggle('alone', !s.hud); // under the scoreboard, or in its place when it is off
+    this.eyesKey = key;
+    this.eyes.hidden = !f;
+    this.eyes.replaceChildren();
+    if (!f) return;
+    this.eyes.style.setProperty('--c', hex(f.colour));
+    this.eyes.append(el('div', 'who', `As ${f.name} saw it`), el('div', 'key', 'dark: out of its sight · grey: where it last saw them'));
   }
 
   private scoreboard(s: DirectorState): void {
@@ -149,5 +170,5 @@ export class CutGraphics {
     });
   }
 
-  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls]) e.remove(); this.scene.bannered = new Set(); }
+  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls, this.eyes]) e.remove(); this.scene.bannered = new Set(); }
 }
