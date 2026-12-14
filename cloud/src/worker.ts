@@ -11,6 +11,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
+import { withMeta } from './meta';
 import { CLIP, makePoster, posterStamp } from './studio';
 import { MATCH_ID as ID, MOVED, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
@@ -517,7 +518,7 @@ async function afterword(request: Request, env: Env, id: string): Promise<Respon
 
 
 /** The pages: see routes.ts for which built file answers which address. */
-function page(request: Request, env: Env, path: string): Promise<Response> | Response {
+async function page(request: Request, env: Env, path: string): Promise<Response> {
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
@@ -525,9 +526,10 @@ function page(request: Request, env: Env, path: string): Promise<Response> | Res
   // The assets serve index.html at `/` (and redirect `/index.html` there), home.html at `/home`, and the other
   // pages under their own names (`/matches`, `/new`).
   const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/home');
-  if (to === path) return env.ASSETS.fetch(request);
+  const asked = new URL(request.url);
+  if (to === path) return withMeta(env, asked, await env.ASSETS.fetch(request));
   url.pathname = to;
-  return env.ASSETS.fetch(new Request(url, request));
+  return withMeta(env, asked, await env.ASSETS.fetch(new Request(url, request)));
 }
 
 /** One cron run: start the fixtures that are due. */
