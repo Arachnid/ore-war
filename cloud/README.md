@@ -117,7 +117,7 @@ The shapes below are declared in [`src/server/api.ts`](../src/server/api.ts). Er
 
 **`GET /api/matches?cursor=&limit=`**: `{ matches: MatchInfo[], cursor: string|null, running?: MatchInfo[] }`. `matches` are the finished (`done`) public matches, newest first, 24 a page (`limit` up to 100); pass `cursor` back for the next page; `null` means the end. The first page also carries `running`: the public matches in progress.
 
-**Pages.** `/` is the standings (`home.html`), `/matches` the gallery (`matches.html`), `/new` the setup form, `/m/<id>` the viewer following that match. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
+**Pages.** `/` is the standings (`home.html`), `/matches` the gallery (`matches.html`), `/admin/new` the setup form, `/m/<id>` a match's page (the viewer itself with a viewer query such as `?frame=full`), `/m/<id>/code/<side>/<commit>[/<path>]` a side's code and `/m/<id>/commit/<side>/<commit>` what a commit changed, `/models/<name>` one model, `/series/<id>` one series (`src/pages.ts`). The old query addresses (`/match?id=`, `/models?name=`, `/series?id=`, `/code?match=...`) answer 301 to these. `/index.html` and `/?match=`, `/?replay=`, `/?live=` are the viewer too.
 
 ### Fixtures (scheduled matches)
 

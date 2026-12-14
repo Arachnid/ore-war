@@ -9,6 +9,7 @@ import { ratingChart } from './chart';
 import { $, h } from './dom';
 import { spendPerMatch } from './format';
 import { fleetPath } from '../../../src/server/api';
+import { modelNameOf } from '../../../src/pages';
 import type { Fleet } from '../../../src/harness/repo';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -128,7 +129,7 @@ async function showFleet(name: string): Promise<void> {
 }
 
 async function load(): Promise<void> {
-  const state = $('state'), name = new URLSearchParams(location.search).get('name');
+  const state = $('state'), name = modelNameOf(location.pathname);
   state.className = 'state'; state.hidden = false; $('profile').hidden = true;
   const standings = h('a', { class: 'button', href: ROUTES.home }, 'See the standings');
   if (!name) { state.replaceChildren(h('p', {}, 'No model named.'), standings); return; }

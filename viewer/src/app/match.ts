@@ -1,8 +1,9 @@
-// One match's page, at /m/<id> (or /match?id=): who won, the viewer small on the page (watchbox.ts), what it did to
+// One match's page, at /m/<id>: who won, the viewer small on the page (watchbox.ts), what it did to
 // the ratings, and the commentator's account of it with links that send the viewer to each moment.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
+import { matchIdOf } from '../../../src/pages';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
@@ -82,8 +83,8 @@ async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> 
 }
 
 async function load(): Promise<void> {
-  // At /m/<id>, or /match?id=<id>.
-  const state = $('state'), id = /^\/m\/([a-z0-9]+)\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get('id');
+  // At /m/<id> (the old /match?id=<id> redirects there).
+  const state = $('state'), id = matchIdOf(location.pathname);
   state.className = 'state'; state.hidden = false; $('report').hidden = true; $('story').hidden = true; $('box').hidden = true;
   const all = h('a', { class: 'button', href: ROUTES.gallery }, 'See all matches');
   if (!id) { state.replaceChildren(h('p', {}, 'No match named.'), all); return; }

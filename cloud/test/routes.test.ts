@@ -1,6 +1,6 @@
 // Which built file answers which page address.
 import { describe, expect, it } from 'vitest';
-import { MOVED, canonicalUrl, pagePath } from '../src/routes';
+import { MOVED, canonicalUrl, movedTo, pagePath } from '../src/routes';
 
 const at = (path: string, query = '') => pagePath(path, new URLSearchParams(query), '/', '/home');
 
@@ -31,6 +31,26 @@ describe('page addresses', () => {
   it('sends the old endpoint editor and setup page to their admin addresses', () => {
     expect(MOVED['/admin-endpoints']).toBe('/admin/models');
     expect(MOVED['/new']).toBe('/admin/new');
+  });
+  it('serves code, model and series pages at their paths', () => {
+    const c = 'f'.repeat(40);
+    expect(at(`/m/abcdefgh12345678/code/0/${c}`)).toBe('/code');
+    expect(at(`/m/abcdefgh12345678/code/0/${c}/src/a.ts`)).toBe('/code');
+    expect(at(`/m/abcdefgh12345678/commit/1/${c}`)).toBe('/code');
+    expect(at('/models/openai/gpt-6-luna')).toBe('/models');
+    expect(at('/models')).toBe('/models');
+    expect(at('/series/xyz')).toBe('/series');
+  });
+  it('moves old query addresses to their paths, keeping the rest of the query', () => {
+    const q = (path: string, query = '') => movedTo(path, new URLSearchParams(query));
+    expect(q('/new', 'x=1')).toBe('/admin/new?x=1');
+    expect(q('/match', 'id=abcdefgh12345678')).toBe('/m/abcdefgh12345678');
+    expect(q('/match.html', 'id=abcdefgh12345678&t=9')).toBe('/m/abcdefgh12345678?t=9');
+    expect(q('/match', 'id=nope')).toBeNull();
+    expect(q('/models', 'name=custom-x%2Fa%2Fb')).toBe('/models/custom-x/a/b');
+    expect(q('/models')).toBeNull();
+    expect(q('/matches', 'tests')).toBeNull();
+    expect(q('/m/abcdefgh12345678', 't=5')).toBeNull();
   });
 });
 

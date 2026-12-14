@@ -71,11 +71,49 @@ describe('viewer', () => {
     expect(await page.locator('dialog#source').evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
   });
 
+  it('clicking a deposit shows how much is left at this tick', async () => {
+    const target = await page.evaluate(() => {
+      const a = (window as any).__arena;
+      const taken = new Set([...a.model.units(300), ...a.model.wrecks(300)].map((u: any) => `${u.x},${u.y}`));
+      const deps = a.model.deposits(300);
+      const i = deps.findIndex((d: any) => d.amount > 0 && d.amount < d.initial && !taken.has(`${d.x},${d.y}`));
+      const d = deps[i];
+      return { ...a.scene.screenOf(d.x, d.y), i, amount: d.amount, initial: d.initial, kind: d.kind };
+    });
+    expect(target.i).toBeGreaterThanOrEqual(0);
+    await page.mouse.click(target.x, target.y);
+    expect(await arena('return { d: a.controller.state.deposit, s: a.controller.state.selected }')).toEqual({ d: target.i, s: null });
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toMatch(new RegExp(`${target.kind} deposit`, 'i'));
+    expect(await page.locator('#panel').innerText()).toContain(`${target.amount} of ${target.initial}`);
+    await page.screenshot({ path: join(root, 'out/viewer-deposit.png') });
+    // A later tick shows a later amount.
+    const later = await arena<number>(`return a.model.deposits(500)[${target.i}].amount`);
+    await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '500'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toMatch(later ? `${later} of ${target.initial}` : /mined out/);
+    await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  });
+
+  it('the radio window lists who really sent each word, and the unit panel has no radio column', async () => {
+    expect(await page.locator('#panel').innerText()).not.toMatch(/Nothing sent or heard/);
+    const want = await arena<{ n: number; who: string }>('const r = a.model.radioLog(a.controller.state.tick, 60); return { n: r.length, who: r.length && a.model.known(r[0].sender)?.kind === "bot" ? a.model.botName(r[0].sender) : "" }');
+    expect(await page.locator('#radio').isVisible()).toBe(false);
+    await page.locator('#radio-toggle').click();
+    await expect.poll(() => page.locator('#radio').isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await page.locator('#radio li').count()).toBe(want.n);
+    if (want.n) expect(await page.locator('#radio li').first().innerText()).toContain(want.who);
+    await page.screenshot({ path: join(root, 'out/viewer-radio.png') });
+    // The feed shares its corner: opening it closes the radio.
+    await page.locator('#feed-toggle').click();
+    expect(await page.locator('#radio').isVisible()).toBe(false);
+    await page.locator('#feed-toggle').click();
+  });
+
   it('clicking empty ground clears the selection', async () => {
     const empty = await page.evaluate(() => {
       const a = (window as any).__arena;
       const taken = new Set(a.model.units(300).map((u: any) => `${u.x},${u.y}`));
       for (const w of a.model.wrecks(300)) taken.add(`${w.x},${w.y}`);
+      for (const d of a.model.deposits(300)) taken.add(`${d.x},${d.y}`);
       const cam = a.controller.state.camera;
       for (let r = 0; r < 20; r++) for (const [dx, dy] of [[r, 0], [0, r], [-r, 0], [0, -r]]) {
         const x = Math.floor(cam.x) + dx, y = Math.floor(cam.y) + dy;
