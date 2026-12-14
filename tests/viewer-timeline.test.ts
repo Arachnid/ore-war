@@ -72,7 +72,7 @@ describe('timeline: events from the simulator', () => {
     const m = withEvents({ 50: { shots: [[6, 5, 5]], ev: [{ type: 'died', id: 5, faction: 1, x: 30, y: 8 }] } });
     const d = timelineEvents(m).find((e) => e.kind === 'destroyed')!;
     expect(d).toMatchObject({ frame: 50, faction: 1, other: [0], id: 5, x: 30, y: 8 });
-    expect(d.text).toBe('blue lost scout1 #5 (shot by red)');
+    expect(d.text).toBe('blue lost Scout Alpha (shot by red)');
   });
 
   it('gathers shots at a base into bursts, split by a quiet spell longer than the burst gap', () => {
@@ -98,14 +98,14 @@ describe('timeline: events from the simulator', () => {
   it('tells a bot seized from one reflashed by its own side', () => {
     const m = withEvents({ 20: { ev: [{ type: 'flashed', id: 5, faction: 0, from: 1, designId: 10 }, { type: 'flashed', id: 6, faction: 0, from: 0, designId: 10 }] } });
     const [seized, own] = timelineEvents(m).filter((e) => e.frame === 20);
-    expect(seized).toMatchObject({ kind: 'seized', faction: 0, other: [1], text: "red flashed blue's scout1 #5, which changed side" });
-    expect(own).toMatchObject({ kind: 'reflashed', faction: 0, text: 'red reflashed its own scout0 #6 in the field' });
+    expect(seized).toMatchObject({ kind: 'seized', faction: 0, other: [1], text: "red flashed blue's Scout Alpha, which changed side" });
+    expect(own).toMatchObject({ kind: 'reflashed', faction: 0, text: 'red reflashed its own Scout Alpha in the field' });
   });
 
   it('marks wrecks hauled in, with whose they were', () => {
     const m = withEvents({ 30: ev({ type: 'delivered', id: 5, faction: 0 }), 32: ev({ type: 'built', id: 9, faction: 0 }) });
     const list = timelineEvents(m);
-    expect(list.find((e) => e.kind === 'delivered')).toMatchObject({ frame: 30, faction: 0, other: [1], text: "red hauled in the wreck of blue's scout1 #5" });
+    expect(list.find((e) => e.kind === 'delivered')).toMatchObject({ frame: 30, faction: 0, other: [1], text: "red hauled in the wreck of blue's Scout Alpha" });
     expect(list.some((e) => e.frame === 32)).toBe(false); // builds are not marked
   });
 

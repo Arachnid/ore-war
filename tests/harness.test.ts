@@ -672,6 +672,19 @@ describe('prep, match and series', () => {
     expect(tried).toEqual([true]);
   });
 
+  it('with a clock, each wake-up line and the end line say when they were written; without one, neither does', async () => {
+    let now = 1_000;
+    const timed = parseReplay((await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 250 }, factions: [scripted('a'), scripted('b')], clock: () => (now += 10) })).replay);
+    const stamps = timed.wakes.map((w) => w.at!);
+    expect(stamps.length).toBeGreaterThan(2);
+    expect(stamps.every((t, i) => t > 1_000 && (i === 0 || t > stamps[i - 1]))).toBe(true);
+    expect(timed.end!.at).toBeGreaterThan(stamps[stamps.length - 1]);
+    expect((await verifyReplay(timed)).ok).toBe(true);
+    const plain = parseReplay((await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 100 }, factions: [scripted('a'), scripted('b')] })).replay);
+    expect(plain.wakes.some((w) => 'at' in w)).toBe(false);
+    expect(plain.end).not.toHaveProperty('at');
+  });
+
   it('a match in progress can hand over the replay so far', async () => {
     const parts: { tick: number; ticks: number; ended: boolean }[] = [];
     await runMatch({ map: SMALL, seed: 1, sites: [0, 1], rules: { tickCap: 250 }, factions: [scripted('a'), scripted('b')],

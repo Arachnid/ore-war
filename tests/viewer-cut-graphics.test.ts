@@ -78,7 +78,7 @@ describe('viewer: a cut\'s graphics', () => {
     const blue = (await arena<{ name: string; model: string }[]>('a.model.factions'))[1];
     expect(await text('#cut-lower .name')).toBe(blue.name);
     expect(await text('#cut-quote blockquote')).toBe(`“${HOSTILE}”`);
-    expect(await text('#cut-quote .from')).toBe(`${blue.name} · ${blue.model} · wake-up at tick 0`);
+    expect(await text('#cut-quote .from')).toBe(`${blue.name} · ${blue.model} · first wake-up`);
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
     expect(await page.locator('#cut-quote img, #cut-callouts img, #cut-caption img').count()).toBe(0);
 
