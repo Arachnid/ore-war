@@ -21,7 +21,7 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
+export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -38,6 +38,11 @@ export class FactionView {
   /** Take back the last report: its messages and events will be reported again. For a wake-up that was lost. */
   undeliver: () => void = () => {};
   private eventsRead = 0;
+  /** Armed linked bots out now, by program design: since when one has been out, the last landed shot seen, and the
+   *  farthest any of them has stood from the base since then. For the report's warnings. */
+  readonly armed = new Map<string, { since: number; landed: number; far: number; count: number }>();
+  /** Own linked bots carrying cargo: where they stand and since when they have stood there loaded. */
+  readonly still = new Map<number, { x: number; y: number; since: number }>();
   constructor(readonly faction: number) {}
 
   /** Everything in sight of the base or a linked unit right now. */
@@ -52,6 +57,57 @@ export class FactionView {
     for (const [id, row] of mem.enemies) this.enemies.set(id, { ...row });
     for (const [key, d] of mem.deposits) this.deposits.set(key, { ...d });
     this.eventsRead = mem.eventsRead;
+    this.watch(m);
+  }
+
+  /** Keep the counters behind the report's warnings. Only linked bots count: nothing else is known to the side. */
+  private watch(m: Match): void {
+    const t = m.state.tick, base = m.unit(m.state.factions[this.faction].baseId);
+    const landed = m.landedAt[this.faction], out = new Map<string, { far: number; count: number }>();
+    for (const row of this.own.values()) {
+      const u = row.linked ? m.unit(row.id) : undefined;
+      if (!u) { this.still.delete(row.id); continue; }
+      const was = this.still.get(u.id);
+      if (u.ore + u.cargoCrystal <= 0) this.still.delete(u.id);
+      else if (!was || was.x !== u.x || was.y !== u.y) this.still.set(u.id, { x: u.x, y: u.y, since: t });
+      if (!base || m.statsOf(u).weaponRange === 0) continue;
+      const name = m.designs[u.programDesign]?.name ?? '?', d = Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y));
+      const o = out.get(name);
+      out.set(name, { far: Math.max(o?.far ?? 0, d), count: (o?.count ?? 0) + 1 });
+    }
+    for (const id of this.still.keys()) if (!this.own.get(id)?.linked) this.still.delete(id);
+    for (const name of this.armed.keys()) if (!out.has(name)) this.armed.delete(name);
+    for (const [name, { far, count }] of out) {
+      const a = this.armed.get(name), last = landed?.get(name) ?? -1;
+      if (!a) this.armed.set(name, { since: t, landed: last, far, count });
+      else if (a.landed !== last) Object.assign(a, { landed: last, far, count });
+      else Object.assign(a, { far: Math.max(a.far, far), count });
+    }
+  }
+
+  /** What the report warns of: armed designs that have gone `HARNESS.idleTicks` without landing a shot, and loaded
+   *  bots that have stood still as long. Match review M2: six guards on a short leash never fired while fifteen
+   *  miners died ten cells out, and a relay parked in a doorway trapped a loaded miner. */
+  warnings(m: Match): string[] {
+    const s = m.state, t = s.tick, f = s.factions[this.faction], base = m.unit(f.baseId), n = HARNESS.idleTicks;
+    const out: string[] = [];
+    for (const [name, a] of [...this.armed].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+      const from = Math.max(a.since, a.landed);
+      if (t - from < n) continue;
+      let line = `${a.count} armed bot${a.count === 1 ? '' : 's'} running ${name} ${a.count === 1 ? 'has' : 'have'} landed no shot in ${t - from} ticks; ${a.count === 1 ? 'it has' : 'they have'} stayed within ${a.far} cells of your base.`;
+      if (base) {
+        const d = f.events.filter((e) => e.type === 'lost' && e.tick >= from).map((e) => Math.max(Math.abs(e.x! - base.x), Math.abs(e.y! - base.y))).sort((x, y) => x - y);
+        if (d.length) line += ` In that time ${d.length} of your bots ${d.length === 1 ? 'was' : 'were'} lost, ${d[0] === d[d.length - 1] ? `${d[0]}` : `${d[0]} to ${d[d.length - 1]}`} cells from your base${d.length > 2 ? ` (median ${d[d.length >> 1]})` : ''}.`;
+      }
+      out.push(line);
+    }
+    const stuck = [...this.still].filter(([, w]) => t - w.since >= n).sort((x, y) => x[0] - y[0]);
+    for (const [id, w] of stuck.slice(0, HARNESS.stuckInReport)) {
+      const u = m.unit(id)!;
+      out.push(`unit ${id} (${this.own.get(id)?.design}) has stood still at (${w.x},${w.y}) for ${t - w.since} ticks carrying ${u.ore} ore and ${u.cargoCrystal} crystal.`);
+    }
+    if (stuck.length > HARNESS.stuckInReport) out.push(`and ${stuck.length - HARNESS.stuckInReport} more loaded bots standing still as long.`);
+    return out;
   }
 
   cellSeen(m: Match, x: number, y: number): boolean { return m.cellSeenBy(this.faction, x, y); }
@@ -153,6 +209,8 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
   if (hits) events.push(`your base took ${hits} damage`);
   put('events', events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
+  const warn = view.warnings(m);
+  if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
   // Test match 3: defenders fired from beyond their guns' reach all match and nobody was told (play drops such shots).
   const fights = [...(m.combat[fi] ?? new Map())].sort((x, y) => (x[0] < y[0] ? -1 : 1));
   m.combat[fi] = new Map();
