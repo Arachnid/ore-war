@@ -19,8 +19,11 @@ export const TRIGGERS = {
 } as const;
 export type Trigger = keyof typeof TRIGGERS;
 export const TRIGGER_NAMES = Object.keys(TRIGGERS) as Trigger[];
-/** What wakes an agent early until it says otherwise: nothing. It is woken on the clock until it asks for more. */
+/** What wakes an agent early until it says otherwise: nothing it chose. It is woken on the clock until it asks for more,
+ *  except that a hit on its base always wakes it (ALWAYS_TEXT). */
 export const DEFAULT_TRIGGERS: readonly Trigger[] = [];
+/** How the agent is told that base_hit is always on. */
+export const ALWAYS_TEXT = `A hit on your base always wakes you, even when base_hit is not in your wake_on, but no sooner than ${HARNESS.wake.baseHitGap} ticks after your last wake-up (${HARNESS.wake.minGap} if you list base_hit yourself).`;
 
 export interface WakePlan { every: number; on: Trigger[] }
 
@@ -55,7 +58,7 @@ export class WakeSchedule {
   nextAt = 0;
   lastAt = 0;
   /** Triggers that fired since the last wake-up, each with what happened, first first. */
-  fired: { trigger: Trigger; text: string }[] = [];
+  fired: { trigger: Trigger; text: string; /** fired without being asked for: a base hit */ always?: boolean }[] = [];
   private eventsSeen = 0;
   private deposits: Set<number> | null = null;
   private near = new Set<number>();
@@ -65,7 +68,10 @@ export class WakeSchedule {
 
   /** Woken now when its time has come, or when a trigger it set has fired and its last wake-up is far enough back. */
   due(tick: number): boolean {
-    return tick >= this.nextAt || (this.fired.length > 0 && tick - this.lastAt >= HARNESS.wake.minGap);
+    if (tick >= this.nextAt || !this.fired.length) return tick >= this.nextAt;
+    // Only the base hit it did not ask for: that waits out the longer gap.
+    const gap = this.fired.every((f) => f.always) ? HARNESS.wake.baseHitGap : HARNESS.wake.minGap;
+    return tick - this.lastAt >= gap;
   }
 
   /** It was woken at `tick` and ended the turn with `plan`. */
@@ -80,7 +86,9 @@ export class WakeSchedule {
   reasons(tick: number): string[] { return tick >= this.nextAt ? [] : this.fired.map((f) => `${f.trigger}: ${f.text}`); }
 
   private fire(trigger: Trigger, text: string): void {
-    if (this.plan.on.includes(trigger) && !this.fired.some((f) => f.trigger === trigger)) this.fired.push({ trigger, text });
+    if (this.fired.some((f) => f.trigger === trigger)) return;
+    if (this.plan.on.includes(trigger)) this.fired.push({ trigger, text });
+    else if (trigger === 'base_hit') this.fired.push({ trigger, text, always: true });
   }
 
   dm(from: string, tick: number): void { this.fire('dm', `a message from ${from} at tick ${tick}`); }
