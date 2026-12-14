@@ -37,6 +37,7 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
     if (path === '/cut.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cut)); return; }
+    if (path === '/titled.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...cut, title: 'A titled cut' })); return; }
     if (path === '/host.html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HOST); return; }
     const file = resolve(dist, '.' + path);
     if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
@@ -152,6 +153,26 @@ describe('viewer, frame', () => {
     await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
     await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('small');
     await page.close();
+  }, 120_000);
+
+  it('small: no score cards; in either size, nothing drawn on the map shows through the title card', async () => {
+    for (const size of ['small', 'full']) {
+      const page = await open(`/index.html?replay=/replay.gz&shots=/titled.json&frame=${size}&play=1`);
+      await ready(page);
+      const hud = () => page.locator('#map-hud').evaluate((c) => getComputedStyle(c).visibility);
+      // Held on the title card: the map's names and bars are not drawn through it.
+      await page.locator('#cut-title').waitFor({ state: 'visible', ...SLOW });
+      await page.evaluate(() => (window as any).__arena.director.pause());
+      expect(await page.locator('#cut-title').isVisible()).toBe(true);
+      expect(await hud(), size).toBe('hidden');
+      // In a shot they are back; the score cards are for full screen only.
+      await page.evaluate(() => (window as any).__arena.director.director.seek(1));
+      await page.locator('#cut-title').waitFor({ state: 'hidden', ...SLOW });
+      await expect.poll(hud, SLOW).toBe('visible');
+      await expect.poll(() => page.locator('#cut-score').isVisible(), SLOW).toBe(size === 'full');
+      if (size === 'small') expect(await page.locator('#cut-caption').isVisible()).toBe(true);
+      await page.close();
+    }
   }, 120_000);
 
   it('small: plays, pauses and mutes from its own buttons without opening; full: one Mute for all the sound, kept for next time', async () => {

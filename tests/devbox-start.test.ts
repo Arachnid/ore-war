@@ -69,6 +69,7 @@ describe('a dev box starting', () => {
       expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');
       expect(cfg.provider.orewar.options.baseURL).toBe('http://ai.internal/v1');
       expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
+      expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit.output).toBe(32000);
       expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny' });
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');

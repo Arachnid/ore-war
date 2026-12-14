@@ -12,7 +12,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -41,6 +41,12 @@ describe('place labels', () => {
     expect(placeLabels([0, 1])).toEqual(['1st', '2nd']);
     expect(placeLabels([0, 0])).toEqual(['1st=', '1st=']);
     expect(placeLabels([1, 3, 0, 1])).toEqual(['2nd=', '4th', '1st', '2nd=']);
+  });
+  it('shows equal ratings in the standings as a shared place, and the next place after them', () => {
+    expect(standingPlaces([1200, 1138, 1100])).toEqual(['1', '2', '3']);
+    expect(standingPlaces([1138, 1138, 1138, 1020])).toEqual(['=1', '=1', '=1', '4']);
+    expect(standingPlaces([1300, 1138, 1138])).toEqual(['1', '=2', '=2']);
+    expect(standingPlaces([])).toEqual([]);
   });
   it('is empty for a faction with no place', () => {
     expect(placeLabels([undefined, null, -1, 1.5])).toEqual(['', '', '', '']);
@@ -394,9 +400,9 @@ describe('the box score', () => {
   let box: Box;
   it('reads the last frame and counts bots built and lost, not bases', () => {
     box = boxScore(model(frames));
-    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
-      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
-      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 0 },
+    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore, fell }) => ({ name, baseHp, bots, built, lost, ore, fell }))).toEqual([
+      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30, fell: false },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 12, fell: true }, // its store when its base fell, not the 0 left after
     ]);
     expect(box.baseMax).toBe(400);
     expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);

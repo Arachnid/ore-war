@@ -77,6 +77,12 @@ describe('match summary', () => {
     const alone = new Analyst({ ...signals, ticks: signals.ticks.slice(0, 40).map((t) => ({ ...t, units: t.units.filter((u) => u[2] === 0) })) });
     expect(alone.summary()).toMatch(/ out$/m); expect(alone.summary()).toContain('First contacts: none'); expect(alone.summary()).toContain('1 blue (model scripted), no base in the record');
   });
+  it("says what a fallen base held when it fell, which the table's samples miss", () => {
+    const fell = new Analyst({ ...signals, ticks: signals.ticks.slice(0, 40).map((t, i) => (i < 23 ? t : { ...t, units: t.units.filter((u) => !(u[1] === 1 && u[2] === 1)) })) });
+    const base = signals.ticks[22].units.find((u) => u[1] === 1 && u[2] === 1)!, bots = signals.ticks[22].units.filter((u) => u[1] === 0 && u[2] === 1).length;
+    expect(fell.summary()).toContain(`  blue's base fell at tick 23 with ${base[7]} ore and ${base[6]} crystal in store, ${bots} bots alive.`);
+    expect(G.summary()).not.toContain('base fell');
+  });
   it('answers for a replay with nothing in it yet', () => {
     const none = new Analyst(emptyReplay(signals.header));
     expect(none.summary()).toContain('0 ticks recorded.'); expect(none.summary()).toContain('nothing happened');

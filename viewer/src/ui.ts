@@ -2,10 +2,13 @@
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
 import { COLOURS } from '../../src/palette';
+import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import { paint } from './app/highlight';
 import { TILT_DEFAULT, type Controller } from './controller';
+import { biomeOf, type BiomePalette } from './biomes';
 import { Inspector } from './inspector';
+import { TSUB, groundTone } from './terrain';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import { type Scene } from './scene';
 import type { SightNow } from './sight';
@@ -32,6 +35,7 @@ export class Ui {
   private terrain: HTMLCanvasElement;
   private scale: number;
   private inspector: Inspector;
+  private look: BiomePalette;
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene) {
     ctl.onChange(() => { this.dirty = true; });
@@ -64,6 +68,7 @@ export class Ui {
     window.addEventListener('resize', () => { this.dirty = true; });
 
     this.scale = Math.min(176 / model.map.width, 178 / model.map.height);
+    this.look = biomeOf(model.map);
     this.terrain = this.miniTerrain();
     const mini = $<HTMLCanvasElement>('minimap');
     const jump = (e: PointerEvent) => {
@@ -160,7 +165,7 @@ export class Ui {
     const chips = this.model.standing(tick).map((f, i) => {
       const kills = h('span', { class: 'kills', title: `Enemy bots ${f.name} has shot down, and the ore they had cost: the tiebreak at the tick cap` }, 'kills ', h('b', {}, String(f.kills)), ` · ${f.destroyed} ore`);
       const chip = h('button', { class: 'faction' + (f.alive ? '' : ' out'), style: `--c:${css(f.colour)}`, title: `Go to ${f.name}'s base` },
-        h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), h('span', { class: 'model' }, f.model), kills,
+        h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), kills,
           // The one-line card of a small screen (frame.css) shows this in place of the row of stats.
           h('span', { class: 'brief' }, ...(f.alive ? ['base ', h('b', {}, String(f.baseHp)), ' · bots ', h('b', {}, String(f.bots))] : [f.bots ? `out · bots ${f.bots}` : 'out'])),
           h('span', { class: 'place' }, this.place(i) ?? '')),
@@ -187,6 +192,10 @@ export class Ui {
   }
 
   private name(faction: number | undefined): string { return this.model.factions[faction ?? -1]?.name ?? 'unknown'; }
+  /** A unit as spectators know it: "Claude Opus's base", "Claude Opus's Fighter Kilo". Its id goes in a tooltip. */
+  private who(id: number, faction: number | undefined, kind: string | undefined, design?: string): string {
+    return `${this.name(faction)}'s ${kind === 'base' ? 'base' : this.model.names.get(id) ? this.model.botName(id) : design ?? 'bot'}`;
+  }
 
   private describe(e: ReplayEvent): string | null { return this.model.eventText(e); }
 
@@ -245,21 +254,21 @@ export class Ui {
     const u = this.model.unit(tick, selected);
     if (u) { this.unitPanel(u); return; }
     const k = this.model.known(selected), wreck = this.model.wrecks(tick).find((w) => w.id === selected);
-    const title = h('h2', { style: `--c:${css(this.model.factions[k?.faction ?? -1]?.colour ?? COLOURS.wreck)}` }, h('span', { class: 'swatch' }),
-      wreck ? `Wreck of ${this.name(k?.faction)} ${k?.design ?? ''} #${selected}` : `${this.name(k?.faction)} ${k?.design ?? ''} #${selected}`);
+    const title = h('h2', { style: `--c:${css(this.model.factions[k?.faction ?? -1]?.colour ?? COLOURS.wreck)}`, title: `#${selected}`, 'data-unit': String(selected) }, h('span', { class: 'swatch' }),
+      `${wreck ? 'Wreck of ' : ''}${this.who(selected, k?.faction, k?.kind, k?.design)}`, k?.kind === 'bot' && k.design ? h('small', {}, `“${k.design}”`) : null);
     if (wreck) {
       const died = this.model.events.find((e) => e.type === 'died' && e.id === selected);
       panel.replaceChildren(title, h('dl', {},
         h('dt', {}, 'Position'), h('dd', {}, `${wreck.x}, ${wreck.y}`),
-        h('dt', {}, 'Destroyed'), h('dd', {}, died ? `tick ${this.model.tickOf(died.frame)}` : 'unknown'),
-        h('dt', {}, 'Now'), h('dd', {}, wreck.carriedBy ? `under tow by #${wreck.carriedBy}` : 'lying where it fell')),
+        h('dt', {}, 'Destroyed'), h('dd', {}, died ? `at ${matchClock(this.model.tickOf(died.frame))}` : 'unknown'),
+        h('dt', {}, 'Now'), h('dd', {}, wreck.carriedBy ? `under tow by ${this.model.botName(wreck.carriedBy)}` : 'lying where it fell')),
         h('div', { class: 'hint' }, 'A base that takes in a wreck scraps it for ore, and its agent can read the program and memory it died with. Its former owner is not told.'),
         this.inspectButton() ?? '');
       return;
     }
-    const back = h('button', {}, k ? `Go to tick ${this.model.tickOf(k.lastFrame)}, when it was last on the map` : 'Clear');
+    const back = h('button', {}, k ? `Go to ${matchClock(this.model.tickOf(k.lastFrame))}, when it was last on the map` : 'Clear');
     back.addEventListener('click', () => { if (k) { this.ctl.pause(); this.ctl.goTo(k.lastFrame); } else this.ctl.select(null); });
-    panel.replaceChildren(title, h('div', { class: 'hint' }, 'Not on the map at this tick.'), back);
+    panel.replaceChildren(title, h('div', { class: 'hint' }, 'Not on the map at this moment.'), back);
   }
 
   /** A deposit: how much is left at this tick, of how much it started with, and when it ran out if it has. In a
@@ -301,21 +310,24 @@ export class Ui {
       // only thing worth saying is why a bot is cut off (no antenna, or no base), and the Radio column says that.
       !isBase && !open && h('dt', {}, 'Contact'), !isBase && !open && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
       !isBase && open && !u.linked && h('dt', {}, 'Radio'), !isBase && open && !u.linked && h('dd', {}, this.cutOff(u)),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `the wreck of ${this.towed(u.towing)}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const lines = this.model.recentLines(u.id, tick, 7).map((l) => h('li', { class: l.kind === 'trap' ? 'mono trap' : 'mono', title: l.text }, h('span', { class: 't' }, String(l.tick)), l.kind === 'trap' ? `stopped: ${l.text}` : l.text));
 
     $('panel').replaceChildren(
-      h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}` }, h('span', { class: 'swatch' }),
-        isBase ? `${this.name(u.faction)} base #${u.id}` : `${this.name(u.faction)} ${u.design} #${u.id}`,
-        h('small', {}, isBase ? `running “${u.program}”` : [u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
+      h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}`, title: `#${u.id}`, 'data-unit': String(u.id) }, h('span', { class: 'swatch' }),
+        this.who(u.id, u.faction, u.kind, u.design),
+        h('small', {}, isBase ? `running “${u.program}”` : [`“${u.design}”`, u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
         source, this.inspectButton()),
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },
         h('div', {}, stats),
         h('div', {}, h('h3', {}, 'Log'), lines.length ? h('ul', {}, ...lines) : h('div', { class: 'hint' }, 'Nothing logged lately.'))));
   }
+
+  /** A towed wreck as spectators know it: "Gemini's Fighter Echo". */
+  private towed(id: number): string { const k = this.model.known(id); return this.who(id, k?.faction, k?.kind, k?.design); }
 
   /** Why a bot is cut off from its side: with open radio, only for want of an antenna, or of a base. */
   private cutOff(u: UnitView): string {
@@ -346,18 +358,32 @@ export class Ui {
       items.length ? h('ul', {}, ...items) : h('div', { class: 'hint' }, 'Nothing sent lately.'));
   }
 
+  /** The map's ground, rock, water and forest at the start, in its biome's colours (biomes.ts), as the 3D map has them.
+   *  Drawn a pixel a cell, or two down a rock cell (its cap, then the cliff face where the ground drops, the side the
+   *  camera looks at), then scaled up unsmoothed: cells drawn one by one at a fractional scale leave seams. */
   private miniTerrain(): HTMLCanvasElement {
-    const m = this.model.map, c = document.createElement('canvas');
+    const m = this.model.map, look = biomeOf(m), at = (x: number, y: number) => m.rows[y]?.[x];
+    const near = (x: number, y: number, is: (t: string | undefined) => boolean) => [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)].some(is);
+    const cells = document.createElement('canvas');
+    cells.width = m.width; cells.height = m.height * 2;
+    const img = new ImageData(m.width, m.height * 2);
+    const put = (x: number, y: number, colour: number) => { const i = (y * m.width + x) * 4; img.data[i] = colour >> 16; img.data[i + 1] = (colour >> 8) & 255; img.data[i + 2] = colour & 255; img.data[i + 3] = 255; };
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+      const t = at(x, y);
+      let top: number, bottom: number;
+      // Open ground in its patches of tone, as terrain.ts lays them, and the shore by water; trees as the start has them.
+      if (t !== '#' && t !== '~') top = bottom = t === '^' ? look.canopy : near(x, y, (n) => n === '~') ? look.shore : groundTone(look, x * TSUB + TSUB / 2, y * TSUB + TSUB / 2);
+      else if (t === '#') { top = look.cap; bottom = at(x, y + 1) === '#' ? look.cap : look.strata[0]; }
+      // Water: shallow at the edge, deep where only water is around.
+      else top = bottom = near(x, y, (n) => n !== '~' && n !== undefined) ? look.shallow : look.deep;
+      put(x, 2 * y, top); put(x, 2 * y + 1, bottom);
+    }
+    cells.getContext('2d')!.putImageData(img, 0, 0);
+    const c = document.createElement('canvas'), g = c.getContext('2d')!;
     c.width = 176; c.height = 178;
-    const g = c.getContext('2d')!, s = this.scale;
     g.fillStyle = '#0e1013'; g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = '#2b3038'; g.fillRect(0, 0, m.width * s, m.height * s);
-    g.fillStyle = '#28608f';
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '~') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
-    g.fillStyle = '#6b7480';
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '#') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
-    g.fillStyle = '#2e6b3a'; // forest, as it stands at the start
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '^') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
+    g.imageSmoothingEnabled = false;
+    g.drawImage(cells, 0, 0, m.width * this.scale, m.height * this.scale);
     return c;
   }
 
@@ -376,7 +402,7 @@ export class Ui {
     const deposits = truth ? this.model.deposits(tick) : v?.deposits ?? [];
     for (const d of deposits) {
       if (truth && !d.amount) continue;
-      g.fillStyle = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal);
+      g.fillStyle = css(d.kind === 'ore' ? this.look.ore : this.look.crystal);
       g.fillRect(d.x * s, d.y * s, Math.ceil(s), Math.ceil(s));
     }
     const shown = v && new Set(v.units);
@@ -384,8 +410,10 @@ export class Ui {
     for (const gh of v?.ghosts ?? []) { g.strokeStyle = gh.faction === undefined ? '#9aa5b4' : css(this.model.factions[gh.faction]?.colour ?? 0x9aa5b4); g.lineWidth = 1; g.strokeRect((gh.x + 0.5) * s - 1.5, (gh.y + 0.5) * s - 1.5, 3, 3); }
     for (const u of this.model.units(tick)) {
       if (!truth && !shown?.has(u.id)) continue;
-      g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);
       const k = u.kind === 'base' ? 2.4 : 1.2, size = Math.max(3, s * k);
+      // A dark edge, so a unit reads on light ground (snow, sand) as on dark.
+      g.fillStyle = 'rgba(0,0,0,0.7)'; g.fillRect((u.x + 0.5) * s - size / 2 - 1, (u.y + 0.5) * s - size / 2 - 1, size + 2, size + 2);
+      g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);
       g.fillRect((u.x + 0.5) * s - size / 2, (u.y + 0.5) * s - size / 2, size, size);
       if (u.id === selected) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect((u.x + 0.5) * s - size / 2 - 1.5, (u.y + 0.5) * s - size / 2 - 1.5, size + 3, size + 3); }
     }
