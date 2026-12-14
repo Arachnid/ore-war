@@ -5,12 +5,12 @@ import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
 import { ROUTES, createFixture, createMatch, gatewayMatchCap, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
 import type { Player } from './players';
-import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
+import { OTHER, defaultModel, modelGroups, nameFromLabel, pickFor, type ModelGroup } from './model-choice';
 import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
 import { RANDOM, RANDOM_BIOMES, RANDOM_STYLES, makeRandomMap, newSeed } from './random-map';
-import { estimate, estimateLines } from '../../../src/harness/estimate';
+import { estimate, estimateLines, fittingCap } from '../../../src/harness/estimate';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
@@ -143,6 +143,9 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
       h('div', { class: 'field', 'data-wrap': 'vision', hidden: true }, vision),
     ), remove);
   select.addEventListener('change', () => { syncRow(row); updateEstimate(); });
+  // Named after its model until the admin types a name of their own.
+  row.dataset.colour = name;
+  part(row, 'name').addEventListener('input', () => { row.dataset.named = 'typed'; });
   remove.addEventListener('click', () => {
     const all = rows(), at = all.indexOf(row);
     row.remove();
@@ -158,7 +161,8 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
 function modelField(id: string): HTMLElement {
   const pick = h('select', { id: `${id}-pick`, 'data-f': 'pick', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
   const typed = h('input', { type: 'text', id: `${id}-model`, 'data-f': 'model', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Model id', list: 'known-models', placeholder: 'vendor/model', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
-  pick.addEventListener('change', () => { if (pick.value !== OTHER) typed.value = pick.value; typed.hidden = pick.value !== OTHER; if (!typed.hidden) typed.focus(); updateEstimate(); });
+  pick.addEventListener('change', () => { if (pick.value !== OTHER) typed.value = pick.value; typed.hidden = pick.value !== OTHER; if (!typed.hidden) typed.focus(); nameRow(pick.closest('fieldset.faction')!); updateEstimate(); });
+  typed.addEventListener('change', () => nameRow(typed.closest('fieldset.faction')!));
   return h('div', { class: 'field', 'data-wrap': 'model' }, h('label', { for: pick.id }, 'Model'), pick, typed,
     h('p', { class: 'hint', id: `${id}-model-hint` }, 'It plays from its own repository and dev box, kept between matches. Add models on the Models page.'),
     h('p', { class: 'error', id: `${id}-model-error`, hidden: true }));
@@ -181,6 +185,16 @@ function syncRow(row: HTMLFieldSetElement): void {
   const model = part(row, 'model');
   if (adapter === 'devbox' && !model.value) model.value = defaultModel(factionGroups, ['anthropic/claude-sonnet-5.5', ...KNOWN_MODELS]);
   fillPick(part<HTMLSelectElement>(row, 'pick'), model, factionGroups);
+  nameRow(row);
+}
+
+/** A row the admin has not named takes its model's name, or its colour when no model plays it. */
+function nameRow(row: HTMLElement): void {
+  if (row.dataset.named === 'typed') return;
+  const model = part<HTMLSelectElement>(row, 'adapter').value === 'scripted' ? '' : part(row, 'model').value.trim();
+  const label = nameFromLabel(players?.find((p) => p.model === model)?.label, LIMITS.nameChars);
+  const taken = new Set(rows().filter((r) => r !== row).map((r) => part(r, 'name').value.trim().toLowerCase()));
+  part(row, 'name').value = label && !taken.has(label.toLowerCase()) ? label : row.dataset.colour ?? part(row, 'name').value;
 }
 
 /** Renumbers the rows and holds their count to what the chosen map has room for. */
@@ -203,7 +217,8 @@ function fitFactions(): void {
 }
 
 function addFaction(adapter: Adapter = 'scripted'): HTMLFieldSetElement {
-  const used = new Set(rows().map((r) => part(r, 'name').value.trim().toLowerCase()));
+  // A side named after its model still holds its colour's name, for when it goes back to a colour.
+  const used = new Set(rows().flatMap((r) => [part(r, 'name').value.trim().toLowerCase(), r.dataset.colour ?? '']));
   const name = FACTION_COLOUR_NAMES.find((n) => !used.has(n)) ?? `faction-${rows().length + 1}`;
   const row = factionRow(name, adapter);
   rowsBox.append(row);
@@ -222,10 +237,12 @@ function syncCommentary(): void {
 // ---- the models offered ----
 
 let factionGroups = modelGroups(null, KNOWN_MODELS, null), commentatorGroups = modelGroups(null, KNOWN_MODELS, null, { commentator: true });
+let players: Player[] | null = null;
 /** The models listed on the Models page, once they come; until then (or if they cannot be read) the known catalogue ones. */
 async function loadModels(): Promise<void> {
-  const [players, endpoints] = await Promise.all([listPlayers().catch(() => null), listEndpoints().catch(() => null)]);
-  if (!players?.length) return;
+  const [listed, endpoints] = await Promise.all([listPlayers().catch(() => null), listEndpoints().catch(() => null)]);
+  if (!listed?.length) return;
+  players = listed;
   void loadSuggestions(players);
   factionGroups = modelGroups(players, KNOWN_MODELS, endpoints);
   commentatorGroups = modelGroups(players, KNOWN_MODELS, endpoints, { commentator: true });
@@ -280,21 +297,25 @@ function readForm(): MatchForm {
 
 // ---- the gateway's own cap ----
 
-/** The AI Gateway's spend cap per match, once read: the form's spend cap is held to it, and starts at it. */
+/** The AI Gateway's spend cap per match, once read: the form's spend cap is held to it. */
 let gatewayCap: number | null = null;
+/** Whether the admin has typed a spend cap: until then it follows the factions' models (fittingCap). */
+let spendTyped = false;
 async function loadGatewayCap(): Promise<void> {
   try { gatewayCap = await gatewayMatchCap(); } catch { gatewayCap = null; }
   if (gatewayCap === null) return;
-  const was = spendCap.value.trim();
-  if (was === String(LIMITS.defaultSpendUsd) || Number(was) > gatewayCap) spendCap.value = String(gatewayCap);
-  $('spend-cap-hint').textContent = `All factions together, at list prices. At most ${gatewayCap}: the AI Gateway refuses a match's model calls past that.`;
+  if (Number(spendCap.value.trim()) > gatewayCap) spendCap.value = String(gatewayCap);
+  $('spend-cap-hint').textContent = `${SPEND_HINT} At most ${gatewayCap}: the AI Gateway refuses a match's model calls past that.`;
   updateEstimate();
 }
+const SPEND_HINT = "All factions together, at list prices. Filled in so that every side can spend its whole token budget: a normal match ends on the budget, not on this cap.";
 
 function updateEstimate(): void {
   const f = readForm();
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim()).filter((m) => m);
   const amount = (t: string | undefined) => (t !== undefined && /^\d{1,4}(\.\d{1,2})?$/.test(t.trim()) ? Number(t.trim()) : undefined);
+  // A cap of $5 would stop two frontier sides long before their token budgets: it follows the models until typed.
+  if (!spendTyped) spendCap.value = f.spendCapUsd = String(fittingCap(models, LIMITS.defaultSpendUsd, Math.min(LIMITS.maxSpendUsd, gatewayCap ?? Infinity)));
   const cap = amount(f.spendCapUsd), cUsd = amount(f.commentary?.maxUsd) ?? LIMITS.commentaryUsd;
   const e = estimate({ models, ...(cap !== undefined ? { spendCapUsd: cap } : {}), commentary: f.commentary?.on && f.commentary.model.trim() ? { model: f.commentary.model.trim(), maxUsd: cUsd } : null });
   $('estimate').replaceChildren(...estimateLines(e).map((line) => h('li', {}, line)));
@@ -405,6 +426,8 @@ document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((
 mapsBox.addEventListener('change', fitFactions);
 addButton.addEventListener('click', () => { const row = addFaction(); fitFactions(); part(row, 'name').focus(); });
 form.addEventListener('input', updateEstimate);
+spendCap.addEventListener('input', () => { spendTyped = true; });
+$('spend-cap-hint').textContent = `${SPEND_HINT} At most ${LIMITS.maxSpendUsd}.`;
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
 syncCommentary();
 addFaction('devbox'); addFaction('scripted');

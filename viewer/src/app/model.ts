@@ -72,10 +72,14 @@ function matchRow(c: RatingChange, players: Player[]): HTMLElement {
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
+/** Short rows, each a figure per match: one long line of them wraps badly beside its label. */
 function perMatch(page: ModelRatingPage): HTMLElement[] {
   const s = spendPerMatch(page.spend);
-  return s ? [fact('Per match', s.work), fact('Cost per match', s.cost)] : [];
+  return s ? [fact('Model calls per match', s.calls), fact('Tokens per match', s.tokens), fact('Cost per match', s.cost)] : [];
 }
+
+/** Below this many results a line is a guess: its rating is shown plainly, with no ± and no graph. */
+const SETTLED = 3;
 
 function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
@@ -89,7 +93,10 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   about.textContent = page.player?.description ?? '';
   about.hidden = !page.player?.description;
   $('rating').textContent = line ? String(line.rating) : '–';
-  $('spread').textContent = line ? `±${line.spread}${ranked ? '' : ' · tentative'}` : 'No matches yet';
+  // The results the line stands on (what the graph plots): rated ones once ranked, else the single matches.
+  const results = ranked ? page.history : page.matches, n = line?.matches ?? 0, settled = n >= SETTLED;
+  const counted = `${n} ${ranked ? 'rated result' : 'match'}${n === 1 ? '' : (ranked ? 's' : 'es')}`;
+  $('spread').textContent = !line ? 'No matches yet' : !settled ? `${counted}: not settled yet` : `±${line.spread}${ranked ? '' : ' · tentative'}`;
   $('facts').replaceChildren(
     fact('Won, drawn, lost', line ? `${line.wins}-${line.draws}-${line.losses}` : '–'),
     fact('Rated results', String(ranked?.matches ?? 0)),
@@ -99,7 +106,8 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
     ...perMatch(page),
   );
   // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
-  drawGraph(ranked ? page.history : page.matches, !ranked);
+  // A graph of one or two dots, under a band wider than the chart, says nothing yet.
+  drawGraph(settled ? results : [], !ranked);
   $('history-box').hidden = page.history.length === 0;
   $('history').replaceChildren(...page.history.map((c) => historyRow(c, players)));
   $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players)));
@@ -137,7 +145,8 @@ async function load(): Promise<void> {
   try {
     const [page, players] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => [])]);
     show(page, name, players);
-    void showFleet(name);
+    // A model that has not played has no repository yet, so no fleet to ask for.
+    if (page.history.length || page.matches.length) void showFleet(name);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

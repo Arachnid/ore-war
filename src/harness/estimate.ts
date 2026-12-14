@@ -89,6 +89,13 @@ export function estimate(o: EstimateInput): Estimate {
   return { sides, unpriced, match, setup, commentary };
 }
 
+/** A spend cap that lets every priced side spend its whole token budget (match and debrief), so the token budget, not
+ *  the cap, is what ends a normal match: whole dollars, no less than `floor`, no more than `ceiling`. */
+export function fittingCap(models: readonly string[], floor: number, ceiling: number, prices: Record<string, Price> = PRICES): number {
+  const most = estimate({ models, prices }).sides.reduce((a, s) => a + (s.most ?? 0), 0);
+  return Math.min(ceiling, Math.max(floor, Math.ceil(most)));
+}
+
 const dollars = (v: number): string => (v < 10 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`);
 const range = (r: Range): string => `${dollars(r.low)} to ${dollars(r.high)}`;
 

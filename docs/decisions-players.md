@@ -30,3 +30,15 @@ Estimated prep cost (scaled from two Opus 5.5 preps, ~3M prompt tokens mostly ca
 Astra $5-8.50, Carbon and Opus $2.50-4.20, Grok $2.10-2.60, mid tier $0.90-2.30, cheap tier $0.10-0.70.
 
 No `instructions` field exists on a player, so none can be given; the dev box's AGENTS.md covers mechanics only.
+
+## GLM 5.3 (2026-12-14)
+
+The "UnknownError" above came from OpenCode's built-in `cloudflare-ai-gateway` provider, which the dev box does not
+use: the box's own `openai-compatible` provider served GLM a whole match (8m851ntukbaadc0l). What actually went wrong
+there: GLM thinks at length before it acts, and three of its calls in that match (its setup turn's first call among
+them) spent the whole 16,000-token output limit on thinking. OpenCode ends a turn on such a reply (`finish:
+"length"`) with nothing done, so GLM's setup turn changed nothing. Replaying that setup call four times gave 276 to
+9,313 output tokens: the length varies a lot from one try to the next. Two changes: the box's output limit is 32,000
+(OpenCode's own most; every player's model takes it, checked), and a turn whose reply is cut off is taken up again
+with a short "think less, act now" message, at most twice (`CUT_OFF` in src/devbox/opencode.ts).
+`reasoning_effort: "low"` also shortened GLM's thinking in one try, but would weaken it, so it is not sent.

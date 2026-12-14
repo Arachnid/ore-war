@@ -4,7 +4,7 @@ import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
-import { playerFor, playersApi } from './players';
+import { labelsFor, playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
 import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSides } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
@@ -15,6 +15,7 @@ import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { sideNames } from '../../src/model-name';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -125,6 +126,7 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
   const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await nameSides(env, match.factions);
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
     `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, commentary, commentary_spend, rated)
@@ -149,6 +151,16 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
     return { ok: false, status: started.status, error: started.error };
   }
   return { ok: true, id, stopToken };
+}
+
+/** Names each model's side by its player's label where the name typed for it said nothing more ("Claude Haiku 5-5"
+ *  becomes "Claude Haiku 5.5"; "red" the label too), by the pages' rule (src/model-name.ts), so the replay, the viewer
+ *  and the commentary all say what the pages say. Names stay unique and within the faction name limit. */
+async function nameSides(env: Env, factions: { name: string; model?: string }[]): Promise<void> {
+  const models = factions.flatMap((f) => (f.model ? [f.model] : []));
+  const labels = await labelsFor(env, models).catch(() => new Map<string, string>());
+  const names = sideNames(factions, (m) => { const label = m ? labels.get(m)?.trim() : undefined; return label && label.length <= 40 ? label : null; });
+  factions.forEach((f, i) => { f.name = names[i]; });
 }
 
 async function getMatch(env: Env, id: string): Promise<Response> {

@@ -9,6 +9,7 @@ import type { Replay, TickLine } from '../src/replay/format';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
 import { ReplayModel } from '../viewer/src/model';
 import { LocalResim } from '../viewer/src/resim-client';
+import { learnModelNames } from '../viewer/src/app/names';
 import { PAGE, autoPage, pageSummary, showValue } from '../viewer/src/inspector';
 
 let replay: Replay;
@@ -20,6 +21,15 @@ beforeAll(async () => {
 });
 
 describe('replay model', () => {
+  it('names a side by its model\'s player label where the name typed for it says nothing more, as the pages do', () => {
+    learnModelNames([{ model: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5' }]);
+    const sides = (factions: { name: string; model: string }[]) => new ReplayModel({ ...replay, header: { ...replay.header, factions: factions.map((f, i) => ({ ...replay.header.factions[i], ...f })) } }).factions.map((f) => f.name);
+    expect(sides([{ name: 'Claude Haiku 5-5', model: 'anthropic/claude-haiku-5.5' }, { name: 'The Swarm', model: 'google/gemini-3.5-flash' }])).toEqual(['Claude Haiku 5.5', 'The Swarm']);
+    // No label known: a tidied id. Two scripted sides keep their own names.
+    expect(sides([{ name: 'red', model: 'google/gemini-3.5-flash' }, { name: 'blue', model: 'scripted' }])).toEqual(['Gemini 3.5 Flash', 'Scripted']);
+    expect(sides([{ name: 'red', model: 'scripted' }, { name: 'blue', model: 'scripted' }])).toEqual(['red', 'blue']);
+  });
+
   it('has one frame per recorded tick', () => {
     const m = new ReplayModel(replay);
     expect(m.length).toBe(400);

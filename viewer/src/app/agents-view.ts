@@ -4,7 +4,7 @@
 // A short version goes in the column beside the viewer. Everything a model wrote goes on the page as text.
 import './agents.css';
 import { FACTION_COLOURS } from '../../../src/palette';
-import { agentWork, partsLine, placeCommits, subject, type AgentDesign, type AgentWork, type PlacedCommit } from '../../../src/replay/agents';
+import { agentWork, commitQuote, partsLine, placeCommits, subject, type AgentDesign, type AgentWork, type PlacedCommit } from '../../../src/replay/agents';
 import type { Replay } from '../../../src/replay/format';
 import { DEFAULT_LIVERY, type Livery } from '../../../src/look/types';
 import { agentsPath, codePagePath, diffPagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
@@ -20,6 +20,8 @@ const FLEET = 6, SHORT_FLEET = 4;
 export interface Side {
   faction: number; name: string; model: string | null; colour: number; livery: Livery;
   work: AgentWork; repo: AgentRepo | null; commits: PlacedCommit[]; usd: number | null;
+  /** A line in its own words: from the replay, else a commit message, else none. */
+  quote: AgentWork['quote'];
 }
 
 /** Each side of a match, from its replay, its info and the commits the API lists (none when it could not say). */
@@ -28,11 +30,11 @@ export function sidesOf(replay: Replay, m: Pick<MatchInfo, 'factions' | 'spend'>
     const repo = page?.agents.find((a) => a.faction === i) ?? null;
     const style = replay.styles.find((s) => s.faction === i);
     const model = m.factions[i]?.model ?? (f.model && f.model !== 'scripted' ? f.model : null);
+    const work = agentWork(replay, i), commits = repo ? placeCommits(replay, i, repo.commits) : [];
     return {
       faction: i, name: f.name, model: model === 'scripted' ? null : model,
       colour: style?.team ?? FACTION_COLOURS[i % FACTION_COLOURS.length], livery: style?.livery ?? DEFAULT_LIVERY,
-      work: agentWork(replay, i), repo, commits: repo ? placeCommits(replay, i, repo.commits) : [],
-      usd: m.spend?.[i]?.usd ?? null,
+      work, repo, commits, usd: m.spend?.[i]?.usd ?? null, quote: work.quote ?? commitQuote(commits),
     };
   });
 }
@@ -83,9 +85,9 @@ function commitRow(id: string, s: Side, c: PlacedCommit, goTo: (tick: number) =>
 
 function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElement {
   const fleet = fleetOf(s, FLEET), inMatch = s.commits.filter((c) => !c.after), after = s.commits.filter((c) => c.after);
-  const final = finalCommit(s), q = s.work.quote;
+  const final = finalCommit(s), q = s.quote;
   return h('article', { class: 'agent', style: `--c:${cssColour(s.colour)}` },
-    h('h3', {}, s.model ? modelLabel(s.model) : 'House bot', h('small', {}, s.name)),
+    h('h3', {}, s.model ? modelLabel(s.model) : 'House bot'),
     h('p', { class: 'effort' }, effortLine(s)),
     fleet.length ? h('ul', { class: 'fleet' }, ...fleet.map((d) => design(s, d, false))) : h('p', { class: 'note' }, 'No bot designs.'),
     q && s.model && h('blockquote', {}, h('p', {}, `“${q.text}”`), h('cite', {}, `${q.source}, ${matchClock(q.tick)}`)),
