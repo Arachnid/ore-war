@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
@@ -382,6 +382,13 @@ async function ratings(env: Env): Promise<Standings> {
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
 
+/** `GET /api/admin/gateway-cap` (the admin only): the gateway's spend cap per match. Never fails: a cap that cannot be
+ *  read is null, with the reason. */
+async function gatewayCap(env: Env): Promise<Response> {
+  try { return json({ matchUsd: await new Endpoints(env).matchCap() } satisfies GatewayCap); }
+  catch (e) { return json({ matchUsd: null, error: e instanceof EndpointError ? e.message : 'the gateway could not be asked' } satisfies GatewayCap); }
+}
+
 /** `GET /api/admin/suggestions` (the admin only): pairs of enabled players worth a match next (src/server/suggest.ts),
  *  from every finished match's places and the rated table. */
 async function suggestions(env: Env): Promise<Response> {
@@ -522,6 +529,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'POST' && method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
     if (!ID.test(after[1])) return fail(404, 'no such match');
     return asAdmin(request, env, () => afterword(request, env, after[1]));
+  }
+  if (path === ADMIN_GATEWAY_CAP_PATH) {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return asAdmin(request, env, () => gatewayCap(env));
   }
   if (path === ADMIN_SUGGESTIONS_PATH) {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });

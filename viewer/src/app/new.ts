@@ -3,7 +3,7 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
+import { ROUTES, createFixture, createMatch, gatewayMatchCap, listEndpoints, listPlayers, listSuggestions, type Adapter, type CreateMatchResponse, type Suggestion } from './api';
 import type { Player } from './players';
 import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
 import { runAtOf } from './fixtures';
@@ -278,6 +278,19 @@ function readForm(): MatchForm {
   };
 }
 
+// ---- the gateway's own cap ----
+
+/** The AI Gateway's spend cap per match, once read: the form's spend cap is held to it, and starts at it. */
+let gatewayCap: number | null = null;
+async function loadGatewayCap(): Promise<void> {
+  try { gatewayCap = await gatewayMatchCap(); } catch { gatewayCap = null; }
+  if (gatewayCap === null) return;
+  const was = spendCap.value.trim();
+  if (was === String(LIMITS.defaultSpendUsd) || Number(was) > gatewayCap) spendCap.value = String(gatewayCap);
+  $('spend-cap-hint').textContent = `All factions together, at list prices. At most ${gatewayCap}: the AI Gateway refuses a match's model calls past that.`;
+  updateEstimate();
+}
+
 function updateEstimate(): void {
   const f = readForm();
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim()).filter((m) => m);
@@ -360,7 +373,7 @@ form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (sending) return;
   const values = readForm();
-  const errors = validate(values, randomMap ? [...maps, randomMap] : maps);
+  const errors = validate(values, randomMap ? [...maps, randomMap] : maps, gatewayCap === null ? {} : { maxSpendUsd: gatewayCap });
   const when = whenNow.checked ? null : runAtOf(whenAt.value, Date.now());
   if (when && 'error' in when) errors.push({ field: 'when', message: when.error });
   showErrors(errors);
@@ -399,5 +412,6 @@ cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value
 fitFactions();
 void loadMaps();
 void loadModels();
+void loadGatewayCap();
 // The game's own setting, so a match left as it is plays as long as the rules say.
 if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks);

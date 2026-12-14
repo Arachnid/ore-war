@@ -37,7 +37,9 @@ const whole = (s: string): number | null => (/^\d{1,10}$/.test(s.trim()) ? Numbe
 const isModel = (f: FactionForm) => f.adapter !== 'scripted';
 
 /** Everything wrong with the form, in the order the fields appear. Empty when it can be sent. */
-export function validate(form: MatchForm, maps: readonly { name: string; sites: readonly unknown[] }[]): FieldError[] {
+/** `maxSpendUsd`: the most the spend cap may be, where it is below LIMITS.maxSpendUsd (the gateway's cap per match). */
+export function validate(form: MatchForm, maps: readonly { name: string; sites: readonly unknown[] }[], o: { maxSpendUsd?: number } = {}): FieldError[] {
+  const maxSpend = Math.min(LIMITS.maxSpendUsd, o.maxSpendUsd ?? Infinity);
   const errors: FieldError[] = [];
   const bad = (field: string, message: string) => { errors.push({ field, message }); };
   const map = maps.find((m) => m.name === form.map);
@@ -65,7 +67,7 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
   if (ticks === null || ticks < LIMITS.minTicks || ticks > LIMITS.maxTicks) bad('tickCap', `The tick cap must be a whole number from ${LIMITS.minTicks} to ${LIMITS.maxTicks}.`);
   if (form.factions.some(isModel)) {
     const cap = /^\d{1,4}(\.\d{1,2})?$/.test(form.spendCapUsd.trim()) ? Number(form.spendCapUsd.trim()) : null;
-    if (cap === null || cap <= 0 || cap > LIMITS.maxSpendUsd) bad('spendCapUsd', `The spend cap must be an amount in dollars above 0 and no more than ${LIMITS.maxSpendUsd}, for example ${LIMITS.defaultSpendUsd}.`);
+    if (cap === null || cap <= 0 || cap > maxSpend) bad('spendCapUsd', `The spend cap must be an amount in dollars above 0 and no more than ${maxSpend}${maxSpend < LIMITS.maxSpendUsd ? ", the AI Gateway's own cap per match" : ''}, for example ${Math.min(LIMITS.defaultSpendUsd, maxSpend)}.`);
   }
   if (form.seed.trim()) {
     const seed = whole(form.seed);

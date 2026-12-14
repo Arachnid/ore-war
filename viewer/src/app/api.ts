@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type GatewayCap, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { ADMIN_SUGGESTIONS_PATH, type Suggestion, type SuggestionsPage } from '../../../src/server/suggest';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
@@ -154,6 +154,12 @@ export async function deletePlayer(repo: string, doFetch: Fetch = theFetch): Pro
 }
 
 /** Pairs of listed models worth a match next (the admin only). */
+/** The AI Gateway's spend cap per match, in dollars: null when it has none or it could not be read. */
+export async function gatewayMatchCap(doFetch: Fetch = theFetch): Promise<number | null> {
+  const page = await json<GatewayCap>(doFetch, ADMIN_GATEWAY_CAP_PATH, { headers: { accept: 'application/json' } });
+  return page && typeof page.matchUsd === 'number' && page.matchUsd > 0 ? page.matchUsd : null;
+}
+
 export async function listSuggestions(doFetch: Fetch = theFetch): Promise<Suggestion[]> {
   const page = await json<SuggestionsPage>(doFetch, ADMIN_SUGGESTIONS_PATH, { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.suggestions)) throw new ApiError('The server sent an answer this page could not read.', 200);

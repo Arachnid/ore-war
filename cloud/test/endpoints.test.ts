@@ -1,7 +1,7 @@
 // Custom endpoints: the admin API, and the Cloudflare calls behind it, against a stand-in for the Cloudflare API.
 import { describe, expect, it } from 'vitest';
 import { aiFetch, AI_URL, compatUrl } from '../src/ai';
-import { Endpoints, EndpointError, parseCreate, parseUpdate, type EndpointsEnv } from '../src/endpoints';
+import { Endpoints, EndpointError, matchCapOf, parseCreate, parseUpdate, type EndpointsEnv } from '../src/endpoints';
 import { BASE, app, asAdmin } from './helpers';
 
 const ENV: EndpointsEnv = { GATEWAY_ADMIN_TOKEN: 'gw-token-123', CLOUDFLARE_ACCOUNT_ID: 'acct1', SECRETS_STORE_ID: 'store1' };
@@ -207,5 +207,35 @@ describe('a custom endpoint\'s model calls', () => {
     const res = await ask(ENV, down, { model: 'custom-x/y', messages: [] });
     expect(res.status).toBe(502);
     expect(JSON.stringify(await res.json())).toMatch(/connection reset/);
+  });
+});
+
+describe("the gateway's spend cap per match", () => {
+  const POLICIES = [
+    { enabled: true, actor: 'ore-wars:all', action: { type: 'no-limit' } },
+    { enabled: true, actor: 'match:{metadata.match}', action: { type: 'limit', amount: 12, period: 'daily' } },
+    { enabled: true, actor: 'm:{metadata.match}', action: { type: 'limit', amount: 20, period: 'daily' } },
+    { enabled: false, actor: 'match:{metadata.match}', action: { type: 'limit', amount: 3, period: 'daily' } },
+    { enabled: true, actor: 'ore-wars:all', action: { type: 'limit', amount: 1, period: 'daily' } },
+  ];
+  it('is the smallest enabled cap split by match', () => {
+    expect(matchCapOf(POLICIES)).toBe(12);
+    expect(matchCapOf(POLICIES.slice(0, 1))).toBeNull();
+    expect(matchCapOf([])).toBeNull();
+  });
+  it("is read from the gateway's policies", async () => {
+    const asked: string[] = [];
+    const fetcher = (async (u: RequestInfo | URL) => { asked.push(String(u)); return Response.json({ success: true, result: POLICIES, errors: [] }); }) as typeof fetch;
+    expect(await new Endpoints({ ...ENV, AI_GATEWAY_ID: 'gw2' }, fetcher).matchCap()).toBe(12);
+    expect(asked).toEqual(['https://api.cloudflare.com/client/v4/accounts/acct1/ai-gateway/gateways/gw2/policies?per_page=100']);
+  });
+  it('answers null, with the reason, when it cannot be read', async () => {
+    const res = await app.fetch(new Request(`${BASE}/api/admin/gateway-cap`, { headers: await asAdmin() }));
+    expect(res.status).toBe(200);
+    const body = await res.json() as { matchUsd: number | null; error?: string };
+    expect(body.matchUsd).toBeNull();
+    expect(body.error).toBeTruthy();
+    expect((await app.fetch(new Request(`${BASE}/api/admin/gateway-cap`))).status).not.toBe(200);
+    expect((await app.fetch(new Request(`${BASE}/api/admin/gateway-cap`, { method: 'POST', headers: await asAdmin() }))).status).toBe(405);
   });
 });

@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -1202,6 +1202,17 @@ describe('new match form', () => {
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
     expect(await note()).toBe('Scripted factions call no model, so the match costs nothing.');
     expect(await page.locator('#spend-cap').isDisabled()).toBe(true);
+  });
+
+  it("holds the spend cap to the gateway's own cap per match, and starts at it", async () => {
+    api.gatewayCap = 12;
+    await openForm();
+    await expect.poll(() => page.locator('#spend-cap').inputValue()).toBe('12');
+    expect(await page.locator('#spend-cap-hint').innerText()).toMatch(/At most 12: the AI Gateway refuses/);
+    expect(await page.locator('#estimate').innerText()).not.toMatch(/spend cap stops it/); // a lone Sonnet side fits under $12
+    await page.locator('#spend-cap').fill('20');
+    await page.locator('#start').click();
+    expect(await page.locator('#spend-cap-error').innerText()).toMatch(/no more than 12, the AI Gateway's own cap per match/);
   });
 
   it('starts a match: posts exactly the request and keeps the stop token', async () => {
