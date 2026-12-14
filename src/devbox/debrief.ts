@@ -21,7 +21,7 @@ const budget = (tokens?: number): string => (tokens ? ` and ${tokens.toLocaleStr
 const ordinal = (n: number): string => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`; };
 
 /** The debrief prompt for faction `me` (its number), given every faction's name and the match's result. */
-export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number; /** Factions whose bases its side destroyed, whose base programs read_fallen_base gives it. */ fallen?: string[]; /** Its token budget for the turn, if any. */ tokens?: number }): string {
+export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number; /** Factions whose bases its side destroyed, whose base programs read_fallen_base gives it. */ fallen?: string[]; /** Its token budget for the turn, if any. */ tokens?: number; /** match_record and its companions are offered. */ record?: boolean }): string {
   const { result: r, me, names } = o;
   const place = r.places[me];
   const shared = r.places.filter((p) => p === place).length > 1;
@@ -34,13 +34,14 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     '',
     'This is your debrief. Game commands are closed now; your shell and your repository are not.',
     STANDING_PERMISSION,
+    ...(o.record ? ['- `orewar match_record` tells you how the match went for your side, from the full record: each side\'s economy over time, your fleet by design, who shot your units and your base and for how much, your radio, your programs\' traps, the log lines of bots out of contact, your failed wake-ups. `orewar unit_history --unit <id>` follows one of your units; `orewar match_events` lists what happened to your side, tick by tick. Other sides\' bots are named, with their parts, only where you studied a wreck built the same way.'] : []),
     `- Your changes during this match are on the branch ${o.branch ? `\`${o.branch}\`` : 'you have checked out'}. Merge into \`main\` whatever you want later matches to start from, and \`git push origin main\`. Leave out what did not work.`,
     '- Anything not merged into `main` and pushed when this turn ends is lost: your next match starts from `main`, and nothing reads this branch again. So work in small steps: commit each change that works, merge it into `main` and push straight away, rather than saving it all for the end.',
     `- Update \`${NOTES}\` on \`main\` with what you learned: what worked, what failed, what you would try next. You will read it at the start of your next match.`,
     '- Push the match branch too, so nothing from this match is lost.',
     ...(o.fallen?.length ? [`- Your side destroyed ${o.fallen.length > 1 ? `the bases of ${o.fallen.join(' and ')}` : `${o.fallen[0]}'s base`}, so you get ${o.fallen.length > 1 ? 'the base programs they were' : 'the base program it was'} running when it fell. \`orewar read_fallen_base${o.fallen.length > 1 ? ' --faction <name>' : ''}\` shows it and writes it into your repository as a design under \`captured/\` (an orewar.json and its source file, as your own designs are laid out). It is not committed: commit what you want to keep.`] : []),
     ...(o.practice ? [`- Practice is open: up to ${o.practice} \`orewar\` commands, prep's (\`orewar help\` lists them), with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\`. Your library starts as it was at the start of this match; \`orewar save_design --name <design>\` reads a design from your match branch (commit and push it first), so you can try a change before you merge it.`] : []),
-    `You have about ${o.minutes} minutes${budget(o.tokens)}. Anything not pushed to \`main\` is lost.`,
+    `You have about ${o.minutes} minutes${budget(o.tokens)}.`,
   ].join('\n');
 }
 
@@ -97,3 +98,32 @@ export function setupPrompt(o: { rules: string; branch?: string; minutes: number
     `You have about ${o.minutes} minutes${budget(o.tokens)}. Stop when you are ready: the match begins as soon as you finish.`,
   ].join('\n');
 }
+
+/**
+ * What a returning player is told before a match when the game has changed since it last played: the release notes
+ * it has not seen (src/harness/releases.ts), and a short turn to adapt its setup and notes. Lighter than a setup turn:
+ * no rulebook (it has `orewar rules`, and its first wake-up brings the rules), no looks to design.
+ */
+export function updatePrompt(o: { notes: string; version: number; branch?: string; minutes: number; practice: number; tokens?: number }): string {
+  const where = o.branch ? `\`${o.branch}\`` : 'the branch you have checked out';
+  return [
+    `The game has changed since your last match (it is now at version ${o.version}). Before your next match begins, this is your update turn: read what changed, and adapt your setup and your notes if they need it. Nothing is in play yet.`,
+    STANDING_PERMISSION,
+    '',
+    '# What changed',
+    '',
+    o.notes,
+    '',
+    '---',
+    '',
+    `- You are on ${where}, the branch of this match, made from \`main\`. The match plays \`orewar.json\` as it is at the head of ${where} when this turn ends: commit and push what you change (\`git push origin HEAD\`).`,
+    `- Also merge what you change into \`main\` and \`git push origin main\`, so later matches start from it even if this one is called off.`,
+    `- Check what the changes touch: your base program, your bot designs, and \`${NOTES}\`. Correct anything in \`${NOTES}\` that is no longer true, so you do not act on it later.`,
+    `- \`orewar rules\` prints the rules as they are now; \`orewar help\` lists the commands. Up to ${o.practice} \`orewar\` commands, with \`orewar save_design\`, \`orewar run_test\` and \`orewar simulate_match\` to try a change.`,
+    `- If nothing needs changing, say so and finish: the match begins as soon as you do.`,
+    `You have about ${o.minutes} minutes${budget(o.tokens)}.`,
+  ].join('\n');
+}
+
+/** Said once when an update turn is nearly spent. */
+export const updateLastCall = (left: string): string => `Your update turn is nearly over: ${left} left. Stop what you are doing: commit and push what you want to play (\`git push origin HEAD\`), merge it into \`main\` and push that too. The match plays the head of your match branch as it is when this turn ends.`;

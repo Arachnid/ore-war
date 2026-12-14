@@ -37,6 +37,7 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
     if (path === '/cut.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cut)); return; }
+    if (path === '/titled.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ ...cut, title: 'A titled cut' })); return; }
     if (path === '/host.html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HOST); return; }
     const file = resolve(dist, '.' + path);
     if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
@@ -154,6 +155,26 @@ describe('viewer, frame', () => {
     await page.close();
   }, 120_000);
 
+  it('small: no score cards; in either size, nothing drawn on the map shows through the title card', async () => {
+    for (const size of ['small', 'full']) {
+      const page = await open(`/index.html?replay=/replay.gz&shots=/titled.json&frame=${size}&play=1`);
+      await ready(page);
+      const hud = () => page.locator('#map-hud').evaluate((c) => getComputedStyle(c).visibility);
+      // Held on the title card: the map's names and bars are not drawn through it.
+      await page.locator('#cut-title').waitFor({ state: 'visible', ...SLOW });
+      await page.evaluate(() => (window as any).__arena.director.pause());
+      expect(await page.locator('#cut-title').isVisible()).toBe(true);
+      expect(await hud(), size).toBe('hidden');
+      // In a shot they are back; the score cards are for full screen only.
+      await page.evaluate(() => (window as any).__arena.director.director.seek(1));
+      await page.locator('#cut-title').waitFor({ state: 'hidden', ...SLOW });
+      await expect.poll(hud, SLOW).toBe('visible');
+      await expect.poll(() => page.locator('#cut-score').isVisible(), SLOW).toBe(size === 'full');
+      if (size === 'small') expect(await page.locator('#cut-caption').isVisible()).toBe(true);
+      await page.close();
+    }
+  }, 120_000);
+
   it('small: plays, pauses and mutes from its own buttons without opening; full: one Mute for all the sound, kept for next time', async () => {
     const page = await open('/host.html');
     const frame = page.frame({ url: /index\.html/ })!;
@@ -266,6 +287,31 @@ describe('viewer, frame', () => {
       await page.screenshot({ path: join(root, `out/viewer-frame-timeline-${viewport.width}.png`) });
       await page.evaluate(() => (window as any).__arena.controller.select(null));
       await expect.poll(() => page.locator('#panel').isVisible(), SLOW).toBe(false);
+      await page.close();
+    }
+  }, 120_000);
+
+  it('keeps the timeline\'s controls to one row on a desktop, and the tick counter whole on a phone; speed and view are one list each', async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const page = await open('/index.html?replay=/replay.gz&t=200', viewport);
+      await ready(page);
+      const tick = await page.locator('#tick').evaluate((e) => ({ text: e.textContent, whole: e.scrollWidth <= e.clientWidth, box: e.getBoundingClientRect().right }));
+      expect(tick.text).toMatch(/^\d+ \/ \d+$/);
+      expect(tick.whole, `${viewport.width}`).toBe(true);
+      expect(tick.box).toBeLessThanOrEqual(viewport.width);
+      // Every control but the timeline itself (a row of its own) on one line, on a desktop.
+      const middles = await page.$$eval('#transport > :not(#timeline)', (els) => els.filter((e) => (e as HTMLElement).offsetParent).map((e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }));
+      const rows = middles.filter((m, i) => middles.findIndex((n) => Math.abs(n - m) < 8) === i).length;
+      if (viewport.width > 700) expect(rows).toBe(1);
+      await page.selectOption('#speed', '4');
+      expect(await page.evaluate(() => (window as any).__arena.controller.state.speed)).toBe(4);
+      await page.evaluate(() => (window as any).__arena.controller.setSpeed(0.5));
+      await expect.poll(() => page.locator('#speed').inputValue(), SLOW).toBe('0.5');
+      await page.selectOption('#view', '1');
+      expect(await page.evaluate(() => (window as any).__arena.controller.state.view)).toBe(1);
+      await page.keyboard.press('v'); // the list let the key go: it steps on to the next view
+      await expect.poll(() => page.locator('#view').inputValue(), SLOW).toBe('2');
+      await page.screenshot({ path: join(root, `out/viewer-frame-transport-${viewport.width}.png`) });
       await page.close();
     }
   }, 120_000);

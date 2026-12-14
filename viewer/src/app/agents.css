@@ -2,7 +2,6 @@
 .agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 32px; }
 .agent { border-top: 6px solid var(--c); padding-top: 12px; min-width: 0; }
 .agent h3 { font: 800 24px/1.1 var(--display); margin: 0; overflow-wrap: anywhere; }
-.agent h3 small { display: block; font: 13px var(--mono); color: var(--dim); text-transform: uppercase; margin-top: 4px; }
 .agent .effort { font: 14px var(--mono); margin: 8px 0 14px; }
 .agent h4 { font: 700 13px var(--mono); text-transform: uppercase; color: var(--dim); margin: 18px 0 6px; }
 

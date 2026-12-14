@@ -66,9 +66,23 @@ export function partsLine(parts: Parts | null): string {
   return PART_WORDS.filter(([k]) => parts[k] > PARTS[k].min).map(([k, word]) => `${word} ${parts[k]}`).join(' · ');
 }
 
-/** Sentences of a faction's own words worth quoting: whole, not too short or long, not code. */
+/**
+ * Whether a sentence reads as prose worth quoting: words, not data. Notes are often lists of coordinates, amounts,
+ * build formulas and radio codes ("Crystal at (34,24) [2400]."), and a line cut at the wrap ends on a comma.
+ */
+export function prose(s: string, minChars = 40, minWords = 6): boolean {
+  if (s.length < minChars || s.length > 180 || !/^["'A-Z]/.test(s)) return false;
+  // Code, brackets, formulas, coordinates, hex codes; a sentence left unfinished.
+  if (/[{}[\]=<>|`\\+*/^%#@~_]|\(\s*-?\d+\s*,\s*-?\d+\s*\)|\b0x[0-9a-f]|\bticks? \d|^\w+\(|[,;:(-]$/i.test(s)) return false;
+  if ((s.match(/[A-Za-z][A-Za-z'-]*/g) ?? []).length < minWords) return false;
+  return (s.match(/\d/g) ?? []).length <= s.length / 12;
+}
+
+/** Sentences of a faction's own words worth quoting. A line that wraps on to the next is joined to it first, so that
+ *  a sentence is read whole; a new item (a blank line, a bullet, a heading) starts afresh. */
 function sentences(text: string): string[] {
-  return text.split(/(?<=[.!?])\s+|\n+/).map((s) => plain(s).replace(/^[-*#>\s]+/, '')).filter((s) => s.length >= 40 && s.length <= 180 && !/[{};=]|^\w+\(|`/.test(s) && /[a-z]/.test(s));
+  return text.split(/\n\s*\n|\n(?=\s*(?:[-*#>]|\d+[.)])\s)/).map((b) => b.replace(/\s*\n\s*/g, ' '))
+    .flatMap((b) => b.split(/(?<=[.!?])\s+/)).map((s) => plain(s).replace(/^[-*#>\s]+/, '')).filter((s) => prose(s));
 }
 
 /** One line in the agent's own words: a message it sent, else a line of its notes, else something it said. */
@@ -77,12 +91,22 @@ export function quoteOf(replay: Replay, faction: number): AgentWork['quote'] {
   const names = replay.header.factions.map((f) => f.name);
   for (const w of wakes) for (const d of w.dms ?? []) {
     const s = plain(d.text ?? '');
-    if (s.length >= 20 && s.length <= 200) return { text: s, tick: w.tick, source: `to ${names[d.to] ?? 'another side'}` };
+    if (prose(s, 20, 4)) return { text: s, tick: w.tick, source: `to ${names[d.to] ?? 'another side'}` };
   }
   let notes: { text: string; tick: number } | null = null;
   for (const w of wakes) { const s = sentences(w.notes ?? '')[0]; if (s) notes = { text: s, tick: w.tick }; }
   if (notes) return { ...notes, source: 'its notes' };
   for (const w of wakes) for (const s of saidAt(w)) return { text: s, tick: w.tick, source: 'at a wake-up' };
+  return null;
+}
+
+/** For a side whose own words hold no prose: the first message of a commit it made in the match that reads as a
+ *  sentence. */
+export function commitQuote(commits: readonly PlacedCommit[]): AgentWork['quote'] {
+  for (const c of commits) {
+    const s = plain(subject(c.message, 200));
+    if (c.tick !== null && !c.after && prose(s, 20, 4)) return { text: s, tick: c.tick, source: 'a commit' };
+  }
   return null;
 }
 function saidAt(w: WakeLine): string[] {

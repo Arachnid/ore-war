@@ -42,19 +42,21 @@ afterAll(async () => { await browser?.close(); server?.close(); });
 
 const scrub = (t: number) => page.locator('#scrub').evaluate((el: HTMLInputElement, v) => { el.value = String(v); el.dispatchEvent(new Event('input', { bubbles: true })); }, t);
 const cards = () => page.locator('#agents details.wake').evaluateAll((els) => els.map((e) => Number((e as HTMLElement).dataset.tick)));
+// The viewer names the model sides as the pages do: by their models (tidied ids, with no players list here).
+const RED = 'Claude Opus 5 5', BLUE = 'Local Model'; // amber, the one scripted side, is "Scripted"
 const selectedTab = () => page.locator('#agents .tabs [aria-selected="true"]').innerText();
 
 describe('agent panel', () => {
   it('opens from the link on the first faction, at its first wake-up, opened', async () => {
     expect(await page.locator('#agents').isVisible()).toBe(true);
-    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('red'); // the panel follows on the map's next frame
+    await expect.poll(selectedTab, { timeout: 30_000 }).toBe(RED); // the panel follows on the map's next frame
     expect(await cards()).toEqual([0]);
     const latest = page.locator('#agents details.wake').first();
     expect(await latest.getAttribute('open')).not.toBeNull();
     const text = await latest.innerText();
     expect(text).toContain('Plan 0: check designs');
     expect(text).toContain('build miner');
-    expect(text).toContain('To blue');
+    expect(text).toContain(`To ${BLUE}`);
     expect(text).toMatch(/notes changed/i);
     expect(text).not.toMatch(/read at tick/); // a card says nothing of what happens later
   });
@@ -89,13 +91,13 @@ describe('agent panel', () => {
   });
 
   it('switches factions: a lost wake-up says why, and the scripted agent shows its tool log', async () => {
-    await page.locator('#agents .tabs button', { hasText: 'blue' }).click();
-    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('blue'); // the panel follows on the map's next frame
+    await page.locator('#agents .tabs button', { hasText: BLUE }).click();
+    await expect.poll(selectedTab, { timeout: 30_000 }).toBe(BLUE); // the panel follows on the map's next frame
     expect(await cards()).toEqual([200, 100, 0]);
     expect(await page.locator('#agents details.wake').first().innerText()).toMatch(/Lost wake-up: model call failed: endpoint answered 503/);
     expect(await page.locator('#agents .sum').innerText()).toMatch(/no price known/);
-    await page.locator('#agents .tabs button', { hasText: 'amber' }).click();
-    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('amber');
+    await page.locator('#agents .tabs button', { hasText: 'Scripted' }).click();
+    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('Scripted');
     const amber = await page.locator('#agents details.wake').first().innerText();
     expect(amber).toContain('queue_build');
     expect(await page.locator('#agents .sum').innerText()).toMatch(/no model calls/);
@@ -110,7 +112,7 @@ describe('agent panel', () => {
     expect(await first.innerText()).toMatch(/tick 200[\s\S]*→/);
     expect(await page.locator('#agents .dm-row', { hasText: 'From red at wake 1' }).innerText()).toMatch(/read at tick 300|not read yet/);
     await page.locator('#agents .dm-row', { hasText: 'From red at wake 1' }).locator('button.link').click();
-    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('red'); // the panel follows on the map's next frame
+    await expect.poll(selectedTab, { timeout: 30_000 }).toBe(RED); // the panel follows on the map's next frame
     expect(await page.evaluate(() => (window as any).__arena.controller.state.tick)).toBe(100);
     expect(await cards()).toEqual([100, 0]);
   });
@@ -118,7 +120,7 @@ describe('agent panel', () => {
   it('can be driven through the controller', async () => {
     await page.evaluate(() => (window as any).__arena.controller.showAgent(1, 300));
     await page.waitForFunction(() => document.querySelectorAll('#agents details.wake').length === 4);
-    await expect.poll(selectedTab, { timeout: 30_000 }).toBe('blue'); // the panel follows on the map's next frame
+    await expect.poll(selectedTab, { timeout: 30_000 }).toBe(BLUE); // the panel follows on the map's next frame
     const card = page.locator('#agents details.wake[data-tick="300"]');
     expect(await card.getAttribute('open')).not.toBeNull();
     const text = await card.innerText();
@@ -148,7 +150,7 @@ describe('agent panel', () => {
     const up = await bubbles();
     expect(up.every((b) => b.tick <= 5)).toBe(true);
     await expect.poll(() => page.locator('#bubbles .bubble').count()).toBe(up.length);
-    const first = page.locator('#bubbles .bubble', { hasText: /red to blue/i }).first();
+    const first = page.locator('#bubbles .bubble', { hasText: `${RED} to ${BLUE}` }).first();
     expect(await first.innerText()).toContain('<img src=x');
     expect(await page.locator('#bubbles img').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
