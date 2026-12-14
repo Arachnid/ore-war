@@ -13,7 +13,7 @@ import { commentaryInfo } from './room';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, posterStamp } from './studio';
-import { MATCH_ID as ID, MOVED, pagePath } from './routes';
+import { MATCH_ID as ID, MOVED, canonicalUrl, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
@@ -540,7 +540,10 @@ export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof
 
 export default {
   async fetch(request: Request, env: Env): Promise<Response> {
-    const path = new URL(request.url).pathname;
+    const url = new URL(request.url), path = url.pathname;
+    // One address for the site: 301 for pages, 308 (method and body kept) for the rest.
+    const moved = canonicalUrl(url, env.CANONICAL_ORIGIN);
+    if (moved) return Response.redirect(moved, request.method === 'GET' || request.method === 'HEAD' ? 301 : 308);
     try {
       if (path === '/api' || path.startsWith('/api/')) return await api(request, env, path);
       return await page(request, env, path);

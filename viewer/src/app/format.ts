@@ -105,3 +105,13 @@ export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): 
   if (models.size === 1 && (m.factions?.length ?? 0) > 1) parts.push(`all ${[...models][0]}`);
   return parts.join(' · ');
 }
+
+/** When a scheduled match starts, as the front page says it: "today 14:00", "tomorrow 09:30", or "Mon 15 Dec 14:00".
+ *  `zone` is for tests; the page uses the reader's own. */
+export function whenNext(at: number, now: number, zone?: string): string {
+  const day = (t: number) => new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(t);
+  const time = new Intl.DateTimeFormat('en-GB', { timeZone: zone, hour: '2-digit', minute: '2-digit' }).format(at);
+  if (day(at) === day(now)) return `today ${time}`;
+  if (day(at) === day(now + 86_400_000)) return `tomorrow ${time}`;
+  return `${new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(at)} ${time}`;
+}

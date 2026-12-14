@@ -149,7 +149,7 @@ describe('tools', () => {
     expect(bad.isError).toBe(true);
     expect(bad.text).toMatch(/nope/);
     const parts = await tools.call('save_design', { name: 'x', kind: 'bot', parts: { ...BASIC, weapon: 9 }, source: IDLE });
-    expect(parts.text).toMatch(/parts\.weapon must be 0\.\.2/);
+    expect(parts.text).toMatch(/parts\.weapon must be 0\.\.3/);
     const good = await tools.call('save_design', { name: 'x', kind: 'bot', parts: BASIC, source: IDLE });
     expect(good.isError).toBeUndefined();
     expect(good.text).toMatch(/cost 75 ore/);
@@ -337,7 +337,7 @@ describe('tools', () => {
 describe('observation', () => {
   // East along the row above the base's, clear of the deposit in the base's own row.
   const WALK = `export function tick(): void { if (posY() == baseY()) move(N); else move(E); }`;
-  const ANT = { ...BASIC, antenna: 1, sensor: 1, drive: 3 };
+  const ANT = { ...BASIC, antenna: 1, sensor: 1, drive: 2 };
 
   async function scene() {
     const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }], deposits: [{ x: 10, y: 2, kind: 'ore', amount: 50 }], rules: { spawn: 'middle' } });

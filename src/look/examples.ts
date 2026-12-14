@@ -25,8 +25,9 @@ export const EXAMPLE_LOOKS: Record<string, Look> = {
       pivot_row: 5, mount_row: 8,
     },
   },
-  // A squat slab of armour: plated all round in dark steel, a team-colour stripe down the spine, one heavy gun.
-  fighter: {
+  // A squat slab of armour: plated all round in dark steel, a team-colour stripe down the spine, one heavy gun. The
+  // heavy wears it: crystal armour and the crystal gun.
+  heavy: {
     colour: ['........', '......DD', '.....DDD', '.DD.DDDS', '.DDDDDSS', '.DDDDSSS', '.DDDDSST', '.DDDDSST', '.DDDDSST', '.DDDDSST', '.DDDDSSS', '.DDDDDSS', '.DD.DDDS', '.DD..GG.', '........', '........'],
     height: ['00000000', '00000022', '00000233', '02202334', '02223344', '02233444', '02233445', '02233445', '02233445', '02233445', '02233444', '02223344', '02202334', '02200110', '00000000', '00000000'],
     turret: {
@@ -34,5 +35,15 @@ export const EXAMPLE_LOOKS: Record<string, Look> = {
       height: ['0110', '0110', '0110', '0110', '1221', '1222', '1232', '1221'],
       pivot_row: 5, mount_row: 8,
     },
+  },
+};
+// The rush's fighter has a raider's parts and wears a raider's hull, with a single long gun and no team colour on the prow.
+EXAMPLE_LOOKS.fighter = {
+  colour: EXAMPLE_LOOKS.raider.colour.map((row, i) => (i < 3 ? row.replace(/T/g, 'P') : row)),
+  height: EXAMPLE_LOOKS.raider.height,
+  turret: {
+    colour: ['..L.', '..L.', '..L.', '..L.', '..L.', 'SSSS', 'STTS', '.SS.'],
+    height: ['0010', '0010', '0010', '0010', '0020', '1222', '1232', '0110'],
+    pivot_row: 5, mount_row: 8,
   },
 };

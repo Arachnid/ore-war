@@ -1,6 +1,6 @@
 // Link previews: what a page says of itself when its address is shared (Open Graph and Twitter card tags), written
 // into the page's head by the Worker as it serves it. A match's page names the result and carries the match's poster;
-// the others carry the latest poster there is.
+// the others carry the latest poster there is, or the brand's share card before there is one.
 import { tidyModelId } from '../../src/model-name';
 import type { MatchFaction } from '../../src/server/api';
 import { posterPath } from '../../src/server/api';
@@ -33,10 +33,13 @@ async function labels(env: Env): Promise<(model: string | null) => string> {
 
 const posterOf = (origin: string, row: { id: string; poster_key: string | null }): string | null => (row.poster_key ? `${origin}${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null);
 
-/** The latest public match's poster, for pages that are not one match's. */
-async function latestPoster(env: Env, origin: string): Promise<string | null> {
+/** The brand's share card (viewer/public/brand/share.png, made by scripts/brand-assets.mjs): for when there is no poster. */
+export const BRAND_CARD = '/brand/share.png';
+
+/** The latest public match's poster, for pages that are not one match's; the brand's card while there is none. */
+async function latestPoster(env: Env, origin: string): Promise<string> {
   const row = await env.DB.prepare("SELECT id, poster_key FROM matches WHERE public = 1 AND status = 'done' AND poster_key IS NOT NULL ORDER BY finished DESC LIMIT 1").first<{ id: string; poster_key: string }>();
-  return row ? posterOf(origin, row) : null;
+  return (row ? posterOf(origin, row) : null) ?? `${origin}${BRAND_CARD}`;
 }
 
 /** What a page says of itself, by its address. Null for addresses that are not pages for the public. */

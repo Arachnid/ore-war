@@ -1,7 +1,18 @@
-// The practice map for simulate_match in prep. It is not a map any match is played on: prep is told nothing of
+// Practice maps for simulate_match. practiceMap() is the fixed one tests and examples use; it is not a map any match is played on: prep is told nothing of
 // those. It has what every map has, so that a setup that plays it through has been tried on each kind of thing:
 // mountains to go round, water, ore near home and richer ore in the middle, crystal near home and a richer deposit in the contested middle.
+import { generateMap } from '../sim/mapgen';
 import type { MapFile } from '../sim/types';
+
+const made = new Map<number, MapFile>();
+/** What simulate_match plays on by default: a random two-faction map from the game's seed, like the maps matches
+ *  are played on, so that practice on several seeds tries a setup on different ground and different distances to
+ *  the enemy. The seed of the match is the seed of the map. */
+export function practiceMapFor(seed: number): MapFile {
+  let m = made.get(seed);
+  if (!m) { m = generateMap({ seed, factions: 2 }); if (made.size > 32) made.clear(); made.set(seed, m); }
+  return m;
+}
 
 const W = 48, H = 30;
 

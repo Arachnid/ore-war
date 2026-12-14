@@ -1,9 +1,9 @@
 // The front page: the standings, what is on air, and the latest results.
 import './fonts';
 import './app.css';
-import { ROUTES, listMatches, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
+import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
-import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
+import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 
@@ -37,9 +37,12 @@ function resultRow(m: MatchInfo): HTMLElement {
   // The winners in bold: split the sentence at "beat" rather than build markup from names.
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
+  if (m.commentary?.tagline) line.append(h('span', { class: 'sub tagline' }, String(m.commentary.tagline)));
   line.append(h('span', { class: 'sub' }, resultDetail(m)));
+  const pic = m.posterUrl ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
+  if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(m.posterUrl))}")`;
   return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
-    h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line));
+    h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line, pic));
 }
 
 function failed(box: HTMLElement, what: string, e: unknown, again: () => void): void {
@@ -76,6 +79,22 @@ function onAir(m: MatchInfo | undefined): void {
   $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v ');
   const ticks = typeof m.ticks === 'number' ? `tick ${m.ticks.toLocaleString('en-US')}${typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : ''} · ` : '';
   $('onair-where').textContent = `${ticks}${String(m.map)}`;
+}
+
+/** With nothing on air, the bar says what is next: the soonest public scheduled match. */
+async function nextUp(): Promise<void> {
+  const bar = $<HTMLAnchorElement>('onair');
+  try {
+    const [fixtures] = await Promise.all([upcomingFixtures(), loadModelNames()]);
+    const f = fixtures.find((x) => x.public && x.status === 'scheduled');
+    if (!f || !bar.hidden) return;
+    bar.href = ROUTES.gallery;
+    bar.classList.add('next');
+    $('onair-tag').textContent = 'NEXT';
+    $('onair-who').textContent = f.factions.map((x) => modelLabel(x.model)).join(' v ');
+    $('onair-where').textContent = `${whenNext(f.runAt, Date.now())} · ${String(f.map)}`;
+    bar.hidden = false;
+  } catch { /* nothing next to say */ }
 }
 
 /** The watch kept on the playing match; cleared when the match of the day changes. */
@@ -175,7 +194,9 @@ async function results(): Promise<void> {
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
     const [page] = await Promise.all([listMatches(), loadModelNames()]);
-    onAir((page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting'));
+    const live = (page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting');
+    onAir(live);
+    if (!live) void nextUp();
     feature(matchOfTheDay(page.matches));
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);
     list.replaceChildren(...done.map(resultRow));

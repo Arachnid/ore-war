@@ -12,10 +12,11 @@ const ex = (name: string) => EXAMPLES.find((e) => e.name === name)!;
 const faultline = (): MapFile => JSON.parse(readFileSync(new URL('../maps/faultline.json', import.meta.url), 'utf8'));
 
 describe('the mirror-rush example', () => {
-  it('is a heavily armoured fighter and a base program, listed after the examples the foreman counts on', () => {
-    expect(ex('fighter').parts).toMatchObject({ armour: 3, weapon: 2 });
+  it('is an armoured fighter that needs no crystal and a base program, listed after the examples the foreman counts on', () => {
+    expect(ex('fighter').parts).toMatchObject({ armour: 2, weapon: 2 });
+    expect(designCrystal(ex('fighter').parts!)).toBe(0);
     expect(ex('rusher').kind).toBe('base');
-    expect(EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name)).toEqual(['miner', 'relay', 'raider', 'fighter']);
+    expect(EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name)).toEqual(['miner', 'relay', 'raider', 'heavy', 'fighter']);
   });
 
   it('the fighter drives to the point opposite its own base and shoots the base it finds there', async () => {
@@ -101,7 +102,7 @@ describe('the mirror-rush example', () => {
 describe('simulate_match against the rush', () => {
   it('plays the rusher example with its miner and fighter', async () => {
     const tools = new ToolExecutor(await Library.withExamples());
-    await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] });
+    await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] });
     const r = await tools.call('simulate_match', { opponent: 'rush', ticks: 300 });
     expect(r.isError).toBeUndefined();
     expect(r.text).toMatch(/^Practice match 1 against rush example,/);

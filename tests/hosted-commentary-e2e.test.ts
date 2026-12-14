@@ -178,7 +178,6 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
     expect(await card.getAttribute('data-cut')).toBe('yes');
-    expect(await card.locator('.status.cut').innerText()).toBe('Has a cut');
     expect(await card.locator('a.cut').getAttribute('href')).toBe(cutHref);
     await page.screenshot({ path: join(root, 'out/hosted-commentary-gallery.png'), fullPage: true });
 

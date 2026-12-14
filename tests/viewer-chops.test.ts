@@ -1,3 +1,4 @@
+import { RULES } from '../src/config';
 // Shots at trees in the built viewer: the turret turns to the tree it shot, as it does to a unit.
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import type { Server } from 'node:http';
@@ -24,7 +25,7 @@ let server: Server, browser: Browser, page: Page;
 const errors: string[] = [];
 
 beforeAll(async () => {
-  const m = new Match({ map: loadMap(MAP, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }] });
+  const m = new Match({ map: loadMap(MAP, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }], rules: { base: { ...RULES.base, startCrystal: 200 } } });
   const w = new ReplayWriter(), r = new MatchRecorder(w, m);
   r.header(MAP, 7, [{ name: 'a', site: 0, model: 'scripted' }, { name: 'b', site: 1, model: 'scripted' }]);
   const wasm = await wasmOf(LUMBER);

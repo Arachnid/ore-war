@@ -22,8 +22,12 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'alarm' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
-export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
+export interface ReportPart { key: 'head' | 'alarm' | 'budget' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
+export interface Observation {
+  tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[];
+  /** Tokens the agent may still spend in this match, when it has a budget. */
+  tokensLeft?: number;
+}
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
 export class FactionView {
@@ -114,6 +118,9 @@ export class FactionView {
   cellSeen(m: Match, x: number, y: number): boolean { return m.cellSeenBy(this.faction, x, y); }
 }
 
+/** A token count, short: 950, 12k, 1.4M. */
+const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+
 const table = (rows: (string | number)[][]): string => {
   const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => String(r[i]).length)));
   return rows.map((r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd()).join('\n');
@@ -124,6 +131,8 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   image: boolean; oneShot?: boolean;
   /** In a match: when it asked to be woken, and why it was woken now if early (the triggers that fired). */
   wake?: { plan: WakePlan; woken: string[] };
+  /** The match's token budget: how much the agent has spent of it so far. */
+  budget?: { used: number; total: number };
 }): Observation {
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
@@ -139,6 +148,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up ${planText(plan)}`}. ===`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
+  if (opts.budget) put('budget', `Token budget: ${tokens(Math.max(0, opts.budget.total - opts.budget.used))} of ${tokens(opts.budget.total)} left for this match (prompt and output tokens together). When it is spent you are woken no more, and your side plays on by its programs.`);
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
@@ -245,7 +255,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
   put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
 
-  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts };
+  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used) } : {}) };
   if (opts.image) obs.png = drawMap(m, view, seen);
   const shown = view.inbox, since = view.lastWake, knownBefore = view.knownAtWake;
   view.knownAtWake = box?.cells ?? 0;

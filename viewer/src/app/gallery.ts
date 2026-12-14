@@ -1,44 +1,59 @@
 // The gallery: finished matches, newest first, a page at a time; matches still running, when the API lists them.
-// A match whose commentary left a cut is marked, with a link that plays it.
+// Each row leads with the result and the commentary's tagline, beside the match's poster; a match whose commentary
+// left a cut links to it first.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { matchDate, placeLabels, spendLabel, ticksLabel } from './format';
+import { matchDate, placeLabels, resultWords } from './format';
 
-const whenText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
 const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';
+
+const thisYear = new Date().getFullYear();
+const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
+
+/** The match's poster (or, before it has one, a dark block), linking to its report. */
+function thumb(m: MatchInfo): HTMLElement {
+  const link = h('a', { class: 'thumb', href: ROUTES.report(String(m.id)), tabindex: '-1', 'aria-hidden': 'true' });
+  if (m.posterUrl) link.append(h('img', { src: String(m.posterUrl), alt: '', loading: 'lazy', width: '1200', height: '630' }));
+  return link;
+}
+
+/** Who beat whom, the winners in bold; or, before the end, who is playing. */
+function headline(m: MatchInfo): HTMLElement {
+  const words = resultWords(m.factions), line = h('a', { class: 'result', href: ROUTES.report(String(m.id)) });
+  const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text, ''];
+  if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`);
+  else line.append(words.text || (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v '));
+  return line;
+}
 
 function card(m: MatchInfo): HTMLElement {
   const live = isLive(m);
   const date = matchDate(m);
   const factions = Array.isArray(m.factions) ? m.factions : [];
   const places = placeLabels(factions.map((f) => f.place));
-  const what = h('div', { class: 'what' }, h('b', {}, String(m.map)));
+  const what = h('div', { class: 'what' }, headline(m));
   // The commentary's few words on the match, when it wrote some.
   if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
-  if (date) what.append(h('time', { datetime: date.toISOString() }, whenText.format(date)));
+  const meta = [String(m.map), typeof m.ticks === 'number' ? `${m.ticks.toLocaleString('en-US')} ticks` : ''].filter(Boolean).join(' · ');
+  what.append(h('span', { class: 'meta' }, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
-  if (cut) what.append(h('span', { class: 'status cut', title: `A commentary by ${String(m.commentary!.model)}` }, 'Has a cut'));
   const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('i', { 'aria-hidden': 'true' }),
     h('span', { class: 'name' }, String(f.name)),
     h('span', { class: 'model', title: f.model ? String(f.model) : null }, modelLabel(f.model)),
     places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
   )));
-  const figures = h('dl', { class: 'figures' },
-    h('dt', {}, 'Ticks'), h('dd', { class: 'mono' }, ticksLabel(m)),
-    h('dt', {}, 'Spend'), h('dd', { class: 'mono' }, spendLabel(m.spend)),
-  );
-  const watch = h('a', { class: 'button watch', href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${factions.map((f) => f.name).join(', ')}` }, 'Watch');
   const names = factions.map((f) => f.name).join(', ');
-  const watchCut = cut && h('a', { class: 'button cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
-  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, what, sides, figures, h('div', { class: 'links' }, watch, watchCut)));
+  const watchCut = cut && h('a', { class: 'button primary cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
+  const watch = h('a', { class: `button watch${cut ? '' : ' primary'}`, href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${names}` }, live ? 'Watch live' : 'Watch');
+  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, thumb(m), what, sides, h('div', { class: 'links' }, watchCut, watch)));
 }
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
