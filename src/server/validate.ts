@@ -147,7 +147,9 @@ export function validateMatchRequest(body: unknown, o: ValidateOptions): ValidMa
     const what = `factions[${i}]`;
     if (!isObject(f)) return bad(`${what}: must be an object`);
     onlyKeys(f, FACTION_KEYS, what);
-    if (typeof f.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 _-]{0,23}$/.test(f.name)) return bad(`${what}.name: must be 1 to 24 letters, digits, spaces, "_" or "-"`);
+    // The hosted app names a model's side by its player's label ("GLM 5.3", up to 40 characters: src/model-name.ts
+    // sideNames), so dots are allowed. Still nothing that could be a path, a control character or markup.
+    if (typeof f.name !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9 ._-]{0,39}$/.test(f.name)) return bad(`${what}.name: must be 1 to 40 letters, digits, spaces, ".", "_" or "-"`);
     if (names.has(f.name.toLowerCase())) return bad(`${what}.name: two factions are called "${f.name}"`);
     names.add(f.name.toLowerCase());
     // "gateway" (the built-in agent loop) is gone: a model plays from its own dev box.
