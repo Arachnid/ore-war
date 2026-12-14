@@ -157,9 +157,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         side.tools.beginWake();
         side.tools.wakePlan = sched.plan;
         const woken = sched.reasons(tick);
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}) });
-        // Each match starts with the base program chosen in prep.
+        // Each match starts with the base program chosen in prep: installed before the first report, which would
+        // otherwise say "program: none" (8 of 10 sides in the matches of 2026-12-14 installed it again, and one wrote
+        // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}) });
         let record: WakeRecord;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
