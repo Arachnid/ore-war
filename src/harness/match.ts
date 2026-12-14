@@ -1,5 +1,5 @@
 import { HARNESS, RULES, oneShotRules, type Budgets, type Rules } from '../config';
-import { loadMap } from '../sim/map';
+import { loadMap, spreadSites } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { Command, MapFile } from '../sim/types';
 import { b64encode, type FactionRepo, type ReplayLine, type WakeLine } from '../replay/format';
@@ -10,7 +10,7 @@ import { Library, type PrepFile } from './library';
 import { WakeSchedule } from './wakes';
 import { FactionView, observe } from './observe';
 import { systemPrompt } from './prompt';
-import { addUsage, noUsage, type Usage } from './spend';
+import { PRICES, addUsage, budgetTokens, noUsage, usd, type Price, type Usage } from './spend';
 import { ToolExecutor } from './tools';
 
 export interface FactionSetup {
@@ -22,6 +22,8 @@ export interface FactionSetup {
   /** simulate_match is offered during the match as well as in prep, within the same runs (HARNESS.simulate.runs) for
    *  the whole match. For agents that could play practice matches in their own box anyway: the dev boxes. */
   simulate?: boolean;
+  /** List price of its model, for the match's hidden dollar ceiling. Default: the built-in table by model name. */
+  price?: Price;
   /** Overrides the match's `examples` setting for this faction (the scripted baseline always needs them). */
   examples?: boolean;
   /** A fresh agent for one match. Agents carry nothing between matches except their prep file. */
@@ -32,8 +34,12 @@ export interface MatchSetup {
   /** Starting site of each faction. */
   sites: number[];
   rules?: Partial<Rules>; budgets?: Partial<Budgets>;
-  /** Tokens each agent may spend in the match (HARNESS.matchTokens); 0 for no budget. Not in a one-shot match. */
+  /** Tokens each agent may spend in the match (HARNESS.matchTokens), counted by budgetTokens: uncached prompt tokens
+   *  plus output. 0 for no budget. Not in a one-shot match. */
   matchTokens?: number;
+  /** Hidden dollar ceiling per side (HARNESS.matchUsd), at its model's list price; 0 for none. Agents are not told of
+   *  it. A model with no known price has none. Not in a one-shot match. */
+  matchUsd?: number;
   /** Strings that must never reach the replay (API keys). */
   secrets?: string[];
   recordImages?: boolean;
@@ -54,6 +60,9 @@ export interface MatchSetup {
   /** End the match at tick 0, with `stopped` 'harness-failed', when any faction's first wake-up fails: a match one side
    *  never played is void, and going on would only spend the other side's money. */
   stopOnFailedStart?: boolean;
+  /** The wall clock (ms since 1970), to stamp each wake-up line and the end line with when it was written (`at`), so
+   *  that a commit an agent made can be placed in the match. Left out (as in tests and the arena), no stamps. */
+  clock?: () => number;
 }
 export interface MatchResult {
   replay: Uint8Array;
@@ -121,6 +130,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   // When each faction is next woken: its own rhythm, set at the end of each of its turns (src/harness/wakes.ts).
   const schedules = sides.map((_s, i) => new WakeSchedule(i, match.rules.wakeInterval));
   const tokenBudget = oneShot ? 0 : setup.matchTokens ?? HARNESS.matchTokens;
+  const usdCeiling = oneShot ? 0 : setup.matchUsd ?? HARNESS.matchUsd;
+  const prices = setup.factions.map((f) => f.price ?? PRICES[f.model]);
+  const counted = (i: number) => budgetTokens(usage[i]);
   while (!match.finished()) {
     const tick = match.state.tick;
     // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
@@ -130,7 +142,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     if (stopped) break;
     // One-shot: nobody is woken after tick 0.
     // An agent whose budget is spent is woken no more: its side plays on by its programs.
-    const spent = (i: number) => tokenBudget > 0 && usage[i].input + usage[i].output >= tokenBudget;
+    // The dollar ceiling is a hidden backstop for a model whose cache is dear or missing.
+    const spent = (i: number) => (tokenBudget > 0 && counted(i) >= tokenBudget) || (usdCeiling > 0 && (usd(usage[i], prices[i]) ?? 0) >= usdCeiling);
     const due = sides.filter((_s, i) => match.state.factions[i].alive && (oneShot ? tick === 0 : schedules[i].due(tick) && !spent(i)));
     if (due.length) {
       applied.length = 0;
@@ -139,7 +152,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         side.tools.beginWake();
         side.tools.wakePlan = sched.plan;
         const woken = sched.reasons(tick);
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: usage[fi].input + usage[fi].output, total: tokenBudget } } : {}) });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}) });
         // Each match starts with the base program chosen in prep.
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
         let record: WakeRecord;
@@ -163,6 +176,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(record.usage?.calls ? { usage: record.usage } : {}),
           ...(woken.length ? { woken } : {}),
           ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every, on: [...side.tools.wakePlan.on] } }),
+          ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
         writer.push(scrub(line));
@@ -180,7 +194,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     // After the first tick, so that the replay has one to verify.
     if (match.state.tick === 1 && setup.stopOnFailedStart && skippedBy.some((n) => n > 0)) { stopped = 'harness-failed'; break; }
   }
-  rec.end(stopped);
+  rec.end(stopped, setup.clock?.());
   return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, ...(stopped ? { stopped } : {}) };
 }
 
@@ -198,8 +212,9 @@ export const seriesPoints = (places: number[]): number[] => places.map((p) => pl
 export async function runSeries(setup: SeriesSetup): Promise<SeriesResult> {
   const n = setup.factions.length;
   const out: SeriesResult = { matches: [], points: new Array(n).fill(0) };
+  const used = spreadSites(setup.map, n);
   for (let k = 0; k < (setup.matches ?? n); k++) {
-    const sites = rotation(n, k);
+    const sites = rotation(n, k).map((i) => used[i]);
     const r = await runMatch({ ...setup, sites, seed: setup.seed + k });
     seriesPoints(r.places).forEach((pts, faction) => (out.points[faction] += pts));
     out.matches.push({ ...r, sites });

@@ -24,6 +24,7 @@ import { findQuote, searchQuotes } from './quotes';
 import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
+import { engineFault } from './spectator';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
@@ -183,6 +184,8 @@ export class Draft {
   }
   setSummary(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the summary: the match in a paragraph');
+    const words = engineFault('the summary', a.text, this.units);
+    if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
     this.summary = a.text;
@@ -190,6 +193,8 @@ export class Draft {
   }
   setTagline(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the tagline: the match in a few words');
+    const words = engineFault('the tagline', a.text, this.units);
+    if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, this.summary, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
     this.tagline = r.file.tagline ?? '';
@@ -211,6 +216,11 @@ export class Draft {
     for (const [j, c] of (s.callouts ?? []).entries()) {
       if (c.unit !== undefined) unit(c.unit, `callouts[${j}].unit`);
       else if (c.cell && (c.cell.x >= m.width || c.cell.y >= m.height)) out.push(`callouts[${j}].cell: (${c.cell.x},${c.cell.y}) is off the map, which is ${m.width} by ${m.height}`);
+    }
+    // What people read: the caption, the callouts and where a quote is from.
+    for (const [what, text] of [['narration', s.narration], ['quote.source', s.quote?.source], ...(s.callouts ?? []).map((c, j) => [`callouts[${j}].text`, c.text])] as const) {
+      const words = engineFault(what, text, this.units);
+      if (words) out.push(words);
     }
     const missing = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
     if (missing.length) out.push(`notes: there is no note ${missing.join(', ')}. ${this.notes.length ? `Note ids: ${this.notes.map((n) => n.id).sort((x, y) => x - y).join(', ')}` : 'There are no notes yet: add the note first'}`);
@@ -323,6 +333,8 @@ export class Draft {
   setTitle(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the title of the cut');
     if (a.text.length > SHOT_LIMITS.title) return bad(`the title is ${a.text.length} characters; at most ${SHOT_LIMITS.title} are allowed`);
+    const words = engineFault('the title', a.text, this.units);
+    if (words) return bad(words);
     const before = this.title;
     this.title = a.text;
     // The title card takes time too, and the whole cut has a limit.

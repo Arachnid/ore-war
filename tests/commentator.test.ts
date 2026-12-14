@@ -364,6 +364,25 @@ describe('the writing tools', () => {
     expect(t.draft.files().notes!.tagline).toBe('Lone raider topples an idle base');
   });
 
+  it('turns down tick numbers and unit ids in what people read, and keeps them where the tools use them', async () => {
+    const t = tools();
+    expect(await refused(t, 'set_summary', { text: `Red won at tick 400.` })).toContain('the summary is for spectators: "tick 400"');
+    expect(await refused(t, 'set_title', { text: `The fall of #${bot}` })).toContain(`the title is for spectators: "#${bot}"`);
+    expect(await refused(t, 'set_tagline', { text: `Unit ${bot} walks east` })).toContain(`"Unit ${bot}" (name the bot, not its id)`);
+    expect(await refused(t, 'add_shot', { ...SHOT, narration: 'By tick 60 they move.' })).toContain('narration is for spectators: "tick 60"');
+    expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: bot, text: `unit ${bot}` }] })).toContain('callouts[0].text is for spectators');
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'x', source: 'wake-up at tick 0' } })).toContain('quote.source is for spectators: "tick 0"');
+    // Ids stay in the fields the tools read: a callout pinned to a unit, a shot following one.
+    expect(await good(t, 'add_shot', { ...SHOT, camera: { follow: bot, zoom: 2 }, narration: 'Six seconds in, they move.', callouts: [{ unit: bot, text: 'Scout Alpha' }] })).toContain('added shot 1');
+  });
+
+  it('gives the commentator the id-to-name table and the spectator rule', () => {
+    const p = commentatorPrompt({ replay, budgets: COMMENTARY_BUDGETS });
+    expect(p).toContain('# Spectator names');
+    expect(p).toMatch(new RegExp(`\\n${bot} = red's (Miner|Fighter|Tug|Scout) [A-Z]\\w+ \\("red's first \\w+"\\), from 0:\\d\\d`));
+    expect(p).toContain('never by tick number');
+  });
+
   it('add_shot checks the shot against the format and against this match', async () => {
     const t = tools();
     await good(t, 'add_note', NOTE);
@@ -542,7 +561,15 @@ describe('the prompt', () => {
     for (const part of ['# The game', '# The world', '# Radio', '# Programs', '# This match', '# How to work', '# Confidence and evidence', '# What to look for', '# Notes', '# The cut', '# Finishing', '# Budgets']) expect(p).toContain(`\n${part}\n`);
     for (const word of ['match_summary', 'inspect_unit', 'counterfactual', 'seen', 'inferred', 'guess', 'Open cold', 'Authentication', 'Deception', 'betrayals', 'Bugs', '6 to 20 shots', '2 to 6 minutes', 'as one faction saw it', 'a still']) expect(p).toContain(word);
     expect(p).toContain(`${COMMENTARY_BUDGETS.toolCalls} tool calls and about ${COMMENTARY_BUDGETS.outputTokens} output tokens for the whole session, and at most $${COMMENTARY_BUDGETS.maxUsd} of model spend`);
-    expect(p).toContain(`Agents were woken every ${replay.header.rules.wakeInterval} ticks.`);
+    expect(p).toContain(`Agents were first woken every ${replay.header.rules.wakeInterval} ticks`);
+    expect(p).toContain('the same signing key included');
+    // Dev-box factions keep their repositories between matches: no shared key, and who is new is said.
+    const boxed = { ...replay, header: { ...replay.header, factions: replay.header.factions.map((f, i) => ({ ...f, repo: { branch: `match/x${i}`, commit: 'c'.repeat(40) } })) }, setups: [{ k: 'setup' as const, faction: 1, transcript: [] }] };
+    const q = prompt(boxed as Replay);
+    expect(q).not.toContain('the same signing key included');
+    expect(q).toContain('a signing key of its own');
+    expect(q).toMatch(/dev box, a returning player\)/);
+    expect(q).toMatch(/dev box, a new player with a setup turn\)/);
     // The players' own tools are explained as theirs, and their prompt's turn section is not copied in.
     expect(p).not.toContain('# Your turn');
     expect(p).not.toContain('# Tests');

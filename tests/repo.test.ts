@@ -7,7 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { Library } from '../src/harness/library';
-import { MANIFEST, RepoError, checkPath, prepFromRepo, repoFiles, type RepoSnapshot } from '../src/harness/repo';
+import { MANIFEST, RepoError, checkPath, fleetAt, notesLine, prepFromRepo, repoFiles, starterSetup, type RepoSnapshot } from '../src/harness/repo';
 import { gitSnapshot, writeRepo } from '../src/harness/repo-git';
 
 const tmp = () => mkdtempSync(join(tmpdir(), 'ore-repo-'));
@@ -189,5 +189,34 @@ describe('a new player\'s repository', () => {
     expect(first.baseProgram).toBe('foreman');
     expect(first.designs.find((d) => d.name === 'foreman')!.source).not.toContain('0x5EED1234');
     expect(initWorkingCopy(work)).toBe(false);
+  });
+});
+
+describe("a player's fleet, for its model page", () => {
+  const snapOf = (files: Record<string, string>): RepoSnapshot => ({ commit: 'f'.repeat(40), read: async (p) => files[p] ?? null });
+  it('lists the designs with parts and looks but no sources, the livery, and a line of the notes', async () => {
+    const files = repoFiles({ ...starterSetup(), notes: '# Notes\n\n---\n| a | b |\nok\n- **Raiders** wait for the *second* wake-up before going east.\nmore' });
+    const fleet = await fleetAt(snapOf(Object.fromEntries(files)));
+    expect(fleet.commit).toBe('f'.repeat(40));
+    expect(fleet.designs.length).toBeGreaterThan(2);
+    expect(fleet.designs.every((d) => !('source' in d))).toBe(true);
+    expect(fleet.designs.find((d) => d.kind === 'base')?.parts).toBeNull();
+    expect(fleet.designs.find((d) => d.name === 'miner')?.parts?.cargo).toBeGreaterThan(0);
+    expect(fleet.notes).toBe('Raiders wait for the second wake-up before going east.');
+    // No notes file, a bad notes path, odd entries: what can be read is shown.
+    const m = JSON.parse(files.get(MANIFEST)!) as { designs: unknown[]; notes?: string; livery?: unknown };
+    m.designs.push(null, { name: 'x', kind: 'tank' });
+    m.notes = '../secret'; m.livery = { primary: '#112233', accent: '#445566' };
+    const odd = await fleetAt(snapOf({ [MANIFEST]: JSON.stringify(m) }));
+    expect(odd.notes).toBe('');
+    expect(odd.livery).toEqual({ primary: '#112233', accent: '#445566' });
+    expect(odd.designs).toHaveLength(fleet.designs.length);
+    await expect(fleetAt(snapOf({}))).rejects.toBeInstanceOf(RepoError);
+  });
+  it('picks a line of notes that reads as a sentence, cut short', () => {
+    expect(notesLine('')).toBe('');
+    expect(notesLine('# Only a heading\n\n```\ncode\n```')).toBe('');
+    expect(notesLine('1. Build three miners first, then a guard.')).toBe('Build three miners first, then a guard.');
+    expect(notesLine(`${'word '.repeat(60)}`, 20)).toBe('word word word word…');
   });
 });

@@ -58,6 +58,8 @@ async function open(path: string, viewport = { width: 1280, height: 720 }): Prom
   return page;
 }
 /** Wait until the viewer in `p` has settled whether it has a cut. */
+/** On a slow CI machine a frame can take seconds: the default second of polling is not enough. */
+const SLOW = { timeout: 30_000 };
 const ready = (p: Page | PwFrame) => p.waitForFunction(() => (window as any).__arena?.director !== undefined && (window as any).__arena?.frame, undefined, { timeout: 60_000 });
 const state = (p: Page | PwFrame) => p.evaluate(() => {
   const a = (window as any).__arena;
@@ -84,7 +86,7 @@ describe('viewer, frame', () => {
     // Back to the cut from a moment in its second shot: it plays from that shot.
     await page.evaluate(() => (window as any).__arena.controller.goTo(250));
     await page.locator('#modes [data-mode="commentary"]').click();
-    await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.shot)).toBe(1);
+    await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.shot), SLOW).toBe(1);
     expect(await state(page)).toMatchObject({ mode: 'commentary', playing: true });
     await page.close();
   }, 120_000);
@@ -105,50 +107,107 @@ describe('viewer, frame', () => {
     const page = await open('/host.html');
     const frame = page.frame({ url: /index\.html/ })!;
     await ready(frame);
-    await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar))).toContain('ready');
+    await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar)), SLOW).toContain('ready');
     expect(await state(frame)).toMatchObject({ layout: 'small', mode: 'commentary', playing: true });
     expect(await frame.locator('#bar').isHidden()).toBe(true);
     expect(await frame.locator('#small-chip').innerText()).toBe('COMMENTARY');
 
     await frame.locator('#small-hit').click();
-    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'expand' });
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1)), SLOW).toEqual({ oreWar: 'expand' });
     await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
-    await expect.poll(() => state(frame).then((s) => s.layout)).toBe('full');
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('full');
     expect(await frame.locator('#shrink').isVisible()).toBe(true);
     expect(await frame.locator('#home').getAttribute('target')).toBe('_top');
 
     await page.evaluate(() => (window as any).tell({ oreWar: 'goto', tick: 300 }));
-    await expect.poll(() => state(frame)).toMatchObject({ mode: 'timeline', tick: 300, playing: false });
+    await expect.poll(() => state(frame), SLOW).toMatchObject({ mode: 'timeline', tick: 300, playing: false });
     await frame.locator('#modes [data-mode="commentary"]').click();
-    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'mode', mode: 'commentary', cut: true });
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1)), SLOW).toEqual({ oreWar: 'mode', mode: 'commentary', cut: true });
     await page.evaluate(() => (window as any).tell({ oreWar: 'mode', mode: 'timeline' }));
-    await expect.poll(() => state(frame).then((s) => s.mode)).toBe('timeline');
+    await expect.poll(() => state(frame).then((s) => s.mode), SLOW).toBe('timeline');
 
     await frame.locator('#shrink').click();
-    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'shrink' });
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1)), SLOW).toEqual({ oreWar: 'shrink' });
     await frame.locator('#modes [data-mode="timeline"]').click(); // the key goes to the viewer; with nothing selected, Esc shrinks
     await frame.evaluate(() => (window as any).__arena.controller.select(null));
     await page.keyboard.press('Escape');
-    await expect.poll(() => page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'shrink').length)).toBe(2);
+    await expect.poll(() => page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'shrink').length), SLOW).toBe(2);
     // Junk and other shapes are not heard.
     await page.evaluate(() => { const t = (window as any).tell; t(null); t({ oreWar: 'goto', tick: 'x' }); t({ oreWar: 'layout', layout: 'huge' }); });
     await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
-    await expect.poll(() => state(frame).then((s) => s.layout)).toBe('small');
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('small');
     await page.close();
   }, 120_000);
 
-  it('on a phone, puts the caption and the cut\'s controls under the map, with nothing wider than the screen', async () => {
+  it('small: plays, pauses and mutes from its own buttons without opening; full: one Mute for all the sound, kept for next time', async () => {
+    const page = await open('/host.html');
+    const frame = page.frame({ url: /index\.html/ })!;
+    await ready(frame);
+    await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar)), SLOW).toContain('ready');
+    const sound = () => frame.evaluate(() => { const a = (window as any).__arena; return { on: a.frame.soundOn, game: a.sound.enabled, label: document.getElementById('small-mute')!.getAttribute('aria-label') }; });
+    // Muted at first, playing the cut.
+    expect(await frame.locator('#small-controls').isVisible()).toBe(true);
+    expect(await sound()).toEqual({ on: false, game: false, label: 'Unmute' });
+    await expect.poll(() => frame.locator('#small-play').getAttribute('aria-label'), SLOW).toBe('Pause');
+
+    await frame.locator('#small-play').click();
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(false);
+    await expect.poll(() => frame.locator('#small-play').getAttribute('aria-label'), SLOW).toBe('Play');
+    await frame.locator('#small-play').click();
+    await expect.poll(() => state(frame).then((s) => s.playing), SLOW).toBe(true);
+    await frame.locator('#small-mute').click();
+    expect(await sound()).toEqual({ on: true, game: true, label: 'Mute' });
+    // None of that asked to be opened.
+    expect(await page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'expand').length)).toBe(0);
+
+    // The timeline plays and pauses too.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'mode', mode: 'timeline' }));
+    await expect.poll(() => state(frame).then((s) => s.mode), SLOW).toBe('timeline');
+    await frame.evaluate(() => (window as any).__arena.controller.pause());
+    const moving = () => frame.evaluate(() => (window as any).__arena.controller.state.playing);
+    await frame.locator('#small-play').click();
+    await expect.poll(moving, SLOW).toBe(true);
+    await frame.locator('#small-play').click();
+    await expect.poll(moving, SLOW).toBe(false);
+
+    // Full screen: the bar's Mute stands for the game's and the commentators' sound; their own buttons go.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('full');
+    expect(await frame.locator('#small-controls').isHidden()).toBe(true);
+    expect(await frame.locator('#mute').isVisible()).toBe(true);
+    expect(await frame.locator('#sound').isHidden()).toBe(true);
+    expect(await frame.evaluate(() => (window as any).__arena.frame.soundOn)).toBe(true); // as chosen on the small one
+    expect(await frame.locator('#mute').textContent()).toBe('Sound');
+    await frame.locator('#mute').click();
+    expect(await frame.evaluate(() => [(window as any).__arena.frame.soundOn, (window as any).__arena.sound.enabled, localStorage.getItem('orewar.sound')])).toEqual([false, false, 'off']);
+    expect(await frame.locator('#mute').textContent()).toBe('Muted');
+    expect(await frame.locator('#mute').getAttribute('aria-pressed')).toBe('true');
+    // Small again: silent; full again: as last chosen.
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('small');
+    expect((await sound()).on).toBe(false);
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
+    await expect.poll(() => state(frame).then((s) => s.layout), SLOW).toBe('full');
+    expect((await sound()).on).toBe(false);
+    await frame.locator('#mute').click();
+    expect((await sound()).on).toBe(true);
+    await page.close();
+  }, 120_000);
+
+  it('on a phone, puts the score above the map and the quotes, caption and controls under it, with nothing wider than the screen', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
     await ready(page);
     await page.waitForFunction(() => !document.getElementById('cut-caption')!.hidden, undefined, { timeout: 30_000 });
-    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-bar')!.parentElement!.id])).toEqual([true, 'below', 'below']);
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), ...['cut-caption', 'cut-bar', 'cut-quote', 'cut-score'].map((id) => document.getElementById(id)!.parentElement!.id)])).toEqual([true, 'below', 'below', 'below', 'above']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     const stage = await page.locator('#stage').boundingBox(), caption = await page.locator('#cut-caption').boundingBox();
     expect(caption!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height - 1);
+    // The map keeps its own shape rather than taking the whole height with a dark band under it.
+    expect(stage!.height).toBeLessThan(stage!.width);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone.png') });
     // On the timeline they go back over the map (hidden there).
     await page.locator('#modes [data-mode="timeline"]').click();
-    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id])).toEqual([false, 'stage']);
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-score')!.parentElement!.id])).toEqual([false, 'stage', 'stage']);
     await page.close();
   }, 120_000);
 
@@ -161,21 +220,21 @@ describe('viewer, frame', () => {
       expect(await page.locator('#panel').isVisible()).toBe(false);
       expect(await page.locator('#feed').isVisible()).toBe(false);
       await page.locator('#feed-toggle').click();
-      await expect.poll(() => page.locator('#feed li').count()).toBeGreaterThan(0);
+      await expect.poll(() => page.locator('#feed li').count(), SLOW).toBeGreaterThan(0);
       expect(await page.locator('#feed-toggle').getAttribute('aria-pressed')).toBe('true');
       await page.locator('#feed-toggle').click();
       expect(await page.locator('#feed').isVisible()).toBe(false);
       await page.locator('#help-toggle').click();
-      await expect.poll(() => page.locator('#panel').innerText()).toContain('Click a unit to inspect it.');
+      await expect.poll(() => page.locator('#panel').innerText(), SLOW).toContain('Click a unit to inspect it.');
       await page.locator('#help-toggle').click();
       expect(await page.locator('#panel').isVisible()).toBe(false);
       await page.evaluate(() => { const a = (window as any).__arena; a.controller.select(a.model.units(200).find((u: any) => u.kind === 'bot').id); });
-      await expect.poll(() => page.locator('#panel').isVisible()).toBe(true);
+      await expect.poll(() => page.locator('#panel').isVisible(), SLOW).toBe(true);
       expect(await page.locator('#minimap').isVisible()).toBe(viewport.width > 700);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
       await page.screenshot({ path: join(root, `out/viewer-frame-timeline-${viewport.width}.png`) });
       await page.evaluate(() => (window as any).__arena.controller.select(null));
-      await expect.poll(() => page.locator('#panel').isVisible()).toBe(false);
+      await expect.poll(() => page.locator('#panel').isVisible(), SLOW).toBe(false);
       await page.close();
     }
   }, 120_000);

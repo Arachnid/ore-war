@@ -7,8 +7,9 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MOVED, pagePath } from '../cloud/src/routes';
-import type { CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
+import type { AgentsPage, CodeTree, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
+import type { Fleet } from '../src/harness/repo';
 import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
 import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
@@ -155,6 +156,12 @@ export interface FakeApi {
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
+  /** What GET /api/models/fleet answers, by model; a model not here is a 404 (no repository). */
+  fleets: Record<string, Fleet>;
+  /** What GET /api/matches/:id/agents answers for every match; null: a 404, as a match with no replay gets. */
+  agents: AgentsPage | null;
+  /** What GET /api/matches/:id/code/:side answers, by `path` (a folder's tree, or a file's text); a missing path is a 404. */
+  code: Record<string, CodeTree | string>;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches (and /api/admin/matches) answers 400 with this message. */
@@ -181,7 +188,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -194,6 +201,10 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     const url = new URL(req.url ?? '/', 'http://fake');
     const path = url.pathname, method = req.method ?? 'GET';
     api.requests.push(`${method} ${req.url}`);
+    if (path === '/api/models/fleet' && method === 'GET') {
+      const fleet = api.fleets[url.searchParams.get('name') ?? ''];
+      return fleet ? send(res, 200, fleet) : send(res, 404, { error: 'that model has no repository yet' });
+    }
     if (path === '/api/matches' && method === 'GET') {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
@@ -247,11 +258,19 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
       return send(res, 201, created);
     }
-    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings)?$/.exec(path);
+    const code = /^\/api\/matches\/([^/]+)\/code\/(\d+)$/.exec(path);
+    if (code && method === 'GET') {
+      const got = api.code[url.searchParams.get('path') ?? ''];
+      if (got === undefined) return send(res, 404, { error: 'that is not in this commit' });
+      if (typeof got !== 'string') return send(res, 200, got);
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(got); return;
+    }
+    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings|\/agents)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]), match = [...api.running, ...api.matches].find((m) => m.id === id);
       if (!match) return send(res, 404, { error: 'no such match' });
       if (!one[2] && method === 'GET') return send(res, 200, match);
+      if (one[2] === '/agents' && method === 'GET') return api.agents ? send(res, 200, api.agents) : send(res, 404, { error: 'this match has no replay yet' });
       if (one[2] === '/notes' && method === 'GET') return match.commentary?.notesUrl ? send(res, 200, cannedNotes()) : send(res, 404, { error: 'this match has no commentary' });
       if (one[2] === '/ratings' && method === 'GET') {
         const page: MatchRatingsPage = { changes: match.rated ? match.factions.filter((f) => f.model).map((f, i): RatingChange => ({

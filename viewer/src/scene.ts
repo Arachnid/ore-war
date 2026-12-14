@@ -615,6 +615,17 @@ export class Scene {
     return w?.visible ? { x: w.position.x, y: w.position.z, r: 0.47 } : null;
   }
 
+  /** Where the camera looks and how many cells the screen is across: where sounds are heard from (sound.ts). */
+  ear(): { x: number; y: number; across: number } {
+    const c = this.ctl.state.camera;
+    return { x: c.x, y: c.y, across: this.screen.width / (CELL * c.zoom) };
+  }
+  /** Can the view shown hear what happens in this cell? In the truth, everywhere; in a faction's view, what it sees. */
+  audible(x: number, y: number): boolean {
+    const now = this.seen;
+    return now.faction === null || !!now.sight?.visible[y * this.model.map.width + x];
+  }
+
   /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
   /** Is the glow pass on (bloom.ts)? */
   bloomOn(): boolean { return this.bloom !== null; }
@@ -901,11 +912,11 @@ export class Scene {
       if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
       if (u.charge === 0) badge(-4, -5, '#ef4444', true);
-      if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
+      if (showLabels) text(this.model.botName(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
       const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
-      if (inside(foot)) text(`${id}?`, foot.x, foot.y + 1, css(GHOST));
+      if (inside(foot)) text(`${this.model.botName(id)}?`, foot.x, foot.y + 1, css(GHOST));
     }
   }
 }

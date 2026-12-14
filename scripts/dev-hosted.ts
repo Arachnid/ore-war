@@ -26,7 +26,7 @@ import { limitsOf } from '../cloud/src/limits';
 import { MATCH_ID, MOVED, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
-import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
+import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type AgentsPage, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
 import type { CommentaryStatus, RunnerEvent, StatusEvent } from '../src/server/protocol';
 import { counts, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type Standings } from '../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage } from '../src/server/series';
@@ -423,6 +423,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(m, action === '/notes' ? 'notes' : 'shots', res);
     if (action === '/stop' && method === 'POST') return stop(m, req, res);
     if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings().rated, m.info.id));
+    // No player repositories here: no side has commits to list.
+    if (action === '/agents' && method === 'GET') return json(res, 200, { agents: [] } satisfies AgentsPage);
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
     fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop'].includes(action) ? 405 : 404, 'not found');
   }

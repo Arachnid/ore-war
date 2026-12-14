@@ -123,6 +123,31 @@ export async function liveryFromRepo(snap: RepoSnapshot): Promise<{ livery?: Liv
   return { ...(m.livery ? { livery: m.livery } : {}), ...(m.baseLook ? { baseLook: m.baseLook } : {}) };
 }
 
+/** A player's fleet as a commit of its repository holds it, for its model page: its bot designs (parts and look, no
+ *  sources), its colours, and one line of its notes. Throws RepoError for a repository with no readable manifest. */
+export interface Fleet { commit: string; livery?: Livery; designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; look?: Look }[]; notes: string }
+export async function fleetAt(snap: RepoSnapshot): Promise<Fleet> {
+  const m = await manifestAt(snap);
+  const designs = m.designs.filter((d) => d && typeof d === 'object' && (d.kind === 'bot' || d.kind === 'base'))
+    .map((d) => ({ name: String(d.name), kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, ...(d.look ? { look: d.look } : {}) }));
+  let notes = '';
+  try { notes = notesLine((await snap.read(checkPath(m.notes ?? NOTES, 'notes'))) ?? ''); } catch { /* no notes to show */ }
+  return { commit: snap.commit, ...(m.livery ? { livery: m.livery } : {}), designs, notes };
+}
+
+/** One line of a notes file worth showing: the first that reads as a sentence (not a heading, a rule or a table),
+ *  markdown marks taken off, cut to `n` characters. Empty when there is none. */
+export function notesLine(text: string, n = 200): string {
+  for (const raw of text.split('\n')) {
+    const line = raw.trim();
+    if (!line || /^(#|\||```|---|===|<)/.test(line)) continue;
+    const plain = line.replace(/^([-*+]|\d+[.)])\s+/, '').replace(/[*_`]/g, '').trim();
+    if (plain.length < 20 || !/[a-z]/i.test(plain)) continue;
+    return plain.length > n ? `${plain.slice(0, n - 1)}…` : plain;
+  }
+  return '';
+}
+
 async function manifestAt(snap: RepoSnapshot): Promise<RepoManifest> {
   const text = await snap.read(MANIFEST);
   if (text === null) throw new RepoError(`commit ${short(snap.commit)} has no ${MANIFEST} at the top of the repository`);

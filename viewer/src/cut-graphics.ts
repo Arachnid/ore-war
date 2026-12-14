@@ -3,6 +3,7 @@
 // short labels pinned to units or cells. The director says which are up (DirectorState: hud, card, quote,
 // callouts); this draws them. Every word here that a model or a player wrote goes on the page as text.
 import { RULES } from '../../src/config';
+import { quoteSource, shortModel } from '../../src/commentary/cards';
 import type { DirectorState } from '../../src/commentary/shots';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
@@ -105,7 +106,7 @@ export class CutGraphics {
     this.lower.replaceChildren();
     if (!f) return;
     this.lower.style.setProperty('--c', hex(f.colour));
-    this.lower.append(el('div', 'name', f.name), el('div', 'model', f.model === 'scripted' ? 'a scripted opponent' : f.model));
+    this.lower.append(el('div', 'name', f.name), el('div', 'model', f.model === 'scripted' ? 'a scripted opponent' : shortModel(f.model)));
   }
 
   private quoteCard(s: DirectorState): void {
@@ -117,7 +118,9 @@ export class CutGraphics {
     if (!q || !f) return;
     this.quote.style.setProperty('--c', hex(f.colour));
     const from = el('div', 'from');
-    from.append(el('b', undefined, f.name), document.createTextNode(` · ${f.model}${q.source.trim() ? ` · ${q.source.trim()}` : ''}`));
+    // Spectator words: the model's short name, and where the words are from in match time.
+    const first = this.model.replay.wakes.find((w) => w.faction === q.faction)?.tick, source = quoteSource(q.source, first);
+    from.append(el('b', undefined, f.name), document.createTextNode(` · ${shortModel(f.model)}${source ? ` · ${source}` : ''}`));
     this.quote.append(el('blockquote', undefined, `“${q.text.trim()}”`), from);
   }
 

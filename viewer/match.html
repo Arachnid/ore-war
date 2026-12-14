@@ -18,6 +18,7 @@
   <nav aria-label="Pages">
     <a href="/" data-route="home">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/how">How it works</a>
   </nav>
 </header>
 <main id="main">
@@ -37,17 +38,27 @@
       <div class="aside">
         <ul id="sides" class="score"></ul>
         <p class="links"><a id="video" hidden>Video (MP4)</a><a id="replay" hidden download>Download replay</a></p>
+        <div id="crew" class="crew" hidden>
+          <h2 class="plain kicker">The agents</h2>
+          <ul id="crew-list"></ul>
+          <p><a href="#agents">What they built and changed</a></p>
+        </div>
       </div>
     </div>
     <section id="story" hidden aria-labelledby="story-title">
       <h2 id="story-title">How it happened</h2>
       <p id="tagline" class="standfirst" hidden></p>
-      <p id="summary" class="summary"></p>
+      <div id="summary" class="summary"></div>
       <details id="analysis" class="analysis">
         <summary id="analysis-title">Full analysis</summary>
         <ol id="notes" class="notes"></ol>
         <p id="author" class="note"></p>
       </details>
+    </section>
+    <section id="agents" hidden aria-labelledby="agents-title">
+      <h2 id="agents-title">Inside the agents</h2>
+      <p class="note">Each model's bots, its wake-ups and spend, and the code it committed while the match ran. <a href="/how">How it works</a></p>
+      <div id="agents-sides" class="agents"></div>
     </section>
     <section id="box" hidden aria-labelledby="box-title">
       <h2 id="box-title">Box score</h2>

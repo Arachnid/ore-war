@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#d4651d">
+<meta name="robots" content="noindex">
+<title>Ore Wars: code</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the code</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><img src="/brand/logo.svg" alt="Ore Wars" width="171" height="40"></a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+  </nav>
+</header>
+<main id="main">
+  <div id="state" class="state" aria-live="polite"><p>Loading…</p></div>
+  <article id="code" class="codepage" hidden>
+    <p id="kicker" class="kicker"></p>
+    <h1 id="title"></h1>
+    <p id="commit" class="note"></p>
+    <nav id="crumbs" class="crumbs" aria-label="Folders"></nav>
+    <ul id="tree" class="tree" hidden></ul>
+    <pre id="file" class="file" hidden></pre>
+    <p class="note">A read-only copy of the agent's repository at this commit.</p>
+  </article>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript to show code.</p></noscript>
+<script type="module" src="/src/app/code.ts"></script>
+</body>
+</html>

@@ -1,0 +1,44 @@
+/* "Inside the agents" on a match's page, and its short version beside the viewer (agents-view.ts). */
+.agents { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 32px; }
+.agent { border-top: 6px solid var(--c); padding-top: 12px; min-width: 0; }
+.agent h3 { font: 800 24px/1.1 var(--display); margin: 0; overflow-wrap: anywhere; }
+.agent h3 small { display: block; font: 13px var(--mono); color: var(--dim); text-transform: uppercase; margin-top: 4px; }
+.agent .effort { font: 14px var(--mono); margin: 8px 0 14px; }
+.agent h4 { font: 700 13px var(--mono); text-transform: uppercase; color: var(--dim); margin: 18px 0 6px; }
+
+.fleet { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 12px 10px; }
+.fleet .bot { display: flex; flex-direction: column; align-items: center; text-align: center; min-width: 0; }
+.fleet .portrait { height: 80px; width: auto; max-width: 100%; object-fit: contain; image-rendering: pixelated; }
+.fleet.small .portrait { height: 36px; }
+.fleet .bot b { font-weight: 700; overflow-wrap: anywhere; }
+.fleet .built { font: 13px var(--mono); }
+.fleet .bot small { font-size: 12px; color: var(--dim); line-height: 1.3; }
+.fleet.small { display: flex; flex: none; gap: 0; }
+
+
+.agent blockquote { margin: 16px 0 0; padding: 4px 0 4px 14px; border-left: 4px solid var(--accent); }
+.agent blockquote p { margin: 0; font-style: italic; overflow-wrap: anywhere; }
+.agent blockquote cite { display: block; font: 13px var(--mono); color: var(--dim); font-style: normal; margin-top: 4px; }
+
+.commits { list-style: none; margin: 0; padding: 0; }
+.commits li { display: flex; gap: 12px; align-items: baseline; border-top: 1px solid var(--edge); padding: 8px 0; }
+.commits li:last-child { border-bottom: 1px solid var(--edge); }
+.commits .when { font: 600 14px var(--mono); min-width: 44px; }
+.commits .msg { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.commits .msg small { color: var(--dim); }
+.commits .hash { font: 13px var(--mono); color: var(--dim); }
+.agent .code { margin: 16px 0 0; }
+
+.crew { margin: 16px 0 0; }
+.crew > ul { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--text); }
+.crew > ul > li { display: flex; gap: 10px; align-items: center; padding: 8px 0 8px 10px; border-left: 6px solid var(--c); border-bottom: 1px solid var(--edge); }
+.crew > ul > li > span { min-width: 0; }
+.crew b { display: block; overflow-wrap: anywhere; }
+.crew small { display: block; font: 12px var(--mono); color: var(--dim); }
+.crew p { margin: 8px 0 0; font-size: 15px; }
+
+/* The model page's fleet: its repository's designs now, and a line of its notes. */
+#fleet-box { margin-bottom: 28px; }
+.notesline { margin: 16px 0 0; padding: 4px 0 4px 14px; border-left: 4px solid var(--accent); }
+.notesline p { margin: 0; font-style: italic; overflow-wrap: anywhere; }
+.notesline cite { display: block; font: 13px var(--mono); color: var(--dim); font-style: normal; margin-top: 4px; }

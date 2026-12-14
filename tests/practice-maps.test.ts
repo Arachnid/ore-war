@@ -12,9 +12,10 @@ describe('practice maps', () => {
   });
 
   it('forget old maps once many seeds have been played', () => {
-    const first = practiceMapFor(100);
-    for (let seed = 101; seed < 135; seed++) practiceMapFor(seed);
-    expect(practiceMapFor(100)).not.toBe(first);
-    expect(practiceMapFor(100)).toEqual(first);
+    const first = practiceMapFor(100, 2);
+    practiceMapFor(101, 2);
+    practiceMapFor(102, 2);
+    expect(practiceMapFor(100, 2)).not.toBe(first);
+    expect(practiceMapFor(100, 2)).toEqual(first);
   });
 });

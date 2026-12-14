@@ -216,11 +216,16 @@ export const HARNESS = {
   // wakes it sooner; a trigger wakes it no sooner than minGap ticks after its last wake-up. nearBase: how close an
   // enemy bot is for enemy_near_base.
   wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10 },
-  // Tokens one agent may spend in one match, prompt tokens (cached ones included) and output tokens together, setup and
-  // debrief turns apart. Nick, 2026-12-14: "give each agent a fixed per-match budget in tokens, and let them manage it".
-  // Spent, it is woken no more and its side plays on by its programs. In the first hosted matches agents spent 2.7 to
-  // 15.8 million (Sonnet 5.5 8.4M and Gemini 3.5 Flash 15.8M over 30 wake-ups; Kimi K3.1 Pro 2.7M over 7).
-  matchTokens: 8_000_000,
+  // Tokens one agent may spend in one match, setup and debrief turns apart, counting each prompt token once: prompt
+  // tokens not read from the cache, plus output (reasoning included). Nick, 2026-12-14: "give each agent a fixed
+  // per-match budget in tokens, and let them manage it"; then (11:27) count input once, as if everything is cached after
+  // it is first seen. Cache reads were about 95% of the old count (all prompt tokens), and they are the cheap part.
+  // Past sides spent 0.1M to 1.26M on this measure; Nick (11:47) set 1M to start, so agents must spend it wisely.
+  // Spent, it is woken no more and its side plays on by its programs.
+  matchTokens: 1_000_000,
+  // A hidden backstop in dollars per side per match, at list prices (src/harness/spend.ts), for a model whose cache is
+  // dear or missing. Agents are not told of it; reached, it ends the side's wake-ups like the token budget.
+  matchUsd: 15,
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },

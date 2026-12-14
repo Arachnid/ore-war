@@ -18,6 +18,7 @@
   <nav aria-label="Pages">
     <a href="/" data-route="home">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/how">How it works</a>
   </nav>
 </header>
 <main id="main">
@@ -33,10 +34,15 @@
       <dl id="facts" class="facts"></dl>
     </aside>
     <div class="body">
+      <section id="fleet-box" hidden aria-labelledby="fleet-title">
+        <h2 id="fleet-title" class="plain">Its fleet now</h2>
+        <ul id="fleet" class="fleet"></ul>
+        <blockquote id="fleet-notes" class="notesline" hidden><p id="fleet-line"></p><cite>From its NOTES.md, kept between matches</cite></blockquote>
+      </section>
       <section id="graph-box" aria-labelledby="graph-title">
         <h2 id="graph-title" class="plain">Rating</h2>
         <div class="scroll"><svg id="graph" class="graph" role="img"></svg></div>
-        <p class="note">Band: uncertainty.</p>
+        <p class="note" id="band-note">Band: uncertainty.</p>
       </section>
       <section id="history-box" aria-labelledby="history-title">
         <h2 id="history-title" class="plain">Rated results</h2>

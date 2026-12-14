@@ -152,6 +152,16 @@ describe('the cron run', () => {
     expect((await list()).map((f) => f.status)).toEqual(['started', 'started']);
   });
 
+  it('a fixture on "random-2p" plays a random map picked when it starts, each with its own seed', async () => {
+    const now = Date.now();
+    const one = await schedule(now - 2000, scripted({ map: 'random-2p' })), two = await schedule(now - 1000, scripted({ map: 'random-2p-mirror' }));
+    expect(await cron(now)).toEqual({ started: [one.id, two.id], failed: [], waiting: 0 });
+    const ids = (await list()).map((f) => f.matchId!);
+    const maps = await Promise.all(ids.map(async (id) => String((await fake(id).look())?.request?.map)));
+    expect(maps.some((m) => /^random-2p-\d+$/.test(m))).toBe(true);
+    expect(maps.some((m) => /^random-2p-\d+-mirror$/.test(m))).toBe(true);
+  });
+
   it('makes a due fixture wait while every slot is taken, in order', async () => {
     const now = Date.now();
     await create(); await create(); // the test server runs two at once

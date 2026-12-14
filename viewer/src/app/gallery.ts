@@ -8,6 +8,12 @@ import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
 import { matchDate, placeLabels, resultWords } from './format';
+import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
+import { mapNamed } from './random-map';
+
+/** The map files' index, fetched once, for the rows that have no poster yet. */
+let mapIndex: Promise<MapIndex | null> | null = null;
+const maps = (): Promise<MapIndex | null> => (mapIndex ??= fetch(new URL('maps/index.json', document.baseURI)).then((r) => (r.ok ? r.json() as Promise<MapIndex> : null)).catch(() => null));
 
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
 const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';
@@ -15,11 +21,28 @@ const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' 
 const thisYear = new Date().getFullYear();
 const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
 
-/** The match's poster (or, before it has one, a dark block), linking to its report. */
+/** The match's poster, linking to its report; before it has one, its map drawn flat. */
 function thumb(m: MatchInfo): HTMLElement {
   const link = h('a', { class: 'thumb', href: ROUTES.report(String(m.id)), tabindex: '-1', 'aria-hidden': 'true' });
   if (m.posterUrl) link.append(h('img', { src: String(m.posterUrl), alt: '', loading: 'lazy', width: '1200', height: '630' }));
+  else {
+    void maps().then((index) => {
+      const map = mapNamed(index, String(m.map));
+      if (!map) return;
+      const canvas = h('canvas', { class: 'map', 'aria-label': describeMap(map) }) as HTMLCanvasElement;
+      drawPreview(canvas, mapPreview(map), 240);
+      link.append(canvas);
+    });
+  }
   return link;
+}
+
+/** Whether a faction's name only shortens its model's (Kimi for Kimi K3.1 Pro): then the model's name is enough. */
+export function sameName(name: string, label: string): boolean {
+  const words = (s: string) => s.toLowerCase().split(/[\s/._-]+/).filter(Boolean);
+  const all = new Set(words(label));
+  const own = words(name);
+  return own.length > 0 && own.every((w) => all.has(w));
 }
 
 /** Who beat whom, the winners in bold; or, before the end, who is playing. */
@@ -44,16 +67,21 @@ function card(m: MatchInfo): HTMLElement {
   const meta = [String(m.map), typeof m.ticks === 'number' ? `${m.ticks.toLocaleString('en-US')} ticks` : ''].filter(Boolean).join(' · ');
   what.append(h('span', { class: 'meta' }, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
-  const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
-    h('i', { 'aria-hidden': 'true' }),
-    h('span', { class: 'name' }, String(f.name)),
-    h('span', { class: 'model', title: f.model ? String(f.model) : null }, modelLabel(f.model)),
-    places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
-  )));
+  const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => {
+    const label = modelLabel(f.model), once = sameName(String(f.name), label);
+    return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
+      h('i', { 'aria-hidden': 'true' }),
+      h('span', { class: 'name', title: f.model ? String(f.model) : null }, once ? label : String(f.name)),
+      once ? null : h('span', { class: 'model', title: f.model ? String(f.model) : null }, label),
+      places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
+    );
+  }));
   const names = factions.map((f) => f.name).join(', ');
-  const watchCut = cut && h('a', { class: 'button primary cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Watch the cut of the match on ${m.map} between ${names}` }, 'Watch the cut');
-  const watch = h('a', { class: `button watch${cut ? '' : ' primary'}`, href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${names}` }, live ? 'Watch live' : 'Watch');
-  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, thumb(m), what, sides, h('div', { class: 'links' }, watchCut, watch)));
+  // One button a row: the commentated highlights when there are some, else the whole match.
+  const button = cut
+    ? h('a', { class: 'button primary cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Highlights of the match on ${m.map} between ${names}` }, 'Highlights')
+    : h('a', { class: 'button primary watch', href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${names}` }, live ? 'Watch live' : 'Full match');
+  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, thumb(m), what, sides, h('div', { class: 'links' }, button)));
 }
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
@@ -96,7 +124,7 @@ async function load(first: boolean): Promise<void> {
     more.hidden = cursor === null;
     show(shown === 0 ? 'empty' : 'none');
     count.textContent = shown === 0 ? '' : `${shown} ${shown === 1 ? 'match' : 'matches'} shown${cursor === null ? '' : ', more to load'}.`;
-    if (!first) firstNew?.querySelector<HTMLElement>('a.watch')?.focus(); // keep the keyboard where the new rows start
+    if (!first) firstNew?.querySelector<HTMLElement>('.links a')?.focus(); // keep the keyboard where the new rows start
   } catch (e) {
     show('error', e instanceof Error ? e.message : '');
   } finally {

@@ -9,22 +9,30 @@ import type { Agent } from '../src/harness/agent';
 import { runMatch } from '../src/harness/match';
 import { systemPrompt } from '../src/harness/prompt';
 import { OpenCodeHarness } from '../src/devbox/opencode';
+import { budgetTokens } from '../src/harness/spend';
 
 const faultline = () => JSON.parse(readFileSync(join(__dirname, '../maps/faultline.json'), 'utf8'));
 const side = (name: string, make: () => Agent) => ({ name, model: 'test', prep: null, examples: true, makeAgent: make });
 
-/** An agent that spends `input` and `output` tokens at every wake-up and records what it was shown. */
-function spender(input: number, output: number, seen: { tick: number; text: string; left?: number }[]): Agent {
+/** An agent that spends `input` and `output` tokens at every wake-up (`cacheRead` of the input read from the cache)
+ *  and records what it was shown. */
+function spender(input: number, output: number, seen: { tick: number; text: string; left?: number }[], cacheRead = 0): Agent {
   return {
     model: 'test',
     wake: async (obs) => {
       seen.push({ tick: obs.tick, text: obs.text, left: obs.tokensLeft });
-      return { transcript: [], calls: 1, tokens: { input, output }, usage: { calls: 1, input, cacheRead: 0, cacheWrite: 0, output } };
+      return { transcript: [], calls: 1, tokens: { input, output }, usage: { calls: 1, input, cacheRead, cacheWrite: 0, output } };
     },
   };
 }
 
 describe('the match token budget', () => {
+  it('counts prompt tokens not read from the cache, plus output', () => {
+    expect(budgetTokens({ input: 10_000, cacheRead: 9_000, output: 50 })).toBe(1_050);
+    // a total counted the other way (cache reads left out of input) never counts below nothing
+    expect(budgetTokens({ input: 100, cacheRead: 500, output: 7 })).toBe(7);
+  });
+
   it('an agent is woken until its budget is spent, told what is left each time, and then its side plays on', async () => {
     const seen: { tick: number; text: string; left?: number }[] = [];
     const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 600 }, matchTokens: 1000,
@@ -34,6 +42,36 @@ describe('the match token budget', () => {
     expect(r.wakes).toEqual([3, 6]);
     expect(r.ticks).toBe(600);
     expect(r.usage[0]).toMatchObject({ input: 900, output: 300 });
+  });
+
+  it('counts each prompt token once: cache reads are free against the budget', async () => {
+    const seen: { tick: number; text: string; left?: number }[] = [];
+    // 10,300 prompt tokens a wake-up, 10,000 of them read from the cache: 300 + 100 counted.
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 600 }, matchTokens: 1000, matchUsd: 0,
+      factions: [side('a', () => spender(10_300, 100, seen, 10_000)), side('b', () => spender(0, 0, []))] });
+    expect(seen.map((s) => s.left)).toEqual([1000, 600, 200]);
+    expect(r.usage[0]).toMatchObject({ input: 30_900, cacheRead: 30_000, output: 300 });
+  });
+
+  it('a hidden dollar ceiling stops a side whose spend reaches it, and is never shown', async () => {
+    const seen: { tick: number; text: string; left?: number }[] = [];
+    // $1 per million in and out: 400k tokens a wake-up is $0.40, so a $1 ceiling allows three wake-ups.
+    const price = { input: 1, output: 1 };
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 600 }, matchTokens: 0, matchUsd: 1,
+      factions: [{ ...side('a', () => spender(300_000, 100_000, seen)), price }, side('b', () => spender(0, 0, []))] });
+    expect(seen.map((s) => s.tick)).toEqual([0, 100, 200]);
+    expect(seen[0].text).not.toMatch(/\$|dollar/);
+    expect(r.wakes).toEqual([3, 6]);
+  });
+
+  it('the dollar ceiling uses the built-in price by model name, and a model with none has no ceiling', async () => {
+    const priced: { tick: number; text: string; left?: number }[] = [], unpriced: { tick: number; text: string; left?: number }[] = [];
+    const named = (name: string, model: string, a: Agent) => ({ ...side(name, () => a), model });
+    // Sonnet 5.5 at $2 in: 1M uncached prompt tokens a wake-up is $2, so a $3 ceiling allows two.
+    await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 500 }, matchTokens: 0, matchUsd: 3,
+      factions: [named('a', 'claude-sonnet-5-5', spender(1_000_000, 0, priced)), named('b', 'no-such-model', spender(1_000_000, 0, unpriced))] });
+    expect(priced.map((s) => s.tick)).toEqual([0, 100]);
+    expect(unpriced.map((s) => s.tick)).toEqual([0, 100, 200, 300, 400]);
   });
 
   it('no budget, no budget line; and a one-shot match has none', async () => {
@@ -53,9 +91,11 @@ describe('the match token budget', () => {
     const seen: { tick: number; text: string; left?: number }[] = [];
     await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 100 }, factions: [side('a', () => spender(1, 1, seen)), side('b', () => spender(0, 0, []))] });
     expect(seen[0].left).toBe(HARNESS.matchTokens);
-    expect(seen[0].text).toContain(`Token budget: ${HARNESS.matchTokens / 1e6}.0M of ${HARNESS.matchTokens / 1e6}.0M left`);
+    expect(HARNESS.matchTokens).toBe(1_000_000);
+    expect(seen[0].text).toContain('Token budget: 1M of 1M left for this match (prompt tokens not read from the cache, and output tokens)');
     const budgets = { toolCallsPerWake: 10, outputTokensPerWake: 1000, maxTokensPerCall: 1000, contextTokens: 10_000 };
-    expect(systemPrompt({ mode: 'match', budgets })).toContain('You have a token budget for the whole match');
+    expect(systemPrompt({ mode: 'match', budgets })).toContain('You have a token budget for the whole match, 1 million');
+    expect(systemPrompt({ mode: 'match', budgets })).toContain('It counts each prompt token once');
     expect(systemPrompt({ mode: 'match', budgets, oneShot: true })).not.toContain('token budget');
   });
 });

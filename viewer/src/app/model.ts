@@ -8,6 +8,8 @@ import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelR
 import { ratingChart } from './chart';
 import { $, h } from './dom';
 import { spendPerMatch } from './format';
+import { fleetPath } from '../../../src/server/api';
+import type { Fleet } from '../../../src/harness/repo';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const SVG = 'http://www.w3.org/2000/svg';
@@ -25,6 +27,7 @@ function drawGraph(changes: RatingChange[], tentative: boolean): void {
   $('graph-box').hidden = oldestFirst.length === 0;
   $('graph-title').textContent = tentative ? 'Tentative rating' : 'Rating';
   const chart = ratingChart(oldestFirst.map((c) => ({ rating: c.after, spread: spread(c) })));
+  $('band-note').textContent = chart.clipped ? 'Band: uncertainty, wider than the chart shows.' : 'Band: uncertainty.';
   const graph = $('graph') as unknown as SVGSVGElement;
   graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
   const first = oldestFirst[0], last = oldestFirst[oldestFirst.length - 1];
@@ -78,7 +81,7 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
   document.title = `Ore Wars: ${name}`;
-  $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Unranked · tentative ${page.tentativePosition}` : 'Unranked';
+  $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Provisional #${page.tentativePosition}` : 'Unranked';
   $('name').textContent = name;
   $('modelid').textContent = id;
   const about = $('about');
@@ -104,6 +107,26 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   $('profile').hidden = false;
 }
 
+/** The designs and a line of notes on the model's repository's main branch: what it would field next. Left out when
+ *  it has no repository (or the server cannot say). */
+async function showFleet(name: string): Promise<void> {
+  let fleet: Fleet;
+  try {
+    const res = await fetch(fleetPath(name), { headers: { accept: 'application/json' } });
+    if (!res.ok) return;
+    fleet = (await res.json()) as Fleet;
+  } catch { return; }
+  const [{ portrait }, { partsLine }] = await Promise.all([import('./portrait'), import('../../../src/replay/agents'), import('./agents.css')]);
+  const bots = fleet.designs.filter((d) => d.kind === 'bot');
+  $('fleet').replaceChildren(...bots.map((d) => {
+    const parts = partsLine(d.parts);
+    return h('li', { class: 'bot' }, portrait(d.look, d.parts, fleet.livery, 0xd4651d, 72, `${d.name}${parts ? `: ${parts}` : ''}`), h('b', {}, d.name), h('small', {}, parts));
+  }));
+  $('fleet-line').textContent = fleet.notes ? `“${fleet.notes}”` : '';
+  $('fleet-notes').hidden = !fleet.notes;
+  $('fleet-box').hidden = bots.length === 0 && !fleet.notes;
+}
+
 async function load(): Promise<void> {
   const state = $('state'), name = new URLSearchParams(location.search).get('name');
   state.className = 'state'; state.hidden = false; $('profile').hidden = true;
@@ -113,6 +136,7 @@ async function load(): Promise<void> {
   try {
     const [page, players] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => [])]);
     show(page, name, players);
+    void showFleet(name);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

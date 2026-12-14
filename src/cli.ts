@@ -1,4 +1,5 @@
 // arena prep | run | rate | revise | publish | view | verify | commentate | render | script | voice
+import { freshMap } from './server/map-pick';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
@@ -34,7 +35,7 @@ import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
 import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
-import { loadMap } from './sim/map';
+import { loadMap, spreadSites } from './sim/map';
 import { generateMap, parseRandomMapName } from './sim/mapgen';
 import type { MapFile } from './sim/types';
 
@@ -227,7 +228,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     else if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
-      name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
+      name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions, ...(f.price ? { price: f.price } : {}),
       makeAgent: (system) => new LlmAgent(adapter, { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });
@@ -277,7 +278,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     log(`series: ${standings.map((x) => `${x.name} ${x.points}`).join(', ')}  ->  ${join(out, 'summary.json')}`);
     writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches, standings, spend: spend() }, null, 1));
   } else {
-    const sites = factions.map((_f, i) => i);
+    const sites = spreadSites(map, factions.length);
     const one = save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
     writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches: [one], spend: spend() }, null, 1));
   }
@@ -345,7 +346,8 @@ async function loadedSeries(path: string | undefined, flags: Record<string, stri
   try { cfg = JSON.parse(readFileSync(path, 'utf8')); } catch (e) { throw new UserError(`${path} is not valid JSON: ${(e as Error).message}`); }
   const dir = dirname(resolve(path));
   if (!Array.isArray(cfg.maps) || !cfg.maps.length || cfg.maps.some((m) => typeof m !== 'string')) throw new UserError('config: "maps" must list at least one map file');
-  const maps = cfg.maps.map((m) => {
+  // "random-2p" in the list: a random map with a seed of its own, new for each series.
+  const maps = cfg.maps.map((m) => freshMap(m)).map((m) => {
     const file = resolve(dir, m), map = readMapRef(dir, m, 'map');
     try { loadMap(map, 2); return map; } catch (e) { throw new UserError(`map ${file}: ${(e as Error).message}`); }
   });
@@ -591,11 +593,11 @@ async function view(args: string[], flags: Record<string, string>, log: Log): Pr
 
 /** Record a cut as a video (src/commentary/render.ts). */
 async function renderCut(args: string[], flags: Record<string, string>, log: Log): Promise<number> {
-  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--mp4 [file.mp4]] [--dist <dir>]');
+  if (!args[0] || !flags.shots || !flags.out) throw new UserError('usage: arena render <replay.gz> --shots <file> [--notes <file>] --out <file.webm> [--width 1280 --height 720] [--fps 60] [--voice <dir>] [--sound false] [--mp4 [file.mp4]] [--dist <dir>]');
   const size = (name: string) => (flags[name] !== undefined ? int(flags[name], `--${name}`) : undefined);
   // --mp4 alone: beside the video, under the same name.
   const mp4 = flags.mp4 === undefined ? undefined : flags.mp4 || flags.out.replace(/\.webm$/i, '') + '.mp4';
-  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, dist: flags.dist }, log);
+  await render({ replay: args[0], shots: flags.shots, notes: flags.notes, out: flags.out, mp4, width: size('width'), height: size('height'), fps: size('fps'), voice: flags.voice || undefined, sound: flags.sound !== 'false', dist: flags.dist }, log);
   return 0;
 }
 

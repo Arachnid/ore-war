@@ -5,8 +5,8 @@ import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
-import { loadModelNames, modelLabel } from './names';
-import { matchDate, placeLabels, resultWords, ticksLabel } from './format';
+import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
+import { matchDate, placeLabels, resultWords, storyParagraphs, ticksLabel } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 
 let viewer: WatchBox | null = null;
@@ -14,12 +14,18 @@ let viewer: WatchBox | null = null;
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
 
+/** Above the model's name: the side's own name when it says something the label does not; what Scripted is. */
+function sideNote(f: MatchInfo['factions'][number]): string {
+  if (!f.model || f.model === 'scripted') return 'The example programs, no model';
+  return plainSideName(String(f.name), modelLabel(f.model)) ? '' : String(f.name);
+}
+
 function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly RatingChange[]): HTMLElement {
   const f = m.factions[i], model = f.model ?? 'scripted';
   const change = changes.find((c) => c.model === model && c.factions.includes(f.name)), delta = change ? change.after - change.before : 0;
   return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('span', { class: 'place' }, places[i] || '–'),
-    h('span', { class: 'who' }, h('small', {}, String(f.name)), h('a', { href: ROUTES.model(model), title: model }, modelLabel(f.model))),
+    h('span', { class: 'who' }, h('small', {}, sideNote(f)), h('a', { href: ROUTES.model(model), title: model }, modelLabel(f.model))),
     change && h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${change.before} to ${change.after} (${delta > 0 ? '+' : ''}${delta})`),
   );
 }
@@ -29,7 +35,8 @@ function showNotes(id: string, file: NotesFile): void {
   const tagline = $('tagline'), words = String(file.tagline ?? '').trim();
   tagline.textContent = words;
   tagline.hidden = !words;
-  $('summary').textContent = String(file.summary ?? '');
+  // Short paragraphs, each as text: the writer's own breaks, or a long block cut between sentences.
+  $('summary').replaceChildren(...storyParagraphs(String(file.summary ?? '')).map((p) => h('p', {}, p)));
   $('analysis-title').textContent = `Full analysis · ${file.notes.length} ${file.notes.length === 1 ? 'moment' : 'moments'}`;
   $('analysis').hidden = file.notes.length === 0;
   $('notes').replaceChildren(...file.notes.map((n) => {
@@ -46,7 +53,7 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const id = String(m.id), date = matchDate(m), words = resultWords(m.factions).text;
   const headline = m.void ? String(m.void) : words || (STATUS[m.status] ?? `A match on ${String(m.map)}`);
   document.title = `Ore Wars: ${headline}`;
-  $('kicker').textContent = [date ? dayText.format(date) : '', String(m.map), `${ticksLabel(m)} ticks`, m.rated ? 'rated' : 'not rated'].filter(Boolean).join(' · ');
+  $('kicker').textContent = [date ? dayText.format(date) : '', String(m.map), `${ticksLabel(m)} ticks`, m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes)));
@@ -68,6 +75,12 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   $('report').hidden = false;
 }
 
+async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> {
+  const [v, { loadReplay }] = await Promise.all([import('./agents-view'), import('./replay-file')]);
+  const [replay, page] = await Promise.all([loadReplay(url), v.getAgents(id)]).catch(() => [null, null] as const);
+  if (replay) v.drawAgents(id, v.sidesOf(replay, m, page), (tick) => viewer?.goTo(tick));
+}
+
 async function load(): Promise<void> {
   // At /m/<id>, or /match?id=<id>.
   const state = $('state'), id = /^\/m\/([a-z0-9]+)\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get('id');
@@ -81,7 +94,9 @@ async function load(): Promise<void> {
     const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
     show(m, changes);
     // The box score needs the whole replay: fetched and read only here, and the report stands without it.
-    if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url)).catch(() => { /* no replay to read */ }); }
+    if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
+    // What each side's agent made: from the same replay, and the commits its repository lists.
+    if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
     if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such match.'), all); return; }

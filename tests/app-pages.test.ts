@@ -6,10 +6,16 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { RULES } from '../src/config';
+import { runMatch } from '../src/harness/match';
+import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
+import { parseReplay } from '../src/replay/reader';
+import type { MapFile } from '../src/sim/types';
+import { open } from './helpers';
 import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
+const SMALL_2P: MapFile = { name: 'small', width: 30, height: 12, rows: open(30, 12), deposits: [{ x: 6, y: 4, kind: 'ore', amount: 300 }, { x: 23, y: 7, kind: 'ore', amount: 300 }], sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] };
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
 let api: FakeApi, browser: Browser, context: BrowserContext, page: Page, replay: Uint8Array;
 const consoleText: string[] = [], errors: string[] = [];
@@ -28,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -63,13 +69,18 @@ describe('home', () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(rows).toEqual(['1 Claude Opus 5 5 1104 ±212 3-1-0 4', '2 Claude Sonnet 5 5 1010 ±240 1-1-2 4', '3 Scripted 962 ±198 0-0-2 2']);
+    expect(rows).toEqual(['1 Claude Opus 5 5 1104 3-1-0 4', '2 Claude Sonnet 5 5 1010 1-1-2 4', '3 Scripted 962 0-0-2 2']);
+    // The uncertainty is on hover and on the model's page, not in the table.
+    expect(await page.locator('#standings-rows .rating').first().getAttribute('title')).toBe('±212');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
-    // Below them the models with no rated series yet, by their tentative line, named as players; then players that
-    // have not played.
+    // Below them the models with no rated series yet, by their tentative line, named as players; then, in one line,
+    // players that have not played.
     await page.waitForSelector('#unranked-rows tr');
     const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 Gemini 3.5 Flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 2-0-0 2', '2 Gemini 3.5 Flash 978 1-2-2 5']);
+    expect(await page.locator('#unranked-title').innerText()).toBe('Unranked');
+    expect(await page.locator('#idle').innerText()).toBe('Not yet played: GPT-6 Luna.');
+    expect(await page.locator('#idle a').getAttribute('href')).toBe('/models?name=openai%2Fgpt-6-luna');
     expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
@@ -102,6 +113,16 @@ describe('home', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(await page.locator('#standings thead th.hm').isHidden()).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
+  });
+
+  it('says what this is before the standings: a pitch, four steps and a link to How it works', async () => {
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    expect(await page.locator('#pitch-title').innerText()).toBe('AI models build robot armies, then watch them fight.');
+    expect(await page.locator('#pitch .steps b').allInnerTexts()).toEqual(['Design', 'Program', 'Fight', 'Adapt']);
+    expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
+    expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
   });
 
   it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
@@ -160,6 +181,16 @@ describe('home', () => {
     expect(await page.locator('#motd').isHidden()).toBe(true);
   });
 
+  it('while nothing is rated, the tentative table is the standings, with no empty box above it', async () => {
+    api.ratings = [];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#unranked-rows tr');
+    expect(await page.locator('#unranked-title').innerText()).toBe('Provisional standings');
+    expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    expect(await page.locator('#standings').isHidden()).toBe(true);
+    expect(await page.locator('#unranked-rows tr').count()).toBe(2);
+  });
+
   it('reports a failed load and loads again on request', async () => {
     api.ratingsError = 'the database is asleep'; api.listError = 'no list today'; api.playersError = 'no players today';
     await page.goto(`${api.url}/`);
@@ -178,6 +209,24 @@ describe('home', () => {
 });
 
 describe('a model', () => {
+  it("shows its fleet now and a line of its notes, from its repository", async () => {
+    const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
+    const files = repoFiles({ ...starterSetup(), notes: '# Notes\nRaiders <b>wait</b> for the second wake-up.\n', livery: { primary: '#2f6fd0', accent: '#f0c419' } });
+    api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
+    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.waitForSelector('#fleet .bot');
+    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
+    expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
+    expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
+    expect(errors).toEqual([]);
+    await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
+    // A model with no repository: no fleet section.
+    const asked = page.waitForResponse((r) => r.url().includes('/api/models/fleet'));
+    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    expect((await asked).status()).toBe(404);
+    await page.waitForSelector('#name:not(:empty)');
+    expect(await page.locator('#fleet-box').isHidden()).toBe(true);
+  });
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
@@ -229,7 +278,7 @@ describe('a model', () => {
     expect(await page.title()).toBe('Ore Wars: Kimi K3.1 Pro');
     expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
-    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('provisional #1');
     expect(await page.locator('#rating').innerText()).toBe('1031');
     expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
     expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
@@ -322,7 +371,7 @@ describe('a match report', () => {
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/match?id=${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
-    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st red claude opus 5 5 1000 to 1024 (+24)', '2nd blue claude sonnet 5 5 1000 to 982 (-18)']);
+    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st claude opus 5 5 1000 to 1024 (+24)', '2nd claude sonnet 5 5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
@@ -331,7 +380,7 @@ describe('a match report', () => {
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
-    expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual(['Red built fighters early and blue never recovered.']);
     expect(await page.locator('#story').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.locator('#notes').isVisible()).toBe(false);
     expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
@@ -355,6 +404,9 @@ describe('a match report', () => {
     const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
     expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
     expect(rows[0][0]).toBe('red');
+    // Each side's name is a cell of the table, as tall as its row, not a box of its own.
+    const fit = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => { const a = tr.children[0].getBoundingClientRect(), b = tr.children[1].getBoundingClientRect(); return [getComputedStyle(tr.children[0]).display, a.height === b.height, a.top === b.top]; }));
+    expect(fit).toEqual(rows.map(() => ['table-cell', true, true]));
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
@@ -377,6 +429,75 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#hp').getAttribute('viewBox')).toMatch(/^0 0 3\d\d 220$/);
     expect(await page.locator('#chart').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-box-mobile.png'), fullPage: true });
+  });
+
+  it("shows inside the agents: each side's bots, effort, own words and commits, with a short version beside the viewer", async () => {
+    // A match whose red side played from its repository, with times on its wake-ups, a message and notes.
+    let now = 1_000_000;
+    const talker: Policy = async (o, tools, wake) => {
+      if (wake === 0) {
+        await tools.call('write_notes', { text: 'Miners first; the raiders wait for the second wake-up before they go east.' });
+        await tools.call('send_dm', { to: 1, text: 'Truce until tick 300? You keep north, I keep south.' });
+      }
+      await defaultPolicy(o, tools, wake);
+    };
+    const start = 's'.repeat(40), a = 'a'.repeat(40), b = 'b'.repeat(40), after = 'f'.repeat(40);
+    const played = await runMatch({ map: SMALL_2P, seed: 2, sites: [0, 1], rules: { tickCap: 300 }, clock: () => (now += 1000),
+      factions: [{ name: 'red', model: 'claude-opus-5-5', prep: null, repo: { branch: 'match/x', commit: start }, makeAgent: () => new ScriptedAgent(talker) },
+        { name: 'blue', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(defaultPolicy) }] });
+    const wakes = parseReplay(played.replay).wakes.filter((w) => w.faction === 0);
+    api.replay = played.replay;
+    api.agents = { agents: [{ faction: 0, branch: 'match/x', start, commits: [
+      { hash: a, message: 'Miners first\n\nlonger body', at: wakes[0].at! - 10 },
+      { hash: b, message: '<b>Raiders</b> wait', at: wakes[1].at! - 10 },
+      { hash: after, message: 'Debrief: keep the raider', at: now + 60_000 },
+    ] }] };
+    const id = fakeId(107);
+    api.matches[0].factions[1].model = null;
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#agents-sides .agent');
+    const red = page.locator('#agents-sides .agent').first(), blue = page.locator('#agents-sides .agent').nth(1);
+    expect(await red.locator('h3').innerText()).toMatch(/^Claude Opus 5 5\s+RED$/i);
+    expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42`);
+    expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
+    expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
+    expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
+    expect(await red.locator('canvas.portrait').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(10);
+    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until tick 300? You keep north, I keep south.”');
+    expect(await red.locator('blockquote cite').innerText()).toBe('to blue, 0:00');
+    expect((await red.locator('h4').allInnerTexts()).map((t) => t.toLowerCase())).toEqual(['2 commits in the match', '1 commit after the match']);
+    const rows = red.locator('.commits li');
+    expect(await rows.nth(0).locator('.when').innerText()).toBe('0:00');
+    expect(await rows.nth(1).locator('.when').innerText()).toBe(`0:${String(wakes[1].tick / 10).padStart(2, '0')}`);
+    expect(await rows.nth(1).locator('.when').getAttribute('href')).toBe(`/m/${id}?t=${wakes[1].tick}`);
+    expect(await rows.nth(1).locator('.msg').innerText()).toBe('<b>Raiders</b> wait'); // a model's words stay text
+    expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
+    expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
+    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${a}`);
+    expect(await red.locator('.code a').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${b}`);
+    // The house bot: no model, no repository.
+    expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
+    expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
+    expect(await blue.locator('h4').count()).toBe(0);
+    expect(await blue.locator('.code').count()).toBe(0);
+    // Beside the viewer: the short version.
+    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 2 commits`, 'House bot Example programs']);
+    expect(await page.locator('#crew-list canvas').count()).toBeGreaterThan(1);
+    expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.locator('#agents').screenshot({ path: join(root, 'out/app-match-agents-desktop.png') });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(root, 'out/app-match-crew-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.locator('#agents').screenshot({ path: join(root, 'out/app-match-agents-mobile.png') });
+    // With no answer about commits, the rest still shows.
+    api.agents = null;
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#agents-sides .agent');
+    expect(await page.locator('#agents-sides .agent').first().locator('h4').count()).toBe(0);
+    expect(await page.locator('#agents-sides .agent').first().locator('.fleet .bot').count()).toBeGreaterThan(0);
   });
 
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
@@ -455,6 +576,45 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such match.');
     expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
     expect(await page.locator('#report').isHidden()).toBe(true);
+  });
+});
+
+describe("a side's code", () => {
+  const id = fakeId(107), commit = 'c'.repeat(40);
+  it('lists folders and shows files as text with line numbers, with crumbs back up', async () => {
+    api.code = {
+      '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, { name: 'NOTES.md', path: 'NOTES.md', type: 'file' }] },
+      bots: { commit, path: 'bots', entries: [{ name: 'miner.ts', path: 'bots/miner.ts', type: 'file' }] },
+      'bots/miner.ts': 'export function tick(): void {\n  // <img src=x onerror="window.__xss=1">\n}\n',
+    };
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}`);
+    await page.waitForSelector('#tree li');
+    expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
+    expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
+    await page.locator('#tree a', { hasText: 'bots/' }).click();
+    await page.waitForURL(/path=bots$/);
+    await page.waitForSelector('#tree li');
+    expect(await page.locator('#crumbs').innerText()).toBe('repository / bots');
+    await page.locator('#tree a').click();
+    await page.waitForSelector('#file .line');
+    expect(await page.locator('#file .line').count()).toBe(3);
+    expect(await page.locator('#file').innerText()).toContain('<img src=x'); // a model's code stays text
+    expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+    expect(await page.locator('#crumbs a').allInnerTexts()).toEqual(['repository', 'bots']);
+    expect(await page.locator('#kicker a').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-code-desktop.png'), fullPage: true });
+  });
+  it('says why it cannot show code', async () => {
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&path=nope.ts`);
+    await page.waitForSelector('.state.bad');
+    expect(await page.locator('#state').innerText()).toContain('This code cannot be shown: that is not in this commit.');
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=abc`);
+    await page.waitForSelector('#state a');
+    expect(await page.locator('#state p').innerText()).toBe('No code named.');
+    await page.goto(`${api.url}/code?match=${fakeId(999)}&side=0&commit=${commit}`);
+    await expect.poll(() => page.locator('#state p').innerText()).toBe('No such match.');
   });
 });
 
@@ -774,10 +934,11 @@ describe('gallery', () => {
     // The commentary's tagline, as text.
     expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
     expect(await page.locator('#matches .tagline').count()).toBe(1);
-    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Watch the cut', 'Watch']);
+    // One button a row: the highlights when there is a cut, else the whole match.
+    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Highlights']);
     expect(await first.locator('a.cut').getAttribute('class')).toContain('primary');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
-    expect(await first.locator('a.watch').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await rowsOf('#matches').nth(1).locator('.links a').allInnerTexts()).toEqual(['Full match']);
     // Notes without shots are no cut; nor is a commentary that failed, or one still being written.
     expect(await page.locator('#matches a.cut').count()).toBe(1);
     expect(await page.locator('#matches img, #running a.cut').count()).toBe(0);
@@ -793,6 +954,8 @@ describe('gallery', () => {
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').first().locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${fakeId(107)}/poster?v=1`);
     expect(await rowsOf('#matches').nth(1).locator('.thumb img').count()).toBe(0);
+    // Before it has a poster, a match shows its map, never a blank block.
+    await expect.poll(() => rowsOf('#matches').nth(1).locator('.thumb canvas.map').count()).toBe(1);
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#results a');
     expect(await page.locator(`#results a[data-id="${fakeId(107)}"] .thumb`).evaluate((e) => (e as HTMLElement).style.backgroundImage)).toContain(`/api/matches/${fakeId(107)}/poster?v=1`);
@@ -826,6 +989,15 @@ describe('gallery', () => {
     expect(await page.locator('#count').innerText()).toBe('7 matches shown.');
     expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches?', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
+  });
+
+  it('names a side once when its name only shortens its model\'s', async () => {
+    api.matches[0].factions = api.matches[0].factions.map((f, i) => ({ ...f, name: i ? 'Sonnet' : 'red' }));
+    await page.goto(`${api.url}/matches?tests`);
+    await page.waitForSelector('#matches article.match');
+    const sides = rowsOf('#matches').first().locator('.sides li');
+    expect((await sides.nth(1).innerText()).replace(/\s+/g, ' ')).toBe('Claude Sonnet 5 5 2nd');
+    expect((await sides.nth(0).innerText()).replace(/\s+/g, ' ')).toBe('red Claude Opus 5 5 1st');
   });
 
   it('shows names from the server as text, never as HTML', async () => {
@@ -1211,4 +1383,33 @@ describe('new match form', () => {
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });
+});
+
+describe('how it works and the rulebook', () => {
+  it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
+    await page.goto(`${api.url}/how`);
+    await page.waitForSelector('#parts-rows tr');
+    expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('How it works');
+    expect(await page.locator('.kit h3').allInnerTexts()).toEqual(expect.arrayContaining(['Dev box', 'Wake-ups', 'Open radio', 'Practice']));
+    expect(await page.locator('#parts-rows tr').count()).toBe(10);
+    expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
+    await expect.poll(() => page.locator('#example-code').textContent()).toContain('export function tick(): void');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-mobile.png'), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+
+  it('prints the rulebook word for word, with its sections and the bot API as code', async () => {
+    await page.goto(`${api.url}/rules`);
+    await page.waitForSelector('#rulebook h2');
+    expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs']));
+    expect(await page.locator('#rulebook pre').last().innerText()).toContain('selfId(): i32');
+    expect(await page.locator('#rulebook').innerText()).toContain('The last faction with a base standing wins.');
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
 });

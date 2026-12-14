@@ -6,6 +6,7 @@ import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePat
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
+import { CodeError, agentsOf, codeAt, fleetOf, replayHeader } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
@@ -257,6 +258,50 @@ async function poster(env: Env, id: string): Promise<Response> {
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
 
+/** The match's replay header, for the calls about its sides' repositories. */
+async function headerOf(env: Env, id: string): Promise<{ row: Row; header: Awaited<ReturnType<typeof replayHeader>> } | Response> {
+  const row = await rowOf(env, id);
+  if (!row) return fail(404, 'no such match');
+  const object = row.replay_key ? await env.REPLAYS.get(row.replay_key) : null;
+  if (!object) return fail(404, 'this match has no replay yet');
+  return { row, header: await replayHeader(object.body) };
+}
+
+/** `GET /api/matches/:id/agents`: each side's commits on its match branch (agents.ts). */
+async function agents(env: Env, id: string): Promise<Response> {
+  const got = await headerOf(env, id);
+  if (got instanceof Response) return got;
+  if (!got.header) return fail(500, 'the replay cannot be read');
+  // Debriefs commit after the match, so a finished match is asked again now and then.
+  return json(await agentsOf(env.ARTIFACTS, got.header), 200, { 'cache-control': got.row.status === 'done' ? 'public, max-age=300' : 'no-store' });
+}
+
+/** `GET /api/matches/:id/code/:faction?commit=&path=`: a file (text) or folder (JSON) of a side's code at a commit. */
+async function code(request: Request, env: Env, id: string, faction: number): Promise<Response> {
+  const got = await headerOf(env, id);
+  if (got instanceof Response) return got;
+  if (!got.header) return fail(500, 'the replay cannot be read');
+  const q = new URL(request.url).searchParams;
+  try {
+    const r = await codeAt(env.ARTIFACTS, got.header, faction, q.get('commit') ?? '', q.get('path') ?? '');
+    // A commit never changes.
+    const cache = { 'cache-control': 'public, max-age=86400' };
+    if ('tree' in r) return json(r.tree, 200, cache);
+    return new Response(r.file, { headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", ...cache } });
+  } catch (e) {
+    if (e instanceof CodeError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
+/** `GET /api/models/fleet?name=`: a model's designs, colours and a line of its notes, from its repository's main. */
+async function fleet(env: Env, model: string): Promise<Response> {
+  try { return json(await fleetOf(env.ARTIFACTS, model), 200, { 'cache-control': 'public, max-age=300' }); } catch (e) {
+    if (e instanceof CodeError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
@@ -478,11 +523,14 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     });
   }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
+  if (path === '/api/models/fleet') return method === 'GET' ? fleet(env, new URL(request.url).searchParams.get('name') ?? '') : fail(405, 'method not allowed');
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
+  const codeAsk = /^\/api\/matches\/([^/]+)\/code\/(\d{1,2})$/.exec(path);
+  if (codeAsk) return !ID.test(codeAsk[1]) ? fail(404, 'no such match') : method === 'GET' ? code(request, env, codeAsk[1], Number(codeAsk[2])) : fail(405, 'method not allowed');
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;
@@ -495,7 +543,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/video' && method === 'GET') return video(request, env, id);
   if (action === '/poster' && method === 'GET') return poster(env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster'].includes(action)) return fail(405, 'method not allowed');
+  if (action === '/agents' && method === 'GET') return agents(env, id);
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

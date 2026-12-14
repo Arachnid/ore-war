@@ -108,7 +108,7 @@ describe('replay model', () => {
     const miner = new ReplayModel(replay).units(399).find((u) => u.kind === 'bot' && u.faction === 0)!;
     const edited = { ...replay, ticks: replay.ticks.map((t, i) => i !== 399 ? t : { ...t, ev: [{ type: 'scrapped', id: miner.id, faction: 0, x: miner.x, y: miner.y }] }) };
     const m = new ReplayModel(edited);
-    expect(m.eventText(m.events.find((e) => e.type === 'scrapped')!)).toBe(`red scrapped its ${miner.design} #${miner.id}`);
+    expect(m.eventText(m.events.find((e) => e.type === 'scrapped')!)).toBe(`red scrapped its ${m.botName(miner.id)}`);
   });
 
   it('names the firmware a bot carries, when the replay records it', () => {
@@ -131,8 +131,8 @@ describe('replay model', () => {
     ] }) };
     const m = new ReplayModel(edited);
     const [taken, patched] = m.events.filter((e) => e.type === 'flashed');
-    expect(m.eventText(taken)).toBe(`red took over blue's ${blue.design} #${blue.id}`);
-    expect(m.eventText(patched)).toBe(`blue reflashed its ${blue.design} #${blue.id} in the field`);
+    expect(m.eventText(taken)).toBe(`red took over blue's ${m.botName(blue.id)}`);
+    expect(m.eventText(patched)).toBe(`blue reflashed its ${m.botName(blue.id)} in the field`);
   });
 
 

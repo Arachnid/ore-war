@@ -33,11 +33,14 @@ export function openWatchBox(id: string, t: number | null, live: boolean): Watch
     const c = modes.querySelector<HTMLButtonElement>('[data-mode="commentary"]')!;
     c.disabled = !cut;
     c.title = cut ? 'The commentator\'s cut of the match' : live ? 'The commentary comes after the match' : 'This match has no commentary';
-    note.textContent = mode === 'commentary' ? 'Muted. Sound comes on full screen.' : live ? 'Live.' : '';
+    note.textContent = live ? 'Live.' : '';
   };
   const expand = () => {
     if (full) return;
     full = true;
+    // While the press is being handled, so that the browser lets the viewer's voices sound (it would not from the
+    // message below, which arrives after it).
+    try { (frame.contentWindow as (Window & { oreWarPress?: () => void }) | null)?.oreWarPress?.(); } catch { /* not loaded yet */ }
     wrap.classList.add('full');
     document.body.classList.add('viewer-full');
     tell({ oreWar: 'layout', layout: 'full' });
