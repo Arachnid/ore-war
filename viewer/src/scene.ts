@@ -411,7 +411,8 @@ export class Scene {
       const was = down;
       down = null;
       if (!was || was.moved) return;
-      this.ctl.select(this.pick(e.clientX, e.clientY));
+      const id = this.pick(e.clientX, e.clientY), deposit = id === null ? this.pickDeposit(e.clientX, e.clientY) : null;
+      if (deposit !== null) this.ctl.selectDeposit(deposit); else this.ctl.select(id);
     });
     el.addEventListener('pointercancel', () => { down = null; });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
@@ -438,6 +439,19 @@ export class Scene {
       if (d < bestD) { bestD = d; best = w.id; }
     }
     return best;
+  }
+
+  /** The deposit (its index in the map's deposits) on the cell under a point on the page, if one is drawn there. */
+  private pickDeposit(px: number, py: number): number | null {
+    const at = this.cellAt(px, py), x = Math.floor(at.x), y = Math.floor(at.y);
+    const i = this.model.map.deposits.findIndex((d) => d.x === x && d.y === y);
+    return i >= 0 && this.deposits[i]?.visible ? i : null;
+  }
+
+  /** A deposit as the map shows it now: the amount (in a faction's view, the amount it last saw) and whether that is a
+   *  memory, not in sight now. Null when the map does not show it (mined out, or the faction has not seen it). */
+  depositShown(i: number): { amount: number; remembered: boolean } | null {
+    return this.deposits[i]?.visible ? this.depositAmounts[i] ?? null : null;
   }
 
   /** Names how a unit is drawn: two units with the same key share their shapes. It changes with a reflash, and when the faction restyles itself. */
@@ -894,6 +908,8 @@ export class Scene {
       const w = this.wrecks.get(selected);
       if (w?.visible) over.ring(w.position.x, w.position.z, 0.47, Math.max(2 * px, 2 * mp), 0xffffff);
     }
+    const dep = this.ctl.state.deposit === null ? undefined : this.deposits[this.ctl.state.deposit];
+    if (dep?.visible) for (let k = 0; k < 4; k++) over.ring(dep.position.x, dep.position.z, 0.5, Math.max(2 * px, 2 * mp), 0xffffff, 1, k * quarter + 0.35, (k + 1) * quarter - 0.35);
     this.labels(big);
   }
 

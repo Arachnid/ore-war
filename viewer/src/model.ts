@@ -175,6 +175,13 @@ export class ReplayModel {
     });
   }
 
+  /** The frame a deposit (by index) ran out, if it had by frame `i`; null if it still holds something. */
+  depositEmptied(k: number, i: number): number | null {
+    const at = this.clamp(i);
+    for (const s of this.depositSteps[k] ?? []) { if (s.frame > at) break; if (s.amount <= 0) return s.frame; }
+    return null;
+  }
+
   standing(i: number): Standing[] {
     const { kills, destroyed } = this.tally(this.clamp(i));
     const out: Standing[] = this.factions.map((f, k) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0, kills: kills[k], destroyed: destroyed[k] }));

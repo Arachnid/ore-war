@@ -28,7 +28,7 @@ const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as 
 
 export class Ui {
   private dirty = true;
-  private last = { version: -1, tick: -1, selected: undefined as number | null | undefined, cam: '', inspector: false, sight: undefined as unknown };
+  private last = { version: -1, tick: -1, selected: undefined as number | null | undefined, deposit: null as number | null, cam: '', inspector: false, sight: undefined as unknown };
   private terrain: HTMLCanvasElement;
   private scale: number;
   private inspector: Inspector;
@@ -102,7 +102,7 @@ export class Ui {
     if (!this.dirty) return;
     this.dirty = false;
     const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom},${s.camera.yaw},${s.camera.tilt}`;
-    const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected;
+    const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected || s.deposit !== this.last.deposit;
     $('play').textContent = s.playing ? 'Pause' : 'Play';
     for (const b of $('speeds').children) b.classList.toggle('on', Number((b as HTMLElement).dataset.speed) === s.speed);
     // A match in progress: the model has grown since the last draw.
@@ -115,13 +115,13 @@ export class Ui {
       if (tickChanged) this.feed();
       this.banner();
     }
-    if (tickChanged || selChanged || s.inspector !== this.last.inspector) this.panel();
     const seen = this.scene.sight.now(), sightKey = seen.faction === null ? null : seen.sight ?? seen.faction;
+    if (tickChanged || selChanged || s.inspector !== this.last.inspector || (s.deposit !== null && sightKey !== this.last.sight)) this.panel();
     for (const b of $('views').children) b.classList.toggle('on', (b as HTMLElement).dataset.view === String(s.view));
     this.viewNote(seen);
     if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);
     this.inspector.update();
-    this.last = { version: this.model.version, tick: s.tick, selected: s.selected, cam, inspector: s.inspector, sight: sightKey };
+    this.last = { version: this.model.version, tick: s.tick, selected: s.selected, deposit: s.deposit, cam, inspector: s.inspector, sight: sightKey };
   }
 
   /** Says whose view the map shows, and what the fog and the grey bots mean. */
@@ -216,7 +216,8 @@ export class Ui {
   }
 
   private panel(): void {
-    const { tick, selected } = this.ctl.state, panel = $('panel');
+    const { tick, selected, deposit } = this.ctl.state, panel = $('panel');
+    if (deposit !== null) { this.depositPanel(deposit); return; }
     if (selected === null) {
       panel.replaceChildren(
         h('div', { class: 'hint' }, 'Click a unit to inspect it. Drag to move the view, scroll to zoom; drag with the right button (or Shift) to turn and tilt it, or use Q E and R T; Shift+N puts north back at the top. Space plays and pauses; the arrow keys step one tick (with Shift, fifty).'),
@@ -247,6 +248,27 @@ export class Ui {
     const back = h('button', {}, k ? `Go to tick ${this.model.tickOf(k.lastFrame)}, when it was last on the map` : 'Clear');
     back.addEventListener('click', () => { if (k) { this.ctl.pause(); this.ctl.goTo(k.lastFrame); } else this.ctl.select(null); });
     panel.replaceChildren(title, h('div', { class: 'hint' }, 'Not on the map at this tick.'), back);
+  }
+
+  /** A deposit: how much is left at this tick, of how much it started with, and when it ran out if it has. In a
+   *  faction's view, the amount that faction last saw. */
+  private depositPanel(i: number): void {
+    const tick = this.ctl.state.tick, d = this.model.deposits(tick)[i], shown = this.scene.depositShown(i), truth = this.scene.sight.now().faction === null;
+    if (!d) { $('panel').replaceChildren(); return; }
+    const amount = shown?.amount ?? d.amount, frac = d.initial ? Math.min(1, amount / d.initial) : 0;
+    const name = d.kind === 'ore' ? 'Ore' : 'Crystal', colour = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal);
+    const out = this.model.depositEmptied(i, tick);
+    const left = !shown && !d.amount ? (out === null ? 'none' : `none: mined out at tick ${this.model.tickOf(out)}`)
+      : `${amount} of ${d.initial}${shown?.remembered ? ', as last seen' : ''}`;
+    $('panel').replaceChildren(
+      h('h2', { style: `--c:${colour}` }, h('span', { class: 'swatch' }), `${name} deposit`),
+      h('dl', {},
+        h('dt', {}, 'Left'), h('dd', {}, left, h('div', { class: 'bar' }, h('i', { style: `width:${frac * 100}%;background:${colour}` }))),
+        truth && h('dt', {}, 'Mined'), truth && h('dd', {}, `${d.initial - d.amount} so far`),
+        h('dt', {}, 'Position'), h('dd', {}, `${d.x}, ${d.y}`)),
+      h('div', { class: 'hint' }, d.kind === 'ore'
+        ? 'Ore pays for every part. A bot with cargo mines it a load at a time and carries it home.'
+        : 'Crystal pays for the top level of a part, on top of its ore.'));
   }
 
   private unitPanel(u: UnitView): void {

@@ -19,6 +19,8 @@ export interface ViewState {
   /** The truth, or one faction's view of the match. Independent of the agent panel's tab. */
   view: MapView;
   tick: number; playing: boolean; speed: number; camera: Camera; selected: number | null;
+  /** The deposit chosen instead of a unit, by its index in the map's deposits; null when none is. */
+  deposit: number | null;
   /** The memory and source inspector is open (on the selected unit). */
   inspector: boolean;
   /** The 1 KB page of memory the inspector shows; null picks one (the first with changes, or with anything in it). */
@@ -76,7 +78,7 @@ export class Controller {
   /** `factions`: how many the replay has, so that setView can refuse one that is not there. */
   constructor(length: number, camera: Pick<Camera, 'x' | 'y' | 'zoom'> & Partial<Camera>, readonly factions = Infinity) {
     this.length = length;
-    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { yaw: 0, tilt: TILT_DEFAULT, ...camera }, selected: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
+    this.state = { view: 'truth', tick: 0, playing: false, speed: 1, camera: { yaw: 0, tilt: TILT_DEFAULT, ...camera }, selected: null, deposit: null, inspector: false, memoryPage: null, timeline: { hideKinds: [], hideFactions: [] } };
   }
 
   private changed(): void { for (const l of this.listeners) l(this.state); }
@@ -114,7 +116,9 @@ export class Controller {
     this.state.camera = { ...this.state.camera, yaw: ((yaw % 360) + 540) % 360 - 180, tilt: Math.max(TILT_MIN, Math.min(TILT_MAX, tilt)) };
     this.changed();
   }
-  select(unitId: number | null): void { this.state.selected = unitId; this.changed(); }
+  select(unitId: number | null): void { this.state.selected = unitId; this.state.deposit = null; this.changed(); }
+  /** Choose a deposit (by its index in the map's deposits) in place of a unit. */
+  selectDeposit(index: number): void { this.state.selected = null; this.state.deposit = index; this.changed(); }
   openInspector(on = true): void { this.state.inspector = on; this.changed(); }
   setMemoryPage(page: number | null): void { this.state.memoryPage = page === null ? null : Math.max(0, Math.min(63, Math.floor(page))); this.changed(); }
 
