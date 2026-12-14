@@ -91,10 +91,10 @@ describe('the match token budget', () => {
     const seen: { tick: number; text: string; left?: number }[] = [];
     await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 100 }, factions: [side('a', () => spender(1, 1, seen)), side('b', () => spender(0, 0, []))] });
     expect(seen[0].left).toBe(HARNESS.matchTokens);
-    expect(HARNESS.matchTokens).toBe(1_250_000);
-    expect(seen[0].text).toContain('Token budget: 1.25M of 1.25M left for this match (prompt tokens not read from the cache, and output tokens)');
+    expect(HARNESS.matchTokens).toBe(1_000_000);
+    expect(seen[0].text).toContain('Token budget: 1M of 1M left for this match (prompt tokens not read from the cache, and output tokens)');
     const budgets = { toolCallsPerWake: 10, outputTokensPerWake: 1000, maxTokensPerCall: 1000, contextTokens: 10_000 };
-    expect(systemPrompt({ mode: 'match', budgets })).toContain('You have a token budget for the whole match, 1.25 million');
+    expect(systemPrompt({ mode: 'match', budgets })).toContain('You have a token budget for the whole match, 1 million');
     expect(systemPrompt({ mode: 'match', budgets })).toContain('It counts each prompt token once');
     expect(systemPrompt({ mode: 'match', budgets, oneShot: true })).not.toContain('token budget');
   });

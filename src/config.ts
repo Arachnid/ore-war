@@ -218,8 +218,9 @@ export const HARNESS = {
   // tokens not read from the cache, plus output (reasoning included). Nick, 2026-12-14: "give each agent a fixed
   // per-match budget in tokens, and let them manage it"; then (11:27) count input once, as if everything is cached after
   // it is first seen. Cache reads were about 95% of the old count (all prompt tokens), and they are the cheap part.
-  // Past sides spent 0.1M to 1.26M on this measure. Spent, it is woken no more and its side plays on by its programs.
-  matchTokens: 1_250_000,
+  // Past sides spent 0.1M to 1.26M on this measure; Nick (11:47) set 1M to start, so agents must spend it wisely.
+  // Spent, it is woken no more and its side plays on by its programs.
+  matchTokens: 1_000_000,
   // A hidden backstop in dollars per side per match, at list prices (src/harness/spend.ts), for a model whose cache is
   // dear or missing. Agents are not told of it; reached, it ends the side's wake-ups like the token budget.
   matchUsd: 15,
