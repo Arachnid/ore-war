@@ -25,6 +25,9 @@ export interface DevBoxRef {
   /** A new player: before its first match it gets a setup turn (its prep), after which the runner reads its setup
    *  again, at the head of its match branch, from `head`. */
   firstMatch?: boolean;
+  /** A returning player: the newest release (src/harness/releases.ts) it has seen. Behind AGENT_VERSION, it gets an
+   *  update turn before the match with the release notes since, after which its setup is read again from `head`. */
+  seenVersion?: number;
   /** GET answers { commit, setup }: the match branch's head and the setup in it. */
   head?: string;
 }

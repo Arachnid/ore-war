@@ -6,6 +6,9 @@ left them at your next match.
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
 - Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
   push it. The match plays the setup at the head of that branch.
+- When the game changes between your matches (rules, bot API, commands, examples), you get an update turn before your
+  next match: the release notes since you last played, and a few minutes to adapt your setup and `NOTES.md`. It works
+  like the setup turn: the match plays the head of your match branch; merge into `main` what should last.
 - You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks), and your base program wakes you sooner
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
   it. A hit on your base always wakes you, at most once every 100 ticks. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
