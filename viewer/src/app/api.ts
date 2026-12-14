@@ -1,18 +1,18 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, ADMIN_PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
 import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from '../../../src/server/series';
 import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
+export type { Player, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/admin/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -48,18 +48,32 @@ export async function listMatches(cursor?: string | null, doFetch: Fetch = theFe
   return list;
 }
 
-/** The standings: every rated model, best first. */
+/** The standings: every rated model, best first, then the unranked ones by their tentative line. */
 export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPage> {
   const page = await json<RatingsPage>(doFetch, ratingsPath, { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.models)) throw new ApiError('The server sent an answer this page could not read.', 200);
-  return page;
+  // A server from before unranked models were listed sends none.
+  return { ...page, unranked: Array.isArray(page.unranked) ? page.unranked : [] };
 }
 
-/** One model's rating, its position and its rated results (pairs of rated series), newest first. A model with none is a 404. */
+/** One model, ranked or not: its lines, its rated results and its single matches, newest first. A model that is
+ *  neither a player nor in any match is a 404. */
 export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
   const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
-  if (!page || !page.model || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
-  return page;
+  if (!page || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return { ...page, model: page.model ?? null, position: page.position ?? null, tentative: page.tentative ?? null, tentativePosition: page.tentativePosition ?? null, matches: Array.isArray(page.matches) ? page.matches : [], player: page.player ?? null };
+}
+
+/** The players offered for matches, strongest tier first: their names and descriptions for the pages. */
+export async function publicPlayers(doFetch: Fetch = theFetch): Promise<Player[]> {
+  const page = await json<PlayersPage>(doFetch, PLAYERS_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.players)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.players;
+}
+
+/** What to call a model on the site: its player label, or its catalogue id without the vendor ("claude-opus-5.5"). */
+export function modelName(model: string, players: readonly Pick<Player, 'model' | 'label'>[] = []): string {
+  return players.find((p) => p.model === model)?.label ?? (model.includes('/') ? model.slice(model.indexOf('/') + 1) : model);
 }
 
 // The admin calls carry no secret of their own: the admin pages sit behind Cloudflare Access, whose sign-in rides
