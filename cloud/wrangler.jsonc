@@ -43,7 +43,8 @@
   ],
 
   // The runner image, built from the repository's Dockerfile with the repository as its build context.
-  // Keep max_instances at or above MAX_CONCURRENT_MATCHES.
+  // Keep max_instances above MAX_CONCURRENT_MATCHES: an instance that has just finished (or one from the image a deploy
+  // replaced) still counts for a while, and with no slack the fourth match of a round was refused.
   "containers": [
     {
       "class_name": "RunnerContainer",
@@ -52,7 +53,7 @@
       // The runner peaks near 1.75 GiB (the compiler takes most of it), so it needs 2 GiB or more: `basic` (1 GiB) is
       // too small. standard-1 is half a vCPU and 4 GiB; standard-2 is 1 vCPU and 6 GiB, if wake-ups are slow.
       "instance_type": "standard-1",
-      "max_instances": 4,
+      "max_instances": 6,
       // A deploy replaces running Containers; give a match in progress this long (seconds) to finish first.
       "rollout_active_grace_period": 5700
     },
@@ -63,7 +64,8 @@
       "image": "./devbox/Dockerfile",
       "image_build_context": "..",
       "instance_type": "standard-2",
-      "max_instances": 8,
+      // Two per match, plus slack for boxes still winding down (sleepAfter) when the next match starts.
+      "max_instances": 12,
       "rollout_active_grace_period": 5700
     },
     {
