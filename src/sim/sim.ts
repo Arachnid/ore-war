@@ -1088,7 +1088,7 @@ export class Match {
     const box: { seen: Seen[] } = { seen: [] };
     this.scans.set(inst, box);
     // A base's lists of its faction's bots and known deposits, as last asked for.
-    let fleet: OwnRow[] = [], known: Seen[] = [];
+    let fleet: OwnRow[] = [], known: Seen[] = [], foes: (Seen & { tick: number })[] = [];
     const mem = (): FactionMemory => this.memory[u.faction];
     const live = (i: number): Unit | undefined => (fleet[i]?.linked ? this.byId.get(fleet[i].id) : undefined);
     const say = (text: string): void => {
@@ -1205,6 +1205,15 @@ export class Match {
       },
       depositKind: (i) => known[i]?.kind ?? 0, depositX: (i) => known[i]?.x ?? -1, depositY: (i) => known[i]?.y ?? -1,
       depositAmount: (i) => known[i]?.hp ?? -1, depositTick: (i) => known[i]?.id ?? -1,
+      enemies: () => {
+        foes = isBot ? [] : [...mem().enemies.values()].map((e) => ({ kind: e.kind === 'base' ? KIND.BASE : KIND.BOT, id: e.id, faction: e.faction, x: e.x, y: e.y, hp: e.hp, tick: e.tick, d2: dist2(u.x, u.y, e.x, e.y) }));
+        // Bases first, then nearest first, like deposits(): the ids play no part, so mirror-image sides see mirror-image lists.
+        const order = nearestFirst(u.x, u.y, this.map);
+        foes.sort((p, q) => (q.kind - p.kind) || order({ ...p, id: 0 }, { ...q, id: 0 }) || p.id - q.id);
+        return foes.length;
+      },
+      enemyId: (i) => foes[i]?.id ?? 0, enemyFaction: (i) => foes[i]?.faction ?? -1, enemyKind: (i) => foes[i]?.kind ?? 0,
+      enemyX: (i) => foes[i]?.x ?? -1, enemyY: (i) => foes[i]?.y ?? -1, enemyHp: (i) => foes[i]?.hp ?? -1, enemyTick: (i) => foes[i]?.tick ?? -1,
       log: (ptr) => say(inst.readString(ptr).slice(0, 200)),
       logi: (tag, value) => say(`${tag}: ${value}`),
     };
