@@ -172,12 +172,12 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     await page.waitForSelector('#watch-cut', { timeout: 30_000 });
     expect(await arena(page, '[a.live, a.director]')).toEqual([null, null]);
 
-    // The gallery marks it, with a link that plays the cut.
+    // The gallery marks it, with a link to its page, which plays the cut.
     await page.goto(`${hosted.url}/matches?tests`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
     expect(await card.getAttribute('data-cut')).toBe('yes');
-    expect(await card.locator('a.cut').getAttribute('href')).toBe(cutHref);
+    expect(await card.locator('a.cut').getAttribute('href')).toBe(`/m/${id}`); // the match page, which plays the cut
     await page.screenshot({ path: join(root, 'out/hosted-commentary-gallery.png'), fullPage: true });
 
     // What the API hands out is what is kept on disk beside the replay; the files are sound and belong to the replay.
