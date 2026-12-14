@@ -291,7 +291,7 @@ export class NotesView {
       return h('span', { class: 'faction-name', ...(known ? { style: `--c:${css(known.colour)}` } : {}) }, known && h('i'), known ? known.name : `faction ${f}`);
     });
     const units = (n.units ?? []).map((u) => {
-      const b = h('button', { 'data-unit': String(u), title: 'Select this unit' }, `#${u}`);
+      const b = h('button', { 'data-unit': String(u), title: `Select this unit (#${u})` }, this.model.botName(u));
       b.addEventListener('click', () => this.ctl.select(u));
       return b;
     });

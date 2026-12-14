@@ -128,7 +128,7 @@ export class TimelineBuilder {
 
   private name(f: number | undefined): string { return this.model.factions[f ?? -1]?.name ?? 'unknown'; }
   private names(fs: number[]): string { return fs.map((f) => this.name(f)).join(' and '); }
-  private unitName(id: number): string { const k = this.model.known(id); return k ? `${k.kind === 'base' ? 'base' : k.design} #${id}` : `#${id}`; }
+  private unitName(id: number): string { const k = this.model.known(id); return k?.kind === 'bot' ? this.model.botName(id) : k ? `base #${id}` : `#${id}`; }
   /** Which faction a unit was on at a frame (a unit that died this tick is still in the previous frame). */
   private factionAt(frame: number, id: number): number | undefined {
     const ticks = this.model.replay.ticks;
