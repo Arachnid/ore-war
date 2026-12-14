@@ -25,7 +25,7 @@ import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
 import { engineFault } from './spectator';
-import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
+import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
 
@@ -232,8 +232,11 @@ export class Draft {
     for (const [what, id] of [['follows', 'follow' in s.camera ? s.camera.follow : undefined], ['selects', s.select]] as const) {
       if (id !== undefined && !onMap(id, s.from) && !onMap(id, s.speed > 0 ? s.to : s.from)) out.push(`it ${what} unit ${id}, which is not on the map at tick ${s.from}${s.speed > 0 && s.to !== s.from ? ` or tick ${s.to}` : ''} (unit_life says when it lived)`);
     }
-    const shown = playMs(s) + (s.holdMs ?? 0), all = shotMs(s);
-    if (s.narration && all > shown + 500) out.push(`its ticks${s.holdMs ? ' and hold' : ''} take ${secs(shown)} but the narration needs ${secs(all)} to read, so the last frame waits ${secs(all - shown)}`);
+    // A shot that needs longer than its ticks is slowed to fill it, so far and no further (shots.ts playSpeed).
+    const play = playMs(s), hold = s.holdMs ?? 0, all = shotMs(s), speed = playSpeed(s);
+    const moving = speed > 0 ? (play * s.speed) / speed : 0, waits = all - hold - moving;
+    if (s.narration && waits > 500) out.push(`its ticks${hold ? ' and hold' : ''} take ${secs(play + hold)} but the narration needs ${secs(all)} to read, so ${speed > 0 ? `even slowed as far as a shot is (to ${Math.round((speed / s.speed) * 100)}% of its speed) ` : ''}the last frame waits ${secs(waits)}`);
+    else if (s.narration && speed < s.speed) out.push(`the narration takes longer to read than the ticks take, so the shot plays at ${Math.round((speed / s.speed) * 100)}% of its speed`);
     return out;
   }
   private shotRow(s: Shot): string {

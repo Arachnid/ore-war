@@ -33,7 +33,7 @@ body.mode-commentary #cut-bar input { flex: 1; width: auto; }
 body.mode-commentary #cut-caption { bottom: 64px; }
 body.mode-commentary #cut-notes { bottom: 124px; }
 /* Timeline: the explorer. The cut's own pictures and words stay off the map. */
-body.mode-timeline #cut-title, body.mode-timeline #cut-caption, body.mode-timeline #cut-bar, body.mode-timeline #cut-score,
+body.mode-timeline #cut-title, body.mode-timeline #cut-caption, body.mode-timeline #cut-bar, body.mode-timeline #cut-score, body.mode-timeline #cut-eyes,
 body.mode-timeline #cut-lower, body.mode-timeline #cut-quote, body.mode-timeline #cut-callouts, body.mode-timeline #cut-notes { display: none !important; }
 
 /* On a narrow or upright screen the caption and the cut's controls go under the map, not over it. */
@@ -83,6 +83,7 @@ body.layout-small #small-hit:focus-visible { outline: 3px solid var(--accent); o
 body.layout-small #cut-caption { bottom: 56px; font-size: 14px; padding: 5px 12px; max-width: 88%; }
 body.layout-small #cut-score { top: 40px; transform: translateX(-50%) scale(0.8); transform-origin: top center; }
 body.layout-small #cut-title h1 { font-size: 24px; }
+body.layout-small #cut-eyes { display: none; } /* the small viewer's chip holds that corner */
 @media (max-width: 480px) {
   #small-open { display: none; }
   body.layout-small #cut-score { display: none; }
@@ -162,6 +163,11 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body #cut-score .hp { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; margin: 0; border-radius: 0; }
   body #cut-score .stats { flex-wrap: nowrap; flex-shrink: 0; gap: 0 6px; font-size: 11.5px; max-width: none; }
   body #cut-score .stats > :not(:nth-child(1)):not(:nth-child(4)) { display: none; }
+  /* Under the one-line scoreboard. */
+  body #cut-eyes { top: 36px; padding: 2px 10px 3px; border-top-width: 3px; max-width: 80%; }
+  body #cut-eyes.alone { top: 6px; }
+  body #cut-eyes .who { font-size: 13px; }
+  body #cut-eyes .key { display: none; }
   /* The small viewer's chip and full-screen button hold the very corners. */
   body.layout-small #cut-score { top: 40px !important; }
 }

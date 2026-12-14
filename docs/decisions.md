@@ -300,6 +300,14 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
 - **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
 
+## 2026-12-14: cuts slow a little instead of stopping; faction-view shots labelled and exact in video
+
+- **Asked (Nick):** let commentators queue a shot showing what one agent could see (fog of war); when a shot's voice lines run longer than the shot, slow it slightly rather than pause.
+- **Faction view already existed** as a shot's `view` (since the commentary milestone) but cuts rarely used it. Now: a badge on the picture says whose view it is ("As Blue saw it", with a key to the fog and grey ghosts); the commentator's prompt says what the view shows and when it earns a shot (what a side knew when it decided; same ticks as the side saw them, then the truth); the writers' room is told a shot is seen through a side's eyes. A frame-by-frame render now waits for the faction's view of each frame's own tick before taking it (`DirectorView.settle()`), so a video never shows a view held from a nearby tick; the look_at_shot preview waits the same way.
+- **Slowing, chosen:** the director slows a moving shot that is on screen longer than its ticks and hold take (`playSpeed` in `src/commentary/shots.ts`), down to two thirds of its speed (`SLOW_MAX` 1.5, matching what the writers' room was already told: "up to half as long again"); past that, the rest is held on the last frame. It is worked out from the file as it plays, so the live viewer, the frame-stepped render and parallel render parts all slow a shot the same way, and a shot's length (and so every voice cue) is unchanged.
+- **Replaced:** voicing used to rewrite each shot's `speed` to fit its lines with no limit (some live cuts play shots at 3 to 5 ticks a second). Voicing now leaves speeds alone. Cuts voiced before keep their rewritten speeds and play as they did.
+- **Also:** a shot with lines no longer counts its narration's reading time, since a shot with lines shows the lines as its caption and never the narration; that reading time was one cause of shots stopping on their last frame.
+
 ## 2026-12-13: base hit points retuned against the rush
 
 ### 400 to 600

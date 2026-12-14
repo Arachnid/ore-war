@@ -419,7 +419,9 @@ describe('the writing tools', () => {
     expect(hint).toContain('its ticks take 0.0 s but the narration needs 5.0 s to read, so the last frame waits 5.0 s');
     const moving = await good(t, 'add_shot', { from: 0, to: 1, speed: 2, holdMs: 500, camera: { follow: bot, zoom: 2 }, narration: 'n'.repeat(100) });
     expect(moving).toContain(`which is not on the map at tick 0 or tick 1`);
-    expect(moving).toContain('its ticks and hold take 1.5 s but the narration needs 5.0 s');
+    expect(moving).toContain('its ticks and hold take 1.5 s but the narration needs 5.0 s to read, so even slowed as far as a shot is (to 67% of its speed) the last frame waits 3.0 s');
+    const slowed = await good(t, 'add_shot', { from: 0, to: 79, speed: 20, camera: { fit: 'map' }, narration: 'n'.repeat(100) });
+    expect(slowed).toContain('the narration takes longer to read than the ticks take, so the shot plays at 80% of its speed');
     expect(await good(t, 'add_shot', { from: 30, to: 40, speed: 5, camera: { fit: { x: 2, y: 2, width: 6, height: 6 } }, narration: '', select: base })).toContain('region (2,2) 6x6; unit');
     expect(await good(t, 'add_shot', { from: 30, to: 40, speed: 5, camera: { x: 3, y: 5, zoom: 2 }, narration: '' })).toContain('cell (3,5) at zoom 2; 2.2 s on screen');
   });
