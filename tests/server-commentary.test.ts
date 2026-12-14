@@ -165,10 +165,10 @@ describe('runner service: a match with a commentary', () => {
     // One status as it begins and one a round (a round is about ten tool calls: this short session is one).
     const rounds = st.filter((x) => x.phase === 'commentary').map((x) => x.commentary!);
     expect(rounds.map((c) => c.round)).toEqual([0, 1]);
-    expect(rounds.map((c) => [c.notes, c.shots, c.toolCalls])).toEqual([[0, 0, 0], [2, 3, 9]]);
+    expect(rounds.map((c) => [c.notes, c.shots, c.toolCalls])).toEqual([[0, 0, 0], [2, 3, 10]]);
     expect(rounds.every((c) => c.state === 'running')).toBe(true);
     const last = st[st.length - 1];
-    expect(last).toMatchObject({ phase: 'done', result: { ticks: 200 }, commentary: { state: 'done', finished: true, hasNotes: true, hasShots: true, notes: 2, shots: 3, toolCalls: 9, round: 1, outputTokens: 400, lines: 1 } });
+    expect(last).toMatchObject({ phase: 'done', result: { ticks: 200 }, commentary: { state: 'done', finished: true, hasNotes: true, hasShots: true, notes: 2, shots: 3, toolCalls: 10, round: 1, outputTokens: 400, lines: 1 } });
     expect(last.commentary!.message).toBeUndefined();
     expect(last.commentary!.usd).toBeGreaterThan(0);
     // The commentary's spend is its own: the factions' is as it was.

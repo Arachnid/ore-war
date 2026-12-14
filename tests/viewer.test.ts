@@ -410,23 +410,50 @@ describe('viewer', () => {
     expect(await arena(`return a.scene.aimOf(987654);`)).toBeNull();
   });
 
-  it('a new bot rises out of the ground, a destroyed one flies apart, and lamps pulse', async () => {
+  it('a new bot rises out of the ground, a destroyed one flies apart in fire and smoke, and lamps pulse', async () => {
     await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
-    const at = (frame: number) => arena<{ building: number[]; pieces: number; glow: number }>(`a.controller.goTo(${frame}); return null;`)
-      .then(() => page.waitForTimeout(200)).then(() => arena<{ building: number[]; pieces: number; glow: number }>(`return a.scene.effects();`));
+    type Effects = { building: number[]; pieces: number; glow: number; fire: number; smoke: number; shake: number };
+    const at = (frame: number) => arena<Effects>(`a.controller.goTo(${frame}); return null;`)
+      .then(() => page.waitForTimeout(200)).then(() => arena<Effects>(`return a.scene.effects();`));
     const built = await arena<{ frame: number; id: number }>(`for (let f = 0; f < a.model.length; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'built'); if (e) return { frame: f, id: e.id }; }`);
     expect((await at(built.frame)).building).toContain(built.id);
     expect((await at(built.frame + 10)).building).not.toContain(built.id);
     const died = await arena<{ frame: number } | null>(`for (let f = 0; f < a.model.length - 10; f++) { const e = a.model.eventsAt(f).find((e) => e.type === 'died' && e.x !== undefined); if (e) return { frame: f }; } return null;`);
     expect(died).not.toBeNull();
-    expect((await at(died!.frame)).pieces).toBeGreaterThan(0);
+    const blown = await at(died!.frame);
+    expect(blown.pieces).toBeGreaterThan(0);
+    expect(blown.fire).toBeGreaterThan(0);
+    expect(blown.shake).toBeGreaterThan(0);
     expect((await at(died!.frame + 2)).pieces).toBeGreaterThan(0);
+    const after = await at(died!.frame + 20); // the fire is out; its smoke climbs
+    expect(after.smoke).toBeGreaterThan(0);
     // nothing flies in a frame long after every death
     const quiet = await arena<number | null>(`for (let f = 20; f < a.model.length; f++) { let near = false; for (let g = f - 9; g <= f; g++) if (a.model.eventsAt(g).some((e) => e.type === 'died')) near = true; if (!near) return f; } return null;`);
     if (quiet !== null) expect((await at(quiet)).pieces).toBe(0);
+    // no fire or smoke long after every death and every shot
+    const calm = await arena<number | null>(`for (let f = 60; f < a.model.length; f++) { let near = false; for (let g = f - 50; g <= f; g++) if (a.model.eventsAt(g).some((e) => e.type === 'died') || a.model.frame(g).shots.length || (a.model.frame(g).chops ?? []).length || a.model.frame(g).deposits.length) near = true; if (!near) return f; } return null;`);
+    if (calm !== null) expect(await at(calm)).toMatchObject({ fire: 0, smoke: 0, shake: 0 });
     const g = (await at(built.frame)).glow;
     expect(g).toBeGreaterThanOrEqual(0.75);
     expect(g).toBeLessThanOrEqual(1);
+  });
+
+  it('leaves the glow off where frames are drawn in software, and draws it when the page asks', async () => {
+    expect(await arena<boolean>(`return a.scene.bloomOn();`)).toBe(false); // the test browser draws in software
+    const glowing = await browser.newPage({ viewport: { width: 640, height: 400 } });
+    const faults: string[] = [];
+    glowing.on('pageerror', (e) => faults.push(String(e)));
+    glowing.on('console', (m) => { if (m.type() === 'error') faults.push(m.text()); });
+    await glowing.goto(`${url}?bloom=1&clock=hand`);
+    await glowing.waitForFunction(() => (window as any).__arena?.ready === true);
+    const died = await glowing.evaluate(`(() => { const a = window.__arena; for (let f = 0; f < a.model.length; f++) if (a.model.eventsAt(f).some((e) => e.type === 'died')) { a.controller.goTo(f); return f; } return 0; })()`);
+    expect(died).toBeGreaterThan(0);
+    await glowing.waitForTimeout(300);
+    expect(await glowing.evaluate(`window.__arena.scene.bloomOn()`)).toBe(true);
+    // what shines is drawn brighter with the glow on, but the lamps' pulse is reported as it is
+    expect(await glowing.evaluate(`window.__arena.scene.effects().glow`)).toBeLessThanOrEqual(1);
+    await glowing.close();
+    expect(faults).toEqual([]);
   });
 
   it('logs no errors', () => { expect(errors).toEqual([]); });

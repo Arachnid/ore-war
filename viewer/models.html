@@ -14,7 +14,6 @@
   <nav aria-label="Pages">
     <a href="/" data-route="home">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
-    <a class="button primary" href="/new" data-route="new">New match</a>
   </nav>
 </header>
 <main id="main">
@@ -23,19 +22,26 @@
     <aside>
       <p id="kicker" class="kicker"></p>
       <h1 id="name"></h1>
+      <p id="modelid" class="modelid"></p>
+      <p id="about" class="about" hidden></p>
       <p class="bigrating"><mark id="rating"></mark></p>
       <p id="spread" class="kicker"></p>
       <dl id="facts" class="facts"></dl>
     </aside>
     <div class="body">
-      <section aria-labelledby="graph-title">
+      <section id="graph-box" aria-labelledby="graph-title">
         <h2 id="graph-title" class="plain">Rating</h2>
         <div class="scroll"><svg id="graph" class="graph" role="img"></svg></div>
         <p class="note">Band: uncertainty.</p>
       </section>
-      <section aria-labelledby="history-title">
-        <h2 id="history-title" class="plain">Results</h2>
+      <section id="history-box" aria-labelledby="history-title">
+        <h2 id="history-title" class="plain">Rated results</h2>
         <ul id="history" class="results"></ul>
+      </section>
+      <section aria-labelledby="matches-title">
+        <h2 id="matches-title" class="plain">Matches</h2>
+        <ul id="matches" class="results"></ul>
+        <p id="matches-none" class="note" hidden>No matches yet.</p>
       </section>
     </div>
   </div>

@@ -103,7 +103,10 @@ export class Endpoints {
   }
 
   private async call<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const res = await this.fetcher(`${API}/${this.account}${path}`, {
+    // Called on its own, not as a method of this object: the Workers fetch throws "Illegal invocation" when its
+    // `this` is anything but the global scope.
+    const fetcher = this.fetcher;
+    const res = await fetcher(`${API}/${this.account}${path}`, {
       method, headers: { authorization: `Bearer ${this.token}`, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
     });

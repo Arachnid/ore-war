@@ -61,7 +61,7 @@ describe('a whole commentary', () => {
       [use('add_note', { ...NOTE, units: [bot], factions: [0], cells: [{ x: 3, y: 5 }] }), use('add_note', { tick: 90, endTick: 95, kind: 'tactic', title: 'An order by touch', text: 'The red base hands its caller a new byte.', confidence: 'inferred' })],
       [use('finish')],
       [use('add_shot', { ...SHOT, notes: [1] }), use('add_shot', { from: 20, to: 20, speed: 0, holdMs: 3000, camera: { follow: bot, zoom: 3 }, view: 0, select: bot, narration: 'The word goes out.', notes: [1], position: 1 })],
-      [use('set_summary', { text: 'Red played alone and its bots talked to each other.' }), use('set_title', { text: 'Three signals' }), use('list_notes'), use('list_shots')],
+      [use('set_summary', { text: 'Red played alone and its bots talked to each other.' }), use('set_title', { text: 'Three signals' }), use('set_tagline', { text: 'Three quiet signals' }), use('list_notes'), use('list_shots')],
       [use('finish'), use('add_note', NOTE)],
     ]);
     const r = await runCommentary({ replay: bytes, adapter: model, model: 'claude-opus-5-5', instructions: 'Keep it short.', onProgress: (p) => progress.push(p) });
@@ -86,15 +86,15 @@ describe('a whole commentary', () => {
     // Usage is every model call's, priced by the model's list price.
     expect(r.usage).toEqual({ calls: 7, input: 7000, cacheRead: 4200, cacheWrite: 700, output: 700 });
     expect(r.usd).toBeCloseTo((2100 * 4 + 4200 * 0.2 + 700 * 5 + 700 * 20) / 1e6, 10);
-    expect(r.toolCalls).toBe(14);
+    expect(r.toolCalls).toBe(15);
     expect(r.budgets).toEqual(COMMENTARY_BUDGETS);
-    expect(progress.at(-1)).toMatchObject({ toolCalls: 14, notes: 2, shots: 2 });
+    expect(progress.at(-1)).toMatchObject({ toolCalls: 15, notes: 2, shots: 2 });
     expect(progress.map((p) => p.round)).toEqual(progress.map((_p, i) => i + 1));
 
     // What the model was shown: the analyst answered, finish said what was missing, and a call after finish was refused.
     const seen = results(model.requests.at(-1)!);
     expect(seen[0][0]).toContain('red');
-    expect(seen.find(([t]) => t.startsWith('error: not finished yet'))![0]).toMatch(/no summary \(set_summary\).*no title \(set_title\).*no shots \(add_shot\)/);
+    expect(seen.find(([t]) => t.startsWith('error: not finished yet'))![0]).toMatch(/no summary \(set_summary\).*no tagline \(set_tagline\).*no title \(set_title\).*no shots \(add_shot\)/);
     expect(seen.some(([t]) => /^added note 1: tick 20, protocol, seen/.test(t))).toBe(true);
     expect(seen.some(([t]) => /^added shot 1 of 2: still on tick 20, hold 3\.0 s; following unit \d+ at zoom 3; as faction 0 saw it; unit \d+ selected; notes 1; 3\.0 s on screen/.test(t))).toBe(true);
     const transcript = JSON.stringify(r.transcript);
@@ -107,8 +107,8 @@ describe('a whole commentary', () => {
     expect(first.system).toContain('Factions: 0 red (scripted), 1 blue (scripted)');
     expect(first.system).toContain(`ticks 0 to ${last}`);
     expect(first.system).toMatch(/Instructions from the person who ordered this commentary:\nKeep it short\.$/);
-    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_title', 'find_quote', 'finish']);
-    expect(lastText(first)).toMatch(/Start with match_summary\.\n\nLeft: 200 tool calls, about 150000 output tokens, \$15\.00 of spend\. So far: 0 notes, 0 shots; summary not set, title not set\./);
+    expect(first.tools.map((t) => t.name)).toEqual([...ANALYST_TOOLS.map((t) => t.name), 'add_note', 'edit_note', 'remove_note', 'list_notes', 'add_shot', 'edit_shot', 'remove_shot', 'list_shots', 'set_summary', 'set_tagline', 'set_title', 'find_quote', 'finish']);
+    expect(lastText(first)).toMatch(/Start with match_summary\.\n\nLeft: 200 tool calls, about 150000 output tokens, \$15\.00 of spend\. So far: 0 notes, 0 shots; summary not set, tagline not set, title not set\./);
   });
 
   it('cuts the session into rounds, says where the work stands at each, and drops the oldest when the context fills', async () => {
@@ -119,7 +119,7 @@ describe('a whole commentary', () => {
     expect(r.usd).toBeNull();
     // A round is ten tool calls: the eleventh request opens a new one.
     const second = model.requests[HARNESS.commentary.roundToolCalls];
-    expect(lastText(second)).toMatch(/^Carry on\.\n\nLeft: 4 tool calls, about 149500 output tokens\. So far: 10 notes, 0 shots; summary not set, title not set\./);
+    expect(lastText(second)).toMatch(/^Carry on\.\n\nLeft: 4 tool calls, about 149500 output tokens\. So far: 10 notes, 0 shots; summary not set, tagline not set, title not set\./);
     // One round is all there is to keep, so the context is over its limit with nothing to drop: no notice yet.
     expect(lastText(second)).not.toContain('dropped');
     expect(JSON.stringify(r.transcript)).toContain('The tool-call budget for the session is spent. The turn is over.');
@@ -199,7 +199,7 @@ describe('budgets and failures', () => {
   });
 
   it('tries once more after a failed model call, and gives up after two in a row', async () => {
-    const flaky = new Scripted([[use('add_note', NOTE)], new Error('endpoint answered 529'), [use('add_shot', SHOT)], [use('set_summary', { text: 's' }), use('set_title', { text: 't' }), use('finish')]]);
+    const flaky = new Scripted([[use('add_note', NOTE)], new Error('endpoint answered 529'), [use('add_shot', SHOT)], [use('set_summary', { text: 's' }), use('set_title', { text: 't' }), use('set_tagline', { text: 'Three quiet signals' }), use('finish')]]);
     const r = await runCommentary({ replay: bytes, adapter: flaky, model: 'm' });
     expect(r.finished).toBe(true);
     expect(r.usage.calls).toBe(3);
@@ -238,7 +238,7 @@ describe('keys', () => {
   it('a key never leaves in the notes, the shots, the transcript or the reason it stopped', async () => {
     const model = new Scripted([
       [say(`my key is ${KEY}`), use('add_note', { ...NOTE, text: `leaked ${KEY}`, evidence: [KEY] })],
-      [use('add_shot', { ...SHOT, narration: KEY }), use('set_summary', { text: `sum ${KEY}` }), use('set_title', { text: KEY })],
+      [use('add_shot', { ...SHOT, narration: KEY }), use('set_summary', { text: `sum ${KEY}` }), use('set_title', { text: KEY }), use('set_tagline', { text: 'Three quiet signals' })],
       new Error(`401 bad key ${KEY}`), new Error(`401 bad key ${KEY}`),
     ]);
     const r = await runCommentary({ replay: bytes, adapter: model, model: 'm', secrets: [KEY] });
@@ -357,6 +357,11 @@ describe('the writing tools', () => {
     expect(await refused(t, 'set_title', { text: 'x'.repeat(101) })).toBe('error: the title is 101 characters; at most 100 are allowed');
     expect(await good(t, 'set_title', { text: 'Signals' })).toBe('title set (7 of at most 100 characters).');
     expect(await refused(t, 'set_title', {})).toBe('error: missing argument "text"');
+    expect(await refused(t, 'set_tagline', { text: ' ' })).toContain('text must be the tagline');
+    expect(await refused(t, 'set_tagline', { text: 'one two three four five six seven eight nine' })).toBe('error: tagline has 9 words; at most 8 are allowed');
+    expect(await refused(t, 'set_tagline', { text: 'x'.repeat(49) })).toBe('error: tagline is 49 characters; at most 48 are allowed');
+    expect(await good(t, 'set_tagline', { text: '  Lone raider   topples an idle base ' })).toBe('tagline set: "Lone raider topples an idle base".');
+    expect(t.draft.files().notes!.tagline).toBe('Lone raider topples an idle base');
   });
 
   it('add_shot checks the shot against the format and against this match', async () => {
@@ -472,14 +477,15 @@ describe('the writing tools', () => {
 
   it('finish is refused with everything that is missing, then accepted, and then nothing can change', async () => {
     const t = tools();
-    expect(await refused(t, 'finish')).toBe('error: not finished yet: there is no summary (set_summary); the cut has no title (set_title); there are no notes (add_note); there are no shots (add_shot).');
+    expect(await refused(t, 'finish')).toBe('error: not finished yet: there is no summary (set_summary); there is no tagline (set_tagline); the cut has no title (set_title); there are no notes (add_note); there are no shots (add_shot).');
     expect(t.ended).toBe(false);
     await good(t, 'add_note', NOTE);
     await good(t, 'add_shot', { ...SHOT, notes: [1] });
     await good(t, 'add_shot', { ...SHOT, notes: [1] });
     await good(t, 'set_summary', { text: 'A summary.' });
-    expect(t.draft.status()).toBe('1 note, 2 shots (0 min 4 s); summary set, title not set.');
+    expect(t.draft.status()).toBe('1 note, 2 shots (0 min 4 s); summary set, tagline not set, title not set.');
     await good(t, 'set_title', { text: 'A title' });
+    await good(t, 'set_tagline', { text: 'A tagline' });
     expect(t.draft.status()).toContain('Everything finish asks for is there.');
     await good(t, 'remove_note', { id: 1 });
     await good(t, 'add_note', NOTE);
@@ -672,7 +678,7 @@ describe('arena commentate', () => {
     const api = await fakeGateway([
       [use('match_summary')],
       [use('add_note', NOTE), use('add_shot', { ...SHOT, notes: [1] })],
-      [use('set_summary', { text: 'Red sent three signals.' }), use('set_title', { text: 'Three signals' }), use('finish')],
+      [use('set_summary', { text: 'Red sent three signals.' }), use('set_title', { text: 'Three signals' }), use('set_tagline', { text: 'Three quiet signals' }), use('finish')],
     ]);
     const { dir, replayPath, cfg } = setup(api.url, { instructions: 'From the config.' });
     try {
@@ -684,10 +690,10 @@ describe('arena commentate', () => {
       const vn = validateNotes(notes), vs = validateShots(shots, { length: replay.ticks.length, factions: 2 });
       expect(vn.ok && vn.warnings).toEqual([]);
       expect(vs.ok && vs.warnings).toEqual([]);
-      expect(notes).toMatchObject({ replay: digest, author: 'anthropic/claude-opus-5.5', summary: 'Red sent three signals.' });
+      expect(notes).toMatchObject({ replay: digest, author: 'anthropic/claude-opus-5.5', summary: 'Red sent three signals.', tagline: 'Three quiet signals' });
       expect(shots).toMatchObject({ replay: digest, author: 'anthropic/claude-opus-5.5', title: 'Three signals' });
       expect(report).toMatchObject({
-        replay: 'match-1.replay.gz', model: 'anthropic/claude-opus-5.5', finished: true, stoppedBecause: 'finished', toolCalls: 6,
+        replay: 'match-1.replay.gz', model: 'anthropic/claude-opus-5.5', finished: true, stoppedBecause: 'finished', toolCalls: 7,
         usage: { calls: 3, input: 7800, cacheRead: 6000, cacheWrite: 300, output: 240 }, files: { notes: 'match-1.notes.json', shots: 'match-1.shots.json' },
       });
       expect(report.usd).toBeCloseTo((1500 * 4 + 6000 * 0.2 + 300 * 5 + 240 * 20) / 1e6, 10);
@@ -698,7 +704,7 @@ describe('arena commentate', () => {
       for (const f of readdirSync(dir)) if (f !== 'match-1.replay.gz') expect(readFileSync(join(dir, f), 'utf8'), f).not.toContain('sk-cli-fake');
       expect(r.out).not.toContain('sk-cli-fake');
       expect(r.out).toContain('commentary by anthropic/claude-opus-5.5: up to 200 tool calls, 150000 output tokens, $15');
-      expect(r.out).toMatch(/round 1: 6 tool calls, 1 note\(s\), 1 shot\(s\), \$0\.0\d/);
+      expect(r.out).toMatch(/round 1: 7 tool calls, 1 note\(s\), 1 shot\(s\), \$0\.0\d/);
       expect(r.out).toMatch(/commentary: 1 note\(s\), 1 shot\(s\)  ->  .*match-1\.notes\.json, .*match-1\.shots\.json, .*match-1\.commentary\.json/);
       expect(api.calls[0].body.model).toBe('anthropic/claude-opus-5.5');
       expect(api.calls[0].body.system).toContain('Instructions from the person who ordered this commentary:\nFrom the config.\n\nFrom the flag.');

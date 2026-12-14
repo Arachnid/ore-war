@@ -5,7 +5,8 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { cannedMatches, cannedRatings, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { RULES } from '../src/config';
+import { cannedMatches, cannedPlayers, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -27,7 +28,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -41,7 +42,14 @@ beforeEach(async () => {
 afterAll(async () => { await browser?.close(); await api?.close(); });
 
 const rowsOf = (list: string) => page.locator(`${list} article.match`);
-const openForm = async () => { await page.goto(`${api.url}/new`); await page.waitForSelector('#maps input[name="map"]'); };
+/** Sets faction n's model: picked from the pulldown when it is offered there, else typed under "Other". */
+async function setModel(n: number, id: string): Promise<void> {
+  const row = faction(n), pick = row.locator('[data-f="pick"]');
+  const offered = await pick.locator(`option[value="${id}"]`).count();
+  await pick.selectOption(offered ? id : '__other');
+  if (!offered) await row.locator('[data-f="model"]').fill(id);
+}
+const openForm = async () => { await page.goto(`${api.url}/admin/new`); await page.waitForSelector('#maps input[name="map"]'); };
 const faction = (n: number) => page.locator('fieldset.faction').nth(n - 1);
 const summary = () => page.locator('#errors-list li').allInnerTexts();
 
@@ -53,6 +61,12 @@ describe('home', () => {
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
     expect(rows).toEqual(['1 claude-opus-5-5 1104 ±212 3-1-0 4', '2 claude-sonnet-5-5 1010 ±240 1-1-2 4', '3 scripted 962 ±198 0-0-2 2']);
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    // Below them the models with no rated series yet, by their tentative line, named as players; then players that
+    // have not played.
+    await page.waitForSelector('#unranked-rows tr');
+    const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 gemini-3.5-flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
@@ -85,10 +99,58 @@ describe('home', () => {
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
   });
 
+  it('plays the match of the day, muted, over its map: its video, else its cut; the map alone for less motion or no cut', async () => {
+    const id = fakeId(107);
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    // A stand-in for the viewer, so that the test says how the cut is going.
+    await page.route(/\/m\/[^/?]+\?/, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>cut</title>' }));
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#motd-play iframe');
+    const src = (await page.locator('#motd-play iframe').getAttribute('src'))!;
+    expect(src.startsWith(`/m/${id}?shots=`)).toBe(true);
+    expect(src).toContain('&notes=');
+    expect(src).not.toContain('voice=');
+    expect(src.endsWith('&play=1&record=1')).toBe(true);
+    expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/match?id=${id}`);
+    expect(Number(await page.locator('#motd-play').evaluate((e) => getComputedStyle(e).getPropertyValue('--fit')))).toBeCloseTo((await page.locator('#motd-play').evaluate((e) => e.clientWidth)) / 1280, 3);
+    // See-through until the cut is under way; the map is beneath it.
+    expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    const cut = page.frameLocator('#motd-play iframe');
+    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 1200, shot: 0, total: 9000 }; });
+    await expect.poll(() => page.locator('#motd-play').getAttribute('class')).not.toContain('waiting');
+    // A cut that cannot play is taken away, and the map stays.
+    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 0, shot: 0, total: 0, error: 'no' }; });
+    await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
+    expect(await page.locator('#motd-play > *').count()).toBe(0);
+    expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+
+    api.matches[0].commentary = { ...api.matches[0].commentary, videoUrl: `/api/matches/${id}/video.mp4` };
+    // The video is held back until the test has looked, then refused.
+    let refuse = (): void => {};
+    const held = new Promise<void>((ok) => { refuse = ok; });
+    await page.route(/video\.mp4$/, async (r) => { await held; await r.abort(); });
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#motd-play video', { state: 'attached' });
+    const video = page.locator('#motd-play video');
+    expect(await video.getAttribute('src')).toBe(`/api/matches/${id}/video.mp4`);
+    expect(await video.evaluate((v) => [(v as HTMLVideoElement).muted, (v as HTMLVideoElement).autoplay, (v as HTMLVideoElement).loop])).toEqual([true, true, true]);
+    // A video that fails is taken away, and the map stays.
+    refuse();
+    await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
+    expect(await page.locator('#motd-play').isHidden()).toBe(true);
+    expect(await page.locator('#motd-play > *').count()).toBe(0);
+  });
+
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
-    api.ratings = []; api.matches = []; api.running = [];
+    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = [];
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated series yet.');
+    expect(await page.locator('#unranked-box').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
@@ -96,7 +158,7 @@ describe('home', () => {
   });
 
   it('reports a failed load and loads again on request', async () => {
-    api.ratingsError = 'the database is asleep'; api.listError = 'no list today';
+    api.ratingsError = 'the database is asleep'; api.listError = 'no list today'; api.playersError = 'no players today';
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state [role="alert"]').innerText()).toBe('Could not load the standings. the database is asleep');
     await expect.poll(() => page.locator('#results-state [role="alert"]').innerText()).toBe('Could not load matches. no list today');
@@ -104,6 +166,9 @@ describe('home', () => {
     await page.locator('#standings-state button').click();
     await page.locator('#results-state button').click();
     await page.waitForSelector('#standings-rows tr');
+    // Without the players the ids stand in for names.
+    expect(await page.locator('#unranked-rows tr').first().innerText()).toContain('kimi-k3.1-pro');
+    api.playersError = null;
     await page.waitForSelector('#results a');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
   });
@@ -119,7 +184,9 @@ describe('a model', () => {
     expect(await page.locator('#rating').innerText()).toBe('1104');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
-    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
+    expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
+    expect(await page.locator('#about').isHidden()).toBe(true);
     expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);
     expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
     expect(await page.locator('#graph circle').count()).toBe(4);
@@ -127,8 +194,13 @@ describe('a model', () => {
     expect(await page.locator('#history a').count()).toBe(4);
     expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series?id=${fakeId(700)}`);
     expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
-    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
+    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/match?id=${fakeId(102)}`);
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
+    // Its single matches too, which are not rated: each opens its report.
+    const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v gemini-3.5-flash As red +20', 'Drew v scripted As red +20', 'Lost v scripted As red +20']);
+    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-model-desktop.png'), fullPage: true });
@@ -142,9 +214,46 @@ describe('a model', () => {
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
   });
 
-  it('says so for a model with no rated matches, for no name, and for a failed load', async () => {
+  it('an unranked model: its name and line, its tentative place and graph, its matches', async () => {
+    await page.setViewportSize({ width: 1280, height: 900 });
+    await page.goto(`${api.url}/`);
+    await page.locator('#unranked-rows a', { hasText: 'Kimi K3.1 Pro' }).click();
+    await page.waitForSelector('#matches a');
+    expect(await page.locator('#name').innerText()).toBe('Kimi K3.1 Pro');
+    expect(await page.title()).toBe('Ore War: Kimi K3.1 Pro');
+    expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
+    expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
+    expect(await page.locator('#rating').innerText()).toBe('1031');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
+    expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
+    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Tentative rating from 1011 to 1031 over 2 matches, with its uncertainty');
+    expect(await page.locator('#history-box').isHidden()).toBe(true);
+    expect(await page.locator('#matches a').count()).toBe(2);
+    expect(await page.locator('#matches a').first().innerText()).toContain('v gemini-3.5-flash');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-model-unranked-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    await page.reload();
+    await page.waitForSelector('#matches a');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-model-unranked-mobile.png'), fullPage: true });
+  });
+
+  it('a player that has not played: its name and line, and no matches yet', async () => {
+    await page.goto(`${api.url}/models?name=${encodeURIComponent('openai/gpt-6-luna')}`);
+    await expect.poll(() => page.locator('#profile').isVisible()).toBe(true);
+    expect(await page.locator('#name').innerText()).toBe('GPT-6 Luna');
+    expect(await page.locator('#kicker').innerText()).toMatch(/^unranked$/i);
+    expect(await page.locator('#rating').innerText()).toBe('–');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('no matches yet');
+    expect(await page.locator('#graph-box').isHidden()).toBe(true);
+    expect(await page.locator('#matches-none').isVisible()).toBe(true);
+  });
+
+  it('says so for an unknown model, for no name, and for a failed load', async () => {
     await page.goto(`${api.url}/models?name=${encodeURIComponent('<b>nobody</b>')}`);
-    await expect.poll(() => page.locator('#state').innerText()).toContain('No rated results for this model.');
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No such model.');
     expect(await page.locator('#profile').isHidden()).toBe(true);
     await page.goto(`${api.url}/models`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No model named.');
@@ -237,6 +346,15 @@ describe('a match report', () => {
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#stat-picks button').allTextContents()).toEqual(['Base hit points', 'Base ore', 'Base crystal', 'Bots', 'Bot value', 'Bot value destroyed']);
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Base hit points');
+    await page.getByRole('button', { name: 'Bots', exact: true }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bots by tick');
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Bots');
+    expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Bots over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#hp polyline').count()).toBe(4);
+    await page.getByRole('button', { name: 'Bot value destroyed' }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bot value destroyed by tick');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
@@ -338,61 +456,127 @@ describe('the admin fixtures desk', () => {
     expect(errors).toEqual([]);
   });
 
-  it('schedules a match from the form, and says what is wrong before asking the server', async () => {
+  it('lists finished matches to commentate, by the model picked, and still takes an id', async () => {
+    api.matches[2].commentary = { state: 'done', model: 'anthropic/claude-opus-5.5', usd: 1, error: null, notesUrl: null, shotsUrl: null };
     await open();
-    await page.locator('#schedule').click();
-    expect(await page.locator('#f-when-error').innerText()).toBe('Say when it starts.');
-    expect(await page.evaluate(() => document.activeElement?.id)).toBe('f-when');
-    expect(api.fixturePosts).toEqual([]);
-    const when = new Date(at(3, 18)), pad = (n: number) => String(n).padStart(2, '0');
-    await page.locator('#f-when').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
-    await page.locator('#f-ticks').fill('abc');
-    await page.locator('#sides input').first().fill('opus');
-    await page.locator('#schedule').click();
-    expect(await page.locator('#f-when-error').isHidden()).toBe(true);
-    expect(await page.locator('#f-ticks-error').innerText()).toContain('A whole number from');
-    expect(await page.locator('#sides-error').innerText()).toContain('the provider first');
-    await page.locator('#f-ticks').fill('3000');
-    await page.locator('#sides input').first().fill('anthropic/claude-opus-5.5');
-    await page.locator('#add-side').click();
-    await page.locator('#add-side').click();
-    expect(await page.locator('#sides input').count()).toBe(4);
-    await page.locator('#sides .side').nth(2).locator('button').click();
-    expect(await page.locator('#sides input').count()).toBe(3);
-    await page.locator('#schedule').click();
-    expect(await page.locator('#sides-error').innerText()).toBe('This map has room for 2 sides.');
-    await page.locator('#sides .side').nth(2).locator('button').click();
-    await page.locator('#f-commentary').fill('anthropic/claude-sonnet-5.5');
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#add-state').innerText()).toContain('Scheduled for');
-    expect(api.fixturePosts).toEqual([{
-      runAt: when.getTime(),
-      match: { map: 'faultline', factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'scripted' }], rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } },
-    }]);
-    expect(await page.locator('.day .fx').innerText()).toContain('claude-opus-5.5 v scripted');
-    // The server's own refusal is shown as it is.
-    api.createError = 'rules.tickCap: at most 2000';
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#add-state').innerText()).toBe('Not scheduled. rules.tickCap: at most 2000');
-    // A sign-in that runs out while the desk is open shuts it.
-    api.createError = null; api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#gate').isVisible()).toBe(true);
-    expect(await page.locator('#desk').isHidden()).toBe(true);
+    await expect.poll(() => page.locator('#finished li').count()).toBe(3);
+    const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
+    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Again$/);
+    expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    // The commentator comes from the listed models, the rest of the catalogue after them.
+    expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');
+    await page.locator('#l-pick').selectOption('openai/gpt-5.5');
+    await page.locator('#finished li').first().getByRole('button').click();
+    await expect.poll(() => page.locator('#finished li').first().innerText()).toMatch(/Started with gpt-5\.5/);
+    expect(api.commentaryPosts).toEqual([{ id: fakeId(107), model: 'openai/gpt-5.5' }]);
+    expect(await page.locator('#finished li').first().getByRole('button').isDisabled()).toBe(true);
+    // More, page by page.
+    await page.locator('#finished-more').click();
+    await expect.poll(() => page.locator('#finished li').count()).toBeGreaterThan(3);
+    // By id or link, for one the list does not show.
+    await page.locator('#late-go').click();
+    expect(await page.locator('#late-state').innerText()).toMatch(/Give the match's id/);
+    await page.locator('#l-pick').selectOption('__other');
+    await page.locator('#l-model').fill('lab/commentator');
+    await page.locator('#l-match').fill(`https://x.test/match?id=${fakeId(105)}`);
+    await page.locator('#late-go').click();
+    await expect.poll(() => page.locator('#late-state').innerText()).toMatch(/Started with commentator/);
+    expect(api.commentaryPosts[1]).toEqual({ id: fakeId(105), model: 'lab/commentator' });
+    api.createError = 'a commentary on this match is already being written';
+    await page.locator('#late-go').click();
+    await expect.poll(() => page.locator('#late-state').innerText()).toBe('Not started. a commentary on this match is already being written');
     expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-admin-desktop.png'), fullPage: true });
+  });
+
+  it('sends the admin to New match to schedule one', async () => {
+    await open();
+    expect(await page.locator('#desk a[href="/admin/new"]').innerText()).toBe('Schedule a match');
+    expect(await page.locator('#add').count()).toBe(0);
   });
 });
 
-describe('the admin endpoint editor', () => {
+describe('the admin models page', () => {
   async function open(): Promise<void> {
-    await page.goto(`${api.url}/admin-endpoints`);
+    await page.goto(`${api.url}/admin/models`);
     await page.waitForSelector('#desk:not([hidden])');
   }
+
+  it('lists every model that can play, catalogue and custom, and says which cannot play now', async () => {
+    api.endpoints = [{ slug: 'lab', name: 'Lab box', baseUrl: 'https://lab.example/v1', enabled: false, hasKey: false, created: 1 }];
+    await open();
+    await expect.poll(() => page.locator('#m-rows tr').count()).toBe(5);
+    const rows = (await page.locator('#m-rows tr').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(rows[0]).toMatch(/^Claude Opus 5\.5 anthropic\/claude-opus-5\.5 Frontier Catalogue On/);
+    expect(rows[3]).toMatch(/GLM 5\.3 z-ai\/glm-5\.3 OpenCode cannot drive it yet Mid Catalogue Off/);
+    // A custom model plays through its endpoint, and not while that endpoint is off.
+    await expect.poll(async () => (await page.locator('#m-rows tr').nth(4).innerText()).replace(/\s+/g, ' ')).toMatch(/Llama 4 \(lab\) custom-lab\/llama-4 Cheap Lab box Endpoint lab off/);
+    expect(await page.locator('#m-rows tr').nth(4).getAttribute('class')).toBe('off');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-models-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-models-mobile.png'), fullPage: true });
+  });
+
+  it('adds a catalogue model, guessing its name and maker, then changes, turns off and deletes it', async () => {
+    await open();
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-model-error').innerText()).toContain('provider first');
+    await page.locator('#p-model').fill('anthropic/claude-opus-5.5');
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-model-error').innerText()).toBe('That model is already listed.');
+    await page.locator('#p-model').fill('deepseek/deepseek-v4');
+    expect(await page.locator('#p-label').inputValue()).toBe('Deepseek V4');
+    expect(await page.locator('#p-vendor').inputValue()).toBe('DeepSeek');
+    await page.locator('#p-label').fill('DeepSeek V4');
+    await page.locator('#p-tier').selectOption('mid');
+    await page.locator('#p-save').click();
+    await expect.poll(() => page.locator('#p-save-state').innerText()).toBe('Saved DeepSeek V4.');
+    expect(api.players.at(-1)).toMatchObject({ model: 'deepseek/deepseek-v4', label: 'DeepSeek V4', vendor: 'DeepSeek', tier: 'mid', enabled: true, note: null });
+    const row = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]');
+    await row.getByRole('button', { name: 'Change DeepSeek V4' }).click();
+    expect(await page.locator('#p-model').getAttribute('readonly')).not.toBeNull();
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-save-state').innerText()).toBe('Nothing changed.');
+    await page.locator('#p-note').fill('trial');
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.at(-1)?.note).toBe('trial');
+    await row.getByRole('button', { name: 'Turn off DeepSeek V4' }).click();
+    await expect.poll(() => api.players.at(-1)?.enabled).toBe(false);
+    const del = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]').getByRole('button', { name: 'Delete DeepSeek V4' });
+    await del.click();
+    expect(await del.innerText()).toBe('Delete for good');
+    await del.click();
+    await expect.poll(() => page.locator('#m-rows tr').count()).toBe(5);
+    expect(errors).toEqual([]);
+  });
+
+  it('adds a model on an endpoint from the endpoint\'s row', async () => {
+    api.endpoints = [{ slug: 'vllm', name: 'vLLM box', baseUrl: 'https://vllm.example.net/v1', enabled: true, hasKey: false, created: 2 }];
+    await open();
+    await page.getByRole('button', { name: 'Add a model on vLLM box' }).click();
+    expect(await page.locator('#p-model').inputValue()).toBe('custom-vllm/');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('p-model');
+    await page.locator('#p-model').pressSequentially('qwen-4');
+    expect(await page.locator('#p-label').inputValue()).toBe('Qwen 4');
+    expect(await page.locator('#p-vendor').inputValue()).toBe('vLLM box');
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.some((p) => p.model === 'custom-vllm/qwen-4')).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  it('sends the old endpoint editor address here', async () => {
+    await page.goto(`${api.url}/admin-endpoints`);
+    await page.waitForSelector('#desk:not([hidden])');
+    expect(new URL(page.url()).pathname).toBe('/admin/models');
+  });
 
   it('adds an endpoint with a key it never shows again, and checks the form first', async () => {
     await open();
     expect(await page.locator('#state').innerText()).toBe('No endpoints yet.');
-    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Endpoints');
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Models');
     await page.locator('#save').click();
     expect(await page.locator('#e-name-error').innerText()).toBe('Give it a name.');
     expect(await page.locator('#e-base-error').isVisible()).toBe(true);
@@ -474,13 +658,14 @@ describe('gallery', () => {
     expect(await rowsOf('#matches').nth(2).locator('.place').allInnerTexts()).toEqual(['2nd=', '4th', '1st', '2nd=']);
     expect(await rowsOf('#matches').nth(2).locator('.model').allInnerTexts()).toEqual(['claude-opus-5-5', 'scripted', 'claude-sonnet-5-5', 'scripted']);
     expect(await page.locator('#state').isHidden()).toBe(true);
-    expect(await page.locator('#top a.primary').getAttribute('href')).toBe('/new');
+    // Starting a match is the admin's: the public pages do not offer it.
+    expect(await page.locator('#top a.primary').count()).toBe(0);
     await page.screenshot({ path: join(root, 'out/app-gallery-desktop.png'), fullPage: true });
   });
 
   it('marks a match that has a cut, links to it, and shows the commentator\'s name as text', async () => {
     const id = fakeId(107), evil = '<img src=x onerror="window.__xss=1">';
-    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`, tagline: `Lone raider ${evil}` };
     api.matches[1].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 0.4, error: 'the tool-call budget ran out; what was written is kept', notesUrl: `/api/matches/${fakeId(106)}/notes`, shotsUrl: null };
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
@@ -490,6 +675,9 @@ describe('gallery', () => {
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
     expect(await first.locator('.status.cut').innerText()).toBe('Has a cut');
+    // The commentary's tagline, as text.
+    expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
+    expect(await page.locator('#matches .tagline').count()).toBe(1);
     expect(await first.locator('.status.cut').getAttribute('title')).toBe(`A commentary by ${evil}`);
     expect(await first.locator('a.cut').innerText()).toBe('Watch the cut');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
@@ -543,16 +731,13 @@ describe('gallery', () => {
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
   });
 
-  it('has an empty state that leads to a new match', async () => {
+  it('has an empty state', async () => {
     api.matches = []; api.running = [];
     await page.goto(`${api.url}/matches`);
-    await page.waitForSelector('#state a');
-    expect(await page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
+    await expect.poll(() => page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
     expect(await rowsOf('#matches').count()).toBe(0);
     expect(await page.locator('#more').isHidden()).toBe(true);
-    await page.locator('#state a').click();
-    await page.waitForURL(`${api.url}/new`);
-    expect(await page.locator('h1').innerText()).toBe('New match');
+    expect(await page.locator('#state a').count()).toBe(0);
   });
 
   it('has an error state that can be retried', async () => {
@@ -579,7 +764,7 @@ describe('gallery', () => {
 describe('new match form', () => {
   it('shows every map with a drawn preview and its facts', async () => {
     await openForm();
-    expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four']);
+    expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four', 'Random']);
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
     const card = page.locator('#maps label.map').first();
     expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Crystal [\d,]+ in \d+ deposits/);
@@ -617,22 +802,29 @@ describe('new match form', () => {
   it('shows only the inputs that apply to each kind of player', async () => {
     await openForm();
     const f = faction(2);
-    for (const key of ['model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isHidden(), key).toBe(true);
+    for (const key of ['pick', 'model', 'vision']) expect(await f.locator(`[data-f="${key}"]`).isHidden(), key).toBe(true);
     await f.locator('[data-f="adapter"]').selectOption('devbox');
+    expect(await f.locator('[data-f="pick"]').isVisible()).toBe(true);
+    // The models listed on the Models page that can play now, by tier; a typed id under "Other".
+    expect(await f.locator('[data-f="pick"] optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Frontier', 'Mid']);
+    expect(await f.locator('[data-f="pick"] option').allInnerTexts()).toEqual(['Claude Opus 5.5 (anthropic/claude-opus-5.5)', 'GPT-5.5 (openai/gpt-5.5)', 'Claude Sonnet 5.5 (anthropic/claude-sonnet-5.5)', 'Other: type its id']);
+    expect(await f.locator('[data-f="model"]').isHidden()).toBe(true);
+    await f.locator('[data-f="pick"]').selectOption('__other');
     expect(await f.locator('[data-f="model"]').isVisible()).toBe(true);
+    await f.locator('[data-f="pick"]').selectOption('anthropic/claude-sonnet-5.5');
     expect(await f.locator('[data-f="vision"]').isHidden()).toBe(true); // a dev box reads files, not map images
     expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
     // no model key or code is asked for anywhere: the site's gateway pays, and the admin is signed in by Cloudflare Access
     expect(await page.locator('input[type="password"]').count()).toBe(0);
-    expect(await page.locator('#key-note').innerText()).toMatch(/paid for from its credits/);
+    expect(await page.locator('#key-note').innerText()).toMatch(/paid from this site's AI Gateway credits/);
   });
 
   it('explains what is wrong, by field, and sends nothing', async () => {
     await openForm();
-    await faction(1).locator('[data-f="model"]').fill('');
+    await setModel(1, '');
     await faction(2).locator('[data-f="name"]').fill('red');
     await faction(2).locator('[data-f="adapter"]').selectOption('devbox');
-    await faction(2).locator('[data-f="model"]').fill('gpt-x');
+    await setModel(2, 'gpt-x');
     await page.locator('#tick-cap').fill('9001');
     await page.locator('#spend-cap').fill('0');
     await page.locator('#seed').fill('abc');
@@ -666,7 +858,7 @@ describe('new match form', () => {
   it('updates the cost note as the form changes', async () => {
     await openForm();
     const note = () => page.locator('#estimate').innerText();
-    expect(await note()).toMatch(/30 wake-ups[\s\S]*anthropic\/claude-sonnet-5\.5: at most about \$4\.20 of output/);
+    expect(await note()).toMatch(/40 wake-ups[\s\S]*anthropic\/claude-sonnet-5\.5: at most about \$5\.40 of output/);
     await page.locator('#tick-cap').fill('9000');
     expect(await note()).toMatch(/90 wake-ups[\s\S]*\$11\.40/);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
@@ -678,9 +870,9 @@ describe('new match form', () => {
     await openForm();
     await page.locator('#maps input[value="ridge-four"]').check();
     await page.locator('#add-faction').click();
-    await faction(1).locator('[data-f="model"]').fill('anthropic/claude-opus-5.5');
+    await setModel(1, 'anthropic/claude-opus-5.5');
     await faction(3).locator('[data-f="adapter"]').selectOption('devbox');
-    await faction(3).locator('[data-f="model"]').fill('openai/gpt-x');
+    await setModel(3, 'openai/gpt-x');
     await page.locator('#tick-cap').fill('6000');
     await page.locator('#spend-cap').fill('7.5');
     await page.locator('#seed').fill('42');
@@ -707,7 +899,7 @@ describe('new match form', () => {
     // the stop token is kept for this tab, under the match's id
     expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
 
-    expect(page.url()).toBe(`${api.url}/new`);
+    expect(page.url()).toBe(`${api.url}/admin/new`);
     await page.screenshot({ path: join(root, 'out/app-new-started.png'), fullPage: true });
 
     // the helper the watch page will use works with what was kept: the token stops the match
@@ -747,8 +939,11 @@ describe('new match form', () => {
     await page.keyboard.press('ArrowRight'); // radios: arrows move the choice
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('highlands');
     await page.keyboard.press('Tab');
+    // The random map's options come next, then the factions.
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('r-sides');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
     expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.f)).toBe('name');
-    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="model"]']) {
+    for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="pick"]', '#c-pick']) {
       expect(await page.locator(sel).first().evaluate((el) => { const id = el.id; return !!id && !!document.querySelector(`label[for="${id}"]`); }), sel).toBe(true);
     }
   });
@@ -767,12 +962,16 @@ describe('new match form', () => {
     expect(await page.locator('#commentary-fields').isHidden()).toBe(true);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
     await page.locator('#commentary-on').check();
-    for (const id of ['c-model', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    for (const id of ['c-pick', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    expect(await page.locator('#c-model').isHidden()).toBe(true);
+    // Any catalogue model can write it: the listed ones first, then the rest.
+    expect(await page.locator('#c-pick optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Frontier', 'Mid', 'Other catalogue models']);
     expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
     expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
     expect(await page.locator('#estimate').innerText()).toMatch(/The commentary is counted apart from the match: one session of at most 200 tool calls/);
 
     // What is wrong with it, by field.
+    await page.locator('#c-pick').selectOption('__other');
     await page.locator('#c-model').fill('');
     await page.locator('#c-max-usd').fill('16');
     await page.locator('#start').click();
@@ -791,32 +990,54 @@ describe('new match form', () => {
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts).toEqual([{
-      map: 'faultline', rules: { tickCap: 3000 }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
+      map: 'faultline', rules: { tickCap: RULES.tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
       commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
     }]);
   });
 
-  it('sends a match that spends AI credits as the admin, and says to sign in when Access has not', async () => {
+  it('plays on a random map, made and shown from its options before it starts', async () => {
     await openForm();
-    // The form opens with a model faction: it is the admin's to start, and the form says so.
-    expect(await page.locator('#access-field').isVisible()).toBe(true);
-    expect(await page.locator('#access-hint').innerText()).toMatch(/only its admin can start one\. Sign in at the admin page first/);
-    expect(await page.locator('#access-hint a').getAttribute('href')).toBe('/admin');
+    const card = page.locator('label.map.random');
+    expect(await card.locator('.pic').innerText()).toMatch(/Choose it to see it/);
+    await card.locator('input[type="radio"]').check();
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toMatch(/^random-2p-\d+$/);
+    expect(await card.locator('canvas').count()).toBe(1);
+    await page.locator('#r-sides').selectOption('3');
+    await expect.poll(() => page.locator('#r-style option[value="mirror"]').evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true);
+    await page.locator('#r-style').selectOption('caves');
+    await page.locator('#r-biome').selectOption('frost');
+    await page.locator('#r-seed').fill('17');
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toBe('random-3p-17-frost-caves');
+    expect(await card.locator('dl').innerText()).toMatch(/up to 3/);
+    await page.locator('#add-faction').click();
+    expect(await page.locator('#factions-note').innerText()).toMatch(/3 of up to 3 factions on random-3p-17-frost-caves/);
+    // A seed that will not do says so in the card, and the match cannot start on it.
+    await page.locator('#r-seed').fill('x');
+    await expect.poll(() => card.locator('.pic').innerText(), { timeout: 20_000 }).toMatch(/whole number/);
+    await page.locator('#start').click();
+    expect((await summary()).join(' ')).toMatch(/Choose a map/);
+    await page.locator('#r-new').click();
+    expect(await page.locator('#r-seed').inputValue()).toMatch(/^\d+$/);
+    await page.locator('#r-seed').fill('17');
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toBe('random-3p-17-frost-caves');
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.paths).toEqual(['/api/admin/matches']);
+    expect(api.posts[0].map).toBe('random-3p-17-frost-caves');
+    expect(api.posts[0].factions).toHaveLength(3);
+    expect(errors).toEqual([]);
+  });
 
-    // Scripted factions only: nothing to pay for, so it goes to the open address.
+  it('sends every match as the admin, and says to sign in when Access has not', async () => {
+    await openForm();
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('New match');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    // Scripted factions too: the page is the admin's.
     await openForm();
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
-    expect(await page.locator('#access-field').isHidden()).toBe(true);
-    await page.locator('#commentary-on').check();
-    expect(await page.locator('#access-field').isVisible()).toBe(true);
-    await page.locator('#commentary-on').uncheck();
-    expect(await page.locator('#access-field').isHidden()).toBe(true);
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.paths).toEqual(['/api/admin/matches', '/api/matches']);
+    expect(api.paths).toEqual(['/api/admin/matches', '/api/admin/matches']);
 
     // Not signed in: Access sends the request to its sign-in page, and the form says what to do.
     await openForm();
@@ -827,6 +1048,31 @@ describe('new match form', () => {
       expect((await summary()).join(' ')).toMatch(/The match was not started\. Only the admin can do this\. Sign in at \/admin first/);
       expect(api.paths).toHaveLength(2);
     } finally { api.signedOut = false; }
+  });
+
+  it('schedules the match instead, at a time it checks first, and it joins the fixtures', async () => {
+    await openForm();
+    expect(await page.locator('#when-fields').isHidden()).toBe(true);
+    expect(await page.locator('#start').innerText()).toBe('Start the match');
+    await page.locator('#when-later').check();
+    expect(await page.locator('#start').innerText()).toBe('Schedule the match');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('when-at');
+    await page.locator('#start').click();
+    expect(await page.locator('#when-at-error').innerText()).toBe('Say when it starts.');
+    expect(api.fixturePosts).toEqual([]);
+    const when = new Date(Date.now() + 2 * 86_400_000), pad = (n: number) => String(n).padStart(2, '0');
+    when.setHours(18, 0, 0, 0);
+    await page.locator('#when-at').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
+    await page.locator('#start').click();
+    await page.waitForSelector('#scheduled:not([hidden])');
+    expect(await page.locator('#scheduled-text').innerText()).toMatch(/^It starts /);
+    expect(api.posts).toEqual([]);
+    expect(api.fixturePosts).toHaveLength(1);
+    expect(api.fixturePosts[0].runAt).toBe(when.getTime());
+    expect(api.fixturePosts[0].match).toMatchObject({ map: 'faultline', factions: [{ name: 'red', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
+    await page.locator('#scheduled a.primary').click();
+    await page.waitForSelector('#desk:not([hidden])');
+    expect(await page.locator('.day .fx').count()).toBe(1);
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

@@ -1,9 +1,9 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, type MatchRatingsPage, type RatedMatch, type Ratings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
-import { playersApi } from './players';
+import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
@@ -11,7 +11,7 @@ import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
 import { CLIP } from './studio';
-import { MATCH_ID as ID, pagePath } from './routes';
+import { MATCH_ID as ID, MOVED, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
@@ -19,7 +19,7 @@ interface Row {
   map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
-  notes_key: string | null; shots_key: string | null;
+  notes_key: string | null; shots_key: string | null; tagline?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
 }
@@ -57,7 +57,7 @@ function infoOf(row: Row): MatchInfo {
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
     commentary: row.commentary === 'none' ? null
-      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key,
+      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
         video: row.video ?? 'none', videoError: row.video_error ?? null, videoKey: row.video_key ?? null }),
   };
@@ -270,19 +270,19 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   return json(body);
 }
 
-/** The ratings, worked out afresh from the rated matches: a few numbers per match, so thousands of rows are quick.
+/** The ratings, worked out afresh from the matches and series: a few numbers per match, so thousands of rows are
+ *  quick. The rated table counts series only; the tentative one adds every finished public match (tentativeCounts).
  *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
-async function ratings(env: Env): Promise<Ratings> {
-  const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string } & SeriesRow>([
-    env.DB.prepare("SELECT id, finished, factions FROM matches WHERE rated = 1 AND status = 'done' ORDER BY finished, id"),
+async function ratings(env: Env): Promise<Standings> {
+  const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string; public: number; rated: number } & SeriesRow>([
+    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
     env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
   ]);
-  return rateAll([
-    // Rows marked rated before single matches stopped counting are passed over, not rewritten.
-    ...(RATE_SINGLE_MATCHES ? matches.results : []).map((row): RatedMatch => ({ id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] })),
-    // A series counts from the moment it was added, each of its rated pairs as one result.
-    ...series.results.flatMap((row) => seriesMatches(row.id, row.created, JSON.parse(row.summary) as SeriesSummary)),
-  ]);
+  const singles = matches.results.map((row) => ({ row, m: { id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] } satisfies RatedMatch }));
+  const pairs = series.results.flatMap((row) => seriesMatches(row.id, row.created, JSON.parse(row.summary) as SeriesSummary));
+  const s = standingsOf(singles.filter(({ row, m }) => tentativeCounts({ status: 'done', public: row.public === 1, factions: m.factions })).map(({ m }) => m), pairs);
+  // Rows marked rated before single matches stopped counting are passed over, not rewritten.
+  return RATE_SINGLE_MATCHES ? { ...s, rated: rateAll([...singles.filter(({ row }) => row.rated === 1).map(({ m }) => m), ...pairs]) } : s;
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
 
@@ -292,15 +292,16 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
   if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
-  const found = modelRatingPage(await ratings(env), name);
-  return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no rated matches for this model');
+  const [s, player] = await Promise.all([ratings(env), playerFor(env, name)]);
+  const found = modelRatingPage(s, name, player);
+  return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no matches for this model');
 }
 
 async function matchRatings(env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
   if (!RATE_SINGLE_MATCHES || row.rated !== 1 || row.status !== 'done') return json(matchRatingsPage({ table: [], changes: [] }, id));
-  return json(matchRatingsPage(await ratings(env), id), 200, RATINGS_CACHE);
+  return json(matchRatingsPage((await ratings(env)).rated, id), 200, RATINGS_CACHE);
 }
 
 // ---- Rated series (src/server/series.ts) ----
@@ -355,7 +356,7 @@ async function seriesApi(request: Request, env: Env, path: string): Promise<Resp
   if (!row) return fail(404, 'no such series');
   if (method !== 'GET') return fail(405, action === undefined && method === 'DELETE' ? `a series is removed by the admin, at ${ADMIN_SERIES_PATH}/${id}` : 'method not allowed', { allow: 'GET' });
   if (action === undefined) return json(seriesInfo(row), 200, RATINGS_CACHE);
-  if (action === '/ratings') return json(seriesRatingsPage(await ratings(env), id) satisfies MatchRatingsPage, 200, RATINGS_CACHE);
+  if (action === '/ratings') return json(seriesRatingsPage((await ratings(env)).rated, id) satisfies MatchRatingsPage, 200, RATINGS_CACHE);
   if (action === '/file') {
     const file = await env.REPLAYS.get(seriesKey(id));
     return file ? new Response(file.body, { headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=3600' } }) : fail(404, 'the file is gone');
@@ -450,6 +451,7 @@ function page(request: Request, env: Env, path: string): Promise<Response> | Res
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
+  if (MOVED[path]) return Response.redirect(new URL(MOVED[path], url).href, 301);
   // The assets serve index.html at `/` (and redirect `/index.html` there), home.html at `/home`, and the other
   // pages under their own names (`/matches`, `/new`).
   const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/home');

@@ -87,12 +87,13 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     const w = await watchedPage(context), page = w.page;
     let posted = '';
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
-    await page.goto(`${hosted.url}/new`);
+    await page.goto(`${hosted.url}/admin/new`);
     await page.waitForSelector('#maps input[name="map"]');
     await page.locator('fieldset.faction').first().locator('[data-f="adapter"]').selectOption('scripted');
     await page.locator('#maps input[value="faultline"]').check();
     await page.locator('#tick-cap').fill('300');
     await page.locator('#commentary-on').check();
+    await page.locator('#c-pick').selectOption('__other');
     await page.locator('#c-model').fill('lab/stand-in-commentator');
     await page.locator('#c-max-usd').fill('3');
     await page.screenshot({ path: join(root, 'out/hosted-commentary-form.png'), fullPage: true });

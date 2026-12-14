@@ -6,7 +6,7 @@
 // acting only through the controller. While the cut is paused the explorer is the viewer's own again.
 // A shots file is written by a model: its title and narration go on the page as text, never as HTML.
 // The elements and their styles are made here, so the page itself does not change.
-import { replayDigest } from '../../src/commentary/digest';
+import { replayNames } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
@@ -301,8 +301,8 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
     // In this order, so that a file for another replay is called that, and not faulted for ticks this replay lacks.
     const loose = validateShots(input);
     if (!loose.ok) return refuse(message, 'This shots file cannot be played:', loose.errors, record);
-    const digest = await replayDigest(bytes);
-    if (loose.file.replay !== digest) return refuse(message, 'This shots file was made for another replay.', [`It names replay ${loose.file.replay.slice(0, 16)}…; this one is ${digest.slice(0, 16)}….`], record);
+    const names = await replayNames(bytes);
+    if (!names.includes(loose.file.replay)) return refuse(message, 'This shots file was made for another replay.', [`It names replay ${loose.file.replay.slice(0, 16)}…; this one is ${names[0]!.slice(0, 16)}….`], record);
     const strict = validateShots(input, { length: host.model.length, factions: host.model.factions.length });
     if (!strict.ok) return refuse(message, 'This shots file cannot be played:', strict.errors, record);
     file = strict.file;

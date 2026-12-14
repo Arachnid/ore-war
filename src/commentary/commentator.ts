@@ -94,6 +94,7 @@ export class Draft {
   notes: Note[] = [];
   shots: Shot[] = [];
   summary = '';
+  tagline = '';
   title = '';
   finished = false;
   /** Set when the commentator can see: then every shot must be looked at, as it stands, before finish. */
@@ -112,7 +113,7 @@ export class Draft {
 
   private get map() { return this.replay.header.map; }
   private get factions(): string { return this.replay.header.factions.map((f, i) => `${i} ${clip(f.name, 40)}`).join(', '); }
-  notesFile(notes: Note[] = this.notes, summary: string = this.summary): unknown { return { version: 1, replay: this.digest, author: this.author, summary, notes }; }
+  notesFile(notes: Note[] = this.notes, summary: string = this.summary, tagline: string = this.tagline): unknown { return { version: 1, replay: this.digest, author: this.author, summary, ...(tagline.trim() ? { tagline } : {}), notes }; }
   shotsFile(shots: Shot[] = this.shots, title: string = this.title): unknown { return { version: 1, replay: this.digest, author: this.author, title, shots }; }
   /** The length of the cut as it stands, title card included. */
   get cutMs(): number { return cutMs(this.shotsFile() as ShotsFile); }
@@ -186,6 +187,13 @@ export class Draft {
     if (!r.ok) return bad(r.errors.join('; '));
     this.summary = a.text;
     return ok(`summary set (${[...a.text].length} of at most ${NOTES_LIMITS.summary} characters).`);
+  }
+  setTagline(a: Args): ToolAnswer {
+    if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the tagline: the match in a few words');
+    const r = validateNotes(this.notesFile(this.notes, this.summary, a.text));
+    if (!r.ok) return bad(r.errors.join('; '));
+    this.tagline = r.file.tagline ?? '';
+    return ok(`tagline set: "${this.tagline}".`);
   }
 
   // ---------- shots ----------
@@ -328,6 +336,7 @@ export class Draft {
   missing(): string[] {
     const out: string[] = [];
     if (!this.summary.trim()) out.push('there is no summary (set_summary)');
+    if (!this.tagline.trim()) out.push('there is no tagline (set_tagline)');
     if (!this.title.trim()) out.push('the cut has no title (set_title)');
     if (!this.notes.length) out.push('there are no notes (add_note)');
     if (!this.shots.length) out.push('there are no shots (add_shot)');
@@ -348,7 +357,7 @@ export class Draft {
   /** One line on where the work stands, for the start of a round. */
   status(): string {
     const m = this.missing();
-    return `${plural(this.notes.length, 'note')}, ${plural(this.shots.length, 'shot')}${this.shots.length ? ` (${minutes(this.cutMs)})` : ''}; summary ${this.summary.trim() ? 'set' : 'not set'}, title ${this.title.trim() ? 'set' : 'not set'}.` + (m.length ? '' : ' Everything finish asks for is there.');
+    return `${plural(this.notes.length, 'note')}, ${plural(this.shots.length, 'shot')}${this.shots.length ? ` (${minutes(this.cutMs)})` : ''}; summary ${this.summary.trim() ? 'set' : 'not set'}, tagline ${this.tagline.trim() ? 'set' : 'not set'}, title ${this.title.trim() ? 'set' : 'not set'}.` + (m.length ? '' : ' Everything finish asks for is there.');
   }
 
   /**
@@ -356,7 +365,7 @@ export class Draft {
    * exist are left out, so that unfinished work is still a pair of files that agree. Null: nothing to put in one.
    */
   files(): { notes: NotesFile | null; shots: ShotsFile | null } {
-    const n = this.notes.length || this.summary.trim() ? validateNotes(this.notesFile()) : null;
+    const n = this.notes.length || this.summary.trim() || this.tagline.trim() ? validateNotes(this.notesFile()) : null;
     const ids = new Set(this.notes.map((x) => x.id));
     const kept = this.shots.map((s) => { const { notes, ...rest } = s; const live = (notes ?? []).filter((id) => ids.has(id)); return live.length ? { ...rest, notes: live } : rest; });
     const s = kept.length ? validateShots(this.shotsFile(kept), { length: this.replay.ticks.length, factions: this.replay.header.factions.length }) : null;
@@ -423,10 +432,11 @@ export const DRAFT_TOOLS: DraftTool[] = [
   { name: 'remove_shot', description: 'Take a shot out of the cut by its number.', schema: obj({ shot: SHOT_NUMBER }, ['shot']), run: (d, a) => d.removeShot(a) },
   { name: 'list_shots', description: 'The cut so far in playing order: when each shot starts and ends, how long it lasts, what it shows, and the total. With a shot number: that shot in full.', schema: obj({ shot: SHOT_NUMBER }), run: (d, a) => d.listShots(a) },
   { name: 'set_summary', description: `Set the summary of the notes: the match in a paragraph, at most ${NOTES_LIMITS.summary} characters. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setSummary(a) },
+  { name: 'set_tagline', description: `Set the tagline: the match in a few words (at most ${NOTES_LIMITS.taglineWords} words, ${NOTES_LIMITS.tagline} characters), shown beside it in lists of matches. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setTagline(a) },
   { name: 'set_title', description: `Set the title of the cut, shown as a card before the first shot. At most ${SHOT_LIMITS.title} characters. Replaces any earlier one.`, schema: obj({ text: { type: 'string' } }, ['text']), run: (d, a) => d.setTitle(a) },
   { name: 'find_quote', description: `Passages a faction wrote (its agent's reasoning and replies, notes, messages, and its programs' source) with all the given words in them, each with where it is from: for a quote card, which must quote the record exactly.`,
     schema: obj({ faction: described(INT, 'The faction.'), words: { type: 'array', items: { type: 'string' }, description: 'Words every passage must contain (any case).' } }, ['faction', 'words']), run: (d, a) => d.findQuote(a) },
-  { name: 'finish', description: 'Hand in the notes and the cut. Refused, with what is missing, until there is a summary, a title, at least one note and one shot, and every note a shot names exists. Ends the session.', schema: obj({}), run: (d) => d.finish() },
+  { name: 'finish', description: 'Hand in the notes and the cut. Refused, with what is missing, until there is a summary, a tagline, a title, at least one note and one shot, and every note a shot names exists. Ends the session.', schema: obj({}), run: (d) => d.finish() },
 ];
 
 /** Seeing a shot: only for a commentator that can see. */

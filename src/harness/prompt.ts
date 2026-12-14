@@ -19,6 +19,8 @@ export interface PromptOptions {
   oneShot?: boolean;
   /** simulate_match is offered in the match too (a dev box), within one session's runs for the whole match. */
   simulate?: boolean;
+  /** Designs, looks and livery come from the faction's repository (a dev box): orewar.json is the record. */
+  repo?: boolean;
 }
 
 // The levels a new design may have. The antenna's levels above `top`, and its ranges, are only for older replays.
@@ -60,7 +62,7 @@ export function tick(): void {
 }`;
 
 /** How an agent gives its units and base a look. Kept close to the brief of the model trial (docs/graphics-trial), which models followed at the first attempt. */
-export const LOOKS = `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
+export const looks = (repo = false): string => `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
 
 A look is a small block model seen from above, written as two grids of the LEFT half only (the game mirrors it):
 - colour: ${LOOK.hull.rows} strings of exactly ${LOOK.hull.half} characters. Row 0 is the front (the way the bot faces), the last row the rear. Character 0 is the far left edge; the last character is the column next to the centre line.
@@ -81,12 +83,16 @@ You model everything yourself (a cargo bin is a lowered area of D and O inside h
   turret: { colour: [...], height: [...], pivot_row: n, mount_row: m }
 Its rows are exactly ${LOOK.turret.half} characters (${LOOK.turret.half * 2} cells wide after mirroring), ${LOOK.turret.minRows} to ${LOOK.turret.maxRows} of them, heights 0 to ${LOOK.turret.maxH}. Row 0 is the muzzle; the barrel points to the front. pivot_row is the turret row it turns about; mount_row is the hull row (0..${LOOK.hull.rows - 1}) it sits above. A barrel away from the centre line becomes two barrels.
 
-Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
+${repo
+  ? `Your looks live in orewar.json, like the rest of your designs. A design's look is its entry's "look": { "colour": [...], "height": [...], "turret": { "colour": [...], "height": [...], "pivot_row": n, "mount_row": m } } (turret only with a weapon). save_design reads it from the commit with the rest of the design, and its answer includes a picture of the look. A design saved with no "look" gets the plain default, whatever look it had before. Your faction's colours are orewar.json's "livery": { "primary": "#rrggbb", "accent": "#rrggbb" }, and your base's look is its "baseLook": the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. Commit them and run set_livery to apply them (it shows a picture of the base); a new match starts with what is on main. set_look and edit_design change nothing that lasts in a repository, so edit orewar.json instead.`
+  : `Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret.`} A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
 
 Syntax only (a deliberately dull crate; do not imitate it):
   colour: ["........","........","........","........","....DPPP","....DPPP","....DPTT","....DPTT","....DPPP","....DPPP","....DPGG","........","........","........","........","........"]
   height: ["00000000","00000000","00000000","00000000","00001222","00001222","00001233","00001233","00001222","00001222","00001211","00000000","00000000","00000000","00000000","00000000"]
 Count each row before you write it: ${LOOK.hull.half} characters in a hull, ${LOOK.turret.half} in a turret, ${LOOK.base.half} in a base.`;
+
+export const LOOKS = looks();
 
 const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint, setStore (a rich base, a poor one) and a long step(), finding the bots it built with builtCount() and builtBot(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
@@ -128,7 +134,7 @@ const opponentTakes = (R: Rules, oneShot: boolean): string => {
 };
 
 /** How a match is won and ranked. */
-export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the damage their own shots did to other factions' bases (which only separates them when three or more factions play), then by the ore build cost of other factions' bots their shots destroyed (a bot counts for every faction whose shot hit it on the tick it died; bots taken by flashing or scrapped do not count). Ore and crystal in store, bots and everything else you own do not count. Survivors equal on all three draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${siegeRules(R)}`;
+export const outcomeRules = (R: Rules): string => `The last faction with a base standing wins. If more than one base still stands at tick ${R.tickCap}, the survivors are ranked by base hit points; survivors with equal hit points are ranked by the ore build cost of other factions' bots their shots destroyed (a bot counts for every faction whose shot hit it on the tick it died; bots taken by flashing or scrapped do not count), then by the damage their own shots did to other factions' bases. Ore and crystal in store, bots and everything else you own do not count. Survivors equal on all three draw. A faction whose base fell ranks below every survivor; the longer it lasted, the higher. A stockpile left at the end is worth nothing.${siegeRules(R)}`;
 
 /**
  * The rules of the game as every player is told them: the world, bots, sight, radio, programs and the bot API,
@@ -169,7 +175,7 @@ ${R.flashing ? `- Flashing: a bot can overwrite another bot's program (flash). W
 - A unit sees units, wrecks and deposits within its sensor radius, unless a mountain or a tree is in the way. Water stops movement but not sight, shots or radio; mountains stop movement, sight and shots, but not radio. Sight tells you a unit's faction and its unique id, truthfully.
 - The ground is learnt by seeing it. Your faction's map holds what your base has seen, what your bots saw while linked, and what a bot that explored out of contact brings back: its finds are added the moment it is linked again or reaches your base. That map is what you see (read_map) and what your base program's terrain() answers from.
 - A bot has a map of its own: what its faction knew when it was last beside its base, plus what it has seen since. Nothing reaches it over the radio link. Its terrain() answers UNKNOWN for a cell it has no knowledge of, and its pathDir() plans over the cells it knows and takes the rest for open ground, planning again as it sees more. So a bot sent across unexplored country finds its own way, by a longer road than one that knew the map; a scout with no antenna is worth something if it comes home; and a bot taken over from another faction brings its map with it.
-- A bot is "linked" (in radio contact) whenever it has an antenna and your base stands, wherever it is on the map. This is automatic and costs nothing. A bot with no antenna is never linked: you will not see it, or anything it sees, once it leaves your base's sight, and you are not told if it is destroyed. At a wake-up you see what your base and your linked bots see, and the report says when they first saw each unit of another faction (an enemy base's position is worth writing in your notes). Your bots without an antenna are listed at their last known position; you learn nothing of them until they come back into view.
+- A bot is "linked" (in radio contact) whenever it has an antenna and your base stands, wherever it is on the map. This is automatic and costs nothing. A bot with no antenna is never linked: you will not see it, or anything it sees, once it leaves your base's sight, and you are not told if it is destroyed. At a wake-up you see what your base and your linked bots see, and the report says when they first saw each unit of another faction. Once out of sight, another faction's unit stays in your report and on read_map where and when it was last seen, until your side sees its wreck (a bot) or its empty site (a base); an enemy base's position is still worth writing in your notes. Your bots without an antenna are listed at their last known position; you learn nothing of them until they come back into view.
 
 # Radio
 
@@ -232,7 +238,7 @@ ${o.examples === false
 
 # Looks
 
-${LOOKS}
+${looks(!!o.repo)}
 
 # Your turn
 

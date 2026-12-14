@@ -143,6 +143,15 @@ export class ReplayModel {
     return out;
   }
 
+  /** The ore a design's parts cost, by the price list the match was played with; 0 for a design not known or without parts. */
+  costOf(design: number): number {
+    const parts = this.designs.get(design)?.parts, table = this.replay.header.parts as Record<string, { cost?: number[] }> | undefined;
+    if (!parts || !table) return 0;
+    let c = 0;
+    for (const [name, level] of Object.entries(parts)) c += table[name]?.cost?.[level] ?? 0;
+    return c;
+  }
+
   eventsAt(frame: number): readonly ReplayEvent[] { return this.byFrame.get(frame) ?? NONE; }
   /** What is known of a unit from the last frame it was on the map; for wrecks and units that are gone. */
   known(id: number): Known | undefined {

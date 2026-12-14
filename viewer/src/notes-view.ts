@@ -4,7 +4,8 @@
 // cells marked on the map. Which notes are loaded, chosen and shown is the controller's state; this acts only
 // through the controller. Everything in a notes file was written by a model and is untrusted: it goes on the
 // page as text (textContent and text nodes), never as HTML. It builds its own elements, so the page needs none.
-import { parseNotes, replayDigest, type Note, type NotesFile } from '../../src/commentary/notes';
+import { replayNames } from '../../src/commentary/digest';
+import { parseNotes, type Note, type NotesFile } from '../../src/commentary/notes';
 import { ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel } from './model';
 import './notes.css';
@@ -41,7 +42,7 @@ export class NotesView {
   /** What validateNotes changed in the file that is loaded. */
   warnings: string[] = [];
 
-  private digest: Promise<string> | null = null;
+  private digest: Promise<string[]> | null = null;
   private dirty = true;
   private last = { file: null as NotesFile | null, chosen: '', current: '', layout: '' };
   private marked: Highlighted = { notes: [], units: [], cells: [] };
@@ -118,10 +119,10 @@ export class NotesView {
     const r = parseNotes(text);
     if (!r.ok) return this.refuse('That notes file was refused.', r.errors);
     if (!this.bytes) return this.refuse('Notes can be shown only over a finished replay opened from its file, and this match is being followed live.');
-    let digest: string;
-    try { digest = await (this.digest ??= replayDigest(this.bytes)); }
+    let names: string[];
+    try { names = await (this.digest ??= replayNames(this.bytes)); }
     catch (e) { return this.refuse('The notes could not be checked against this replay.', [(e as Error).message]); }
-    if (digest !== r.file.replay) return this.refuse('Those notes are for a different replay, and were not loaded.', [`They name replay ${r.file.replay.slice(0, 16)}…; this one is ${digest.slice(0, 16)}….`]);
+    if (!names.includes(r.file.replay)) return this.refuse('Those notes are for a different replay, and were not loaded.', [`They name replay ${r.file.replay.slice(0, 16)}…; this one is ${names[0]!.slice(0, 16)}….`]);
     this.status = 'loaded'; this.refusal = []; this.warnings = r.warnings;
     this.toast.hidden = true;
     this.ctl.useNotes(r.file);

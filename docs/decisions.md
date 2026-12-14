@@ -2,6 +2,20 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: looks in a dev box come from orewar.json
+**[Nick]** Fix the look issues in the dev box. A repository player's rulebook (`looks(true)`) says looks live in orewar.json: a design entry's `look`, and `livery` and `baseLook`. save_design's answer carries the look's picture, which `orewar` writes to a file (`OREWAR_PICTURES`, else a temp folder) and names. set_livery there takes only the commit and applies orewar.json's livery and base look. The file is the record, so a design saved with no `look`, or a livery applied with no `baseLook`, gets the default look; the rulebook says so. set_look and edit_design stay off the record. Change: if agents want to try a look without committing, offer set_look as a preview that says it will not last.
+
+## 2026-12-14: wake reports give each wreck's value
+**[Nick]** Wakes report the value of each wreck, not just its presence. The "Wrecks in sight now" table has the ore the wreck would give if delivered (`Match.wreckValue`: scrapPct% of its build cost plus the ore in its cargo) and the crystal in its cargo; a delivery's event says what it brought.
+
+## 2026-12-14: at the tick cap, value destroyed before damage to bases
+**[Nick]** (match review comment) Rank survivors' ties first on remaining base hit points, then on value destroyed. The ore build cost of other factions' bots destroyed now comes before the damage done to other bases, which is kept as the last tiebreak (it only separates survivors when three or more factions play).
+
+## 2026-12-14: enemies are remembered where last seen
+**[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
+- **[call]** The simulator keeps, per faction, other factions' units as its base or linked bots last saw them (`FactionMemory.enemies`: place, hp, tick). A bot's row goes when the side sees its wreck (wrecks keep the bot's id) or sees it in its own colours (taken over); a base's when its site is in plain view and empty. A bot's last place being in view does not drop it: it is where it was last seen, which is usually at the edge of sight.
+- **[call]** Shown in the wake-up report (a table, bases first then the latest seen, at most 20 rows), on read_map and the report's text map ('E' a base, 'e' a bot), in the map image (hollow squares in their faction colour) and as ghosts in the viewer's faction view. Not part of the state hash.
+
 ## 2026-12-14: radio reaches the whole map
 **[Nick]** No radio range: messages have no signal strength and reach across the map; bases and agents see through every live bot; same-tick words on one channel garble (XOR), Nick's card; the antenna stays a part, so a bot can be radio-less.
 - **[call]** `RULES.radio` is 'open'. A transmission costs a flat `txFlat` 75 Wt (a base pays nothing), reaches every unit with an antenna on that channel, and all words sent on a channel in one tick are XORed for everyone. Bearing is the sender's, or -1 when words were mixed; radioStrength() answers 0. transmit()'s power argument is optional and ignored, so older programs still compile.
@@ -760,3 +774,14 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **[call]** Scripted faultline, 16 games, cap 4000 (`scripts/outcomes.ts`), wins by faction / base kills / median tick, master → this change: rush v foreman 4-12 / 16 / 842 → 4-12 / 15 / 1151; foreman v foreman 5-11 / 16 / 1618 → 5-10 (1 draw) / 8 / 2821 (the rest decided on hit points); rush v rush 9-7 / 16 / 1088 → 12-4 / 14 / 1598. Games run longer and fewer end in a kill; the foreman's raiders reach a base one at a time, which the gun punishes. Agents that send groups are not held off.
 - **[call]** Replay headers without `turret` are read with the gun off and `spawn: 'middle'` (`checkHeader`), so older replays verify. With both off, scripted outcomes are identical to master's. Test fixtures whose geometry assumed bots appear facing the middle set `spawn: 'middle'`.
 - **Revisit:** 16 games per pairing leave a lot of noise (the second faction won the foreman mirror 11 of 16 on master; the first won the rush mirror 12 of 16 here). The voxel base has no gun of its own to turn; its shots are drawn as tracers from the base.
+### Voxel effects: fire, smoke, bolts, sparks, chips, burnt ground
+- **[Nick]** Effects in the voxel style, for spectators (Nick, 2026-12-14, from samples of this look against the flat marks it replaces).
+- **Chosen:** a unit blown up is a flash, 20 cubes of fire that cool from white to red as they fly out and up over 5 to 10 ticks, then up to 10 cubes of grey smoke that climb and drift east for up to 40 ticks, warm light on the ground under the fire, a jolt of the camera (0.12 cells at most, gone in 2.5 ticks), and a blotch of burnt ground that fades over 400 ticks. A shot is light at the muzzle and a bolt with a white head and a tail in the shooter's colour that reaches its target in 0.6 of a tick, then 7 sparks; a faint line under it stays, so that who shot whom reads from far out. Shots at trees throw wood and leaf chips, mining throws ore or crystal chips. Numbers in `viewer/src/fx.ts`.
+- **[call]** As with motion.ts, every cube comes from the event and how long ago it was, never from the last frame drawn, so played, scrubbed, stepped and rendered video all show the same thing. Fire, bolts and sparks are unlit (they shine in shadow); smoke and chips are lit. No point lights: each one costs every lit surface on screen, which is slow where frames are drawn in software (CI, the render container).
+- **[call]** The faction views keep their rules: no blast, smoke or burnt ground out of its sight, and a shot from a unit it cannot see is the sparks of the hit alone.
+
+### Bloom: what shines glows
+- **[Nick]** A glow pass on, for the video render; off on CI and on devices that cannot keep up (Nick, 2026-12-14).
+- **Chosen:** three.js UnrealBloomPass (strength 0.5, radius 0.4, threshold 1). With it on, what shines (fire, bolts, sparks, lamps) is drawn 1.8 times brighter than white into a half-float target, so it alone crosses the threshold and sunlit ground and ore do not glow. `?bloom=1` always, `?bloom=0` never; with neither it is on unless the browser names a software renderer (SwiftShader, llvmpipe, Microsoft Basic Render Driver), and it is dropped for good when the middle frame of 45 played frames takes over 40 ms. `arena render` (and so the render container) asks for it; the commentator's preview stills leave it to the page. Code in `viewer/src/bloom.ts`.
+- **[call]** The composer gets its own target with a stencil and 4x multisampling: without the stencil the see-through shapes of hidden units are drawn over the units themselves, and without samples the picture loses its antialiasing.
+- **Revisit if:** the render container's frames get much slower (measured locally: the render test suite took the same time with it on).

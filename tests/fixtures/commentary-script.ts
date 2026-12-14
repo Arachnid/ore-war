@@ -32,7 +32,7 @@ export const shortCommentary = (text = 'Both bases sit and wait for their bots.'
   [use('add_shot', { from: 0, to: 30, speed: 30, camera: { fit: 'map' }, narration: 'The match opens on a quiet map.', notes: [1] }),
     use('add_shot', { from: 20, to: 20, speed: 0, holdMs: 500, camera: { x: 3, y: 5, zoom: 2 }, narration: 'A still on the first ore.' }),
     use('add_shot', { from: 30, to: 60, speed: 30, camera: { fit: 'map' }, view: 0, narration: 'Then as the first faction saw it.', notes: [2] })],
-  [use('set_summary', { text: 'A quiet match between two scripted factions.' }), use('set_title', { text: CUT_TITLE }), use('finish')],
+  [use('set_summary', { text: 'A quiet match between two scripted factions.' }), use('set_title', { text: CUT_TITLE }), use('set_tagline', { text: 'Three quiet signals' }), use('finish')],
 ];
 
 export interface FakeModel { url: string; calls: { key: string; body: any }[]; close(): void }

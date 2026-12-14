@@ -18,7 +18,8 @@ export const LIMITS = {
   minFactions: 2,
   minTicks: RULES.wakeInterval,
   maxTicks: RUNNER.tickCap,
-  defaultTicks: 3000,
+  /** What a match plays to when the form is left as it is: the game's own setting. */
+  defaultTicks: RULES.tickCap,
   maxSpendUsd: SPEND_CAPS.maxUsd,
   defaultSpendUsd: SPEND_CAPS.defaultUsd,
   nameChars: 24, modelChars: 100,

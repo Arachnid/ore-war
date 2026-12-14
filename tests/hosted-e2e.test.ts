@@ -130,10 +130,11 @@ async function watch(page: Page, id: string): Promise<void> {
 async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   let posted = '';
   page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
-  await page.goto(`${hosted.url}/new`);
+  await page.goto(`${hosted.url}/admin/new`);
   await page.waitForSelector('#maps input[name="map"]');
   const red = faction(page, 1);
   await red.locator('[data-f="adapter"]').selectOption('devbox');
+  await red.locator('[data-f="pick"]').selectOption('__other');
   await red.locator('[data-f="model"]').fill(model.name);
   return () => posted;
 }
@@ -143,7 +144,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
   it('a scripted match: set up, run to its end, listed in the gallery, opened as a replay that verifies', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const w = await watchedPage(context), page = w.page;
-    await page.goto(`${hosted.url}/new`);
+    await page.goto(`${hosted.url}/admin/new`);
     await page.waitForSelector('#maps input[name="map"]');
     await faction(page, 1).locator('[data-f="adapter"]').selectOption('scripted');
     const id = await setUp(page, 1500);
@@ -161,13 +162,13 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // The ratings: served here as by the Worker. A single match does not count: only rated series do.
     expect(listed.rated).toBe(false);
     const rated = async (path: string) => { const r = await fetch(`${hosted.url}${path}`); return [r.status, await r.json()]; };
-    expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0 }]);
+    expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0, unranked: [] }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
     expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
     await page.goto(`${hosted.url}/matches`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(/faultline .*red scripted \d\w\w=? blue scripted \d\w\w=? .*[\d,]+ \/ 1,500 .*\$0\.00/);
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red scripted \\d\\w\\w=? blue scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
     expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();

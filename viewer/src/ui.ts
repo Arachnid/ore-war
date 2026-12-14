@@ -316,7 +316,8 @@ export class Ui {
       g.fillRect(d.x * s, d.y * s, Math.ceil(s), Math.ceil(s));
     }
     const shown = v && new Set(v.units);
-    for (const gh of v?.ghosts ?? []) { g.strokeStyle = '#9aa5b4'; g.lineWidth = 1; g.strokeRect((gh.x + 0.5) * s - 1.5, (gh.y + 0.5) * s - 1.5, 3, 3); }
+    // Out of sight, where last known: grey for its own bots, the other faction's colour for theirs.
+    for (const gh of v?.ghosts ?? []) { g.strokeStyle = gh.faction === undefined ? '#9aa5b4' : css(this.model.factions[gh.faction]?.colour ?? 0x9aa5b4); g.lineWidth = 1; g.strokeRect((gh.x + 0.5) * s - 1.5, (gh.y + 0.5) * s - 1.5, 3, 3); }
     for (const u of this.model.units(tick)) {
       if (!truth && !shown?.has(u.id)) continue;
       g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);

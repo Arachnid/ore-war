@@ -4,22 +4,24 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { OwnRow, Remembered } from '../sim/types';
+import type { EnemyRow, OwnRow, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
 import type { Library } from './library';
 
-export type { OwnRow };
+export type { EnemyRow, OwnRow };
 export interface ObsData {
   ore: number; crystal: number; hp: number; queue: number;
   own: OwnRow[];
   enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number }[];
+  /** Other factions' units not in sight now, where and when they were last seen. */
+  lastSeen?: EnemyRow[];
   base?: { id: number; x: number; y: number };
   map?: { width: number; height: number };
   /** Names of the other factions still in the match. */
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
+export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -27,6 +29,8 @@ export class FactionView {
   readonly deposits = new Map<number, Remembered>();
   /** Own bots believed alive: where and when each was last in contact. */
   readonly own = new Map<number, OwnRow>();
+  /** Other factions' units, where and when last seen (those in sight now included). */
+  readonly enemies = new Map<number, EnemyRow>();
   inbox: { from: number; text: string; tick: number }[] = [];
   lastWake = 0;
   /** How many cells of the map were known at the last report. */
@@ -43,8 +47,9 @@ export class FactionView {
    *  this takes a copy, so that a view is still what was known at the tick it was last brought up to. */
   track(m: Match): void {
     const mem = m.recall(this.faction);
-    this.own.clear(); this.deposits.clear();
+    this.own.clear(); this.deposits.clear(); this.enemies.clear();
     for (const [id, row] of mem.own) this.own.set(id, { ...row });
+    for (const [id, row] of mem.enemies) this.enemies.set(id, { ...row });
     for (const [key, d] of mem.deposits) this.deposits.set(key, { ...d });
     this.eventsRead = mem.eventsRead;
   }
@@ -91,16 +96,27 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
   const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
-  const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y']];
+  const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y', 'ore if delivered', 'crystal']];
   for (const v of seen.sort((a, b) => a.id - b.id)) {
     if ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction !== fi) {
       const kind = v.kind === KIND.BASE ? 'base' : 'bot';
       foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp]);
       data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp });
-    } else if (v.kind === KIND.WRECK) wrecks.push([v.id, name(v.faction), v.x, v.y]);
+    } else if (v.kind === KIND.WRECK) {
+      const w = s.wrecks.find((x) => x.id === v.id);
+      wrecks.push([v.id, name(v.faction), v.x, v.y, w ? m.wreckValue(w) : '?', w?.cargoCrystal ?? '?']);
+    }
   }
   put('foes', foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
-  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now:\n${table(wrecks)}`);
+  // Out of sight now: bases first, then the most recently seen.
+  const gone = lastSeen(view, s.tick);
+  if (gone.length) {
+    data.lastSeen = gone.map((e) => ({ ...e }));
+    const shown = gone.slice(0, HARNESS.lastSeenInReport);
+    put('lastseen', `Other factions' units last seen, out of sight now (${gone.length}${shown.length < gone.length ? `, ${shown.length} shown: bases, then the latest seen` : ''}). A bot may have moved on or been destroyed since; it is dropped when your side sees its wreck, and a base when its site is seen empty:\n` +
+      table([['id', 'faction', 'kind', 'x', 'y', 'hp', 'seen'], ...shown.map((e) => [e.id, name(e.faction), e.kind, e.x, e.y, e.hp, `tick ${e.tick}`])]));
+  }
+  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now (a wreck delivered to your base gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo):\n${table(wrecks)}`);
 
   const deps = [...view.deposits.values()].sort((a, b) => a.y - b.y || a.x - b.x);
   put('deposits', deps.length
@@ -110,7 +126,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   const box = knownBox(m, fi);
   if (box) {
     const head = `Map: ${box.cells} of ${m.map.width * m.map.height} cells known (${box.cells - view.knownAtWake} new since the last wake-up), within x ${box.x0}..${box.x1}, y ${box.y0}..${box.y1}.`;
-    const rows = knownRows(m, fi, box.x0, box.y0, box.x1, box.y1);
+    const rows = knownRows(m, fi, box.x0, box.y0, box.x1, box.y1, true);
     put('map', rows.join('\n').length <= HARNESS.mapInReportChars
       ? `${head} Columns x ${box.x0}..${box.x1} left to right, y on the left; ${MAP_KEY}:\n${rows.join('\n')}`
       : `${head} It is too large to show here: read_map shows it, whole or in part.`);
@@ -131,7 +147,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
     else if (e.type === 'scrapped') events.push(`tick ${e.tick}: unit ${e.id} scrapped at your base for ${e.amount} ore`);
     else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
-    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)}). Study it with read_capture.`);
+    else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)})${e.ore === undefined ? '' : `, bringing ${e.ore} ore${e.crystal ? ` and ${e.crystal} crystal` : ''}`}. Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
   }
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
@@ -173,7 +189,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   return obs;
 }
 
-export const MAP_KEY = "'.' open, '#' mountain, '~' water, '^' forest (as last seen), '?' not yet seen";
+export const MAP_KEY = "'.' open, '#' mountain, '~' water, '^' forest (as last seen), '?' not yet seen; 'E' an enemy base and 'e' an enemy bot, in sight or where last seen";
+
+/** Other factions' units out of sight at `tick`, as a view remembers them: bases first, then the latest seen. */
+export function lastSeen(view: FactionView, tick: number): EnemyRow[] {
+  return [...view.enemies.values()].filter((e) => e.tick < tick)
+    .sort((a, b) => (a.kind === b.kind ? 0 : a.kind === 'base' ? -1 : 1) || b.tick - a.tick || a.id - b.id);
+}
 
 /** The smallest box holding every cell a faction knows, or null if it knows none. */
 export function knownBox(m: Match, faction: number): { x0: number; y0: number; x1: number; y1: number; cells: number } | null {
@@ -190,11 +212,14 @@ export function knownBox(m: Match, faction: number): { x0: number; y0: number; x
 
 /** Rows y0..y1 of the map as a faction knows it, columns x0..x1, each row led by its y. A tree is shown as the faction
  *  last saw it: standing, though it may have been felled since. */
-export function knownRows(m: Match, faction: number, x0: number, y0: number, x1: number, y1: number): string[] {
+export function knownRows(m: Match, faction: number, x0: number, y0: number, x1: number, y1: number, enemies = false): string[] {
   const k = m.knownTo(faction), W = m.map.width, out: string[] = [];
+  // With `enemies`, other factions' units where the faction's memory has them: in sight now, or where last seen.
+  const marks = new Map<number, string>();
+  if (enemies) for (const e of m.recall(faction).enemies.values()) if (marks.get(e.y * W + e.x) !== 'E') marks.set(e.y * W + e.x, e.kind === 'base' ? 'E' : 'e');
   for (let y = y0; y <= y1; y++) {
     let row = '';
-    for (let x = x0; x <= x1; x++) { const c = y * W + x; row += !k[c] ? '?' : k[c] === 2 ? '^' : m.map.walls[c] ? '#' : m.map.water[c] ? '~' : '.'; }
+    for (let x = x0; x <= x1; x++) { const c = y * W + x; row += marks.get(c) ?? (!k[c] ? '?' : k[c] === 2 ? '^' : m.map.walls[c] ? '#' : m.map.water[c] ? '~' : '.'); }
     out.push(`${String(y).padStart(3)} ${row}`);
   }
   return out;
@@ -238,6 +263,10 @@ function drawMap(m: Match, view: FactionView, seen: Seen[]): Uint8Array {
   }
   const base = m.unit(m.state.factions[view.faction].baseId);
   if (base) for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) rect(base.x + dx, base.y + dy, 0, colour(view.faction), dx || dy ? 0.45 : 1);
+  for (const e of lastSeen(view, m.state.tick)) {
+    if (e.kind === 'bot') rect(e.x, e.y, 2, colour(e.faction), 1, true);
+    else for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (dx || dy) rect(e.x + dx, e.y + dy, 0, colour(e.faction), 0.6, true); else rect(e.x, e.y, 0, colour(e.faction), 1, true);
+  }
   for (const row of view.own.values()) {
     const u = row.linked ? m.unit(row.id) : undefined;
     if (u) rect(u.x, u.y, 2, colour(view.faction)); else rect(row.x, row.y, 2, colour(view.faction), 1, true);
