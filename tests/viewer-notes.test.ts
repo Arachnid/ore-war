@@ -35,12 +35,13 @@ beforeAll(async () => {
     notes: [
       { id: 1, tick: 100, endTick: 200, kind: 'economy', title: 'The opening', text: 'Everyone builds and digs.', factions: [0, 1], confidence: 'inferred' },
       { id: 2, tick: 300, kind: 'tactic', title: 'One to watch', text: 'This bot is where the note says it is.', units: [bot.id], cells: [{ x: bot.x + 1, y: bot.y }, { x: bot.x + 2, y: bot.y }],
-        evidence: [`tick 300: unit ${bot.id} at ${bot.x}, ${bot.y}`, 'a second thing it rests on'], confidence: 'seen' },
+        evidence: [`tick 300: unit #${bot.id} at ${bot.x}, ${bot.y}`, `ticks 100-200: #${bot.id} and #999999 (t450)`, 'a second thing it rests on'], confidence: 'seen' },
       { id: 3, tick: 450, endTick: 460, kind: 'combat', title: 'Two at once', text: 'A note about two units.', units: [other.id, 999_999], confidence: 'guess' },
       { id: 4, tick: 500, kind: 'other', title: HOSTILE_TITLE, text: HOSTILE_TEXT, evidence: [HOSTILE_TITLE] },
     ],
   };
   served['good.json'] = JSON.stringify(good);
+  served['opus.json'] = JSON.stringify({ ...good, author: 'anthropic/claude-opus-5.5' });
   served['hostile.json'] = JSON.stringify({ ...good, author: HOSTILE_TITLE, summary: HOSTILE_TEXT });
   served['wrong.json'] = JSON.stringify({ ...good, replay: 'ab'.repeat(32) });
   served['broken.json'] = JSON.stringify({ ...good, version: 3, notes: [{ ...good.notes[0], kind: HOSTILE_TITLE }, { ...good.notes[1], title: 't'.repeat(81) }] });
@@ -116,18 +117,21 @@ describe('viewer: notes', () => {
     expect(await panel.locator('.summary').innerText()).toBe(good.summary);
     expect(await panel.locator('.note').count()).toBe(4);
     const second = panel.locator('.note[data-note="2"]');
-    expect(await second.locator('.t').innerText()).toBe('300');
+    expect(await second.locator('.t').innerText()).toBe('0:30'); // match time, not ticks
     expect(await second.locator('.kind').innerText()).toBe('tactic');
     expect(await second.locator('.confidence').innerText()).toBe('seen');
     expect(await second.locator('.title').innerText()).toBe('One to watch');
     expect(await second.locator('.text').innerText()).toBe('This bot is where the note says it is.');
-    expect(await second.locator('.evidence li').allInnerTexts()).toEqual(good.notes[1].evidence);
+    // Evidence in match time and by spectator names; the line as written in its tooltip, and the file untouched.
+    const name = await arena<string>(`a.model.botName(${bot.id})`);
+    expect(await second.locator('.evidence li').allInnerTexts()).toEqual([`0:30: ${name} at ${bot.x}, ${bot.y}`, `0:10–0:20: ${name} and #999999 (0:45)`, 'a second thing it rests on']);
+    expect(await second.locator('.evidence li').first().getAttribute('title')).toBe(good.notes[1].evidence![0]);
     // The unit by its spectator name, its id in the tooltip.
     expect(await second.locator(`[data-unit="${bot.id}"]`).innerText()).toMatch(/^(Miner|Fighter|Tug|Scout) [A-Z]/);
     expect(await second.locator(`[data-unit="${bot.id}"]`).getAttribute('title')).toContain(`#${bot.id}`);
     expect(await second.locator('.about').innerText()).toContain(`at ${bot.x + 1},${bot.y} · ${bot.x + 2},${bot.y}`);
     const first = panel.locator('.note[data-note="1"]');
-    expect(await first.locator('.t').innerText()).toBe('100–200');
+    expect(await first.locator('.t').innerText()).toBe('0:10–0:20');
     expect(await first.locator('.about').innerText()).toMatch(/red\s*blue/);
     // the panel opens and closes by its button, its cross and the n key, through the controller
     await page.locator('#notes .close').click();
@@ -157,7 +161,7 @@ describe('viewer: notes', () => {
     expect(Math.abs(where[0].left + where[0].width - x(200))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(Math.abs(where[1].left + 2 - x(300))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(where[1].width).toBe(4);
-    expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('100–200 · economy · The opening');
+    expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('0:10–0:20 · economy · The opening');
     // the events' own rows are as they were
     const marks = () => page.locator('#marks').evaluate((c) => Number((c as HTMLCanvasElement).dataset.marks));
     const all = await marks();
@@ -367,6 +371,11 @@ describe('viewer: notes', () => {
     expect(await page.locator('#timeline').evaluate((el) => el.classList.contains('with-notes'))).toBe(false);
   });
 
+  it('names a model author by its label', async () => {
+    await open('opus.json');
+    expect(await page.locator('#notes .by').innerText()).toBe('by Claude Opus 5.5');
+  });
+
   it('shows HTML in a note as the text it is, and runs none of it', async () => {
     await open('hostile.json');
     expect(await arena('a.notes.status')).toBe('loaded');
@@ -376,7 +385,7 @@ describe('viewer: notes', () => {
     expect(await note.locator('.evidence li').innerText()).toBe(HOSTILE_TITLE);
     expect(await page.locator('#notes .summary').innerText()).toBe(HOSTILE_TEXT);
     expect(await page.locator('#notes .by').innerText()).toBe(`by ${HOSTILE_TITLE}`);
-    expect(await page.locator('#note-marks button[data-note="4"]').getAttribute('title')).toBe(`500 · other · ${HOSTILE_TITLE}`);
+    expect(await page.locator('#note-marks button[data-note="4"]').getAttribute('title')).toBe(`0:50 · other · ${HOSTILE_TITLE}`);
     // choosing it, hovering it and its mark: still nothing made of it
     await note.locator('.head').click();
     await frame();
