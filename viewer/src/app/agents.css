@@ -36,3 +36,9 @@
 .crew b { display: block; overflow-wrap: anywhere; }
 .crew small { display: block; font: 12px var(--mono); color: var(--dim); }
 .crew p { margin: 8px 0 0; font-size: 15px; }
+
+/* The model page's fleet: its repository's designs now, and a line of its notes. */
+#fleet-box { margin-bottom: 28px; }
+.notesline { margin: 16px 0 0; padding: 4px 0 4px 14px; border-left: 4px solid var(--accent); }
+.notesline p { margin: 0; font-style: italic; overflow-wrap: anywhere; }
+.notesline cite { display: block; font: 13px var(--mono); color: var(--dim); font-style: normal; margin-top: 4px; }

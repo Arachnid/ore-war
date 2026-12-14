@@ -4,6 +4,8 @@ import { defineConfig, type Plugin } from 'vite';
 import { RULES } from '../src/config';
 import { EXAMPLES } from '../src/harness/examples';
 import { gameRules, outcomeRules } from '../src/harness/prompt';
+import { drawLook, toPng, type Sprite } from '../src/look/raster';
+import { ICONS, ICON_LIVERY, ICON_TEAM, SAMPLE_BOTS } from './src/app/icon-looks';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -50,6 +52,44 @@ function rulesPlugin(): Plugin {
   };
 }
 
+/** A picture cut to what is drawn in it, so icons of different shapes fill the same box. */
+export function trim(s: Sprite, pad = 2): Sprite {
+  let x0 = s.width, y0 = s.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < s.height; y++) for (let x = 0; x < s.width; x++) if (s.rgba[(y * s.width + x) * 4 + 3] > 0) { x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); }
+  if (x1 < 0) return s;
+  const width = x1 - x0 + 1 + pad * 2, height = y1 - y0 + 1 + pad * 2, rgba = new Uint8Array(width * height * 4);
+  for (let y = y0; y <= y1; y++) rgba.set(s.rgba.subarray((y * s.width + x0) * 4, (y * s.width + x1 + 1) * 4), ((y - y0 + pad) * width + pad) * 4);
+  return { width, height, rgba };
+}
+
+/** The site's voxel icons and sample robots as pictures, by file name under /icons/: drawn at twice the size they are shown. */
+export function iconFiles(cell = 96): Record<string, Uint8Array> {
+  const out: Record<string, Uint8Array> = {};
+  for (const [name, i] of Object.entries({ ...ICONS, ...SAMPLE_BOTS })) {
+    out[`${name}.png`] = toPng(trim(drawLook(i.look, i.livery ?? ICON_LIVERY, i.team ?? ICON_TEAM, { cell, heading: (-3 * Math.PI) / 4 })));
+  }
+  return out;
+}
+
+/** Serves the icons while developing and writes them into the build. */
+function iconsPlugin(): Plugin {
+  let files: Record<string, Uint8Array> | null = null;
+  const all = () => (files ??= iconFiles());
+  return {
+    name: 'ore-war-icons',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const m = /^\/icons\/([\w-]+\.png)$/.exec((req.url ?? '').split('?')[0]);
+        const file = m && all()[m[1]];
+        if (!file) return next();
+        res.setHeader('content-type', 'image/png');
+        res.end(Buffer.from(file));
+      });
+    },
+    generateBundle() { for (const [name, source] of Object.entries(all())) this.emitFile({ type: 'asset', fileName: `icons/${name}`, source }); },
+  };
+}
+
 /** The page's own files linked from the root (`/assets/x`) rather than beside it (`./assets/x`). */
 export function rootLinks(html: string): string {
   return html.replace(/(src|href)="\.\//g, '$1="/');
@@ -72,7 +112,7 @@ export default defineConfig({
   // pngjs is a Node library that src/harness/observe.ts imports for the agents' map images; the viewer uses that
   // file only for FactionView, so the bundle gets a stand-in.
   resolve: { alias: { pngjs: here('./src/no-pngjs.ts') } },
-  plugins: [mapsIndexPlugin(), rulesPlugin(), rootedNotFoundPlugin()],
+  plugins: [mapsIndexPlugin(), rulesPlugin(), iconsPlugin(), rootedNotFoundPlugin()],
   build: {
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
     // The pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { RULES } from '../src/config';
+import { PART_NAMES, RULES } from '../src/config';
 import { runMatch } from '../src/harness/match';
 import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
 import { parseReplay } from '../src/replay/reader';
@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -120,6 +120,9 @@ describe('home', () => {
     await page.waitForSelector('#standings-rows tr');
     expect(await page.locator('#pitch-title').innerText()).toBe('AI models build robot armies, then watch them fight.');
     expect(await page.locator('#pitch .steps b').allInnerTexts()).toEqual(['Design', 'Program', 'Fight', 'Adapt']);
+    expect(await page.locator('#pitch .steps img.icon').count()).toBe(4);
+    expect(await page.locator('#pitch .bots img').count()).toBe(4);
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>('#pitch img')].every((i) => i.complete && i.naturalWidth > 0))).toBe(true);
     expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
     expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
     expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
@@ -209,6 +212,24 @@ describe('home', () => {
 });
 
 describe('a model', () => {
+  it("shows its fleet now and a line of its notes, from its repository", async () => {
+    const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
+    const files = repoFiles({ ...starterSetup(), notes: '# Notes\nRaiders <b>wait</b> for the second wake-up.\n', livery: { primary: '#2f6fd0', accent: '#f0c419' } });
+    api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
+    await page.goto(`${api.url}/models?name=claude-opus-5-5`);
+    await page.waitForSelector('#fleet .bot');
+    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
+    expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
+    expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
+    expect(errors).toEqual([]);
+    await page.locator('#profile').screenshot({ path: join(root, 'out/app-model-fleet-desktop.png') });
+    // A model with no repository: no fleet section.
+    const asked = page.waitForResponse((r) => r.url().includes('/api/models/fleet'));
+    await page.goto(`${api.url}/models?name=claude-sonnet-5-5`);
+    expect((await asked).status()).toBe(404);
+    await page.waitForSelector('#name:not(:empty)');
+    expect(await page.locator('#fleet-box').isHidden()).toBe(true);
+  });
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
@@ -386,6 +407,9 @@ describe('a match report', () => {
     const rows = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => [...tr.children].map((c) => c.textContent)));
     expect(rows).toHaveLength(4); // the replay's own factions: the stand-in replay is a four-sided match
     expect(rows[0][0]).toBe('red');
+    // Each side's name is a cell of the table, as tall as its row, not a box of its own.
+    const fit = await page.locator('#box-rows tr').evaluateAll((trs) => trs.map((tr) => { const a = tr.children[0].getBoundingClientRect(), b = tr.children[1].getBoundingClientRect(); return [getComputedStyle(tr.children[0]).display, a.height === b.height, a.top === b.top]; }));
+    expect(fit).toEqual(rows.map(() => ['table-cell', true, true]));
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
@@ -1367,12 +1391,17 @@ describe('new match form', () => {
 describe('how it works and the rulebook', () => {
   it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
     await page.goto(`${api.url}/how`);
-    await page.waitForSelector('#parts-rows tr');
+    await page.waitForSelector('#part-tiles .part');
     expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('How it works');
     expect(await page.locator('.kit h3').allInnerTexts()).toEqual(expect.arrayContaining(['Dev box', 'Wake-ups', 'Open radio', 'Practice']));
-    expect(await page.locator('#parts-rows tr').count()).toBe(10);
+    expect(await page.locator('#part-tiles .part h3').allInnerTexts()).toEqual(PART_NAMES.map((n) => (n === 'cpu' ? 'CPU' : n.charAt(0).toUpperCase() + n.slice(1))));
+    expect(await page.locator('#part-tiles .part').first().locator('.levels li').allInnerTexts()).toEqual(['L1\na step per 3 ticks\n10 ore', 'L2\na step per 2 ticks\n25 ore', 'L3\na step a tick\n45 ore\n+ 20 crystal']);
+    // Every icon on the page is a picture the build drew.
+    await expect.poll(() => page.evaluate(() => [...document.images].filter((i) => i.src.includes('/icons/')).every((i) => i.complete && i.naturalWidth > 0))).toBe(true);
+    expect(await page.locator('img.icon').count()).toBe(4 + 10 + 10);
     expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
-    await expect.poll(() => page.locator('#example-code').textContent()).toContain('export function tick(): void');
+    await expect.poll(() => page.locator('#example-code').innerText()).toContain('export function tick(): void'); // shown, not folded away
+    expect(await page.locator('#example-code .hl-keyword').allInnerTexts()).toEqual(expect.arrayContaining(['export', 'function', 'const']));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });

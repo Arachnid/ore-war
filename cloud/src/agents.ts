@@ -3,8 +3,8 @@
 // only what was on a match branch is shown, and only through these two calls.
 import type { AgentRepo, AgentsPage, CodeTree, RepoCommit } from '../../src/server/api';
 import type { HeaderLine } from '../../src/replay/format';
-import { COMMIT, checkPath } from '../../src/harness/repo';
-import { repoName, type ArtifactsNamespace } from './devbox';
+import { COMMIT, RepoError, checkPath, fleetAt, type Fleet } from '../../src/harness/repo';
+import { artifactsSnapshot, headOf, repoName, type ArtifactsNamespace } from './devbox';
 
 /** A commit as Artifacts describes it (`log`, `readCommit`). */
 export interface CommitMeta { hash?: string; treeHash?: string; message?: string; committedAt?: number }
@@ -106,4 +106,19 @@ export async function codeAt(ns: ArtifactsNamespace | undefined, header: HeaderL
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (bytes.includes(0)) throw new CodeError(415, `${path} is not text`);
   return { file: new TextDecoder().decode(bytes) };
+}
+
+/** A model's fleet as its repository's main branch holds it now (fleetAt). CodeError 404 when it has no repository
+ *  or none the game can read. */
+export async function fleetOf(ns: ArtifactsNamespace | undefined, model: string): Promise<Fleet> {
+  if (!ns) throw new CodeError(503, 'repositories are not set up on this server');
+  if (!model || model === 'scripted') throw new CodeError(404, 'that model has no repository');
+  let repo;
+  try { repo = await ns.get(repoName(model)); } catch { throw new CodeError(404, 'that model has no repository yet'); }
+  const head = await headOf(repo, 'main');
+  if (!head) throw new CodeError(404, 'that model has no repository yet');
+  try { return await fleetAt(artifactsSnapshot(repo, head)); } catch (e) {
+    if (e instanceof RepoError) throw new CodeError(404, 'its repository holds no fleet the game can read');
+    throw e;
+  }
 }

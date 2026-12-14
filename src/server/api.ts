@@ -163,6 +163,10 @@ export const cutPath = (id: string, notes: boolean, voice = false): string => `/
  *  (The Worker's vars can change them; these are its defaults and what the setup form assumes.) */
 export const SPEND_CAPS = { defaultUsd: 5, maxUsd: 50 } as const;
 
+/** `GET` answers a Fleet (src/harness/repo.ts) from the model's repository's main branch: its designs, colours and a
+ *  line of its notes. 404 for a model with no repository. */
+export const fleetPath = (model: string): string => `/api/models/fleet?name=${encodeURIComponent(model)}`;
+
 /** A player: one model, with its own repository and dev box for good (cloud/src/devbox.ts keys both by `repo`). */
 export type PlayerTier = 'frontier' | 'mid' | 'cheap';
 export interface Player {
