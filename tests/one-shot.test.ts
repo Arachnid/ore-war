@@ -149,13 +149,13 @@ describe('one-shot: what the agent is told', () => {
   it('the match prompt describes the single wake-up and drops what needs a second one', () => {
     const p = match(true), q = match(false);
     expect(p).toContain('This is one-shot play: each agent gets a single wake-up, at tick 0');
-    expect(p).not.toContain('Every 100 ticks it pauses');
+    expect(p).not.toContain('end_turn takes next_wake');
     expect(p).toContain('# One-shot play');
     expect(p).toContain('This wake-up is the only one you get.');
     expect(p).toContain('In your one wake-up you have 6 tool calls and about 10000 output tokens');
     expect(p).not.toContain('send_dm, end_turn');
     expect(p).not.toContain('The whole match is one conversation');
-    expect(q).toContain('Every 100 ticks it pauses');
+    expect(q).toContain('end_turn takes next_wake');
     expect(q).toContain('send_dm, end_turn');
     expect(q).toContain('The whole match is one conversation');
     expect(q).not.toContain('one-shot');
