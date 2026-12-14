@@ -1,6 +1,7 @@
 // One match, from request to replay: a setup turn for a new dev-box player, then the match, then (if asked for) a commentary
 // on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
 // wherever they left off.
+import { spreadSites } from '../sim/map';
 import { randomUUID } from 'node:crypto';
 import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
@@ -236,7 +237,7 @@ export class Runner {
       return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     });
     const r = await runMatch({
-      map: match.map, seed: match.seed, factions, sites: factions.map((_f, i) => i), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
+      map: match.map, seed: match.seed, factions, sites: spreadSites(match.map, factions.length), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
       stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
       // Setup turns come just after the header: they happened before the match, and the header names what they made.

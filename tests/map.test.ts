@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { loadMap } from '../src/sim/map';
+import { loadMap, spreadSites } from '../src/sim/map';
 import type { MapFile } from '../src/sim/types';
 
 const file = (): MapFile => JSON.parse(readFileSync('maps/ridge-four.json', 'utf8'));
@@ -80,5 +80,20 @@ describe('loadMap', () => {
   it('rejects rows of the wrong length', () => {
     const f = file(); f.rows[3] = f.rows[3] + '.';
     expect(() => loadMap(f, 4)).toThrow(/row 3/);
+  });
+});
+
+describe('spreadSites', () => {
+  const sites = [{ x: 5, y: 5 }, { x: 40, y: 5 }, { x: 40, y: 40 }, { x: 5, y: 40 }];
+  it('uses every site when there are as many factions', () => {
+    expect(spreadSites({ sites }, 4)).toEqual([0, 1, 2, 3]);
+    expect(spreadSites({ sites: sites.slice(0, 2) }, 2)).toEqual([0, 1]);
+  });
+  it('puts two factions on a four-site map in opposite corners, not side by side', () => {
+    expect(spreadSites({ sites }, 2)).toEqual([0, 2]);
+    expect(spreadSites({ sites: [sites[0], sites[1], sites[3], sites[2]] }, 2)).toEqual([0, 3]);
+  });
+  it('spreads three factions over four sites', () => {
+    expect(spreadSites({ sites: [...sites, { x: 22, y: 22 }] }, 3)).toHaveLength(3);
   });
 });

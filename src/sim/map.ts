@@ -53,3 +53,23 @@ export function loadMap(file: MapFile, factions: number): GameMap {
     sites: sites.map((s) => ({ ...s })),
   };
 }
+
+/** Which of a map's sites a match of `factions` uses: all of them when they are as many, otherwise the ones farthest
+ *  apart (the largest smallest distance between two of them, in a straight line; the first such set in order).
+ *  Taking the first sites in the file put two factions side by side on a four-site map. */
+export function spreadSites(file: Pick<MapFile, 'sites'>, factions: number): number[] {
+  const s = file.sites;
+  if (factions >= s.length) return s.map((_p, i) => i);
+  let best: number[] = [], bestGap = -1;
+  const pick = (from: number, chosen: number[]) => {
+    if (chosen.length === factions) {
+      let gap = Infinity;
+      for (let a = 0; a < chosen.length; a++) for (let b = a + 1; b < chosen.length; b++) gap = Math.min(gap, Math.hypot(s[chosen[a]].x - s[chosen[b]].x, s[chosen[a]].y - s[chosen[b]].y));
+      if (gap > bestGap) { bestGap = gap; best = chosen; }
+      return;
+    }
+    for (let i = from; i <= s.length - (factions - chosen.length); i++) pick(i + 1, [...chosen, i]);
+  };
+  pick(0, []);
+  return best;
+}
