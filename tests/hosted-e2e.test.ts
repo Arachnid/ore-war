@@ -130,7 +130,7 @@ async function watch(page: Page, id: string): Promise<void> {
 async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   let posted = '';
   page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
-  await page.goto(`${hosted.url}/new`);
+  await page.goto(`${hosted.url}/admin/new`);
   await page.waitForSelector('#maps input[name="map"]');
   const red = faction(page, 1);
   await red.locator('[data-f="adapter"]').selectOption('devbox');
@@ -143,7 +143,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
   it('a scripted match: set up, run to its end, listed in the gallery, opened as a replay that verifies', async () => {
     const context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
     const w = await watchedPage(context), page = w.page;
-    await page.goto(`${hosted.url}/new`);
+    await page.goto(`${hosted.url}/admin/new`);
     await page.waitForSelector('#maps input[name="map"]');
     await faction(page, 1).locator('[data-f="adapter"]').selectOption('scripted');
     const id = await setUp(page, 1500);

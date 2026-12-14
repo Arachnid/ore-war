@@ -23,7 +23,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { spendsCredits } from '../cloud/src/admin';
 import { starterSetup } from '../src/harness/repo';
 import { limitsOf } from '../cloud/src/limits';
-import { MATCH_ID, pagePath } from '../cloud/src/routes';
+import { MATCH_ID, MOVED, pagePath } from '../cloud/src/routes';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from '../cloud/src/runner';
 import { BadRequest, validateCreate } from '../cloud/src/validate';
 import { ADMIN_MATCHES_PATH, notesPath, replayPath, shotsPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type GapMessage, type MatchInfo, type StopReply } from '../src/server/api';
@@ -448,8 +448,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
   // ---- The pages ----
 
   function page(res: http.ServerResponse, url: URL): void {
+    if (MOVED[url.pathname]) { res.writeHead(301, { location: MOVED[url.pathname] }); res.end(); return; }
     const to = pagePath(url.pathname, url.searchParams, '/index.html', '/home.html');
-    // As the Worker's assets do: `/new` is new.html, `/matches` is matches.html.
+    // As the Worker's assets do: `/matches` is matches.html, `/admin/new` is admin-new.html.
     const file = [resolve(dist, `.${to}`), resolve(dist, `.${to}.html`)].find((f) => f.startsWith(dist + sep) && existsSync(f) && statSync(f).isFile());
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream', 'cache-control': 'no-store' });
