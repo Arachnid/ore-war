@@ -1,7 +1,7 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
@@ -327,9 +327,17 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
   if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
-  const [s, player] = await Promise.all([ratings(env), playerFor(env, name)]);
-  const found = modelRatingPage(s, name, player);
+  const [s, player, spend] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name)]);
+  const found = modelRatingPage(s, name, player, spend);
   return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no matches for this model');
+}
+
+/** What a model spent over its finished matches that were not void, for its model page. */
+async function spendOf(env: Env, model: string): Promise<ModelSpend | null> {
+  // LIKE only narrows the rows down (an _ in the name matches any one character); modelSpend matches the name exactly.
+  const rows = await env.DB.prepare("SELECT spend FROM matches WHERE status = 'done' AND void_reason IS NULL AND spend LIKE ?")
+    .bind(`%"model":${JSON.stringify(model)}%`).all<{ spend: string }>();
+  return modelSpend(rows.results.map((r) => { try { return JSON.parse(r.spend) as FactionSpend[]; } catch { return null; } }), model);
 }
 
 async function matchRatings(env: Env, id: string): Promise<Response> {

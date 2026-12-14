@@ -14,7 +14,7 @@ type Faction = { name: string; model?: string };
 async function played(factions: Faction[], places: number[], over: Record<string, unknown> = {}, result: Record<string, unknown> = {}): Promise<MatchInfo> {
   const made = await create({ factions, ...over });
   const models = factions.map((f) => (f.model ? `claude-${f.model.split('/').pop()}-5` : 'scripted'));
-  const spend = factions.map((f, i) => ({ name: f.name, model: models[i], usd: 0.1 }));
+  const spend = factions.map((f, i) => ({ name: f.name, model: models[i], usd: 0.1, usage: { calls: 10, input: 1000, cacheRead: 0, cacheWrite: 0, output: 100 } }));
   await push(made.id, [
     { type: 'lines', lines: [{ k: 'header', version: 2, seed: 7, factions: factions.map((f, i) => ({ name: f.name, site: i, model: models[i] })) }] },
     { type: 'lines', lines: [{ k: 'end', tick: 50, places }] },
@@ -47,6 +47,8 @@ describe('model ratings', () => {
     expect([opus.model, opus.position, opus.tentativePosition, opus.player]).toEqual([null, null, 1, null]);
     expect(opus.tentative!.rating).toBe(table.unranked[0].rating);
     expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
+    // What it spent, over its finished matches: the model page shows it per match.
+    expect(opus.spend).toEqual({ matches: 3, calls: 30, input: 3000, output: 300, usd: expect.closeTo(0.3), priced: 3 });
   });
 
   it('a void match has no places, is not rated, says why, and is not in the tentative line', async () => {

@@ -178,6 +178,7 @@ describe('home', () => {
 
 describe('a model', () => {
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
+    api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
     await page.waitForSelector('#history a');
@@ -187,6 +188,8 @@ describe('a model', () => {
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
     expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Per match 48 model calls · 2.1M in · 18k out Cost per match $1.23');
+    api.modelSpend = {};
     expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
     expect(await page.locator('#about').isHidden()).toBe(true);
     expect(await page.locator('#graph polygon').getAttribute('points')).toMatch(/^[\d., ]+$/);

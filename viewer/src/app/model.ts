@@ -7,6 +7,7 @@ import { spread } from '../../../src/server/ratings';
 import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
 import { $, h } from './dom';
+import { spendPerMatch } from './format';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const SVG = 'http://www.w3.org/2000/svg';
@@ -67,6 +68,11 @@ function matchRow(c: RatingChange, players: Player[]): HTMLElement {
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
+function perMatch(page: ModelRatingPage): HTMLElement[] {
+  const s = spendPerMatch(page.spend);
+  return s ? [fact('Per match', s.work), fact('Cost per match', s.cost)] : [];
+}
+
 function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
   const name = page.player?.label ?? modelName(id, players);
@@ -85,6 +91,8 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
     fact('Rated results', String(ranked?.matches ?? 0)),
     fact('Matches', String(page.matches.length)),
     fact('Last played', Number.isFinite(latest) ? dayText.format(new Date(latest)) : '–'),
+    // What a match takes it, under the same budget per wake-up for every model.
+    ...perMatch(page),
   );
   // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
   drawGraph(ranked ? page.history : page.matches, !ranked);
