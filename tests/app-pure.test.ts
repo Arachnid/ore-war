@@ -17,7 +17,7 @@ import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type Ma
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks } from '../viewer/vite.config';
-import { learnModelNames, modelLabel, tidyModelId } from '../viewer/src/app/names';
+import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -604,5 +604,21 @@ describe('when the next match starts', () => {
     expect(whenNext(Date.UTC(2026, 11, 14, 14, 0), now, 'UTC')).toBe('today 14:00');
     expect(whenNext(Date.UTC(2026, 11, 15, 9, 30), now, 'UTC')).toBe('tomorrow 09:30');
     expect(whenNext(Date.UTC(2026, 11, 17, 18, 5), now, 'UTC')).toBe('Thu 17 Dec 18:05');
+  });
+});
+
+describe('what a side is called', () => {
+  it('uses the model\'s label when the side\'s name is a colour, a letter or a shortening of it', () => {
+    learnModelNames([{ model: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' }, { model: 'google/gemini-3.5-flash', label: 'Gemini 3.5 Flash' }]);
+    expect(plainSideName('Kimi', 'Kimi K3.1 Pro')).toBe(true);
+    expect(plainSideName('Gemini Flash', 'Gemini 3.5 Flash')).toBe(true);
+    expect(plainSideName('Red', 'Claude Haiku 5.5')).toBe(true);
+    expect(plainSideName('B', 'Scripted')).toBe(true);
+    expect(plainSideName('Haiku 4-5', 'Claude Haiku 4.5')).toBe(true);
+    expect(plainSideName('The Swarm', 'Kimi K3.1 Pro')).toBe(false);
+    expect(sideNames([{ name: 'red', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'blue', model: 'scripted' }])).toEqual(['Kimi K3.1 Pro', 'Scripted']);
+    expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
+    // Two sides that would share a name keep their own.
+    expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
   });
 });
