@@ -20,7 +20,7 @@ function draw(box: Box): void {
     h('td', { class: 'num' }, count(r.bots)),
     h('td', { class: 'num' }, count(r.built)),
     h('td', { class: 'num' }, count(r.lost)),
-    h('td', { class: 'num' }, count(r.ore)))));
+    h('td', { class: 'num', ...(r.fell ? { title: 'Ore in store when its base fell' } : {}) }, count(r.ore)))));
   const picks = $('stat-picks');
   picks.replaceChildren(...STATS.map((s) => {
     const b = h('button', { type: 'button', 'data-stat': s.key, 'aria-pressed': 'false' }, s.label);

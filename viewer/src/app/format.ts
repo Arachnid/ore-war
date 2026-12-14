@@ -16,6 +16,14 @@ export function placeLabel(place: number | null | undefined, all: readonly (numb
 }
 export const placeLabels = (places: readonly (number | null | undefined)[]): string[] => places.map((p) => placeLabel(p, places));
 
+/** Places in a table sorted best first: equal ratings share a place, shown "=1", and the next place skips past them. */
+export function standingPlaces(ratings: readonly number[]): string[] {
+  return ratings.map((r) => {
+    const first = ratings.indexOf(r), shared = ratings.lastIndexOf(r) !== first;
+    return `${shared ? '=' : ''}${first + 1}`;
+  });
+}
+
 /** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
 export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
   const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0); // below nothing is a miscount, not a refund
@@ -33,11 +41,12 @@ export function tokensText(n: number): string {
 }
 
 /** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
-export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { work: string; cost: string } | null {
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { calls: string; tokens: string; cost: string } | null {
   if (!s || s.matches <= 0) return null;
   const per = (n: number) => n / s.matches;
   return {
-    work: `${Math.round(per(s.calls))} model calls · ${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
+    calls: String(Math.round(per(s.calls))),
+    tokens: `${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
     cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
   };
 }

@@ -96,13 +96,17 @@ function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
 const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e)).slice(0, 300);
 
+/** The longest turn a dev-box player may get before its match: a new player's setup turn, or a returning player's
+ *  update turn when the game has changed since it last played (never both). */
+export const beforeMatchMs = (): number => Math.max(HARNESS.devbox.setupMs, HARNESS.devbox.updateMs);
+
 /**
- * Time a match with dev boxes gets beyond the wall-clock limit: a new player's setup turn before it and the debriefs
+ * Time a match with dev boxes gets beyond the wall-clock limit: a setup or update turn before it and the debriefs
  * after it run outside the ticks, and 30 wake-ups of up to 180 s each already fill 90 minutes. Given to every
- * dev-box match, since which player is new is known only once its box has booted.
+ * dev-box match, since which player is new or behind is known only once its box has booted.
  */
 export function devBoxAllowanceMs(request: Pick<MatchRequest, 'factions'>): number {
-  return request.factions.some((f) => f.adapter === 'devbox') ? HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs : 0;
+  return request.factions.some((f) => f.adapter === 'devbox') ? beforeMatchMs() + HARNESS.devbox.debriefMs : 0;
 }
 
 export class MatchRoom extends DurableObject<Env> {
@@ -169,8 +173,9 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, repo, head, branch, commit, setup, first } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
-          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : {}) };
+          const { url, meter, repo, head, branch, commit, setup, first, seen } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          // A new player gets a setup turn; a returning one behind on release notes, an update turn (the runner decides).
+          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
       }

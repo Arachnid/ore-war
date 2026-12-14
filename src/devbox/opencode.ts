@@ -40,7 +40,7 @@ export const patientFetch = ((input: string | URL | Request, init?: RequestInit)
 interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
 /** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
 interface MessageError { name?: string; message?: string; type?: string; data?: { message?: string; statusCode?: number } }
-interface Message { info: { id: string; role: string; error?: MessageError }; parts: Part[] }
+interface Message { info: { id: string; role: string; error?: MessageError; finish?: string }; parts: Part[] }
 const errorText = (e: MessageError): string => {
   const what = e.data?.message ?? e.message ?? e.type ?? e.name ?? 'error';
   return e.data?.statusCode ? `${what} (HTTP ${e.data.statusCode})` : what;
@@ -48,6 +48,14 @@ const errorText = (e: MessageError): string => {
 
 /** How much of one tool's output is kept for the replay. */
 const KEEP = 4000;
+
+/**
+ * A reply that ran into the output limit ends OpenCode's turn at once, with nothing done (its `finish` is "length").
+ * GLM 5.3 does this: it can think for 16,000 tokens and more before its first tool call, and so lost its whole setup
+ * turn in match 8m851ntukbaadc0l. Such a turn is taken up again with this, at most CUT_RETRIES times.
+ */
+export const CUT_OFF = 'Your last reply was cut off at the output limit before you did anything. Think less: take your next step now, and keep any file you write short.';
+export const CUT_RETRIES = 2;
 
 export class OpenCodeHarness implements OutsideHarness {
   private session: string | null = null;
@@ -74,7 +82,12 @@ export class OpenCodeHarness implements OutsideHarness {
     signal.addEventListener('abort', stop, { once: true });
     let failed: string | undefined, spent = false;
     const watch = this.watchTokens(tokens, () => { spent = true; stop(); }, onSpent);
-    try { await this.call('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text: prompt }] }); }
+    try {
+      for (let tries = 0, text = prompt; ; text = CUT_OFF) {
+        const reply = await this.call<Message | null>('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text }] });
+        if (signal.aborted || spent || reply?.info?.finish !== 'length' || reply.info.error || tries++ >= CUT_RETRIES) break;
+      }
+    }
     catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
     finally { signal.removeEventListener('abort', stop); watch(); }
 
