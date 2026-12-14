@@ -232,6 +232,8 @@ Designs come from the repository only. In a dev box, `orewar save_design --name 
 
 The box has no internet. The Worker answers four hosts for it (`src/devbox.ts`): `ai.internal` (its model calls, chat completions for its own model only, made with the Worker's `AI` binding as the runner's are; OpenCode streams, so a streaming request gets the whole answer as one event), `game.internal` (its `orewar` commands, to the runner's `/door`), `git.internal` (its repository, with a short-lived Artifacts token) and `store.internal` (its saved disk). The runner reaches the box's OpenCode at `http://box.internal/<player>/<match>/`. A dev-box match spends AI credits, so only the admin starts one, as with any model match.
 
+**Starting a player over.** Delete its repository (`DELETE /accounts/<id>/artifacts/namespaces/players/repos/<repo>`). The next match makes a new one, and because the repository is new the box forgets the player has played (it gets the setup turn again) and its saved disk in R2 (`devbox/<repo>/home.tgz`) is deleted.
+
 Nothing is left running and billing: the room stops a match's boxes when it ends (or fails to start); each box also stops itself at a deadline set before it starts (the match's hard stop plus 10 minutes), which a hung request cannot hold off (unlike `sleepAfter`, 30 minutes idle); and a box still up 5 minutes after it was told to stop is killed. The runner's Container has the same deadline.
 
 Deploying it needs nothing beyond the usual steps: the `DevBox` container and migration `v2` are in `wrangler.jsonc`. The box holds no key and needs no secret.
