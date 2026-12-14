@@ -202,6 +202,9 @@ export const HARNESS = {
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   lastSeenInReport: 20, // other factions' units out of sight listed in a report, at their last known place; the rest are counted
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
+  // the report warns when the base has held at least `ore` ore for `ticks` ticks running: a stockpile left at the end is
+  // worth nothing (match tk8adwqkppibw92b: Opus 5.5 lost with 1,400 ore in store, its factory capped by its program)
+  stockpile: { ore: 500, ticks: 300 },
   idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
   stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
@@ -220,7 +223,10 @@ export const HARNESS = {
   // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead, and what
   // wakes it sooner; a trigger wakes it no sooner than minGap ticks after its last wake-up. nearBase: how close an
   // enemy bot is for enemy_near_base.
-  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10 },
+  // baseHitGap: a hit on the base always wakes the agent, even when it did not ask for base_hit, but no sooner than this
+  // many ticks after its last wake-up (Nick, 2026-12-14: a required wake with a cooldown; Opus 5.5 slept 700 ticks
+  // with its base under fire and never woke again). Asked for in wake_on, base_hit keeps minGap.
+  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10, baseHitGap: 100 },
   // Tokens one agent may spend in one match, setup and debrief turns apart, counting each prompt token once: prompt
   // tokens not read from the cache, plus output (reasoning included). Nick, 2026-12-14: "give each agent a fixed
   // per-match budget in tokens, and let them manage it"; then (11:27) count input once, as if everything is cached after

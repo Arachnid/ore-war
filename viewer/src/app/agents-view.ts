@@ -7,7 +7,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { agentWork, partsLine, placeCommits, subject, type AgentDesign, type AgentWork, type PlacedCommit } from '../../../src/replay/agents';
 import type { Replay } from '../../../src/replay/format';
 import { DEFAULT_LIVERY, type Livery } from '../../../src/look/types';
-import { agentsPath, codePagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
+import { agentsPath, codePagePath, diffPagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
 import { $, cssColour, h } from './dom';
 import { formatUsd, matchClock } from './format';
 import { modelLabel } from './names';
@@ -78,7 +78,7 @@ function commitRow(id: string, s: Side, c: PlacedCommit, goTo: (tick: number) =>
   });
   return h('li', {}, when,
     h('span', { class: 'msg' }, subject(c.message) || '(no message)', c.flashed.length ? h('small', {}, ` Built ${c.flashed.join(', ')} from it.`) : null),
-    h('a', { class: 'hash', href: codePagePath(id, s.faction, c.hash), title: 'The code at this commit' }, c.hash.slice(0, 7)));
+    h('a', { class: 'hash', href: diffPagePath(id, s.faction, c.hash), title: 'What this commit changed' }, c.hash.slice(0, 7)));
 }
 
 function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElement {

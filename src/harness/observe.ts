@@ -48,6 +48,8 @@ export class FactionView {
   readonly armed = new Map<string, { since: number; landed: number; far: number; count: number }>();
   /** Own linked bots carrying cargo: where they stand and since when they have stood there loaded. */
   readonly still = new Map<number, { x: number; y: number; since: number }>();
+  /** Since when the base has held at least HARNESS.stockpile.ore ore, running; -1 while it holds less. */
+  richSince = -1;
   constructor(readonly faction: number) {}
 
   /** Everything in sight of the base or a linked unit right now. */
@@ -68,6 +70,8 @@ export class FactionView {
   /** Keep the counters behind the report's warnings. Only linked bots count: nothing else is known to the side. */
   private watch(m: Match): void {
     const t = m.state.tick, base = m.unit(m.state.factions[this.faction].baseId);
+    if ((base?.ore ?? 0) < HARNESS.stockpile.ore) this.richSince = -1;
+    else if (this.richSince < 0) this.richSince = t;
     const landed = m.landedAt[this.faction], out = new Map<string, { far: number; count: number }>();
     for (const row of this.own.values()) {
       const u = row.linked ? m.unit(row.id) : undefined;
@@ -112,6 +116,9 @@ export class FactionView {
       out.push(`unit ${id} (${this.own.get(id)?.design}) has stood still at (${w.x},${w.y}) for ${t - w.since} ticks carrying ${u.ore} ore and ${u.cargoCrystal} crystal.`);
     }
     if (stuck.length > HARNESS.stuckInReport) out.push(`and ${stuck.length - HARNESS.stuckInReport} more loaded bots standing still as long.`);
+    if (this.richSince >= 0 && t - this.richSince >= HARNESS.stockpile.ticks) {
+      out.push(`your base has held ${HARNESS.stockpile.ore} ore or more for ${t - this.richSince} ticks (${base?.ore ?? 0} now${f.queue.length ? `, ${f.queue.length} in the factory queue` : ', the factory queue is empty'}). Ore in store does nothing and counts for nothing at the end: build with it, or change your base program so it does.`);
+    }
     return out;
   }
 
