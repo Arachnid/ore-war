@@ -205,6 +205,14 @@ describe('agents outside the process', () => {
     expect(outs[2]).toMatch(/budget/);
     expect(slot.isOpen).toBe(false);
   });
+
+  it('hands its token budget to the harness, which stops there', async () => {
+    const seen: (number | undefined)[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async (_p, _s, tokens) => { seen.push(tokens); return {}; } } });
+    await agent.extraTurn('over', 30_000, undefined, undefined, 200_000);
+    await agent.extraTurn('over', 30_000);
+    expect(seen).toEqual([200_000, undefined]);
+  });
 });
 
 describe('the debrief', () => {
@@ -223,6 +231,13 @@ describe('the debrief', () => {
     expect(debriefPrompt({ result: { ...result, places: [0, 2, 2, 1], ranking: [0, 3, 1, 2], stopped: 'spend-cap' }, me: 1, names: ['a', 'b', 'c', 'd'], minutes: 5 })).toMatch(/3rd of 4 \(shared\); a won\. It was ended early: the spending limit/);
     expect(debriefPrompt({ result: { ...result, stopped: 'stop-requested' }, me: 1, names: ['a', 'b'], minutes: 5 })).toMatch(/ended early\.$/m);
     expect(debriefPrompt({ result: { ...result, places: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11], ranking: [] }, me: 10, names: Array(12).fill('x'), minutes: 5 })).toMatch(/11th of 12/);
+  });
+
+  it('tells the agent its time and its own token budget, apart from the match\'s', () => {
+    const capped = debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10, tokens: 200_000 });
+    expect(capped).toContain('You have about 10 minutes and 200,000 tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match\'s budget); the turn stops when either runs out.');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toContain('You have about 10 minutes. Anything');
+    expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
   });
 });
 

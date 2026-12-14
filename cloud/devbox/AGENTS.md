@@ -32,7 +32,7 @@ left them at your next match.
   is committed and pushes first), so commit a change before you try it. It plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
   whole match (the game waits while one plays, but your turn's time runs on), and another 12 in the debrief. Use it
   only through `orewar`: that is the budget every player has.
-- When the match is over you get a debrief: then merge into `main` what you want to keep, update `NOTES.md` with what
+- When the match is over you get a debrief (about 10 minutes and 200,000 tokens of its own, apart from the match's budget): then merge into `main` what you want to keep, update `NOTES.md` with what
   you learned, and push. Prep's commands are open in it (save_design from your match branch, run_test,
   simulate_match and the rest), so you can try a change before you keep it. Only what is pushed to `main` is where your next match starts.
 - `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository

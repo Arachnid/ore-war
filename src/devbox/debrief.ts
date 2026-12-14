@@ -13,10 +13,13 @@ export const STANDING_PERMISSION = 'Nobody will answer a question or confirm any
 /** The file in a player's repository where it keeps notes for its future matches. */
 export const NOTES = 'NOTES.md';
 
+/** The token budget of a turn outside the match, as a clause: counted as the match's is, and apart from it. */
+const budget = (tokens?: number): string => (tokens ? ` and ${tokens.toLocaleString('en-US')} tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match's budget); the turn stops when either runs out` : '');
+
 const ordinal = (n: number): string => { const s = ['th', 'st', 'nd', 'rd'], v = n % 100; return `${n}${s[(v - 20) % 10] ?? s[v] ?? s[0]}`; };
 
 /** The debrief prompt for faction `me` (its number), given every faction's name and the match's result. */
-export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number; /** Factions whose bases its side destroyed, whose base programs read_fallen_base gives it. */ fallen?: string[] }): string {
+export function debriefPrompt(o: { result: MatchSummary; me: number; names: string[]; branch?: string; minutes: number; /** Practice calls it may make (prep's tools), if any. */ practice?: number; /** Factions whose bases its side destroyed, whose base programs read_fallen_base gives it. */ fallen?: string[]; /** Its token budget for the turn, if any. */ tokens?: number }): string {
   const { result: r, me, names } = o;
   const place = r.places[me];
   const shared = r.places.filter((p) => p === place).length > 1;
@@ -34,12 +37,12 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     '- Push the match branch too, so nothing from this match is lost.',
     ...(o.fallen?.length ? [`- Your side destroyed ${o.fallen.length > 1 ? `the bases of ${o.fallen.join(' and ')}` : `${o.fallen[0]}'s base`}, so you get ${o.fallen.length > 1 ? 'the base programs they were' : 'the base program it was'} running when it fell. \`orewar read_fallen_base${o.fallen.length > 1 ? ' --faction <name>' : ''}\` shows it and writes it into your repository as a design under \`captured/\` (an orewar.json and its source file, as your own designs are laid out). It is not committed: commit what you want to keep.`] : []),
     ...(o.practice ? [`- Practice is open: up to ${o.practice} \`orewar\` commands, prep's (\`orewar help\` lists them), with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\`. Your library starts as it was at the start of this match; \`orewar save_design --name <design>\` reads a design from your match branch (commit and push it first), so you can try a change before you merge it.`] : []),
-    `You have about ${o.minutes} minutes. Anything not pushed to \`main\` is not where your next match starts.`,
+    `You have about ${o.minutes} minutes${budget(o.tokens)}. Anything not pushed to \`main\` is not where your next match starts.`,
   ].join('\n');
 }
 
 /** What a new player is told before its first match: its setup turn, which is its prep. `rules`: the prep rules. */
-export function setupPrompt(o: { rules: string; branch?: string; minutes: number; practice: number }): string {
+export function setupPrompt(o: { rules: string; branch?: string; minutes: number; practice: number; tokens?: number }): string {
   const where = o.branch ? `\`${o.branch}\`` : 'the branch you have checked out';
   return [
     o.rules,
@@ -54,6 +57,6 @@ export function setupPrompt(o: { rules: string; branch?: string; minutes: number
     `- Write and change designs in the repository; commit and run \`orewar save_design --name <design>\` to compile one and try it. Up to ${o.practice} \`orewar\` commands, with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\` and \`orewar run_test\` for smaller tests.`,
     `- The match starts from \`orewar.json\` as it is at the head of ${where} when this turn ends: its base program, blueprints, designs and livery. Commit and push it (\`git push origin HEAD\`); what is not pushed does not play.`,
     '- Start a `NOTES.md` with your plan; you will read it at the start of later matches.',
-    `You have about ${o.minutes} minutes. Stop when you are ready: the match begins as soon as you finish.`,
+    `You have about ${o.minutes} minutes${budget(o.tokens)}. Stop when you are ready: the match begins as soon as you finish.`,
   ].join('\n');
 }

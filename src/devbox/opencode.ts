@@ -81,7 +81,7 @@ export class OpenCodeHarness implements OutsideHarness {
     const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
     const recorded = noUsage();
     const transcript = fresh.flatMap((m) => forReplay(m, recorded));
-    if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the match\'s token budget is spent' }] });
+    if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
     const usage = (await this.meterSince()) ?? recorded;
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
     const error = failed ?? (last?.info.error && !signal.aborted && !spent ? errorText(last.info.error) : undefined);
