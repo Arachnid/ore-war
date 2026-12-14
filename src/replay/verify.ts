@@ -15,7 +15,7 @@ export interface VerifyResult { ok: boolean; checked: number; firstMismatchTick?
 export async function verifyReplay(r: Replay): Promise<VerifyResult> {
   const h = r.header;
   if (!r.hashes.length) return { ok: false, checked: 0, reason: 'the replay has no checkpoints to compare against' };
-  const m = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules });
+  const m = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules, parts: h.parts });
   for (const d of [...r.designs].sort((a, b) => a.id - b.id)) {
     const built = await compileProgram(d.source);
     const recorded = b64decode(d.wasm);

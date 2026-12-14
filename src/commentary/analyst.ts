@@ -683,7 +683,7 @@ export class Analyst {
     const h = this.replay.header, resim = this.resim;
     const to = Math.min(this.last, from + count - 1);
     const snap = resim.seekTick(from).snapshot();
-    const fork = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules });
+    const fork = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules, parts: h.parts });
     for (const d of [...this.replay.designs].sort((x, y) => x.id - y.id)) fork.registerDesign({ faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: b64decode(d.wasm) });
     fork.restore(snap);
     const out: Rerun = { from, to, records: [], hashes: [], same: [], checkpoints: [], dropped: { radio: 0, touch: 0 }, refused: 0, firstDifference: null, units: [], onlyRecord: [], onlyRerun: [] };
