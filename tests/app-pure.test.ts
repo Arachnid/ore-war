@@ -370,13 +370,14 @@ describe('the box score', () => {
       events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))),
       known: (id: number) => id === 77 ? undefined : ({ kind: id < 10 ? 'base' : 'bot', faction: id < 10 ? id - 1 : id === 12 || id === 13 ? 1 : 0, partsDesign: id === 12 ? 4 : 3 }),
       costOf: (d: number) => d * 10, // red's design 3 costs 30, blue's design 4 costs 40
+      tally: (i: number) => ({ kills: i >= 5 ? [1, 0] : [0, 0], destroyed: i >= 5 ? [40, 0] : [0, 0] }), // red shot down blue's 12 (model tests credit it)
 
     } as unknown as Parameters<typeof boxScore>[0];
   }
   const frames = Array.from({ length: 10 }, (_, i) => frame(i * 10, [400, Math.max(0, 400 - i * 50)], i < 5 ? [0, 0, 1] : [0, 0]));
   frames[1].ev.push({ type: 'built', faction: 0, id: 10 }, { type: 'built', faction: 0, id: 11 }, { type: 'built', faction: 1, id: 12 }, { type: 'sighted', faction: 0, id: 12 });
   frames[5].ev.push({ type: 'died', faction: 1, id: 12 });
-  frames[5].shots.push([10, 12, 5], [11, 12, 5], [13, 12, 5], [77, 12, 5], [10, 2, 5]); // two red bots, a blue one and an unknown one hit it
+  frames[5].shots.push([10, 12, 5], [11, 12, 5], [13, 12, 5], [77, 12, 5], [10, 2, 5]); // two red bots, a blue one and an unknown one hit it (as the model's tally above credits it)
   frames[3].ev.push({ type: 'died', id: 13, faction: 1 }, { type: 'died', faction: 1 }); // nobody shot 13: nobody is credited
   frames[8].ev.push({ type: 'died', faction: 1, id: 2 }, { type: 'eliminated', faction: 1 }, { type: 'built', faction: 7, id: 99 });
   let box: Box;
