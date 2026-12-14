@@ -438,6 +438,24 @@ describe('viewer', () => {
     expect(g).toBeLessThanOrEqual(1);
   });
 
+  it('leaves the glow off where frames are drawn in software, and draws it when the page asks', async () => {
+    expect(await arena<boolean>(`return a.scene.bloomOn();`)).toBe(false); // the test browser draws in software
+    const glowing = await browser.newPage({ viewport: { width: 640, height: 400 } });
+    const faults: string[] = [];
+    glowing.on('pageerror', (e) => faults.push(String(e)));
+    glowing.on('console', (m) => { if (m.type() === 'error') faults.push(m.text()); });
+    await glowing.goto(`${url}?bloom=1&clock=hand`);
+    await glowing.waitForFunction(() => (window as any).__arena?.ready === true);
+    const died = await glowing.evaluate(`(() => { const a = window.__arena; for (let f = 0; f < a.model.length; f++) if (a.model.eventsAt(f).some((e) => e.type === 'died')) { a.controller.goTo(f); return f; } return 0; })()`);
+    expect(died).toBeGreaterThan(0);
+    await glowing.waitForTimeout(300);
+    expect(await glowing.evaluate(`window.__arena.scene.bloomOn()`)).toBe(true);
+    // what shines is drawn brighter with the glow on, but the lamps' pulse is reported as it is
+    expect(await glowing.evaluate(`window.__arena.scene.effects().glow`)).toBeLessThanOrEqual(1);
+    await glowing.close();
+    expect(faults).toEqual([]);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 
   it('the server answers a request for a folder with "not found" and keeps running', async () => {
