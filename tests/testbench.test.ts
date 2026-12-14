@@ -113,6 +113,7 @@ describe('test bench', () => {
       world(20, 10);
       const a = spawn("boarder", 0, 5, 5);
       const b = spawn("talker", 1, 6, 5);
+      setCharge(b, 0);
       check(unitFaction(b) == 1, "starts as faction 1's");
       step(30);
       check(unitFaction(b) == 0, "boarded: now faction 0's");
@@ -145,6 +146,7 @@ describe('test bench', () => {
       const a = spawn("boarder", 0, 5, 5);
       setFirmware(a, "walker");
       const b = spawn("talker", 1, 6, 5);
+      setCharge(b, 0);
       step(40);
       check(unitFaction(b) == 0, "boarded");
       check(unitX(b) > 6, "and now it runs the walker it was given, not the boarder");

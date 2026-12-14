@@ -13,7 +13,8 @@ export type { EnemyRow, OwnRow };
 export interface ObsData {
   ore: number; crystal: number; hp: number; queue: number;
   own: OwnRow[];
-  enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number }[];
+  /** charge: how full a bot's battery is, in percent (what decides whether it can be flashed); absent for bases. */
+  enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number; charge?: number }[];
   /** Other factions' units not in sight now, where and when they were last seen. */
   lastSeen?: EnemyRow[];
   base?: { id: number; x: number; y: number };
@@ -208,19 +209,20 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}). design: what it was built as; program: what it runs now; here since: the tick since which it has not moved, when that is ${HARNESS.stillInReport} ticks or more:\n${table(linked)}` : 'Your linked units: none');
   if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
-  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
+  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp', 'charge %']];
   const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y', 'ore if delivered', 'crystal']];
   for (const v of seen.sort((a, b) => a.id - b.id)) {
     if ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction !== fi) {
       const kind = v.kind === KIND.BASE ? 'base' : 'bot';
-      foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp]);
-      data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp });
+      const bot = v.kind === KIND.BOT ? m.unit(v.id) : undefined, charge = bot ? m.chargePct(bot) : undefined;
+      foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp, charge ?? '']);
+      data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp, ...(charge === undefined ? {} : { charge }) });
     } else if (v.kind === KIND.WRECK) {
       const w = s.wrecks.find((x) => x.id === v.id);
       wrecks.push([v.id, name(v.faction), v.x, v.y, w ? m.wreckValue(w) : '?', w?.cargoCrystal ?? '?']);
     }
   }
-  put('foes', foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
+  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge %: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
   // Out of sight now: bases first, then the most recently seen.
   const gone = lastSeen(view, s.tick);
   if (gone.length) {

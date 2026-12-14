@@ -969,6 +969,24 @@ picks `CH = 1 + faction() % 7` (faction 0 on channel 1, faction 1 on 2, up to 7 
 every example bot and base program uses it. The foreman's NEED_CRYSTAL call keeps its per-faction tick as well, in
 case an agent moves both sides back onto one channel. Only new repositories get the new starter code.
 
+## Flashing needs a half-empty battery (2026-12-14)
+
+Third balance review, meta pass (Claude Doc "Ore Wars balance: where the meta settles"): with flashing at 2 ticks and
+nothing else in the way, a swarm of the cheapest unarmed boarders (plant 2, battery 2, about 95 ore) beat every
+counter tried, 8-0 at 450 and 1500 ore: kiting, focus fire, counter-flashing with a reserve, recapture, armed
+boarders, escorts, heavies. Initiative is symmetric (a counter-flash only swaps one for one, then both sit idle next
+to more boarders), firmware cannot protect itself, and six raiders need about 56 ticks to kill a boarder that needs 2.
+Nick did not want a hit-point gate (only mostly-dead bots could be taken) and asked for others to be tried. Measured
+in an open-field arena (18 strategies, 8 fights a cell, seats swapped): shots breaking the flash (2, 4 or 6 ticks),
+flash time by armour, a hack part, cooldowns, captured bots arriving empty, and draining the target all left the swarm
+on top. Gating on the target's charge worked: `RULES.flashMaxCharge` 50 (a bot can be flashed only while its battery
+holds at most half of what it can hold, checked every tick of the count) left no strategy averaging over 0.8 at
+either size, unarmed boarders at about 0.75, and a cycle: boarders beat shooters who have drained themselves,
+shooters keeping a high reserve beat boarders, free-firing shooters beat the high-reserve ones. 40% and 60% gave
+boarders 0.86 and 0.93; an absolute Wt gate made big batteries armour. `flash()` returns -2 while the target is too
+charged. Nick (22:17): bots should be able to see it, so `seenCharge(i)` after scan gives any seen bot's battery as a
+percentage (no part levels revealed), for base programs too, and the wake report's foes table has a "charge %" column. Replays recorded before play with the gate at 100
+(checkHeader). Open: two unarmed boarders cannot board each other (both stay full).
 ## Forest that matters on random maps (2026-12-14)
 
 Nick: random maps made forests seldom a blocker; make them matter, but never so that felling is the only way
