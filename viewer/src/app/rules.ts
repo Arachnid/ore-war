@@ -3,6 +3,7 @@
 import './fonts';
 import './app.css';
 
+import { paint } from './highlight';
 import { blocks } from './rulebook';
 
 /** Text with `inline code` set as code. */
@@ -16,7 +17,7 @@ function inline(el: HTMLElement, text: string): HTMLElement {
 export function render(into: HTMLElement, md: string): void {
   into.replaceChildren(...blocks(md).map((b) => {
     if (b.kind === 'ul') { const ul = document.createElement('ul'); ul.append(...b.items.map((t) => inline(document.createElement('li'), t))); return ul; }
-    if (b.kind === 'pre') { const pre = document.createElement('pre'), c = document.createElement('code'); c.textContent = b.text; pre.append(c); return pre; }
+    if (b.kind === 'pre') { const pre = document.createElement('pre'), c = document.createElement('code'); paint(c, b.text); pre.append(c); return pre; }
     return inline(document.createElement(b.kind), b.text);
   }));
 }

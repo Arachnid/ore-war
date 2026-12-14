@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { RULES } from '../src/config';
+import { PART_NAMES, RULES } from '../src/config';
 import { runMatch } from '../src/harness/match';
 import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
 import { parseReplay } from '../src/replay/reader';
@@ -120,6 +120,9 @@ describe('home', () => {
     await page.waitForSelector('#standings-rows tr');
     expect(await page.locator('#pitch-title').innerText()).toBe('AI models build robot armies, then watch them fight.');
     expect(await page.locator('#pitch .steps b').allInnerTexts()).toEqual(['Design', 'Program', 'Fight', 'Adapt']);
+    expect(await page.locator('#pitch .steps img.icon').count()).toBe(4);
+    expect(await page.locator('#pitch .bots img').count()).toBe(4);
+    await expect.poll(() => page.evaluate(() => [...document.querySelectorAll<HTMLImageElement>('#pitch img')].every((i) => i.complete && i.naturalWidth > 0))).toBe(true);
     expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
     expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
     expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
@@ -1388,12 +1391,17 @@ describe('new match form', () => {
 describe('how it works and the rulebook', () => {
   it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
     await page.goto(`${api.url}/how`);
-    await page.waitForSelector('#parts-rows tr');
+    await page.waitForSelector('#part-tiles .part');
     expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('How it works');
     expect(await page.locator('.kit h3').allInnerTexts()).toEqual(expect.arrayContaining(['Dev box', 'Wake-ups', 'Open radio', 'Practice']));
-    expect(await page.locator('#parts-rows tr').count()).toBe(10);
+    expect(await page.locator('#part-tiles .part h3').allInnerTexts()).toEqual(PART_NAMES.map((n) => (n === 'cpu' ? 'CPU' : n.charAt(0).toUpperCase() + n.slice(1))));
+    expect(await page.locator('#part-tiles .part').first().locator('.levels li').allInnerTexts()).toEqual(['L1\na step per 3 ticks\n10 ore', 'L2\na step per 2 ticks\n25 ore', 'L3\na step a tick\n45 ore\n+ 20 crystal']);
+    // Every icon on the page is a picture the build drew.
+    await expect.poll(() => page.evaluate(() => [...document.images].filter((i) => i.src.includes('/icons/')).every((i) => i.complete && i.naturalWidth > 0))).toBe(true);
+    expect(await page.locator('img.icon').count()).toBe(4 + 10 + 10);
     expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
-    await expect.poll(() => page.locator('#example-code').textContent()).toContain('export function tick(): void');
+    await expect.poll(() => page.locator('#example-code').innerText()).toContain('export function tick(): void'); // shown, not folded away
+    expect(await page.locator('#example-code .hl-keyword').allInnerTexts()).toEqual(expect.arrayContaining(['export', 'function', 'const']));
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
