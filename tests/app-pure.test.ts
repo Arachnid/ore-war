@@ -357,6 +357,16 @@ describe('the rating graph', () => {
     expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
     expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
   });
+  it('keeps the line in view when the uncertainty is wide: the axis reaches 250 past it, the band is cut there', () => {
+    const c = ratingChart([{ rating: 1189, spread: 932 }, { rating: 1281, spread: 932 }]);
+    expect(c.rules[0].rating).toBeGreaterThanOrEqual(800);
+    expect(c.rules[c.rules.length - 1].rating).toBeLessThanOrEqual(1600);
+    expect(c.clipped).toBe(true);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBe(12);
+    expect(Math.max(...ys)).toBe(230 - 12);
+    expect(ratingChart([{ rating: 1000, spread: 100 }]).clipped).toBe(false);
+  });
 });
 
 describe('the box score', () => {

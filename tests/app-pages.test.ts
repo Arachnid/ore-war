@@ -254,7 +254,7 @@ describe('a model', () => {
     expect(await page.title()).toBe('Ore Wars: Kimi K3.1 Pro');
     expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
-    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('provisional #1');
     expect(await page.locator('#rating').innerText()).toBe('1031');
     expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
     expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
