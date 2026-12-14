@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
+import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
 import { defaultFile } from '../viewer/src/app/code';
 import type { CodeTree } from '../src/server/api';
 import { ratingChart } from '../viewer/src/app/chart';
@@ -749,6 +750,31 @@ describe('the match story in paragraphs', () => {
     for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
     expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
     expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
+  });
+});
+
+describe('the model pulldowns', () => {
+  const known = ['anthropic/claude-opus-5.5', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'deepseek-ai/deepseek-v4.1-flash-1017', 'minimax/m4', 'lab/x'];
+  const prices = { 'anthropic/claude-opus-5.5': { input: 4, output: 20 }, 'anthropic/claude-haiku-5.5': { input: 0.1, output: 0.5 }, 'deepseek-ai/deepseek-v4.1-flash-1017': { input: 0.3, output: 1.2 }, 'minimax/m4': { input: 0.8, output: 3.1 }, 'openai/gpt-6-luna': { input: 0.05, output: 0.4 } };
+  const players = [{ model: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', tier: 'frontier' }, { model: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', tier: 'cheap' }].map((p) => ({ ...p, repo: p.model, vendor: 'v', enabled: true, note: null, description: null, created: 1 })) as Player[];
+  it("puts the test rotation first for a commentator, each model with its list price", () => {
+    const g = modelGroups(players, known, null, { commentator: true, prices });
+    expect(g.map((x) => x.label)).toEqual(['Cheap (test rotation)', 'Frontier', 'Other catalogue models']);
+    expect(g[0].options.map((o) => o.value)).toEqual([...TEST_ROTATION]);
+    expect(g[0].options[0].label).toBe('Claude Haiku 5.5 (anthropic/claude-haiku-5.5) · $0.10 in, $0.50 out per million tokens');
+    expect(g[0].options[1].label).toBe('openai/gpt-6-luna · $0.05 in, $0.40 out per million tokens');
+    expect(g[2].options.map((o) => o.label)).toEqual(['lab/x']); // no price, no hint; no model twice
+    // Before the players come, and for a faction: as before, no rotation group and no prices.
+    expect(modelGroups(null, known, null, { commentator: true, prices }).map((x) => x.label)).toEqual(['Cheap (test rotation)', 'Catalogue']);
+    expect(modelGroups(players, known, null, { prices }).map((x) => x.label)).toEqual(['Frontier', 'Cheap']);
+    expect(modelGroups(players, known, null, { prices })[0].options[0].label).toBe('Claude Opus 5.5 (anthropic/claude-opus-5.5)');
+  });
+  it('makes a faction name of a model label', () => {
+    expect(nameFromLabel('Claude Opus 5.5', 24)).toBe('Claude Opus 5 5');
+    expect(nameFromLabel('Llama 4 (lab)', 24)).toBe('Llama 4 lab');
+    expect(nameFromLabel('A very long model label indeed, really', 24)).toBe('A very long model label');
+    expect(nameFromLabel(undefined, 24)).toBeNull();
+    expect(nameFromLabel('...', 24)).toBeNull();
   });
 });
 
