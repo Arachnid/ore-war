@@ -162,7 +162,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // The ratings: served here as by the Worker. A single match does not count: only rated series do.
     expect(listed.rated).toBe(false);
     const rated = async (path: string) => { const r = await fetch(`${hosted.url}${path}`); return [r.status, await r.json()]; };
-    expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0 }]);
+    expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0, unranked: [] }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
     expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
     await page.goto(`${hosted.url}/matches`);
