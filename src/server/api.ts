@@ -68,6 +68,8 @@ export interface MatchInfo {
   replayUrl: string | null;
   /** Why a failed match failed. */
   error: string | null;
+  /** Set when the match is void: a side's model or harness could not be used, so it has no result (no places, not rated). */
+  void?: string | null;
   /** Null when no commentary was asked for. */
   commentary: MatchCommentary | null;
 }

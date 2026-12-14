@@ -67,7 +67,7 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
 
 /** The match to lead the front page with: the newest finished one whose commentary left a cut, or else the newest finished one. */
 export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
-  const done = matches.filter((m) => m.status === 'done');
+  const done = matches.filter((m) => m.status === 'done' && !m.void);
   return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
 }
 
