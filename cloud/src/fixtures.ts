@@ -3,6 +3,7 @@
 // started exactly as `POST /api/matches` starts one, without the per-address rate limit.
 import { type ApiError, type Fixture, type FixtureStatus, type FixturesPage } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
+import { freshMap } from '../../src/server/map-pick';
 import { accessGate } from './admin';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
@@ -107,7 +108,9 @@ export async function runDueFixtures(env: Env, now: number, start: StartMatch): 
     let result: Awaited<ReturnType<StartMatch>>;
     try {
       // Checked again: the limits may have changed since it was scheduled.
-      const { request, isPublic } = validateCreate({ ...(JSON.parse(row.request) as Request_), public: row.public === 1 }, limitsOf(env));
+      // A fixture on "random-2p" plays a random map picked now, with a seed of its own.
+      const asked = JSON.parse(row.request) as Request_;
+      const { request, isPublic } = validateCreate({ ...asked, map: freshMap(asked.map), public: row.public === 1 }, limitsOf(env));
       result = await start(request, isPublic);
     } catch (e) {
       result = { ok: false, status: e instanceof BadRequest ? 400 : 500, error: e instanceof BadRequest ? e.message : 'the match could not be started' };
