@@ -6,9 +6,9 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
-import { $, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
-import { lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
+import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 
 let viewer: WatchBox | null = null;
@@ -71,7 +71,10 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
   document.title = `Ore Wars: ${headline}`;
   const ticks = score ? { ticks: score.tick, tickCap: score.tickCap } : m;
-  $('kicker').textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  const kicker = $('kicker');
+  kicker.textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  // A match with a commentary (or a live one that will have one) says so first.
+  if (hasCommentary(m) || (live && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes, live)));

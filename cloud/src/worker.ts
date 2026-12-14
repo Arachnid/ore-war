@@ -1,7 +1,7 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { labelsFor, playerFor, playersApi } from './players';
@@ -369,7 +369,9 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   // `?scripted=no`: only matches every faction of which a model played; the public pages leave out tests that way.
   const modelsOnly = params.get('scripted') === 'no';
   const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '');
+  // `?commentary=yes`: only matches whose commentary left a cut, the ones the front page may feature.
+  const withCommentary = params.get('commentary') === 'yes';
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '');
   const statement = before
     ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
     : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
@@ -428,9 +430,13 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
   if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
-  const [s, player, spend] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name)]);
+  const [s, player, spend, cut] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name),
+    env.DB.prepare("SELECT id FROM matches WHERE status = 'done' AND shots_key IS NOT NULL").all<{ id: string }>()]);
   const found = modelRatingPage(s, name, player, spend);
-  return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no matches for this model');
+  if (!found) return fail(404, 'no matches for this model');
+  // Commentaries are few (the playoffs), so the whole list of them is read and kept to this model's matches.
+  const mine = new Set(found.matches.map((c) => c.match));
+  return json({ ...found, commentated: cut.results.map((r) => r.id).filter((id) => mine.has(id)) } satisfies ModelRatingPage, 200, RATINGS_CACHE);
 }
 
 /** What a model spent over its finished matches that were not void, for its model page. */

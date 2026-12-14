@@ -404,3 +404,13 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .standings .rating.tentative { color: var(--dim); }
 .idle { margin: 8px 0 0; color: var(--dim); }
 .idle a { color: var(--text); }
+
+/* The mark of a match with a commentary: the microphone and the word, in the accent, in every list. */
+.badge.commentary { display: inline-flex; align-items: center; gap: 4px; padding: 1px 7px 1px 5px; background: var(--accent); color: var(--text); font: 600 12px/1.5 var(--mono); text-transform: uppercase; letter-spacing: 0.02em; vertical-align: 0.1em; white-space: nowrap; }
+.badge.commentary .mic { width: 13px; height: 13px; fill: currentColor; flex: none; }
+.kicker .badge.commentary { vertical-align: baseline; }
+/* On a poster: the microphone alone, in its top-left corner. */
+.match .thumb { position: relative; }
+.match .thumb .badge.short { position: absolute; z-index: 1; top: 6px; left: 6px; padding: 3px; box-shadow: 0 0 0 1px var(--text); }
+.match .thumb .badge.short .mic { width: 15px; height: 15px; }
+.finished-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
