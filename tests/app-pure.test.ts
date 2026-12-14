@@ -394,9 +394,9 @@ describe('the box score', () => {
   let box: Box;
   it('reads the last frame and counts bots built and lost, not bases', () => {
     box = boxScore(model(frames));
-    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
-      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
-      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 0 },
+    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore, fell }) => ({ name, baseHp, bots, built, lost, ore, fell }))).toEqual([
+      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30, fell: false },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 12, fell: true }, // its store when its base fell, not the 0 left after
     ]);
     expect(box.baseMax).toBe(400);
     expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
