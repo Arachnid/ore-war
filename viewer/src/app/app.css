@@ -333,3 +333,8 @@ body.viewer-full { overflow: hidden; }
   .modes button { padding: 6px 10px; }
   #expand { padding: 8px 12px; }
 }
+
+/* standings: tentative ratings in grey, players yet to play in one line */
+.standings .rating.tentative { color: var(--dim); }
+.idle { margin: 8px 0 0; color: var(--dim); }
+.idle a { color: var(--text); }
