@@ -24,13 +24,14 @@ import { columns, gridMesh, turretSeat, voxelMesh, type MeshData } from './voxel
 import { biomeOf, type BiomePalette } from './biomes';
 import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from './terrain';
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
+import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, blast, chips, scorch, shake as blastShake, shot } from './fx';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
 /** How wide the camera sees, in degrees: narrow, so that the far side of the map is not much smaller than the near. */
 const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
-const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
+const PULSE_TICKS = 6, SHOT_TICKS = 1.5;
 const OPEN_PULSE = 6;
 /** Units mark the stencil where they are seen; see-through shapes (xray) are drawn only where no unit is seen. */
 const SEEN = { stencilWrite: true, stencilRef: 1, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp } as const;
@@ -88,7 +89,15 @@ export class Scene {
   private glowing = new MeshBasicMaterial({ vertexColors: true, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   /** The pieces of what has just been destroyed. */
   private pieces = new InstancedMesh(new BoxGeometry(1, 1, 1), new MeshLambertMaterial(), 512);
+  private shaken = 0;
+  private depositCells: Map<string, { kind: string }> | null = null;
+  private depositAt(x: number, y: number): { kind: string } | undefined {
+    this.depositCells ??= new Map(this.model.map.deposits.map((d) => [`${d.x},${d.y}`, d]));
+    return this.depositCells.get(`${x},${y}`);
+  }
   private shown3d = { building: [] as number[], pieces: 0 };
+  /** Fire, smoke, sparks and chips (fx.ts). */
+  private fx!: Fx;
   private land!: Mesh;
   /** The ground and the scenery on it: each mesh with its colours with no fog on them and the map cell of each corner. */
   private lands: { mesh: Mesh; colour: Float32Array; cellOf: Uint32Array }[] = [];
@@ -171,6 +180,7 @@ export class Scene {
     this.pieces.setColorAt(0, new Color(0xffffff)); // makes the colours it will be given
     this.world.add(this.terrain(), this.under.mesh, this.air.mesh, this.over.mesh, this.pieces);
     this.plant();
+    this.fx = new Fx(this.world);
     for (const d of this.model.map.deposits) {
       const tint = d.kind === 'ore' ? this.biome.ore : this.biome.crystal;
       const s = new Mesh(this.shape(`deposit:${d.kind}`, () => this.lump(tint, d.kind === 'ore' ? 5 : 4, d.kind === 'ore' ? 4 : 1.4, 11)), this.lit);
@@ -593,8 +603,10 @@ export class Scene {
   }
 
   /** What is moving on the map beyond the units' own steps, as data: bots rising as they are built, and pieces in the air. */
-  effects(): { building: number[]; pieces: number; glow: number } {
-    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowing.color.r };
+  /** `fire`: cubes that shine (fire, bolts, sparks); `smoke`: lit ones (smoke, chips); `shake`: how far blasts throw the camera, in cells. */
+  effects(): { building: number[]; pieces: number; glow: number; fire: number; smoke: number; shake: number } {
+    const fx = this.fx.counts;
+    return { building: [...this.shown3d.building].sort((a, b) => a - b), pieces: this.shown3d.pieces, glow: this.glowing.color.r, fire: fx.hot, smoke: fx.lit, shake: this.shaken };
   }
 
   /** The bearing a unit's turret points on now, in degrees (0 north, 90 east); null for a unit with no turret, or not on the map. */
@@ -744,14 +756,49 @@ export class Scene {
         under.ring(p0.x, p0.y, (this.model.radioRange(u) || OPEN_PULSE) * p, 2 * px + 1.5 * (1 - p) * mp, colourOf(u.faction), 0.75 * (1 - p) + 0.08);
       }
     }
-    for (let f = Math.max(0, tick - BLAST_TICKS + 1); f <= tick; f++) {
-      const age = time - f, p = Math.min(1, (age + 0.5) / BLAST_TICKS);
-      for (const e of this.model.eventsAt(f)) {
-        if (e.type !== 'died' || e.x === undefined || e.y === undefined) continue;
-        if (mine !== null && !now.sight?.visible[e.y * this.model.map.width + e.x]) continue; // out of its sight
-        air.disc(e.x + 0.5, e.y + 0.5, (6 + 22 * p) * mp, 0xff9a3d, 0.5 * (1 - p)).ring(e.x + 0.5, e.y + 0.5, (8 + 26 * p) * mp, 2 * mp, 0xffe08a, 0.9 * (1 - p));
+    // What blows up: burnt ground for a long while, light from the fire on the ground round it, then fire and smoke
+    // in the air (fx.ts), and a jolt of the camera.
+    const seenCell = (x: number, y: number) => mine === null || !!now.sight?.visible[y * this.model.map.width + x];
+    this.fx.begin();
+    const jolts: number[] = [];
+    for (let f = Math.max(0, tick - SCORCH_TICKS + 1); f <= tick; f++) for (const e of this.model.eventsAt(f)) {
+      if (e.type !== 'died' || e.x === undefined || e.y === undefined || !seenCell(e.x, e.y)) continue;
+      const age = time - f, id = e.id ?? f;
+      for (const q of scorch(id, e.x, e.y, age)) under.rect(q.x, q.y, q.size, q.size, q.colour, q.alpha);
+      if (age >= SMOKE_START + SMOKE_TICKS) continue;
+      if (age < FIRE_TICKS) for (const r of [1.2, 0.85, 0.5]) under.disc(e.x + 0.5, e.y + 0.5, r, 0xffa040, 0.12 * (1 - age / FIRE_TICKS)); // brightest in the middle
+      const b = blast(id, e.x + 0.5, e.y + 0.5, age);
+      this.fx.add(b.hot, true);
+      this.fx.add(b.smoke, false);
+      jolts.push(age);
+    }
+    this.shaken = blastShake(jolts);
+    if (this.shaken > 0) { const k = time * 37; this.eye.position.x += Math.sin(k) * this.shaken; this.eye.position.y += Math.cos(k * 1.3) * this.shaken; }
+    // Shots: a bolt and its sparks, and chips off the trees they hit; chips off the deposits being mined.
+    const v3 = new Vector3();
+    for (let f = Math.max(0, tick - Math.ceil(BOLT_TICKS + Math.max(SPARK_TICKS, CHIP_TICKS))); f <= tick; f++) {
+      const fr = this.model.frame(f), age = time - f;
+      const hits: { from: number; x: number; y: number; tree: number | null; seen: boolean }[] = [];
+      for (const [from, to] of fr.shots) { const b = this.where(to, f); if (b) hits.push({ from, x: b.x, y: b.y, tree: null, seen: shows(to) }); }
+      for (const [from, x, y] of fr.chops ?? []) hits.push({ from, x: x + 0.5, y: y + 0.5, tree: y * this.model.map.width + x, seen: seenCell(x, y) });
+      for (const h of hits) {
+        if (!h.seen) continue;
+        const s = this.units.get(h.from), a = this.where(h.from, f);
+        if (!a) continue;
+        // From the end of its gun when the turret is on the map; a shot from a unit the faction cannot see is only the hit.
+        const gun = s?.box.visible && s.turret ? s.turret.mesh.getWorldPosition(v3) : v3.set(a.x, 0.5, a.y);
+        this.fx.add(shot(f * 7919 + h.from, gun.x, gun.y, gun.z, h.x, h.y, age, colourOf(this.model.unit(f, h.from)?.faction ?? -1), shows(h.from)), true);
+        if (h.tree !== null) this.fx.add(chips(h.tree * 31 + f, h.x, h.y, age - BOLT_TICKS, [0x6b4a2b, 0x3f7a2c, 0x58a03a, 0x8a6a40], 6), false);
+      }
+      for (const [x, y] of fr.deposits) {
+        if (age >= CHIP_TICKS || !seenCell(x, y)) continue;
+        const d = this.depositAt(x, y);
+        if (!d) continue;
+        const ore = d.kind === 'ore';
+        this.fx.add(chips(x * 31 + y * 17 + f, x + 0.5, y + 0.5, age, ore ? [this.biome.ore, 0xffe0a0] : [this.biome.crystal, 0xc8fbff], ore ? 4 : 3), !ore);
       }
     }
+    this.fx.end();
     for (let f = Math.max(0, tick - 1); f <= tick; f++) {
       const age = time - f;
       if (age > SHOT_TICKS) continue;
@@ -765,12 +812,10 @@ export class Scene {
         const a = this.where(from, f);
         if (!a || !b || !seen) continue;
         // A shot from a unit the faction cannot see is only the hit, so that the line does not give the shooter away.
-        if (!shows(from)) { air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade); continue; }
-        const len = Math.hypot(b.x - a.x, b.y - a.y) || 1; // a flash at the muzzle, half a cell out towards the target
-        if (age < 1) air.disc(a.x + ((b.x - a.x) / len) * 0.5, a.y + ((b.y - a.y) / len) * 0.5, (5 + 4 * age) * mp, 0xfff1a8, 0.9 * (1 - age));
-        air.line(a.x, a.y, b.x, b.y, 3.5 * mp, colourOf(this.model.unit(f, from)?.faction ?? -1), 0.55 * fade);
-        air.line(a.x, a.y, b.x, b.y, 1.2 * mp, 0xfff7d6, fade);
-        air.disc(b.x, b.y, (4 + 3 * (1 - fade)) * mp, 0xfff1a8, 0.8 * fade);
+        if (!shows(from)) continue; // only the hit (fx.ts), so that the line does not give the shooter away
+        // A faint trail under the bolt, so that who shot whom still reads from far out, where the bolt is small.
+        air.line(a.x, a.y, b.x, b.y, 3.5 * mp, colourOf(this.model.unit(f, from)?.faction ?? -1), 0.3 * fade);
+        air.line(a.x, a.y, b.x, b.y, 1.2 * mp, 0xfff7d6, 0.5 * fade);
       }
     }
     for (const [from, to] of this.model.frame(tick).touch) {
