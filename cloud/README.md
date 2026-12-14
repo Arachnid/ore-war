@@ -25,7 +25,7 @@ browser ── Worker (src/worker.ts) ── MatchRoom (src/room.ts) ── Runn
 
 ## Deploying (the owner's steps)
 
-The app is deployed at <https://ore-war.arachnid-857.workers.dev> (first deployed 2026-12-13, by these steps). **Merges to `master` now deploy themselves** once CI passes ("Automatic deploys" below); these steps are for a new account, or for deploying a branch by hand. `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
+The app is deployed at <https://orewars.ai> (first deployed 2026-12-13, by these steps; its custom domains, `orewars.ai` and `www.orewars.ai`, are the `routes` in `wrangler.jsonc`, and the old <https://ore-war.arachnid-857.workers.dev> and `www` redirect there, by `CANONICAL_ORIGIN`). For another account, drop `routes` and `CANONICAL_ORIGIN` or point them at a zone of its own. **Merges to `master` now deploy themselves** once CI passes ("Automatic deploys" below); these steps are for a new account, or for deploying a branch by hand. `wrangler.jsonc` names that deployment's D1 database; for another account, do every step. Commands run from this folder unless they say otherwise.
 
 Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the environment. The token needs edit on Workers Scripts, Containers, D1 and R2, and Workers AI (the `AI` binding).
 
@@ -48,12 +48,12 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 
 What it needs, once:
 
-- An account API token (dashboard, Manage account, Account API tokens, Create token, Custom), for this account only, with **Workers Scripts: Edit** (or the Workers **Editor** role on the `ore-war` Worker), **Containers: Edit** and **D1: Edit**. Deploying a Worker needs no permission on what it is bound to (R2, AI, Artifacts); D1 is for the migrations and Containers for the images. If a deploy fails on a permission, the "Edit Cloudflare Workers" template plus Containers and D1 is the broad fallback.
+- An account API token (dashboard, Manage account, Account API tokens, Create token, Custom), for this account only, with **Workers Scripts: Edit** (or the Workers **Editor** role on the `ore-war` Worker), **Containers: Edit** and **D1: Edit**, and on the `orewars.ai` zone **Workers Routes: Edit** (for the custom domains in `routes`). Deploying a Worker needs no permission on what it is bound to (R2, AI, Artifacts); D1 is for the migrations and Containers for the images. If a deploy fails on a permission, the "Edit Cloudflare Workers" template plus Containers and D1 is the broad fallback.
 - That token as the secret `CLOUDFLARE_API_TOKEN` of the GitHub environment `production` (repository Settings, Environments, `production`, which the first run creates; set its deployment branches to `master` so no other branch's workflow can read it).
 
 The Worker's secrets (`IP_HASH_SALT`, `GATEWAY_ADMIN_TOKEN`) stay as they are: a deploy keeps them, and the workflow never sets one. A migration runs before the Worker that reads it goes live, so a migration must also suit the Worker already running (add columns and tables; never drop or rename one in the same merge as the code that stops using it).
 
-The smoke test runs on its own too: `npx tsx scripts/smoke-hosted.ts https://ore-war.arachnid-857.workers.dev`.
+The smoke test runs on its own too: `npx tsx scripts/smoke-hosted.ts https://orewars.ai`.
 
 A custom domain is added in the dashboard (Workers, the Worker, Settings, Domains) or with a `routes` entry in `wrangler.jsonc`.
 
@@ -143,7 +143,7 @@ A player is one model, kept for good: its own Artifacts repository and dev box, 
 
 Every `/api/admin` call must come through Cloudflare Access (Zero Trust): `401` without a valid Access token for this application, `403` on a server where Access is not set up. To set it up:
 
-1. In the dashboard, **Zero Trust**, **Access**, **Applications**: create a **self-hosted** application on the Worker's hostname with two paths, `admin*` and `api/admin/*` (path-based, so the public pages and the live WebSocket stay open), and a policy that allows the admins' emails. A script can be let in with an Access service token.
+1. In the dashboard, **Zero Trust**, **Access**, **Applications**: create a **self-hosted** application on the Worker's hostname (`orewars.ai`; the live one also keeps the workers.dev hostname) with two paths, `admin*` and `api/admin/*` (path-based, so the public pages and the live WebSocket stay open), and a policy that allows the admins' emails. A script can be let in with an Access service token.
 2. Put the team's address and the application's audience tag (the application's **Additional settings**) in `wrangler.jsonc` as the vars `ACCESS_TEAM_DOMAIN` (`https://<team>.cloudflareaccess.com`) and `ACCESS_AUD`, and deploy.
 
 Access signs the admin in and adds a signed token to each request (`Cf-Access-Jwt-Assertion`); the Worker checks its signature against the team's keys, its issuer, its audience and its expiry (`accessGate` in `src/admin.ts`), so a request that reaches the Worker any other way is refused.

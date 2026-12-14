@@ -1,7 +1,7 @@
 // A smoke test for a deployed site: the pages answer, and a scripted match (no model, no cost) is created, plays
 // to its end and leaves a replay. The deploy workflow (.github/workflows/deploy.yml) runs it after every deploy;
 // anyone can run it by hand:
-//   npx tsx scripts/smoke-hosted.ts https://ore-war.arachnid-857.workers.dev
+//   npx tsx scripts/smoke-hosted.ts https://orewars.ai
 // Exits 1 with the reason when anything is wrong. The match is private (`public: false`), so it stays out of the
 // gallery, and scripted, so it is never rated.
 import type { CreateMatchBody, CreateMatchResponse, MatchInfo } from '../src/server/api';

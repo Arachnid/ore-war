@@ -13,6 +13,17 @@ const ADMIN_PAGE = /^[a-z]+\/?$/;
 /** Old page addresses, moved: answered with a redirect. */
 export const MOVED: Readonly<Record<string, string>> = { '/admin-endpoints': '/admin/models', '/new': '/admin/new' };
 
+/** Where a request to another of the site's own addresses (its workers.dev one, or `www.`) goes instead: the same
+ *  path and query at `canonical` (an origin, `https://orewars.ai`). Null when it is there already, when no canonical
+ *  origin is set, or for any other host (a Container's `*.internal` ones, localhost, tests). */
+export function canonicalUrl(url: URL, canonical: string | undefined): string | null {
+  if (!canonical) return null;
+  const to = new URL(canonical);
+  if (url.host === to.host) return null;
+  if (!url.hostname.endsWith('.workers.dev') && url.hostname !== `www.${to.hostname}`) return null;
+  return new URL(url.pathname + url.search, to).href;
+}
+
 /** The path to serve for a page request. `viewer`, `home` and `report` are where the viewer, the standings and a
  *  match's page are served from. */
 export function pagePath(path: string, query: URLSearchParams, viewer: string, home: string, report = '/match'): string {

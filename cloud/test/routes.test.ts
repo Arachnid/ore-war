@@ -1,6 +1,6 @@
 // Which built file answers which page address.
 import { describe, expect, it } from 'vitest';
-import { MOVED, pagePath } from '../src/routes';
+import { MOVED, canonicalUrl, pagePath } from '../src/routes';
 
 const at = (path: string, query = '') => pagePath(path, new URLSearchParams(query), '/', '/home');
 
@@ -31,5 +31,20 @@ describe('page addresses', () => {
   it('sends the old endpoint editor and setup page to their admin addresses', () => {
     expect(MOVED['/admin-endpoints']).toBe('/admin/models');
     expect(MOVED['/new']).toBe('/admin/new');
+  });
+});
+
+describe('the canonical address', () => {
+  const at = (href: string, canonical: string | undefined = 'https://orewars.ai') => canonicalUrl(new URL(href), canonical);
+  it('sends the workers.dev address and www to the apex, path and query kept', () => {
+    expect(at('https://ore-war.arachnid-857.workers.dev/m/abcdefgh12345678?t=5')).toBe('https://orewars.ai/m/abcdefgh12345678?t=5');
+    expect(at('https://www.orewars.ai/')).toBe('https://orewars.ai/');
+    expect(at('https://www.orewars.ai/api/matches?limit=3')).toBe('https://orewars.ai/api/matches?limit=3');
+  });
+  it('leaves the apex, internal hosts, localhost and an unset canonical origin alone', () => {
+    expect(at('https://orewars.ai/admin')).toBeNull();
+    expect(at('http://site.internal/api/matches/x/replay')).toBeNull();
+    expect(at('http://localhost:8787/')).toBeNull();
+    expect(at('https://ore-war.arachnid-857.workers.dev/', '')).toBeNull();
   });
 });
