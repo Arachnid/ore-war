@@ -506,6 +506,29 @@ describe('viewer', () => {
     expect(faults).toEqual([]);
   });
 
+  it('with the clock in hand, draws one picture each time the time is passed, however many frames the browser makes', async () => {
+    const stepped = await browser.newPage({ viewport: { width: 640, height: 400 } });
+    const faults: string[] = [];
+    stepped.on('pageerror', (e) => faults.push(String(e)));
+    await stepped.goto(`${url}?clock=hand`);
+    await stepped.waitForFunction(() => (window as any).__arena?.ready === true);
+    const frames = (n: number) => stepped.evaluate((n) => new Promise<void>((ok) => { let left = n; const f = () => (--left > 0 ? requestAnimationFrame(f) : ok()); requestAnimationFrame(f); }), n);
+    await stepped.evaluate(`window.__arena.controller.play()`);
+    await frames(5);
+    const before = await stepped.evaluate(`window.__arena.scene.pictures`) as number;
+    await frames(10); // the time has not moved: nothing new to draw
+    expect(await stepped.evaluate(`window.__arena.scene.pictures`)).toBe(before);
+    for (let i = 0; i < 4; i++) {
+      await stepped.evaluate(`window.__arena.controller.pass(100)`);
+      await frames(3);
+      await stepped.screenshot();
+    }
+    expect(await stepped.evaluate(`window.__arena.scene.pictures`)).toBe(before + 4);
+    expect(await stepped.evaluate(`window.__arena.controller.state.tick`)).toBeGreaterThan(0);
+    await stepped.close();
+    expect(faults).toEqual([]);
+  });
+
   it('has a Mute button in the bar that turns the game\'s sound off and on, and remembers it', async () => {
     const button = page.locator('#mute');
     expect(await page.locator('#sound').isHidden()).toBe(true); // the bar's one button stands for it

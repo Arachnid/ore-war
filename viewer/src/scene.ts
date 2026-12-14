@@ -142,6 +142,8 @@ export class Scene {
   deltaMS = 0;
   /** What the last frame drawn showed (see init's frame loop), and a number for each sight it has shown. */
   private lastKey = '';
+  /** How many pictures have been drawn: for tests. */
+  pictures = 0;
   private sightIds = new WeakMap<object, number>();
   private sightCount = 0;
   private sightId(sight: object | null): number {
@@ -215,8 +217,14 @@ export class Scene {
       // A frame that would look the same as the last is not drawn again: a paused map costs next to nothing, which
       // matters on machines that draw in software. Everything the 3D picture shows follows from these.
       const s = this.ctl.state, seen = this.seen, key = JSON.stringify([s, this.ctl.time, this.sized, this.model.length, seen.faction, seen.lag, seen.waiting, this.sightId(seen.sight)]);
-      if (inked || key !== this.lastKey || s.playing || this.renderer.shadowMap.needsUpdate) {
+      // While the match plays every frame is drawn, as time moves with each one. With the clock in hand (?clock=hand,
+      // as the video render steps the cut) time moves only when it is passed, so a frame with the same key would draw
+      // the same picture again: the render's screenshots make frames of their own, and drawing those made each video
+      // frame cost about three draws.
+      const moving = !this.ctl.handClock && (s.playing || this.renderer.shadowMap.needsUpdate);
+      if (inked || key !== this.lastKey || moving) {
         if (this.bloom) this.bloom.render(); else this.renderer.render(this.world, this.eye);
+        this.pictures++;
       }
       // Frames too slow while the match plays: the glow goes, for good.
       if (s.playing && this.bloomWatch?.note(this.deltaMS)) { this.bloom?.dispose(); this.bloom = this.bloomWatch = null; }
