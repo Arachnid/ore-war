@@ -134,7 +134,7 @@ describe('tools: match commands', () => {
     for (let t = 0; t < 10; t++) heard.push({ tick: t, ch: t % 2, word: t === 9 ? -1 : t, bearing: 3, strength: 7 });
     const all = (await tools.call('radio_log', {})).text;
     expect(all.split('\n')[0]).toBe('10 word(s) match; showing 10');
-    expect(all).toContain('9 1 0xffffffff 3 7');
+    expect(all).toMatch(/^9 1 0xffffffff 3$/m);
     const odd = (await tools.call('radio_log', { channel: 1, since: 4 })).text;
     expect(odd.split('\n')[0]).toBe('3 word(s) match; showing 3');
     expect(odd.split('\n').slice(2).map((l) => l.split(' ')[0])).toEqual(['5', '7', '9']);

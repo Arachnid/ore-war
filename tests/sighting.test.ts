@@ -51,8 +51,8 @@ describe('enemies first sighted', () => {
     expect(sightings(m, 0)).toEqual([]);
   });
 
-  it('an enemy unit first seen by a bot that only later comes into contact is reported then', async () => {
-    const m = scene();
+  it('with range radio (older replays), an enemy unit first seen by a bot that only later comes into contact is reported then', async () => {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }], rules: { radio: 'range' } });
     const eye = m.spawn(0, await addDesign(m, 0, IDLE, LINKED), 20, 2);  // 18 from the base: out of radio range
     const foe = m.spawn(1, await addDesign(m, 1, IDLE), 22, 2);
     run(m, 2);

@@ -1,3 +1,5 @@
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { loadMap } from '../src/sim/map';
 import { Match } from '../src/sim/sim';
 import { compileProgram } from '../src/bot/compile';
@@ -46,3 +48,12 @@ export function run(m: Match, n: number): TickRecord[] {
   return out;
 }
 export const logsOf = (recs: TickRecord[], id: number): string[] => recs.flatMap((r) => r.logs.filter((l) => l[0] === id).map((l) => l[1]));
+
+/** A copy of examples/scripted.json, written into `dir`, played with range radio, as older replays were: the example
+ *  bots then drift out of contact, which some tests need to see. Returns the copy's path. */
+export function rangeScripted(dir: string): string {
+  const src = join(__dirname, '../examples/scripted.json'), cfg = JSON.parse(readFileSync(src, 'utf8'));
+  const path = join(dir, 'scripted-range.json');
+  writeFileSync(path, JSON.stringify({ ...cfg, map: join(__dirname, '../maps/ridge-four.json'), rules: { ...cfg.rules, radio: 'range' } }));
+  return path;
+}

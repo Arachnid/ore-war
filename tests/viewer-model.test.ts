@@ -121,11 +121,14 @@ describe('replay model: radio', () => {
     expect(m.recentRadio(from, sent.t - 1, 5).every((r) => r.tick < sent.t)).toBe(true);
   });
 
-  it('knows how far a unit can transmit', () => {
+  it('knows how far a unit can transmit: nowhere in particular with open radio, its antenna\'s range with range radio', () => {
     const m = new ReplayModel(replay);
-    const units = m.units(399);
-    expect(m.radioRange(units.find((u) => u.kind === 'base')!)).toBe(RULES.base.radioRange);
-    expect(m.radioRange(units.find((u) => u.design === 'relay')!)).toBe(PARTS.antenna.range[2]);
+    const units = m.units(399), base = units.find((u) => u.kind === 'base')!, relay = units.find((u) => u.design === 'relay')!;
+    expect(m.openRadio()).toBe(true);
+    expect([m.radioRange(base), m.radioRange(relay)]).toEqual([0, 0]);
+    const old = new ReplayModel({ ...replay, header: { ...replay.header, rules: { ...replay.header.rules, radio: 'range' } } });
+    expect(old.radioRange(base)).toBe(RULES.base.radioRange);
+    expect(old.radioRange(relay)).toBe(PARTS.antenna.range[1]);
   });
 });
 

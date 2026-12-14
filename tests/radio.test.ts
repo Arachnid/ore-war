@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
-import { receive, amplitude, type Tx } from '../src/sim/radio';
+import { receive, receiveOpen, amplitude, type Tx } from '../src/sim/radio';
 import { world, open, addDesign, run, logsOf, IDLE } from './helpers';
-import { PARTS, txCost, designStats } from '../src/config';
+import { PARTS, RULES, txCost, designStats, validateParts } from '../src/config';
 import { BASIC } from './helpers';
 
 const tx = (from: number, x: number, y: number, ch: number, word: number, power: number): Tx => ({ from, x, y, ch, word, power });
@@ -56,8 +56,8 @@ describe('radio reception', () => {
 describe('radio in a match', () => {
   const SEND = (ch: number, power: number) => `export function tick(): void { if (now() == 0) transmit(${ch}, 0x1234, ${power}); }`;
   const HEAR = (ch: number) => `export function tick(): void { listen(${ch}); for (let i = 0; i < radioCount(); i++) log(now().toString() + " " + radioChannel(i).toString() + " " + radioWord(i).toString() + " " + radioBearing(i).toString()); }`;
-  it('delivers next tick to bots tuned to the channel, and costs energy by power', async () => {
-    const m = world(open(30, 10));
+  it('with range radio (older replays), delivers next tick to bots tuned to the channel, and costs energy by power', async () => {
+    const m = world(open(30, 10), { rules: { radio: 'range' } });
     const s = m.spawn(0, await addDesign(m, 0, SEND(3, 5)), 10, 5);
     const big = m.spawn(0, await addDesign(m, 0, SEND(5, 13), { antenna: 3 }), 10, 7);
     const on = m.spawn(1, await addDesign(m, 1, HEAR(3)), 14, 5);
@@ -77,8 +77,8 @@ describe('radio in a match', () => {
     expect(recs[0].tx).toContainEqual([s.id, 3, 0x1234, 5]);
     expect(recs[0].rx.some((r) => r[0] === on.id && r[2] === 0x1234)).toBe(true);
   });
-  it('clamps power to the antenna and refuses bots with no antenna', async () => {
-    const m = world(open(30, 10));
+  it('with range radio, clamps power to the antenna and refuses bots with no antenna', async () => {
+    const m = world(open(30, 10), { rules: { radio: 'range' } });
     const s = m.spawn(0, await addDesign(m, 0, SEND(3, 99)), 10, 5);
     const mute = m.spawn(0, await addDesign(m, 0, SEND(3, 5), { antenna: 0 }), 10, 3);
     const recs = run(m, 1);
@@ -106,5 +106,61 @@ describe('radio in a match', () => {
     const recs = run(m, 2);
     expect(logsOf(recs, r.id).length).toBe(1);
     expect(logsOf(recs, r.id)[0].split(' ')[2]).toBe(String(0x00ff ^ 0x0f0f));
+  });
+});
+
+describe('open radio', () => {
+  const SEND = (ch: number, word: number) => `export function tick(): void { if (now() == 0) transmit(${ch}, ${word}); }`;
+  const HEAR = (ch: number) => `export function tick(): void { listen(${ch}); for (let i = 0; i < radioCount(); i++) log(now().toString() + " " + radioChannel(i).toString() + " " + radioWord(i).toString() + " " + radioBearing(i).toString() + " " + radioStrength(i).toString()); }`;
+  it('hears every word on a channel from anywhere, XORs words sent together, and gives a bearing only for one sender', () => {
+    const t = [tx(1, 0, 0, 2, 0xabc, 0), tx(2, 90, 0, 3, 0x0f0f, 0), tx(3, 0, 90, 3, 0x00ff, 0)];
+    expect(receiveOpen(t, at(80, 80), null)).toEqual([{ ch: 2, word: 0xabc, bearing: 14, strength: 0 }, { ch: 3, word: 0x0f0f ^ 0x00ff, bearing: -1, strength: 0 }]);
+    expect(receiveOpen(t, at(80, 80), [2])).toEqual([{ ch: 2, word: 0xabc, bearing: 14, strength: 0 }]);
+    expect(receiveOpen(t, { id: 2, x: 5, y: 5 }, [3])).toEqual([{ ch: 3, word: 0x00ff, bearing: 8, strength: 0 }]); // not its own word
+  });
+  it('reaches across the map for a flat cost, heard only through an antenna', async () => {
+    const m = world(open(60, 10), { sites: [{ x: 1, y: 1 }, { x: 58, y: 8 }] });
+    const s = m.spawn(0, await addDesign(m, 0, SEND(3, 0x1234)), 2, 5);
+    const far = m.spawn(1, await addDesign(m, 1, HEAR(3)), 57, 5);
+    const deaf = m.spawn(1, await addDesign(m, 1, HEAR(3), { antenna: 0 }), 56, 5);
+    const mute = m.spawn(0, await addDesign(m, 0, SEND(3, 7), { antenna: 0 }), 4, 5);
+    m.setCharge(s, 200);
+    const recs = run(m, 2);
+    expect(recs[0].tx).toEqual([[s.id, 3, 0x1234, 0]]);
+    expect(logsOf(recs, far.id)).toEqual([`1 3 ${0x1234} 12 0`]);
+    expect(logsOf(recs, deaf.id)).toEqual([]);
+    expect(m.chargeOf(mute)).toBeGreaterThan(designStats(BASIC).battery - 5); // no transmission
+    const paid = 200 + 2 * PARTS.plant.watts[1] - m.chargeOf(s);
+    expect(paid - RULES.txFlat).toBeGreaterThanOrEqual(0);
+    expect(paid - RULES.txFlat).toBeLessThan(5);
+    expect(m.state.factions[1].heard.map((h) => [h.ch, h.word])).toEqual([[3, 0x1234]]); // and the far base
+  });
+  it('links every bot with an antenna, however far, and no bot without one', async () => {
+    const m = world(open(60, 10), { sites: [{ x: 1, y: 1 }, { x: 58, y: 8 }] });
+    const idle = 'export function tick(): void {}';
+    const a = m.spawn(0, await addDesign(m, 0, idle), 50, 2);
+    const b = m.spawn(0, await addDesign(m, 0, idle, { antenna: 0 }), 50, 4);
+    run(m, 1);
+    expect([a.linked, b.linked]).toEqual([true, false]);
+  });
+  it('lets a new design have antenna 0 or 1 only', () => {
+    expect(validateParts({ ...BASIC, antenna: 1 })).toBeNull();
+    expect(validateParts({ ...BASIC, antenna: 2 })).toMatch(/antenna must be 0\.\.1/);
+  });
+});
+
+describe('open radio and older replays', () => {
+  it('reads a header with no radio rule as range radio, and saves an old antenna as level 1', async () => {
+    const { checkHeader } = await import('../src/replay/reader');
+    const { REPLAY_VERSION } = await import('../src/replay/format');
+    const { radio: _r, ...old } = RULES;
+    const h = checkHeader({ k: 'header', version: REPLAY_VERSION, map: {} as never, seed: 1, rules: old as never, parts: PARTS, factions: [] });
+    expect(h.rules.radio).toBe('range');
+    expect(checkHeader({ k: 'header', version: REPLAY_VERSION, map: {} as never, seed: 1, rules: RULES, parts: PARTS, factions: [] }).rules.radio).toBe('open');
+    const { Library } = await import('../src/harness/library');
+    const lib = new Library();
+    const r = await lib.save('dish', 'bot', { ...BASIC, antenna: 3 }, 'export function tick(): void {}');
+    expect(r).toMatchObject({ ok: true, warnings: [expect.stringMatching(/antenna: level 1 is the only level now/)] });
+    expect(lib.designs.get('dish')!.parts!.antenna).toBe(1);
   });
 });

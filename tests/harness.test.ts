@@ -380,7 +380,7 @@ describe('observation', () => {
 
   it('shows an unlinked unit only at its last known position, even after it has died', async () => {
     const { m, lib, step, see } = await scene();
-    await lib.save('walker', 'bot', ANT, WALK);
+    await lib.save('walker', 'bot', { ...ANT, antenna: 0 }, WALK); // no antenna: never linked
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     await tools.call('queue_build', { design: 'walker' });
     step(60);
@@ -391,7 +391,7 @@ describe('observation', () => {
     const before = row(see());
     // Last known is where it left the base's sight, which reaches further than the radio link did.
     expect(before.linked).toBe(false);
-    expect(before.x).toBeGreaterThanOrEqual(walker.lastLinked!.x);
+    expect(walker.lastLinked).toBeNull();
     expect(before.tick).toBeLessThan(m.state.tick);
     expect(before.x).toBeLessThan(walker.x);
     expect(see().text).toMatch(/Out of contact/);
@@ -439,7 +439,7 @@ describe('observation', () => {
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
     const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3);
-    const thief = m.spawn(1, await addDesign(m, 1, VIRUS), 4, 4);
+    const thief = m.spawn(1, await addDesign(m, 1, VIRUS, { antenna: 0 }), 4, 4); // no antenna: out of contact
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
     const o = see();
@@ -448,9 +448,11 @@ describe('observation', () => {
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
-    // Its new owner's base is out of contact with both bots, so its report says nothing yet.
+    // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
+    // tick it is linked to its new base, wherever it is, and in that faction's report.
     const theirs = observe(m, new FactionView(1), lib, { image: false });
-    expect(theirs.text).not.toMatch(new RegExp(`\\b${mine.id}\\b`));
+    expect(theirs.text).not.toMatch(/took over/);
+    expect(m.unit(mine.id)!.linked).toBe(true);
     expect(thief.faction).toBe(1);
   });
 

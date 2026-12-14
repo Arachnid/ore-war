@@ -35,3 +35,28 @@ export function receive(txs: Tx[], rx: { id: number; x: number; y: number }, cha
   }
   return out;
 }
+
+/**
+ * What one receiver hears with open radio: every word sent on a channel it listens on, from anywhere on the map.
+ * Per channel the words sent in the tick are XORed together. The bearing is the sender's when there was one, and -1
+ * when several words were mixed. There is no strength.
+ */
+export function receiveOpen(txs: Tx[], rx: { id: number; x: number; y: number }, channels: number[] | null): Rx[] {
+  const byCh = new Map<number, Tx[]>();
+  for (const tx of txs) {
+    if (tx.from === rx.id) continue;
+    if (channels && !channels.includes(tx.ch)) continue;
+    let list = byCh.get(tx.ch);
+    if (!list) byCh.set(tx.ch, (list = []));
+    list.push(tx);
+  }
+  const out: Rx[] = [];
+  for (const ch of [...byCh.keys()].sort((a, b) => a - b)) {
+    const list = byCh.get(ch)!;
+    let word = 0;
+    for (const tx of list) word ^= tx.word;
+    const bearing = list.length === 1 ? bearing16(list[0].x - rx.x, list[0].y - rx.y) : -1;
+    out.push({ ch, word: word | 0, bearing, strength: 0 });
+  }
+  return out;
+}

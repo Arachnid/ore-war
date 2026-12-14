@@ -31,6 +31,7 @@ export const CELL = 32;
 const FOV = 24;
 const BOT_SIZE = 0.9, BASE_SIZE = 1.9; // how wide a model stands, in cells
 const PULSE_TICKS = 6, BLAST_TICKS = 8, SHOT_TICKS = 1.5;
+const OPEN_PULSE = 6;
 /** Units mark the stencil where they are seen; see-through shapes (xray) are drawn only where no unit is seen. */
 const SEEN = { stencilWrite: true, stencilRef: 1, stencilFunc: AlwaysStencilFunc, stencilZPass: ReplaceStencilOp } as const;
 const FOG_UNKNOWN = 0.05, FOG_UNSEEN = 0.42, GHOST = 0x9aa5b4;
@@ -739,7 +740,8 @@ export class Scene {
         if (mine !== null && (u.faction !== mine || !shows(from))) continue;
         if (f === tick) this.pulsesDrawn.push(from);
         const p = Math.min(1, (age + 1) / PULSE_TICKS);
-        under.ring(p0.x, p0.y, this.model.radioRange(u) * p, 2 * px + 1.5 * (1 - p) * mp, colourOf(u.faction), 0.75 * (1 - p) + 0.08);
+        // Open radio has no range: the pulse is a token ring of OPEN_PULSE cells.
+        under.ring(p0.x, p0.y, (this.model.radioRange(u) || OPEN_PULSE) * p, 2 * px + 1.5 * (1 - p) * mp, colourOf(u.faction), 0.75 * (1 - p) + 0.08);
       }
     }
     for (let f = Math.max(0, tick - BLAST_TICKS + 1); f <= tick; f++) {
@@ -792,7 +794,7 @@ export class Scene {
     if (sel?.box.visible) {
       const u = sel.view, p = at(sel), r = (u.kind === 'base' ? BASE_SIZE : BOT_SIZE) * 0.62 * sel.box.scale.x;
       under.disc(p.x, p.y, this.model.sight(u) + 0.5, 0xffffff, 0.04).ring(p.x, p.y, this.model.sight(u) + 0.5, px + 0.5 * mp, 0xffffff, 0.35);
-      under.ring(p.x, p.y, this.model.radioRange(u), px + 0.5 * mp, colourOf(u.faction), 0.5);
+      if (this.model.radioRange(u) > 0) under.ring(p.x, p.y, this.model.radioRange(u), px + 0.5 * mp, colourOf(u.faction), 0.5);
       for (let k = 0; k < 4; k++) over.ring(p.x, p.y, r, Math.max(2 * px, 2 * mp), 0xffffff, 1, k * quarter + 0.35, (k + 1) * quarter - 0.35); // four arcs round it
     } else if (selected !== null) {
       const w = this.wrecks.get(selected);

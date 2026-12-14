@@ -154,7 +154,9 @@ describe('the hosted app, end to end on the local stand-in', () => {
 
     // The gallery lists it, with places counted for people, and its link opens the explorer on the saved replay.
     const listed = (await gallery()).matches.find((m) => m.id === id)!;
-    expect(listed).toMatchObject({ status: 'done', map: 'faultline', ticks: 1500, tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
+    // Played to the cap, or won before it.
+    expect(listed).toMatchObject({ status: 'done', map: 'faultline', tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
+    expect(listed.ticks).toBeLessThanOrEqual(1500);
     expect(listed.factions.map((f) => f.model)).toEqual(['scripted', 'scripted']);
     // The ratings: served here as by the Worker. A single match does not count: only rated series do.
     expect(listed.rated).toBe(false);
@@ -171,7 +173,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await card.locator('a.watch').click();
     await page.waitForURL(`${hosted.url}/m/${id}`);
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
-    expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, 1500]);
+    expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, listed.ticks]);
     await page.evaluate(() => (window as any).__arena.controller.goTo(1499));
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#live').isHidden()).toBe(true);
@@ -181,7 +183,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const bytes = new Uint8Array(await (await fetch(`${hosted.url}/api/matches/${id}/replay`)).arrayBuffer());
     expect(Buffer.from(bytes).equals(readFileSync(join(hosted.outDir, `${id}.replay.gz`)))).toBe(true);
     const replay = parseReplay(bytes);
-    expect(replay.end).toMatchObject({ tick: 1500 });
+    expect(replay.end).toMatchObject({ tick: listed.ticks });
     expect(await verifyReplay(replay)).toMatchObject({ ok: true });
     expect(w.broken).toEqual([]); // every page, script and map loaded, under /m/ too
     await context.close();

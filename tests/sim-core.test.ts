@@ -425,7 +425,7 @@ describe('flashing', () => {
   it('tells the old owner what a death would have told it, and the new owner only if its own bot was in contact', async () => {
     // Bases far apart with short radios: the bots in the middle are out of contact unless we say otherwise.
     const setup = async () => {
-      const m = world(open(60, 8), { sites: [{ x: 1, y: 1 }, { x: 58, y: 6 }], rules: { base: { ...RULES.base, radioRange: 3 } } });
+      const m = world(open(60, 8), { sites: [{ x: 1, y: 1 }, { x: 58, y: 6 }], rules: { radio: 'range', base: { ...RULES.base, radioRange: 3 } } });
       const virus = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`);
       return { m, virus, idle: await addDesign(m, 1, IDLE) };
     };
@@ -656,7 +656,7 @@ describe('what is known of the ground', () => {
   });
 
   it('a bot out of contact keeps what it has seen to itself until it is linked or home, and at home it learns what its faction knows', async () => {
-    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }], rules: { base: { ...RULES.base, radioRange: 3 } } });
+    const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }], rules: { radio: 'range', base: { ...RULES.base, radioRange: 3 } } });
     const at = (x: number, y: number) => y * 40 + x;
     const scout = m.spawn(0, await addDesign(m, 0, WALK_HOME, { drive: 3 }), 14, 4);
     run(m, 2);

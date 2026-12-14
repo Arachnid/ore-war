@@ -43,6 +43,7 @@ async function scene() {
   const m = world(open(40, 9), {
     sites: [{ x: 3, y: 4 }, { x: 36, y: 4 }],
     deposits: [{ x: 15, y: 2, kind: 'ore', amount: 500 }, { x: 5, y: 6, kind: 'crystal', amount: 300 }],
+    rules: { radio: 'range' }, // the walker leaves radio range
   });
   const scoutD = await addDesign(m, 0, SCOUT, { sensor: 2 }), walkerD = await addDesign(m, 0, WALKER);
   const prog = await addDesign(m, 0, ASKER, {}, 'base');
@@ -193,7 +194,7 @@ describe('logs the agent can read', () => {
     expect(await lib.save('rover', 'bot', { ...BASIC, antenna: 1 }, `export function tick(): void { move(E); if (now() % 60 == 0) logi(2, posX()); }`)).toMatchObject({ ok: true });
     const map: MapFile = { name: 'strip', width: 60, height: 8, rows: open(60, 8), deposits: [], sites: [{ x: 2, y: 3 }, { x: 57, y: 4 }] };
     const side = { name: 'side', designs: lib.designs, base: 'talker', blueprints: ['rover'] };
-    const r = simulateMatch([side, { ...side, base: null, blueprints: [] }], { map, ticks: 400 }) as SimReport;
+    const r = simulateMatch([side, { ...side, base: null, blueprints: [] }], { map, ticks: 400, rules: { radio: 'range' } }) as SimReport;
     const text = describeSimulation(r);
     expect(text).toMatch(/=== Tick 100 ===[^=]*Log lines from your base and your bots in contact since the last update \(\d+\):\ntick 0 base: 1: 0\ntick 40 base: 1: 1\n/);
     expect(text).toMatch(/tick \d+ unit \d+ \(rover\): 2: \d+/);

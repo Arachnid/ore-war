@@ -47,9 +47,9 @@ describe('sight', () => {
 });
 
 describe('links', () => {
-  it('links through a chain when each hop is within both antennas, and remembers where a unit was last linked', async () => {
+  it('with range radio (older replays), links through a chain when each hop is within both antennas, and remembers where a unit was last linked', async () => {
     const R = PARTS.antenna.range[1];
-    const m = world(open(60, 8), { sites: [{ x: 1, y: 4 }, { x: 58, y: 4 }] });
+    const m = world(open(60, 8), { sites: [{ x: 1, y: 4 }, { x: 58, y: 4 }], rules: { radio: 'range' } });
     const d = await addDesign(m, 0, IDLE); // antenna level 1
     const a = m.spawn(0, d, 1 + R, 4);      // one hop from the base
     const b = m.spawn(0, d, 1 + 2 * R, 4);  // one hop from a; within the base's range but beyond b's own
@@ -65,7 +65,7 @@ describe('links', () => {
   });
   it('does not tell the owner about the loss of a unit that was out of contact', async () => {
     const m = world(open(40, 8), { sites: [{ x: 1, y: 4 }, { x: 38, y: 4 }] });
-    const lone = m.spawn(0, await addDesign(m, 0, IDLE), 20, 4);
+    const lone = m.spawn(0, await addDesign(m, 0, IDLE, { antenna: 0 }), 20, 4);
     run(m, 1);
     lone.hp = 0;
     run(m, 1);

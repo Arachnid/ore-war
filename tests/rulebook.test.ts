@@ -7,12 +7,16 @@ import { addDesign, logsOf, open, run, world } from './helpers';
 describe('the rulebook states what the simulator does', () => {
   const text = gameRules(RULES);
 
-  it('listening needs no antenna', async () => {
-    expect(text).toContain('Listening needs no antenna');
-    const m = world(open(20, 10));
-    const ear = m.spawn(0, await addDesign(m, 0, `export function tick(): void { listen(1); if (radioCount() > 0) logi(7, radioWord(0)); }`, { antenna: 0 }), 5, 5);
-    m.spawn(0, await addDesign(m, 0, `export function tick(): void { transmit(1, 77, 5); }`), 7, 5);
-    expect(logsOf(run(m, 3), ear.id).join()).toContain('77');
+  it('radio reaches the whole map, and a bot needs an antenna to hear it', async () => {
+    expect(text).toContain('it reaches the whole map');
+    expect(text).toContain('A bot needs an antenna to transmit or to hear');
+    const m = world(open(40, 10), { sites: [{ x: 1, y: 1 }, { x: 38, y: 8 }] });
+    const ear = m.spawn(0, await addDesign(m, 0, `export function tick(): void { listen(1); if (radioCount() > 0) logi(7, radioWord(0)); }`), 35, 5);
+    const deaf = m.spawn(0, await addDesign(m, 0, `export function tick(): void { listen(1); if (radioCount() > 0) logi(7, radioWord(0)); }`, { antenna: 0 }), 34, 5);
+    m.spawn(0, await addDesign(m, 0, `export function tick(): void { transmit(1, 77); }`), 3, 5);
+    const recs = run(m, 3);
+    expect(logsOf(recs, ear.id).join()).toContain('77');
+    expect(logsOf(recs, deaf.id)).toEqual([]);
   });
 
   it('names the three measures of distance and the order of a tick', () => {

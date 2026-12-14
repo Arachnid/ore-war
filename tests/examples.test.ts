@@ -116,23 +116,26 @@ describe('example designs', () => {
     });
   });
 
-  it('the relay repeats the base beacon and ignores a forged word', async () => {
-    const m = world(open(24, 12), { sites: [{ x: 2, y: 2 }, { x: 21, y: 9 }] });
-    const base = await addDesign(m, 0, ex('base').source, {}, 'base');
-    m.apply([{ t: 'baseProgram', faction: 0, designId: base }]);
+  it('the relay goes to its post, keeps watch in contact, and sends nothing', async () => {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
     const id = await addDesign(m, 0, ex('relay').source, ex('relay').parts!);
-    const relay = tell(m, m.spawn(0, id, 3, 2), [6, 2]);   // docked, told its post by the base
-    const recs = run(m, 60);
-    expect([relay.x, relay.y]).toEqual([6, 2]);
-    const baseId = m.state.factions[0].baseId;
-    const beacon = recs.flatMap((r) => r.tx).find((t) => t[0] === baseId)!;
-    expect(beacon).toBeDefined();
-    const repeats = recs.flatMap((r) => r.tx).filter((t) => t[0] === relay.id);
-    expect(repeats.map((t) => t[2])).toEqual([beacon[2]]);
+    const relay = tell(m, m.spawn(0, id, 3, 2), [30, 2]);
+    const recs = run(m, 120);
+    expect([relay.x, relay.y, relay.linked]).toEqual([30, 2, true]);
+    expect(recs.flatMap((r) => r.tx).filter((t) => t[0] === relay.id)).toEqual([]);
+  });
 
-    m.injectTx({ from: 0, x: 7, y: 2, ch: 1, word: (0xBE01 << 16) | 0x1234, power: 5 });
-    const after = run(m, 5);
-    expect(after.flatMap((r) => r.tx).filter((t) => t[0] === relay.id)).toEqual([]);
+  it('a raider answers its base\'s ALERT only near home', async () => {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
+    m.apply([{ t: 'baseProgram', faction: 0, designId: await addDesign(m, 0, ex('base').source, {}, 'base') }]);
+    const id = await addDesign(m, 0, ex('raider').source, ex('raider').parts!);
+    const near = m.spawn(0, id, 10, 5), far = m.spawn(0, id, 30, 5);
+    const [n0, f0] = [near.x, far.x];
+    m.spawn(1, await addDesign(m, 1, 'export function tick(): void {}'), 2, 8); // in sight of the base: it calls ALERT
+    const recs = run(m, 20);
+    expect(recs.flatMap((r) => r.tx).some((t) => t[0] === m.state.factions[0].baseId)).toBe(true);
+    expect(near.x).toBeLessThan(n0);      // home to help
+    expect(far.x).toBeGreaterThan(f0);    // on its way
   });
 });
 

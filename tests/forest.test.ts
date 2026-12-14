@@ -159,7 +159,8 @@ describe('forest as remembered', () => {
   const LOOKER = 'export function tick(): void { logi(1, terrain(40, 6)); }';
 
   it('a faction and its bots read a tree felled out of their sight as forest until they see the cell again', async () => {
-    const m = world(plant(open(60, 12), TREE), { sites: [{ x: 1, y: 1 }, { x: 58, y: 10 }] });
+    // Range radio, as in older replays: contact depends on distance and a relay bridges it.
+    const m = world(plant(open(60, 12), TREE), { sites: [{ x: 1, y: 1 }, { x: 58, y: 10 }], rules: { radio: 'range' } });
     const c = at(m, ...TREE);
     const base = await addDesign(m, 0, 'export function tick(): void { logi(7, terrain(40, 6)); }', {}, 'base');
     expect(m.apply([{ t: 'baseProgram', faction: 0, designId: base }])[0].ok).toBe(true);

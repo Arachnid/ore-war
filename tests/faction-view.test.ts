@@ -16,7 +16,7 @@ import { Controller } from '../viewer/src/controller';
 import { LocalResim } from '../viewer/src/resim-client';
 import { MAX_VIEWS, handle } from '../viewer/src/resim-protocol';
 import { HOLD, SightFeed } from '../viewer/src/sight';
-import { IDLE, addDesign, open, world } from './helpers';
+import { IDLE, addDesign, open, rangeScripted, world } from './helpers';
 
 const EAST = `export function tick(): void { move(1); }`;
 const lib = { notes: '' } as Library;
@@ -87,7 +87,7 @@ describe('what a faction remembers', () => {
   // (a small antenna, 12 cells) after x = 17. It passes ore at (15,7). Far to the east sit a red bot that was
   // never in contact and a blue bot beside it.
   async function scene() {
-    const m = world(open(60, 11), { sites: [{ x: 5, y: 5 }, { x: 55, y: 5 }], deposits: [{ x: 15, y: 7, kind: 'ore', amount: 500 }] });
+    const m = world(open(60, 11), { sites: [{ x: 5, y: 5 }, { x: 55, y: 5 }], deposits: [{ x: 15, y: 7, kind: 'ore', amount: 500 }], rules: { radio: 'range' } });
     const east = await addDesign(m, 0, EAST), idle0 = await addDesign(m, 0, IDLE), idle1 = await addDesign(m, 1, IDLE);
     const walker = m.spawn(0, east, 6, 5), stray = m.spawn(0, idle0, 30, 5), foe = m.spawn(1, idle1, 31, 6);
     const view = new FactionView(0);
@@ -159,7 +159,8 @@ describe('faction views of a recorded match', () => {
   let replay: Replay;
   beforeAll(async () => {
     const out = mkdtempSync(join(tmpdir(), 'arena-faction-'));
-    expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '1700'], () => {})).toBe(0);
+    // Range radio: with it the example bots drift out of contact, so there are ghosts to compare.
+    expect(await main(['run', rangeScripted(out), '--out', out, '--ticks', '1700'], () => {})).toBe(0);
     replay = parseReplay(readFileSync(join(out, 'match-1.replay.gz')));
   });
 
