@@ -1,0 +1,12 @@
+/* A side's code at a commit (code.ts). */
+.codepage h1 { font: 800 clamp(28px, 5vw, 44px)/1.05 var(--display); margin: 0 0 8px; overflow-wrap: anywhere; }
+.codepage .msg { color: var(--text); }
+.crumbs { font: 15px var(--mono); margin: 18px 0 10px; overflow-wrap: anywhere; }
+.tree { list-style: none; margin: 0 0 16px; padding: 0; border-top: 2px solid var(--text); }
+.tree li { border-bottom: 1px solid var(--edge); }
+.tree a { display: block; padding: 10px 4px; font: 15px var(--mono); text-decoration: none; }
+.tree a:hover, .tree a:focus-visible { background: var(--card); }
+.tree .folder a { font-weight: 700; }
+.file { margin: 0 0 16px; padding: 12px 0; background: var(--well); border: 1px solid var(--edge); border-top: 2px solid var(--text); overflow-x: auto; font: 13px/1.5 var(--mono); counter-reset: line; tab-size: 2; }
+.file .line { display: block; padding: 0 12px 0 0; white-space: pre; }
+.file .line::before { counter-increment: line; content: counter(line); display: inline-block; width: 4ch; margin-right: 12px; padding-right: 8px; text-align: right; color: var(--dim); border-right: 1px solid var(--edge); user-select: none; }
