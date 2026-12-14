@@ -101,7 +101,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const sides = await Promise.all(setup.factions.map(async (f, i) => {
     const examples = f.examples ?? setup.examples ?? true;
     const lib = f.prep ? await Library.fromFile(f.prep) : examples ? await Library.withExamples() : new Library();
-    const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot, ...(f.simulate ? { simulate: true } : {}) });
+    const system = systemPrompt({ mode: 'match', budgets, rules, map: setup.map, faction: i, names, site: setup.sites[i], vision: !!f.vision, instructions: f.instructions, examples, oneShot, ...(f.simulate ? { simulate: true } : {}), ...(f.repo ? { repo: true } : {}) });
     return { setup: f, lib, view: new FactionView(i), tools: new ToolExecutor(lib, { match, faction: i, recorder: rec, applied, oneShot, ...(f.simulate ? { simulate: true } : {}) }), agent: f.makeAgent(system) };
   }));
 

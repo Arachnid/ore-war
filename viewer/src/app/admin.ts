@@ -4,7 +4,9 @@
 // the page holds no secret of its own.
 import './fonts';
 import './app.css';
-import { ROUTES, cancelFixture, commentateMatch, listFixtures, matchIdIn, type Fixture } from './api';
+import { ROUTES, cancelFixture, commentateMatch, listFixtures, listMatches, listPlayers, matchIdIn, type Fixture, type MatchInfo } from './api';
+import { OTHER, defaultModel, modelGroups, pickFor } from './model-choice';
+import { commentaryState, matchTitle } from './fixtures';
 import { $, h } from './dom';
 import { open, refused } from './admin-gate';
 import { byDay, fixtureTitle, past } from './fixtures';
@@ -60,22 +62,78 @@ async function load(): Promise<void> {
   $('past-none').hidden = over.length > 0;
 }
 
-// ---- A commentary on a finished match ----
-async function commentate(): Promise<void> {
-  const note = $('late-state'), button = $<HTMLButtonElement>('late-go');
-  const id = matchIdIn($<HTMLInputElement>('l-match').value), model = $<HTMLInputElement>('l-model').value.trim();
-  if (!id) { note.textContent = 'Give the match\'s id, 16 letters and digits, or a link to it.'; return; }
-  if (!model) { note.textContent = 'Name the commentator\'s model.'; return; }
-  button.disabled = true; note.textContent = 'Starting…';
+// ---- A commentary on a finished match: pick one from the list, or give its id ----
+const lPick = $<HTMLSelectElement>('l-pick'), lModel = $<HTMLInputElement>('l-model');
+let commentatorGroups = modelGroups(null, KNOWN_MODELS, null, { commentator: true }), cursor: string | null = null;
+
+function fillCommentators(): void {
+  lPick.replaceChildren(
+    ...commentatorGroups.map((g) => h('optgroup', { label: g.label }, ...g.options.map((o) => h('option', { value: o.value }, o.label)))),
+    h('option', { value: OTHER }, 'Other: type its id'));
+  if (!lModel.value) lModel.value = defaultModel(commentatorGroups, KNOWN_MODELS);
+  lPick.value = pickFor(lModel.value, commentatorGroups);
+  lModel.hidden = lPick.value !== OTHER;
+}
+
+async function loadCommentators(): Promise<void> {
+  const players = await listPlayers().catch(() => null);
+  if (!players?.length) return;
+  commentatorGroups = modelGroups(players, KNOWN_MODELS, null, { commentator: true });
+  fillCommentators();
+}
+
+/** Asks for a commentary on match `id` by the chosen model; `say` shows how it went. */
+async function commentate(id: string, button: HTMLButtonElement, say: (text: string) => void): Promise<boolean> {
+  const model = lModel.value.trim();
+  if (!model) { say('Name the commentator\'s model.'); return false; }
+  button.disabled = true; say('Starting…');
   try {
     await commentateMatch(id, model);
-    note.textContent = `Started. The match's page shows the commentary when it is done, in about ten minutes.`;
+    say(`Started with ${model.split('/').pop()}. Ready in about ten minutes.`);
+    return true;
   } catch (e) {
     const message = refused(e);
-    note.textContent = message ? `Not started. ${message}` : '';
+    say(message ? `Not started. ${message}` : '');
+    return false;
   } finally { button.disabled = false; }
 }
 
-$('late').addEventListener('submit', (e) => { e.preventDefault(); void commentate(); });
+function finishedRow(m: MatchInfo): HTMLElement {
+  const title = matchTitle(m), c = m.commentary;
+  const status = h('span', { class: 'sub' }, c ? commentaryState(c) : 'No commentary');
+  const go = h('button', { type: 'button', class: 'small', 'aria-label': `Write a commentary on ${title}, ${m.map}` }, c ? 'Again' : 'Commentate');
+  go.disabled = c?.state === 'running';
+  go.addEventListener('click', () => { void commentate(String(m.id), go, (t) => { status.textContent = t; }).then((ok) => { if (ok) go.disabled = true; }); });
+  return h('li', { 'data-id': String(m.id) }, h('div', { class: 'plain' },
+    h('time', { class: 'when', datetime: new Date(m.finished ?? m.created).toISOString() }, whenText.format(m.finished ?? m.created)),
+    h('span', {}, h('a', { href: ROUTES.report(String(m.id)), class: 'inline' }, title), h('span', { class: 'sub' }, `${m.map} · ${Number(m.ticks).toLocaleString('en-US')} ticks`), status),
+    go));
+}
+
+async function loadFinished(more = false): Promise<void> {
+  const state = $('finished-state');
+  try {
+    const page = await listMatches(more ? cursor : null);
+    cursor = page.cursor;
+    const rows = page.matches.filter((m) => m.status === 'done').map(finishedRow);
+    if (more) $('finished').append(...rows); else $('finished').replaceChildren(...rows);
+    state.textContent = $('finished').childElementCount ? '' : 'No finished matches yet.';
+    $('finished-more').hidden = !cursor;
+  } catch (e) {
+    state.textContent = `Could not load the matches. ${e instanceof Error ? e.message : ''}`;
+  }
+}
+
+lPick.addEventListener('change', () => { if (lPick.value !== OTHER) lModel.value = lPick.value; lModel.hidden = lPick.value !== OTHER; if (!lModel.hidden) lModel.focus(); });
+$('finished-more').addEventListener('click', () => { void loadFinished(true); });
+$('late').addEventListener('submit', (e) => {
+  e.preventDefault();
+  const id = matchIdIn($<HTMLInputElement>('l-match').value), note = $('late-state');
+  if (!id) { note.textContent = 'Give the match\'s id, 16 letters and digits, or a link to it.'; return; }
+  void commentate(id, $<HTMLButtonElement>('late-go'), (t) => { note.textContent = t; });
+});
+fillCommentators();
+void loadCommentators();
+void loadFinished();
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));
 void load();

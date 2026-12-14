@@ -8,6 +8,7 @@ import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './mo
 import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
+import { RANDOM, RANDOM_BIOMES, RANDOM_STYLES, makeRandomMap, newSeed } from './random-map';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
@@ -17,32 +18,82 @@ const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox
 const whenNow = $<HTMLInputElement>('when-now'), whenAt = $<HTMLInputElement>('when-at');
 const whenText = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cPick = $<HTMLSelectElement>('c-pick'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
-let maps: MapFile[] = [], uid = 0, sending = false;
+let maps: MapFile[] = [], uid = 0, sending = false, randomMap: MapFile | null = null;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
 const part = <T extends HTMLElement = HTMLInputElement>(row: HTMLElement, name: string) => row.querySelector<T>(`[data-f="${name}"]`)!;
-const chosenMap = () => maps.find((m) => m.name === form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value);
-const maxFactions = () => chosenMap()?.sites.length ?? LIMITS.minFactions;
+const chosenMap = (): MapFile | undefined => {
+  const value = form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value;
+  return value === RANDOM ? randomMap ?? undefined : maps.find((m) => m.name === value);
+};
+// A random map that cannot be made yet (a seed being typed) still holds the factions its sites have room for.
+const maxFactions = () => chosenMap()?.sites.length ?? (form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value === RANDOM ? Number(rnd.sides.value) : LIMITS.minFactions);
 
 // ---- map picker ----
 
-function mapCard(map: MapFile, checked: boolean): HTMLElement {
+function factsOf(map: MapFile): HTMLElement {
   const f = mapFacts(map);
+  const n = (v: number) => v.toLocaleString('en-US');
+  return h('dl', {},
+    h('dt', {}, 'Size'), h('dd', {}, `${f.size} cells`),
+    h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
+    f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
+    h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
+    h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
+  );
+}
+
+function previewOf(map: MapFile): HTMLCanvasElement {
   const canvas = h('canvas', { role: 'img', 'aria-label': describeMap(map) });
   drawPreview(canvas, mapPreview(map));
-  const n = (v: number) => v.toLocaleString('en-US');
+  return canvas;
+}
+
+function mapCard(map: MapFile, checked: boolean): HTMLElement {
   return h('label', { class: 'map' },
     h('input', { type: 'radio', name: 'map', value: map.name, checked, 'aria-describedby': 'map-error' }),
     h('b', {}, map.name),
-    h('span', { class: 'pic' }, canvas),
-    h('dl', {},
-      h('dt', {}, 'Size'), h('dd', {}, `${f.size} cells`),
-      h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
-      f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
-      h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
-      h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
-    ),
+    h('span', { class: 'pic' }, previewOf(map)),
+    factsOf(map),
   );
+}
+
+// A random map: made here from its options as the server will make it, so its picture and facts show before it starts.
+const rnd = {
+  sides: h('select', { id: 'r-sides', 'aria-label': 'Random map: sites' }, ...[2, 3, 4].map((n) => h('option', { value: String(n) }, `${n} sites`))),
+  style: h('select', { id: 'r-style', 'aria-label': 'Random map: style' }, h('option', { value: '' }, 'Any style'), ...RANDOM_STYLES.map((x) => h('option', { value: x }, x))),
+  biome: h('select', { id: 'r-biome', 'aria-label': 'Random map: biome' }, h('option', { value: '' }, 'Any biome'), ...RANDOM_BIOMES.map((x) => h('option', { value: x }, x))),
+  seed: h('input', { type: 'text', inputmode: 'numeric', id: 'r-seed', maxlength: 9, 'aria-label': 'Random map: seed', value: newSeed() }),
+  reroll: h('button', { type: 'button', class: 'small', id: 'r-new' }, 'New seed'),
+  name: h('b', { id: 'r-name' }, 'Random'),
+  pic: h('span', { class: 'pic' }),
+  facts: h('div', { id: 'r-facts' }),
+};
+let remakeTimer = 0;
+function remakeRandom(): void {
+  const sides = Number(rnd.sides.value);
+  const made = makeRandomMap({ sides, style: rnd.style.value, biome: rnd.biome.value, seed: rnd.seed.value });
+  randomMap = typeof made === 'string' ? null : made;
+  rnd.name.textContent = randomMap ? randomMap.name : 'Random';
+  rnd.pic.replaceChildren(randomMap ? previewOf(randomMap) : h('span', { class: 'note' }, made as string));
+  rnd.facts.replaceChildren(randomMap ? factsOf(randomMap) : '');
+  fitFactions();
+}
+function randomCard(): HTMLElement {
+  const radio = h('input', { type: 'radio', name: 'map', value: RANDOM, 'aria-describedby': 'map-error', 'aria-label': 'Random map' });
+  const card = h('label', { class: 'map random' }, radio, rnd.name, rnd.pic,
+    h('div', { class: 'rnd' }, rnd.sides, rnd.style, rnd.biome, h('div', { class: 'seed' }, rnd.seed, rnd.reroll)), rnd.facts);
+  const changed = () => { radio.checked = true; clearTimeout(remakeTimer); remakeTimer = window.setTimeout(remakeRandom, 150); };
+  for (const el of [rnd.sides, rnd.style, rnd.biome]) el.addEventListener('change', changed);
+  // A mirror map is a half or quarter turn: no three-site one.
+  rnd.sides.addEventListener('change', () => { for (const o of rnd.style.options) o.disabled = o.value === 'mirror' && rnd.sides.value === '3'; });
+  rnd.seed.addEventListener('input', changed);
+  // The button sits in the card's label: its click must not land on the radio as well.
+  rnd.reroll.addEventListener('click', (e) => { e.preventDefault(); rnd.seed.value = newSeed(); clearTimeout(remakeTimer); radio.checked = true; remakeRandom(); });
+  // Made when first chosen, not on every visit to the page: a big one takes a moment.
+  radio.addEventListener('change', () => { if (radio.checked && !randomMap) remakeRandom(); });
+  rnd.pic.replaceChildren(h('span', { class: 'note' }, 'A new map from a seed. Choose it to see it.'));
+  return card;
 }
 
 async function loadMaps(): Promise<void> {
@@ -54,7 +105,7 @@ async function loadMaps(): Promise<void> {
     const index = await res.json() as MapIndex;
     if (!Array.isArray(index.maps) || !index.maps.length) throw new Error('empty');
     maps = index.maps;
-    mapsBox.replaceChildren(...maps.map((m, i) => mapCard(m, i === 0)));
+    mapsBox.replaceChildren(...maps.map((m, i) => mapCard(m, i === 0)), randomCard());
     start.disabled = false;
     fitFactions();
   } catch {
@@ -272,7 +323,7 @@ form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (sending) return;
   const values = readForm();
-  const errors = validate(values, maps);
+  const errors = validate(values, randomMap ? [...maps, randomMap] : maps);
   const when = whenNow.checked ? null : runAtOf(whenAt.value, Date.now());
   if (when && 'error' in when) errors.push({ field: 'when', message: when.error });
   showErrors(errors);
