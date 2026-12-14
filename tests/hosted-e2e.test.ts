@@ -171,7 +171,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.goto(`${hosted.url}/matches`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red scripted \\d\\w\\w=? blue scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red Scripted \\d\\w\\w=? blue Scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
     expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();

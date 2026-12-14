@@ -9,6 +9,8 @@ import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
 export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
+import { tidyModelId } from './names';
+
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
@@ -72,9 +74,9 @@ export async function publicPlayers(doFetch: Fetch = theFetch): Promise<Player[]
   return page.players;
 }
 
-/** What to call a model on the site: its player label, or its catalogue id without the vendor ("claude-opus-5.5"). */
+/** What to call a model on the site: its player label, or its catalogue id tidied ("z-ai/glm-5.3" is "GLM 5.3"). */
 export function modelName(model: string, players: readonly Pick<Player, 'model' | 'label'>[] = []): string {
-  return players.find((p) => p.model === model)?.label ?? (model.includes('/') ? model.slice(model.indexOf('/') + 1) : model);
+  return players.find((p) => p.model === model)?.label ?? tidyModelId(model);
 }
 
 // The admin calls carry no secret of their own: the admin pages sit behind Cloudflare Access, whose sign-in rides

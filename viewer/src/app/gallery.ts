@@ -5,6 +5,7 @@ import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
+import { loadModelNames, modelLabel } from './names';
 import { matchDate, placeLabels, spendLabel, ticksLabel } from './format';
 
 const whenText = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
@@ -27,7 +28,7 @@ function card(m: MatchInfo): HTMLElement {
   const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('i', { 'aria-hidden': 'true' }),
     h('span', { class: 'name' }, String(f.name)),
-    h('span', { class: 'model' }, f.model ? String(f.model) : 'scripted'),
+    h('span', { class: 'model', title: f.model ? String(f.model) : null }, modelLabel(f.model)),
     places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
   )));
   const figures = h('dl', { class: 'figures' },
@@ -61,7 +62,7 @@ async function load(first: boolean): Promise<void> {
   busy = true; more.disabled = true;
   if (first) show('loading'); else show('none');
   try {
-    const page = await listMatches(first ? null : cursor);
+    const [page] = await Promise.all([listMatches(first ? null : cursor), loadModelNames()]);
     const live = page.running ?? [], finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;

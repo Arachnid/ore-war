@@ -17,6 +17,7 @@ import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type Ma
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks } from '../viewer/vite.config';
+import { learnModelNames, modelLabel, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -283,10 +284,10 @@ describe('the stop token store', () => {
 describe('a result in words', () => {
   const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'devbox' : 'scripted', model, place }) as MatchInfo['factions'][number];
   it('names models, or factions when the models are the same', () => {
-    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
+    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'B beat A', winners: ['B'] });
     expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
-    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'a and scripted drew', winners: [] });
-    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'a beat b, c and scripted', winners: ['a'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'A and Scripted drew', winners: [] });
+    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'A beat B, C and Scripted', winners: ['A'] });
   });
   it('is empty without a result', () => {
     expect(resultWords([f('red', 'a', null), f('blue', 'b', 0)])).toEqual({ text: '', winners: [] });
@@ -294,7 +295,7 @@ describe('a result in words', () => {
     expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
   });
   it('adds the map, the length and a shared model', () => {
-    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all a');
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all A');
     expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
     expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
   });
@@ -568,5 +569,21 @@ describe('a random map on the New match page', () => {
   it('makes new seeds in range', () => {
     expect(newSeed(() => 0)).toBe('1');
     expect(newSeed(() => 0.999999999999)).toBe(String(MAX_SEED));
+  });
+});
+
+describe('model names', () => {
+  it('tidies a catalogue id when the model is not a known player', () => {
+    expect(tidyModelId('z-ai/glm-5.3')).toBe('GLM 5.3');
+    expect(tidyModelId('google/gemini-3.5-flash')).toBe('Gemini 3.5 Flash');
+    expect(tidyModelId('moonshotai/kimi-k3.1-pro')).toBe('Kimi K3.1 Pro');
+    expect(tidyModelId('/')).toBe('/');
+  });
+  it('uses a player\'s label, and calls no model scripted', () => {
+    learnModelNames([{ model: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5' }, { model: 'x/blank', label: ' ' }]);
+    expect(modelLabel('anthropic/claude-opus-5.5')).toBe('Claude Opus 5.5');
+    expect(modelLabel('x/blank')).toBe('Blank');
+    expect(modelLabel(null)).toBe('Scripted');
+    expect(modelLabel('scripted')).toBe('Scripted');
   });
 });
