@@ -143,20 +143,30 @@ describe('viewer, director', () => {
     const mine = page;
     page = sampled;
     try { await recording(total, lead); } finally { page = mine; await sampled.close(); }
-  }, 90_000);
+  }, 240_000);
 
   /** The body of the test above, on the page that samples every frame. */
   const recording = async (total: number, lead: number) => {
-    await page.goto(`${url}?shots=cuts/main.json&record=1&notes=cuts/none.json`);
+    // A recording keeps to the real clock whatever a frame took, so how many frames fall in each second of it is
+    // the machine's doing: a busy one drew two in the last held second, where this test wanted three. Here the
+    // cut's time is passed by hand (`clock=hand`), a fifth of a second for each frame drawn, so the same frames
+    // are sampled on any machine. It still starts by itself: nothing but time is given to it.
+    const pass = (untilTrue: string) => page.evaluate(`(async () => {
+      const a = window.__arena, d = a.director;
+      while (!(${untilTrue})) { d.pass(200); await new Promise((ok) => requestAnimationFrame(ok)); }
+    })()`);
+    await page.goto(`${url}?shots=cuts/main.json&record=1&clock=hand&notes=cuts/none.json`);
     await settled();
+    await until('d.director.playing');
+    expect(await arena('d.director.state.ms')).toBe(0);
     // Nothing but the map, the title card and (later) the caption.
     for (const id of ['top', 'transport', 'hud', 'cut-bar', 'inspector', 'viewnote', 'resim', 'agents', 'message']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
     expect(await page.locator('#map').boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
     expect(await arena('[a.scene.screen.width, a.scene.screen.height]')).toEqual([1280, 800]);
-    await until('d.director.state.shot >= 1');
+    await pass('d.director.state.shot >= 1');
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-director.png') });
-    await page.waitForFunction(() => (window as any).__cut.done === true, undefined, { timeout: 30_000 });
+    await pass('window.__cut.done === true');
     await frames();
 
     const samples = await page.evaluate(() => (window as any).__samples as Sample[]);
@@ -210,10 +220,9 @@ describe('viewer, director', () => {
     // The end: the last frame stays, and the cut took as long as it was worked out to be.
     const end = samples[samples.length - 1], first = samples.find((s) => s.ms > 0)!, done = samples.find((s) => s.cut.done)!;
     expect(end).toMatchObject({ phase: 'done', tick: 139, playing: false, ms: total, cut: { done: true, shot: 2, ms: total, total } });
-    // (It ends at the first frame drawn at or after its length: never early, and late by no more than that frame.)
-    const late = done.at - first.at - (total - first.ms);
-    expect(late).toBeGreaterThan(-5);
-    expect(late).toBeLessThan(1000);
+    // It ends at the first frame at or after its length, and not before.
+    expect(samples[samples.indexOf(done) - 1].ms).toBeLessThan(total);
+    expect(first.ms).toBe(200);
     expect(first.ms).toBeLessThan(lead);
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
     expect(await page.locator('#cut-caption img, #cut-caption b, #cut-title img').count()).toBe(0);
