@@ -6,7 +6,9 @@ import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/ser
 import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
-import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
+import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
+import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
@@ -300,7 +302,7 @@ describe('a result in words', () => {
 describe('the standings request', () => {
   it('reads the table and refuses an answer that is not one', async () => {
     const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
-    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0, unranked: [] });
     await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
   });
 });
@@ -426,31 +428,13 @@ describe('admin fixtures', () => {
     expect(past(all).map((f) => f.id)).toEqual(['f', 'e', 'd']);
     expect(byDay([])).toEqual([]);
   });
-  it('builds the request from the form', () => {
-    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ' anthropic/claude-opus-5.5 '] };
-    expect(buildFixture(form, now, 2)).toEqual({ body: { runAt: local(14, 18) + 1_800_000, match: { map: 'faultline', factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }] } } });
-    expect(buildFixture({ ...form, ticks: ' 3000 ', commentary: 'anthropic/claude-sonnet-5.5' }, now)).toMatchObject({ body: { match: { rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } } } });
-    const eight = buildFixture({ ...form, sides: Array<string>(8).fill('') }, now, 8);
-    expect('body' in eight && eight.body.match.factions.map((f) => f.name)).toEqual(['red', 'blue', 'amber', 'green', 'purple', 'teal', 'faction-7', 'faction-8']);
-  });
-  it('says what is wrong with each field', () => {
-    const now = local(13, 12), form = { when: '2026-12-14T18:30', map: 'faultline', ticks: '', commentary: '', sides: ['', ''] };
-    const errors = (over: Partial<typeof form>, sites?: number) => { const r = buildFixture({ ...form, ...over }, now, sites); return 'errors' in r ? r.errors : {}; };
-    expect(errors({})).toEqual({});
-    expect(errors({ when: '' })).toEqual({ when: 'Say when it starts.' });
-    expect(errors({ when: 'tomorrow' })).toEqual({ when: 'Say when it starts.' });
-    expect(errors({ when: '2026-12-13T11:00' })).toEqual({ when: 'That time has passed.' });
-    expect(errors({ when: '2027-06-01T11:00' })).toEqual({ when: 'At most 90 days ahead.' });
-    expect(errors({ map: '' })).toEqual({ map: 'Choose a map.' });
-    expect(errors({ sides: ['lab/m', 'lab/m'] })).toEqual({ sides: 'A model plays one side: it has one dev box and one repository.' });
-    expect(Object.keys(errors({ ticks: '1.5' }))).toEqual(['ticks']);
-    expect(Object.keys(errors({ ticks: '1' }))).toEqual(['ticks']);
-    expect(Object.keys(errors({ ticks: '999999' }))).toEqual(['ticks']);
-    expect(errors({ sides: [''] }).sides).toBe('A match needs at least 2 sides.');
-    expect(errors({ sides: ['', '', ''] }, 2).sides).toBe('This map has room for 2 sides.');
-    expect(errors({ sides: ['opus', ''] }).sides).toContain('the provider first');
-    expect(errors({ commentary: 'not a model' }).commentary).toContain("Cloudflare's catalogue");
-    expect(Object.keys(errors({ when: '', map: '', ticks: 'x', sides: [], commentary: '!' })).sort()).toEqual(['commentary', 'map', 'sides', 'ticks', 'when']);
+  it('reads when a scheduled match starts, and says what is wrong with it', () => {
+    const now = local(13, 12);
+    expect(runAtOf('2026-12-14T18:30', now)).toEqual({ runAt: local(14, 18) + 1_800_000 });
+    expect(runAtOf('', now)).toEqual({ error: 'Say when it starts.' });
+    expect(runAtOf('tomorrow', now)).toEqual({ error: 'Say when it starts.' });
+    expect(runAtOf('2026-12-13T11:00', now)).toEqual({ error: 'That time has passed.' });
+    expect(runAtOf('2027-06-01T11:00', now)).toEqual({ error: 'At most 90 days ahead.' });
   });
 });
 
@@ -507,7 +491,7 @@ describe('a commentary on a finished match, from the admin page', () => {
 });
 
 describe('the models page', () => {
-  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, created: 0 };
+  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, description: null, created: 0 };
   const form = { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', note: '', enabled: true };
   it('names the endpoint a model plays through', () => {
     expect(endpointOf('custom-lab/llama-4')).toBe('lab');
@@ -545,5 +529,32 @@ describe('the models page', () => {
     expect(playable(lab, [])).toEqual({ ok: false, why: 'No endpoint lab' });
     expect(playable(lab, [{ slug: 'lab', enabled: false }])).toEqual({ ok: false, why: 'Endpoint lab off' });
     expect(playable(lab, [{ slug: 'lab', enabled: true }])).toEqual({ ok: true, why: 'On' });
+  });
+});
+
+describe('a random map on the New match page', () => {
+  const pick = (over: Partial<RandomPick> = {}): RandomPick => ({ sides: 2, style: '', biome: '', seed: '17', ...over });
+  it('names the map as the server reads it, and makes the same map', () => {
+    expect(randomOptions(pick())).toEqual({ seed: 17, factions: 2 });
+    expect(randomOptions(pick({ sides: 4, style: 'mirror', biome: 'frost', seed: ' 9 ' }))).toEqual({ seed: 9, factions: 4, biome: 'frost', style: 'mirror' });
+    const map = makeRandomMap(pick({ sides: 3, style: 'caves' }));
+    if (typeof map === 'string') throw new Error(map);
+    expect(map.name).toBe('random-3p-17-caves');
+    expect(parseRandomMapName(map.name)).toEqual({ factions: 3, seed: 17, style: 'caves' });
+    expect(map.sites).toHaveLength(3);
+    expect(map).toEqual(makeRandomMap(pick({ sides: 3, style: 'caves' })));
+  });
+  it('says what will not do', () => {
+    expect(randomOptions(pick({ sides: 5 }))).toMatch(/2, 3 or 4/);
+    expect(randomOptions(pick({ seed: 'x' }))).toMatch(/whole number/);
+    expect(randomOptions(pick({ seed: '' }))).toMatch(/whole number/);
+    expect(randomOptions(pick({ style: 'spiral' }))).toBe('Choose a style.');
+    expect(randomOptions(pick({ biome: 'lava' }))).toBe('Choose a biome.');
+    expect(randomOptions(pick({ sides: 3, style: 'mirror' }))).toBe('A mirror map has 2 or 4 sites.');
+    expect(makeRandomMap(pick({ sides: 3, style: 'mirror' }))).toBe('A mirror map has 2 or 4 sites.');
+  });
+  it('makes new seeds in range', () => {
+    expect(newSeed(() => 0)).toBe('1');
+    expect(newSeed(() => 0.999999999999)).toBe(String(MAX_SEED));
   });
 });

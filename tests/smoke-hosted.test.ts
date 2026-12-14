@@ -10,7 +10,7 @@ function site(routes: Handler[]) {
     const url = String(input);
     calls.push(`${init?.method ?? 'GET'} ${url.replace('https://s.test', '')}`);
     for (const h of routes) { const r = h(url, init); if (r) return r; }
-    if (/\/(matches|new)?$/.test(url)) return new Response('<html>', { status: 200 });
+    if (/\/(matches)?$/.test(url)) return new Response('<html>', { status: 200 });
     return new Response('nope', { status: 404 });
   }) as typeof fetch;
   return { f, calls };
@@ -39,8 +39,8 @@ describe('smoke test of a deployed site', () => {
   });
 
   it('fails when a page does not answer', async () => {
-    const { f } = site([(u) => (u.endsWith('/new') ? new Response('', { status: 500 }) : undefined)]);
-    await expect(smoke('https://s.test', { fetch: f, ...quiet })).rejects.toThrow('GET /new answered 500');
+    const { f } = site([(u) => (u.endsWith('/matches') ? new Response('', { status: 500 }) : undefined)]);
+    await expect(smoke('https://s.test', { fetch: f, ...quiet })).rejects.toThrow('GET /matches answered 500');
   });
 
   it('tries the create again while the runner is busy or rolling out, then gives up', async () => {

@@ -1,43 +1,99 @@
-// The setup form: map, factions, limits; sends one MatchRequest and shows where to watch.
+// The admin's New match page: map, factions, limits, and when. Starts the match at once and shows where to watch, or
+// schedules it as a fixture. The page and its API sit behind Cloudflare Access (Zero Trust): it holds no secret.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';
+import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, type Adapter, type CreateMatchResponse } from './api';
+import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
+import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
+import { RANDOM, RANDOM_BIOMES, RANDOM_STYLES, makeRandomMap, newSeed } from './random-map';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
 import { saveStopToken } from './stop-token';
 
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
-const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
-let maps: MapFile[] = [], uid = 0, sending = false;
+const whenNow = $<HTMLInputElement>('when-now'), whenAt = $<HTMLInputElement>('when-at');
+const whenText = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cPick = $<HTMLSelectElement>('c-pick'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
+let maps: MapFile[] = [], uid = 0, sending = false, randomMap: MapFile | null = null;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
 const part = <T extends HTMLElement = HTMLInputElement>(row: HTMLElement, name: string) => row.querySelector<T>(`[data-f="${name}"]`)!;
-const chosenMap = () => maps.find((m) => m.name === form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value);
-const maxFactions = () => chosenMap()?.sites.length ?? LIMITS.minFactions;
+const chosenMap = (): MapFile | undefined => {
+  const value = form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value;
+  return value === RANDOM ? randomMap ?? undefined : maps.find((m) => m.name === value);
+};
+// A random map that cannot be made yet (a seed being typed) still holds the factions its sites have room for.
+const maxFactions = () => chosenMap()?.sites.length ?? (form.querySelector<HTMLInputElement>('input[name="map"]:checked')?.value === RANDOM ? Number(rnd.sides.value) : LIMITS.minFactions);
 
 // ---- map picker ----
 
-function mapCard(map: MapFile, checked: boolean): HTMLElement {
+function factsOf(map: MapFile): HTMLElement {
   const f = mapFacts(map);
+  const n = (v: number) => v.toLocaleString('en-US');
+  return h('dl', {},
+    h('dt', {}, 'Size'), h('dd', {}, `${f.size} cells`),
+    h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
+    f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
+    h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
+    h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
+  );
+}
+
+function previewOf(map: MapFile): HTMLCanvasElement {
   const canvas = h('canvas', { role: 'img', 'aria-label': describeMap(map) });
   drawPreview(canvas, mapPreview(map));
-  const n = (v: number) => v.toLocaleString('en-US');
+  return canvas;
+}
+
+function mapCard(map: MapFile, checked: boolean): HTMLElement {
   return h('label', { class: 'map' },
     h('input', { type: 'radio', name: 'map', value: map.name, checked, 'aria-describedby': 'map-error' }),
     h('b', {}, map.name),
-    h('span', { class: 'pic' }, canvas),
-    h('dl', {},
-      h('dt', {}, 'Size'), h('dd', {}, `${f.size} cells`),
-      h('dt', {}, 'Factions'), h('dd', {}, `up to ${f.players}`),
-      f.baseDistance !== null && h('dt', {}, 'Nearest bases'), f.baseDistance !== null && h('dd', {}, `${f.baseDistance} cells apart`),
-      h('dt', {}, 'Ore'), h('dd', {}, `${n(f.ore)} in ${f.oreDeposits} deposits`),
-      h('dt', {}, 'Crystal'), h('dd', {}, `${n(f.crystal)} in ${f.crystalDeposits} deposits`),
-    ),
+    h('span', { class: 'pic' }, previewOf(map)),
+    factsOf(map),
   );
+}
+
+// A random map: made here from its options as the server will make it, so its picture and facts show before it starts.
+const rnd = {
+  sides: h('select', { id: 'r-sides', 'aria-label': 'Random map: sites' }, ...[2, 3, 4].map((n) => h('option', { value: String(n) }, `${n} sites`))),
+  style: h('select', { id: 'r-style', 'aria-label': 'Random map: style' }, h('option', { value: '' }, 'Any style'), ...RANDOM_STYLES.map((x) => h('option', { value: x }, x))),
+  biome: h('select', { id: 'r-biome', 'aria-label': 'Random map: biome' }, h('option', { value: '' }, 'Any biome'), ...RANDOM_BIOMES.map((x) => h('option', { value: x }, x))),
+  seed: h('input', { type: 'text', inputmode: 'numeric', id: 'r-seed', maxlength: 9, 'aria-label': 'Random map: seed', value: newSeed() }),
+  reroll: h('button', { type: 'button', class: 'small', id: 'r-new' }, 'New seed'),
+  name: h('b', { id: 'r-name' }, 'Random'),
+  pic: h('span', { class: 'pic' }),
+  facts: h('div', { id: 'r-facts' }),
+};
+let remakeTimer = 0;
+function remakeRandom(): void {
+  const sides = Number(rnd.sides.value);
+  const made = makeRandomMap({ sides, style: rnd.style.value, biome: rnd.biome.value, seed: rnd.seed.value });
+  randomMap = typeof made === 'string' ? null : made;
+  rnd.name.textContent = randomMap ? randomMap.name : 'Random';
+  rnd.pic.replaceChildren(randomMap ? previewOf(randomMap) : h('span', { class: 'note' }, made as string));
+  rnd.facts.replaceChildren(randomMap ? factsOf(randomMap) : '');
+  fitFactions();
+}
+function randomCard(): HTMLElement {
+  const radio = h('input', { type: 'radio', name: 'map', value: RANDOM, 'aria-describedby': 'map-error', 'aria-label': 'Random map' });
+  const card = h('label', { class: 'map random' }, radio, rnd.name, rnd.pic,
+    h('div', { class: 'rnd' }, rnd.sides, rnd.style, rnd.biome, h('div', { class: 'seed' }, rnd.seed, rnd.reroll)), rnd.facts);
+  const changed = () => { radio.checked = true; clearTimeout(remakeTimer); remakeTimer = window.setTimeout(remakeRandom, 150); };
+  for (const el of [rnd.sides, rnd.style, rnd.biome]) el.addEventListener('change', changed);
+  // A mirror map is a half or quarter turn: no three-site one.
+  rnd.sides.addEventListener('change', () => { for (const o of rnd.style.options) o.disabled = o.value === 'mirror' && rnd.sides.value === '3'; });
+  rnd.seed.addEventListener('input', changed);
+  // The button sits in the card's label: its click must not land on the radio as well.
+  rnd.reroll.addEventListener('click', (e) => { e.preventDefault(); rnd.seed.value = newSeed(); clearTimeout(remakeTimer); radio.checked = true; remakeRandom(); });
+  // Made when first chosen, not on every visit to the page: a big one takes a moment.
+  radio.addEventListener('change', () => { if (radio.checked && !randomMap) remakeRandom(); });
+  rnd.pic.replaceChildren(h('span', { class: 'note' }, 'A new map from a seed. Choose it to see it.'));
+  return card;
 }
 
 async function loadMaps(): Promise<void> {
@@ -49,7 +105,7 @@ async function loadMaps(): Promise<void> {
     const index = await res.json() as MapIndex;
     if (!Array.isArray(index.maps) || !index.maps.length) throw new Error('empty');
     maps = index.maps;
-    mapsBox.replaceChildren(...maps.map((m, i) => mapCard(m, i === 0)));
+    mapsBox.replaceChildren(...maps.map((m, i) => mapCard(m, i === 0)), randomCard());
     start.disabled = false;
     fitFactions();
   } catch {
@@ -79,7 +135,7 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
     h('div', { class: 'grid' },
       field('Name', 'name', h('input', { type: 'text', value: name, maxlength: LIMITS.nameChars, required: true, autocomplete: 'off' })),
       field('Played by', 'adapter', select),
-      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'Its name in Cloudflare\'s model catalogue, such as anthropic/claude-opus-5.5. It plays from its own repository and dev box, kept between matches; a model new here gets a setup turn first.'),
+      modelField(id),
       h('div', { class: 'field', 'data-wrap': 'vision', hidden: true }, vision),
     ), remove);
   select.addEventListener('change', () => { syncRow(row); updateEstimate(); });
@@ -93,14 +149,34 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
   return row;
 }
 
+/** A faction's model: a pulldown of the listed models, and the id typed in when "Other" is picked. The typed field
+ *  (data-f="model") always holds the model the form sends. */
+function modelField(id: string): HTMLElement {
+  const pick = h('select', { id: `${id}-pick`, 'data-f': 'pick', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
+  const typed = h('input', { type: 'text', id: `${id}-model`, 'data-f': 'model', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Model id', list: 'known-models', placeholder: 'vendor/model', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
+  pick.addEventListener('change', () => { if (pick.value !== OTHER) typed.value = pick.value; typed.hidden = pick.value !== OTHER; if (!typed.hidden) typed.focus(); updateEstimate(); });
+  return h('div', { class: 'field', 'data-wrap': 'model' }, h('label', { for: pick.id }, 'Model'), pick, typed,
+    h('p', { class: 'hint', id: `${id}-model-hint` }, 'It plays from its own repository and dev box, kept between matches. Add models on the Models page.'),
+    h('p', { class: 'error', id: `${id}-model-error`, hidden: true }));
+}
+
+/** Fills a model pulldown with the groups, keeping the model it shows. */
+function fillPick(pick: HTMLSelectElement, typed: HTMLInputElement, groups: ModelGroup[]): void {
+  pick.replaceChildren(
+    ...groups.map((g) => h('optgroup', { label: g.label }, ...g.options.map((o) => h('option', { value: o.value }, o.label)))),
+    h('option', { value: OTHER }, 'Other: type its id'));
+  pick.value = pickFor(typed.value.trim(), groups);
+  typed.hidden = pick.value !== OTHER;
+}
+
 /** Shows the inputs that apply to the row's kind of player. */
 function syncRow(row: HTMLFieldSetElement): void {
   const adapter = part<HTMLSelectElement>(row, 'adapter').value as Adapter;
   const wrap = (key: string) => row.querySelector<HTMLElement>(`[data-wrap="${key}"]`)!;
   wrap('model').hidden = adapter === 'scripted';
   const model = part(row, 'model');
-  model.setAttribute('list', 'known-models');
-  if (adapter === 'devbox' && !model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? '';
+  if (adapter === 'devbox' && !model.value) model.value = defaultModel(factionGroups, ['anthropic/claude-sonnet-5.5', ...KNOWN_MODELS]);
+  fillPick(part<HTMLSelectElement>(row, 'pick'), model, factionGroups);
 }
 
 /** Renumbers the rows and holds their count to what the chosen map has room for. */
@@ -135,7 +211,21 @@ function addFaction(adapter: Adapter = 'scripted'): HTMLFieldSetElement {
 /** Shows the commentator's inputs when a commentary is wanted. */
 function syncCommentary(): void {
   $('commentary-fields').hidden = !commentaryOn.checked;
-  if (commentaryOn.checked && !cModel.value) cModel.value = KNOWN_MODELS[0] ?? '';
+  if (commentaryOn.checked && !cModel.value) cModel.value = defaultModel(commentatorGroups, KNOWN_MODELS);
+  fillPick(cPick, cModel, commentatorGroups);
+}
+
+// ---- the models offered ----
+
+let factionGroups = modelGroups(null, KNOWN_MODELS, null), commentatorGroups = modelGroups(null, KNOWN_MODELS, null, { commentator: true });
+/** The models listed on the Models page, once they come; until then (or if they cannot be read) the known catalogue ones. */
+async function loadModels(): Promise<void> {
+  const [players, endpoints] = await Promise.all([listPlayers().catch(() => null), listEndpoints().catch(() => null)]);
+  if (!players?.length) return;
+  factionGroups = modelGroups(players, KNOWN_MODELS, endpoints);
+  commentatorGroups = modelGroups(players, KNOWN_MODELS, endpoints, { commentator: true });
+  for (const row of rows()) syncRow(row);
+  syncCommentary();
 }
 
 // ---- reading, checking, sending ----
@@ -151,12 +241,8 @@ function readForm(): MatchForm {
   };
 }
 
-/** Whether the match would spend the server's AI credits: a model plays, or a commentary is written. */
-const spends = (f: MatchForm): boolean => f.factions.some((x) => x.adapter !== 'scripted') || !!f.commentary?.on;
-
 function updateEstimate(): void {
   const f = readForm();
-  $('access-field').hidden = !spends(f);
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
   const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
   const lines = estimateNote(ticks, models);
@@ -173,10 +259,13 @@ function target(field: string): { input: HTMLElement | null; note: HTMLElement |
   if (field === 'tickCap') return byId('tick-cap', 'tick-cap-error');
   if (field === 'spendCapUsd') return byId('spend-cap', 'spend-cap-error');
   if (field === 'seed') return byId('seed', 'seed-error');
+  if (field === 'when') return byId('when-at', 'when-at-error');
   const c = /^commentary\.(\w+)$/.exec(field)?.[1];
-  if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
+  if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; const t = byId(id ?? '', `${id}-error`); return c === 'model' && cModel.hidden ? { ...t, input: cPick } : t; }
   const m = /^factions\.(\d+)\.(\w+)$/.exec(field), row = m ? rows()[Number(m[1])] : undefined;
-  const input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
+  let input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
+  // A model picked from the pulldown: its error is shown, and focus goes, there.
+  if (row && input?.hidden && m?.[2] === 'model') return { input: row.querySelector<HTMLElement>('[data-f="pick"]'), note: document.getElementById(`${input.id}-error`) };
   return { input, note: input ? document.getElementById(`${input.id}-error`) : null };
 }
 
@@ -216,18 +305,41 @@ function showStarted(res: CreateMatchResponse): void {
   done.focus();
 }
 
+function showScheduled(runAt: number): void {
+  $('scheduled-text').textContent = `It starts ${whenText.format(runAt)}.`;
+  form.hidden = true;
+  const done = $('scheduled');
+  done.hidden = false;
+  done.focus();
+}
+
+/** Start now or schedule: the time field and the button follow the choice. */
+function syncWhen(): void {
+  $('when-fields').hidden = whenNow.checked;
+  start.textContent = whenNow.checked ? 'Start the match' : 'Schedule the match';
+}
+
 form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (sending) return;
   const values = readForm();
-  const errors = validate(values, maps);
+  const errors = validate(values, randomMap ? [...maps, randomMap] : maps);
+  const when = whenNow.checked ? null : runAtOf(whenAt.value, Date.now());
+  if (when && 'error' in when) errors.push({ field: 'when', message: when.error });
   showErrors(errors);
   if (errors.length) return;
-  sending = true; start.disabled = true; progress.textContent = 'Starting the match…';
-  createMatch(buildRequest(values), undefined, spends(values)).then(showStarted, (e: unknown) => {
-    showErrors([{ field: '', message: `The match was not started. ${e instanceof Error ? e.message : ''}` }]);
+  sending = true; start.disabled = true; progress.textContent = when ? 'Scheduling the match…' : 'Starting the match…';
+  const request = buildRequest(values);
+  const sent = when && 'runAt' in when
+    ? createFixture({ runAt: when.runAt, match: request }).then((f) => showScheduled(f.runAt))
+    : createMatch(request, undefined, true).then(showStarted);
+  sent.catch((e: unknown) => {
+    showErrors([{ field: '', message: `The match was not ${when ? 'scheduled' : 'started'}. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
 });
+
+for (const input of [whenNow, $<HTMLInputElement>('when-later')]) input.addEventListener('change', () => { syncWhen(); if (!whenNow.checked) whenAt.focus(); });
+syncWhen();
 
 $('copy-token').addEventListener('click', () => {
   const said = $('copied');
@@ -238,7 +350,6 @@ $('copy-token').addEventListener('click', () => {
   );
 });
 
-for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="new"]')) a.href = ROUTES.newMatch;
 for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="gallery"]')) a.href = ROUTES.gallery;
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));
 mapsBox.addEventListener('change', fitFactions);
@@ -247,5 +358,9 @@ form.addEventListener('input', updateEstimate);
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
 syncCommentary();
 addFaction('devbox'); addFaction('scripted');
+cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value = cPick.value; cModel.hidden = cPick.value !== OTHER; if (!cModel.hidden) cModel.focus(); });
 fitFactions();
 void loadMaps();
+void loadModels();
+// The game's own setting, so a match left as it is plays as long as the rules say.
+if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks);

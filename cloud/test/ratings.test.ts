@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { MatchInfo } from '../../src/server/api';
-import type { MatchRatingsPage, RatingsPage } from '../../src/server/ratings';
+import type { MatchRatingsPage, ModelRatingPage, RatingsPage } from '../../src/server/ratings';
 import { E, cleanUp, create, get, info, post, push, until } from './helpers';
 
 afterEach(cleanUp);
@@ -37,16 +37,36 @@ describe('model ratings', () => {
 
     const response = await get('/api/ratings');
     expect(response.headers.get('cache-control')).toBe('public, max-age=60');
-    expect(await response.json()).toEqual({ models: [], matches: 0 });
+    const table = (await response.json()) as RatingsPage;
+    expect([table.models, table.matches]).toEqual([[], 0]);
     expect(await page<MatchRatingsPage>(`/api/matches/${won.id}/ratings`)).toEqual({ changes: [] });
-    expect((await get('/api/ratings/model?name=claude-opus-5')).status).toBe(404);
+
+    // They are listed as unranked, by a tentative line from the single matches; the scripted side is not a model.
+    expect(table.unranked.map((m) => [m.model, m.wins, m.draws, m.losses])).toEqual([['claude-opus-5', 2, 0, 1], ['claude-sonnet-5', 1, 0, 2]]);
+    const opus = await page<ModelRatingPage>('/api/ratings/model?name=claude-opus-5');
+    expect([opus.model, opus.position, opus.tentativePosition, opus.player]).toEqual([null, null, 1, null]);
+    expect(opus.tentative!.rating).toBe(table.unranked[0].rating);
+    expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
+  });
+
+  it('a private match, or one still running, is not in the tentative line', async () => {
+    await played([OPUS, SONNET], [0, 1], { public: false });
+    await create({ factions: [OPUS, SONNET] });
+    expect((await page<RatingsPage>('/api/ratings')).unranked).toEqual([]);
+  });
+
+  it('a player has a page before it plays: its name and a line about it', async () => {
+    const luna = await page<ModelRatingPage>(`/api/ratings/model?name=${encodeURIComponent('openai/gpt-6-luna')}`);
+    expect(luna).toMatchObject({ model: null, tentative: null, matches: [], player: { label: 'GPT-6 Luna', description: 'Low-cost model from OpenAI.' } });
+    const fable = await page<ModelRatingPage>(`/api/ratings/model?name=${encodeURIComponent('anthropic/claude-fable-5.2')}`);
+    expect(fable.player!.description).toBe('Frontier model from Anthropic.');
   });
 
   it('a row marked rated before matches stopped counting is passed over', async () => {
     const old = await played([OPUS, SONNET], [0, 1]);
     await E.DB.prepare('UPDATE matches SET rated = 1 WHERE id = ?').bind(old.id).run();
     expect((await info(old.id)).rated).toBe(false);
-    expect(await page<RatingsPage>('/api/ratings')).toEqual({ models: [], matches: 0 });
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
     expect(await page<MatchRatingsPage>(`/api/matches/${old.id}/ratings`)).toEqual({ changes: [] });
   });
 
