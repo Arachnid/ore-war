@@ -2,9 +2,12 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Fixture, FixturesPage, MatchInfo } from '../../src/server/api';
 import type { Env } from '../src/env';
 import { accessGate } from '../src/admin';
+import { HARNESS } from '../../src/config';
+import { matchSpanMs } from '../src/busy';
+import { limitsOf } from '../src/env';
 import { MAX_AHEAD_MS } from '../src/fixtures';
 import { runFixtures } from '../src/worker';
-import { BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody } from './helpers';
+import { BASE, E, accessToken, app, asAdmin, cleanUp, create, created, fake, get, info, matchBody, play, playedBy, post } from './helpers';
 
 afterEach(cleanUp);
 
@@ -164,8 +167,8 @@ describe('the cron run', () => {
 
   it('makes a due fixture wait while every slot is taken, in order', async () => {
     const now = Date.now();
-    await create(); await create(); // the test server runs two at once
-    const first = await schedule(now - 2000), second = await schedule(now - 1000);
+    await create(playedBy('anthropic/claude-one')); await create(playedBy('anthropic/claude-two')); // the test server runs two at once
+    const first = await schedule(now - 2000), second = await schedule(now - 1000, scripted());
     expect(await cron(now)).toEqual({ started: [], failed: [], waiting: 2 });
     expect((await list()).map((f) => [f.id, f.status])).toEqual([[first.id, 'scheduled'], [second.id, 'scheduled']]);
     await fake(created[0]).crash();
@@ -198,5 +201,69 @@ describe('the cron run', () => {
     expect(after.find((f) => f.id === big.id)).toMatchObject({ status: 'failed', error: 'rules.tickCap: at most 500' });
     expect(after.find((f) => f.id === stuck.id)).toMatchObject({ status: 'failed', error: 'the start was interrupted' });
     expect(after.find((f) => f.id === fresh.id)).toMatchObject({ status: 'starting' }); // another run may still be at it
+  });
+});
+
+describe('one match at a time per model', () => {
+  // The test server's limits: the wall clock, the stop grace, a new player's setup turn and the debrief, and boot slack.
+  const span = matchSpanMs(limitsOf(ENV), matchBody() as never);
+  const refusal = async (response: Response): Promise<[number, string]> => [response.status, ((await response.json()) as { error: string }).error];
+
+  it('holds a fixture for the match, the setup turn and the debrief', () => {
+    const limits = limitsOf(ENV);
+    expect(span).toBe(limits.wallClockMs + limits.stopGraceMs + HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs + 300_000);
+    expect(matchSpanMs(limits, scripted() as never)).toBe(limits.wallClockMs + limits.stopGraceMs + 300_000);
+  });
+
+  it('refuses a fixture whose model is booked in an overlapping window, and takes one that is not', async () => {
+    const now = Date.now();
+    const first = await schedule(now + 3_600_000, matchBody());
+    const [status, error] = await refusal(await call('POST', '/api/admin/fixtures', { runAt: now + 3_600_000 + span - 60_000, match: matchBody() }));
+    expect(status).toBe(409);
+    expect(error).toContain(`anthropic/claude-test has a match scheduled at ${new Date(now + 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} UTC (fixture ${first.id})`);
+    expect(error).toContain('with the setup turn and debrief');
+    // Before it, overlapping its start, is refused too.
+    expect((await call('POST', '/api/admin/fixtures', { runAt: now + 3_600_000 - span + 60_000, match: matchBody() })).status).toBe(409);
+    // Clear of its window on either side, another model, or scripted factions: all fine.
+    await schedule(now + 3_600_000 + span, matchBody());
+    await schedule(now + 3_600_000 - span, matchBody());
+    await schedule(now + 3_600_000, matchBody(playedBy('anthropic/claude-other')));
+    await schedule(now + 3_600_000, scripted());
+    // A cancelled fixture holds nothing.
+    expect((await call('DELETE', `/api/admin/fixtures/${first.id}`)).status).toBe(204);
+    await schedule(now + 3_600_000, matchBody()); // back to back with those either side
+  });
+
+  it('refuses to start or schedule a match whose model is playing, until that match is over', async () => {
+    const now = Date.now();
+    const live = await create();
+    const [status, error] = await refusal(await post('/api/admin/matches', matchBody({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'devbox', model: 'anthropic/claude-test' }] })));
+    expect(status).toBe(409);
+    expect(error).toMatch(new RegExp(`^anthropic/claude-test is playing match ${live.id} \\(started .+ UTC\\), which may hold its dev box until .+ UTC with the setup turn and debrief; one model plays one match at a time$`));
+    expect((await call('POST', '/api/admin/fixtures', { runAt: now + 60_000, match: matchBody() })).status).toBe(409);
+    await schedule(now + span + 60_000, matchBody()); // after the latest it could end
+    await play(live.id);
+    await create(); // over: free again
+  });
+
+  it('refuses to start a match now that would run into a fixture of its model', async () => {
+    const fixture = await schedule(Date.now() + 1_800_000, matchBody());
+    const [status, error] = await refusal(await post('/api/admin/matches', matchBody()));
+    expect(status).toBe(409);
+    expect(error).toContain(`(fixture ${fixture.id})`);
+    await create(playedBy('anthropic/claude-other'));
+  });
+
+  it('makes a due fixture wait while its model is still in a match that ran late, and lets the others start', async () => {
+    const now = Date.now();
+    const blocked = await schedule(now - 2000, matchBody());
+    const other = await schedule(now - 1000, matchBody(playedBy('anthropic/claude-other')));
+    // A match that started after the fixture was scheduled, as one that ran late would still be going.
+    const late = await create({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }] });
+    await E.DB.prepare('UPDATE matches SET factions = ? WHERE id = ?').bind(JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'anthropic/claude-test', place: null }]), late.id).run();
+    expect(await cron(now)).toEqual({ started: [other.id], failed: [], waiting: 1 });
+    expect((await list()).find((f) => f.id === blocked.id)).toMatchObject({ status: 'scheduled', matchId: null });
+    await play(late.id);
+    expect(await cron(now)).toEqual({ started: [blocked.id], failed: [], waiting: 0 });
   });
 });
