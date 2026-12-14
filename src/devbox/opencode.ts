@@ -4,7 +4,7 @@
 // dev box that is our AI Gateway, through the box's outbound handler.
 import { Agent, fetch as undiciFetch } from 'undici';
 import type { HarnessTurn, OutsideHarness } from '../harness/outside';
-import { noUsage, type Usage } from '../harness/spend';
+import { budgetTokens, noUsage, type Usage } from '../harness/spend';
 
 export interface OpenCodeOptions {
   /** Where `opencode serve` listens. */
@@ -90,17 +90,17 @@ export class OpenCodeHarness implements OutsideHarness {
 
   /**
    * While a turn with a token limit runs, reads the meter every pollMs and calls `over` once the turn has spent its
-   * limit (prompt and output tokens together). Nothing without a meter or a limit. Answers the function that stops it.
+   * limit, counted as the match budget is (budgetTokens: uncached prompt tokens plus output). Nothing without a meter or a limit. Answers the function that stops it.
    */
   private watchTokens(limit: number | undefined, over: () => void): () => void {
     if (!this.o.meter || limit === undefined) return () => undefined;
-    const from = this.metered.input + this.metered.output;
+    const from = budgetTokens(this.metered);
     let done = false, busy = false;
     const timer = setInterval(() => {
       if (busy || done) return;
       busy = true;
       void this.readMeter().then((now) => {
-        if (!done && typeof now?.input === 'number' && typeof now.output === 'number' && now.input + now.output - from >= limit) { done = true; over(); }
+        if (!done && typeof now?.input === 'number' && typeof now.output === 'number' && budgetTokens({ input: now.input, cacheRead: now.cacheRead ?? 0, output: now.output }) - from >= limit) { done = true; over(); }
       }).finally(() => { busy = false; });
     }, this.o.pollMs ?? 2000);
     return () => { done = true; clearInterval(timer); };

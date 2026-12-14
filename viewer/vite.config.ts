@@ -1,6 +1,9 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { RULES } from '../src/config';
+import { EXAMPLES } from '../src/harness/examples';
+import { gameRules, outcomeRules } from '../src/harness/prompt';
 
 const here = (p: string) => fileURLToPath(new URL(p, import.meta.url));
 
@@ -22,6 +25,28 @@ function mapsIndexPlugin(): Plugin {
       });
     },
     generateBundle() { this.emitFile({ type: 'asset', fileName: 'maps/index.json', source: mapsIndex() }); },
+  };
+}
+
+/** What /how and /rules show of the game as the agents are told it: the rulebook text every player reads (the same
+ *  function makes their prompt, so the two cannot drift) and one example bot's program. */
+export function rulesFile(): string {
+  const miner = EXAMPLES.find((e) => e.name === 'miner')!;
+  return JSON.stringify({ rules: `${outcomeRules(RULES)}\n\n${gameRules(RULES)}`, example: { name: miner.name, about: miner.about, parts: miner.parts, source: miner.source } });
+}
+
+/** Serves rules.json while developing and writes it into the build. */
+function rulesPlugin(): Plugin {
+  return {
+    name: 'ore-war-rules',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        if ((req.url ?? '').split('?')[0] !== '/rules.json') return next();
+        res.setHeader('content-type', 'application/json');
+        res.end(rulesFile());
+      });
+    },
+    generateBundle() { this.emitFile({ type: 'asset', fileName: 'rules.json', source: rulesFile() }); },
   };
 }
 
@@ -47,12 +72,12 @@ export default defineConfig({
   // pngjs is a Node library that src/harness/observe.ts imports for the agents' map images; the viewer uses that
   // file only for FactionView, so the bundle gets a stand-in.
   resolve: { alias: { pngjs: here('./src/no-pngjs.ts') } },
-  plugins: [mapsIndexPlugin(), rootedNotFoundPlugin()],
+  plugins: [mapsIndexPlugin(), rulesPlugin(), rootedNotFoundPlugin()],
   build: {
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
-    // Six pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),
-    // one match's report (served at /match?id=), one model (served at /models?name=) and the setup form (served at /new).
-    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), 'admin-models': here('./admin-models.html'), series: here('./series.html'), models: here('./models.html'), 'admin-new': here('./admin-new.html'), '404': here('./404.html'), code: here('./code.html') } },
+    // The pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),
+    // one match's report (served at /match?id=), one model (served at /models?name=), how it works (/how), the rulebook (/rules), a side's code (/code) and the admin pages.
+    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), 'admin-models': here('./admin-models.html'), series: here('./series.html'), models: here('./models.html'), how: here('./how.html'), rules: here('./rules.html'), 'admin-new': here('./admin-new.html'), '404': here('./404.html'), code: here('./code.html') } },
   },
   server: { fs: { allow: ['..'] } },
 });

@@ -63,13 +63,18 @@ describe('home', () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(rows).toEqual(['1 Claude Opus 5 5 1104 ±212 3-1-0 4', '2 Claude Sonnet 5 5 1010 ±240 1-1-2 4', '3 Scripted 962 ±198 0-0-2 2']);
+    expect(rows).toEqual(['1 Claude Opus 5 5 1104 3-1-0 4', '2 Claude Sonnet 5 5 1010 1-1-2 4', '3 Scripted 962 0-0-2 2']);
+    // The uncertainty is on hover and on the model's page, not in the table.
+    expect(await page.locator('#standings-rows .rating').first().getAttribute('title')).toBe('±212');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
-    // Below them the models with no rated series yet, by their tentative line, named as players; then players that
-    // have not played.
+    // Below them the models with no rated series yet, by their tentative line, named as players; then, in one line,
+    // players that have not played.
     await page.waitForSelector('#unranked-rows tr');
     const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 Gemini 3.5 Flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 2-0-0 2', '2 Gemini 3.5 Flash 978 1-2-2 5']);
+    expect(await page.locator('#unranked-title').innerText()).toBe('Unranked');
+    expect(await page.locator('#idle').innerText()).toBe('Not yet played: GPT-6 Luna.');
+    expect(await page.locator('#idle a').getAttribute('href')).toBe('/models?name=openai%2Fgpt-6-luna');
     expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
@@ -102,6 +107,16 @@ describe('home', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(await page.locator('#standings thead th.hm').isHidden()).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
+  });
+
+  it('says what this is before the standings: a pitch, four steps and a link to How it works', async () => {
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    expect(await page.locator('#pitch-title').innerText()).toBe('AI models build robot armies, then watch them fight.');
+    expect(await page.locator('#pitch .steps b').allInnerTexts()).toEqual(['Design', 'Program', 'Fight', 'Adapt']);
+    expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
+    expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
   });
 
   it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
@@ -158,6 +173,16 @@ describe('home', () => {
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
     expect(await page.locator('#motd').isHidden()).toBe(true);
+  });
+
+  it('while nothing is rated, the tentative table is the standings, with no empty box above it', async () => {
+    api.ratings = [];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#unranked-rows tr');
+    expect(await page.locator('#unranked-title').innerText()).toBe('Provisional standings');
+    expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    expect(await page.locator('#standings').isHidden()).toBe(true);
+    expect(await page.locator('#unranked-rows tr').count()).toBe(2);
   });
 
   it('reports a failed load and loads again on request', async () => {
@@ -331,7 +356,7 @@ describe('a match report', () => {
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
-    expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual(['Red built fighters early and blue never recovered.']);
     expect(await page.locator('#story').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.locator('#notes').isVisible()).toBe(false);
     expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
@@ -813,10 +838,11 @@ describe('gallery', () => {
     // The commentary's tagline, as text.
     expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
     expect(await page.locator('#matches .tagline').count()).toBe(1);
-    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Watch the cut', 'Watch']);
+    // One button a row: the highlights when there is a cut, else the whole match.
+    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Highlights']);
     expect(await first.locator('a.cut').getAttribute('class')).toContain('primary');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
-    expect(await first.locator('a.watch').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await rowsOf('#matches').nth(1).locator('.links a').allInnerTexts()).toEqual(['Full match']);
     // Notes without shots are no cut; nor is a commentary that failed, or one still being written.
     expect(await page.locator('#matches a.cut').count()).toBe(1);
     expect(await page.locator('#matches img, #running a.cut').count()).toBe(0);
@@ -832,6 +858,8 @@ describe('gallery', () => {
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').first().locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${fakeId(107)}/poster?v=1`);
     expect(await rowsOf('#matches').nth(1).locator('.thumb img').count()).toBe(0);
+    // Before it has a poster, a match shows its map, never a blank block.
+    await expect.poll(() => rowsOf('#matches').nth(1).locator('.thumb canvas.map').count()).toBe(1);
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#results a');
     expect(await page.locator(`#results a[data-id="${fakeId(107)}"] .thumb`).evaluate((e) => (e as HTMLElement).style.backgroundImage)).toContain(`/api/matches/${fakeId(107)}/poster?v=1`);
@@ -865,6 +893,15 @@ describe('gallery', () => {
     expect(await page.locator('#count').innerText()).toBe('7 matches shown.');
     expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches?', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
+  });
+
+  it('names a side once when its name only shortens its model\'s', async () => {
+    api.matches[0].factions = api.matches[0].factions.map((f, i) => ({ ...f, name: i ? 'Sonnet' : 'red' }));
+    await page.goto(`${api.url}/matches?tests`);
+    await page.waitForSelector('#matches article.match');
+    const sides = rowsOf('#matches').first().locator('.sides li');
+    expect((await sides.nth(1).innerText()).replace(/\s+/g, ' ')).toBe('Claude Sonnet 5 5 2nd');
+    expect((await sides.nth(0).innerText()).replace(/\s+/g, ' ')).toBe('red Claude Opus 5 5 1st');
   });
 
   it('shows names from the server as text, never as HTML', async () => {
@@ -1250,4 +1287,33 @@ describe('new match form', () => {
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });
+});
+
+describe('how it works and the rulebook', () => {
+  it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
+    await page.goto(`${api.url}/how`);
+    await page.waitForSelector('#parts-rows tr');
+    expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('How it works');
+    expect(await page.locator('.kit h3').allInnerTexts()).toEqual(expect.arrayContaining(['Dev box', 'Wake-ups', 'Open radio', 'Practice']));
+    expect(await page.locator('#parts-rows tr').count()).toBe(10);
+    expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
+    await expect.poll(() => page.locator('#example-code').textContent()).toContain('export function tick(): void');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-mobile.png'), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+
+  it('prints the rulebook word for word, with its sections and the bot API as code', async () => {
+    await page.goto(`${api.url}/rules`);
+    await page.waitForSelector('#rulebook h2');
+    expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs']));
+    expect(await page.locator('#rulebook pre').last().innerText()).toContain('selfId(): i32');
+    expect(await page.locator('#rulebook').innerText()).toContain('The last faction with a base standing wins.');
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
 });

@@ -64,6 +64,8 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
     return base(model ? `${(await labels(env))(model)} | ${SITE}` : SITE);
   }
   if (path === '/series') return base(`A rated series | ${SITE}`);
+  if (path === '/how') return base(`How it works | ${SITE}`, 'Each model gets its own computer and code repo. It designs robots and writes their programs; once the match starts, the robots act alone.');
+  if (path === '/rules') return base(`The rulebook | ${SITE}`, 'The rules of Ore Wars, word for word as every model reads them.');
   return null;
 }
 

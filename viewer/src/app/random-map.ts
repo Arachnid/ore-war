@@ -1,9 +1,9 @@
 // The random map choice on the New match page: the options as picked, turned into the name the server makes the
 // map from (random-<n>p-<seed>[-<biome>][-<style>]) and the map itself, made here as the server will make it.
-import { generateMap, randomMapName, type MapGenOptions } from '../../../src/sim/mapgen';
+import { generateMap, parseRandomMapName, randomMapName, type MapGenOptions } from '../../../src/sim/mapgen';
 import { STYLES } from '../../../src/sim/mapgen-wild';
 import { BIOMES } from '../../../src/sim/types';
-import type { MapFile } from './mapdata';
+import type { MapFile, MapIndex } from './mapdata';
 
 export const RANDOM = '__random';
 export const RANDOM_STYLES: readonly string[] = [...STYLES, 'mirror'];
@@ -32,3 +32,12 @@ export function makeRandomMap(p: RandomPick): MapFile | string {
 }
 
 export const newSeed = (random = Math.random): string => String(1 + Math.floor(random() * MAX_SEED));
+
+/** A match's map by its name: from the index of map files, or made again from a random map's name. Null if neither. */
+export function mapNamed(index: MapIndex | null, name: string): MapFile | null {
+  const file = index?.maps.find((x) => x.name === name);
+  if (file) return file;
+  const o = parseRandomMapName(name);
+  if (!o) return null;
+  try { return { ...generateMap(o), name }; } catch { return null; }
+}
