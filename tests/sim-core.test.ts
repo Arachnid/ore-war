@@ -257,7 +257,7 @@ describe('combat and wrecks', () => {
     // The owner's side of the state holds no trace of the delivery.
     expect(m.state.factions[0].captures.length).toBe(0);
     expect(m.state.factions[0].events.some((e) => e.type === 'delivered' || e.type === 'captured')).toBe(false);
-    expect(m.state.factions[1].events.some((e) => e.type === 'captured' && e.id === v.id)).toBe(true);
+    expect(m.state.factions[1].events.find((e) => e.type === 'captured' && e.id === v.id)).toMatchObject({ ore: base1.ore - ore1, crystal: 0 });
     // The replay still records the truth.
     expect(recs.some((r) => r.ev.some((e) => e.type === 'delivered' && e.id === v.id && e.faction === 1))).toBe(true);
   });

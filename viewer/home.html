@@ -15,12 +15,14 @@
   <nav aria-label="Pages">
     <a href="/" data-route="home" aria-current="page">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
-    <a class="button primary" href="/new" data-route="new">New match</a>
   </nav>
 </header>
 <main id="main">
   <section id="motd" class="motd" hidden aria-labelledby="motd-title">
-    <a id="motd-pic" class="pic" hidden><canvas id="motd-map" role="img"></canvas></a>
+    <div id="motd-stage" class="stage" hidden>
+      <a id="motd-pic" class="pic" hidden><canvas id="motd-map" role="img"></canvas></a>
+      <div id="motd-play" class="play waiting" hidden></div>
+    </div>
     <div>
       <p class="kicker"><mark>Match of the day</mark></p>
       <h2 id="motd-title" class="plain"><a id="motd-link"></a></h2>
@@ -36,6 +38,14 @@
     </table>
     <div id="standings-state" class="state" aria-live="polite"><p>Loading standings…</p></div>
     <p id="standings-note" class="note" hidden>± is uncertainty. Ratings come from rated series: setups prepared by each model, played over many games.</p>
+  </section>
+  <section id="unranked-box" class="unranked" aria-labelledby="unranked-title" hidden>
+    <h2 id="unranked-title">Unranked</h2>
+    <table class="standings">
+      <thead><tr><th scope="col">#</th><th scope="col">Model</th><th scope="col" class="num">Tentative</th><th scope="col" class="num">W-D-L</th><th scope="col" class="num hm">Played</th></tr></thead>
+      <tbody id="unranked-rows"></tbody>
+    </table>
+    <p class="note">Tentative: from single matches, until a model plays a rated series.</p>
   </section>
   <div class="cols">
     <section aria-labelledby="results-title">

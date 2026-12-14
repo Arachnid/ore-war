@@ -71,6 +71,15 @@ export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
   return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
 }
 
+/** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else its cut
+ *  in the viewer (record mode: the picture and captions alone, and no voice asked for, so silent); null without a cut. */
+export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary'>, cut: (id: string, notes: boolean) => string): { kind: 'video' | 'cut'; src: string } | null {
+  const c = m.commentary;
+  if (c?.videoUrl) return { kind: 'video', src: c.videoUrl };
+  if (c?.shotsUrl) return { kind: 'cut', src: `${cut(String(m.id), !!c.notesUrl)}&record=1` };
+  return null;
+}
+
 /** Under a result: the map, the length, and the model when every faction ran the same one. */
 export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
   const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted'));

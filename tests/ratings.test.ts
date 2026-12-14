@@ -2,8 +2,9 @@ import { rate as openskill, rating } from 'openskill';
 import { describe, expect, it } from 'vitest';
 import {
   RATE_SINGLE_MATCHES, RATING, competitors, counts, matchRatingsPage, matchRatingsPath, modelRatingPage, modelRatingPath, rate, rateAll, rateable, eligible, ratingsPage,
-  ratingsPath, shown, spread, type RatedMatch, type Skill,
+  ratingsPath, seriesMatches, shown, spread, standingsOf, tentativeCounts, unranked, type RatedMatch, type Ratings, type Skill, type Standings,
 } from '../src/server/ratings';
+import type { Player } from '../src/server/api';
 
 const fresh = (): Skill => ({ mu: RATING.mu0, sigma: RATING.sigma0 });
 const match = (id: string, finished: number, ...factions: [model: string | null, place: number | null][]): RatedMatch =>
@@ -212,17 +213,20 @@ describe('the table', () => {
 
 describe('the pages of the API', () => {
   const ratings = rateAll([match('m1', 100, ['opus', 0], ['sonnet', 1]), match('m2', 200, ['opus', 1], ['sonnet', 0]), match('m3', 300, ['opus', 0], ['haiku', 1])]);
+  const only = (r: Ratings): Standings => ({ rated: r, tentative: r });
 
   it('the table, with how many matches are behind it', () => {
-    expect(ratingsPage(ratings)).toEqual({ models: ratings.table, matches: 3 });
+    expect(ratingsPage(only(ratings))).toEqual({ models: ratings.table, matches: 3, unranked: [] });
   });
   it('one model: its line, its position and its matches, newest first', () => {
-    const page = modelRatingPage(ratings, 'sonnet')!;
-    expect(page.model.model).toBe('sonnet');
+    const page = modelRatingPage(only(ratings), 'sonnet')!;
+    expect(page.model!.model).toBe('sonnet');
     expect(page.position).toBe(ratings.table.findIndex((m) => m.model === 'sonnet') + 1);
     expect(page.history.map((c) => c.match)).toEqual(['m2', 'm1']);
-    expect(page.history[0].after).toBe(page.model.rating);
-    expect(modelRatingPage(ratings, 'nobody')).toBeNull();
+    expect(page.history[0].after).toBe(page.model!.rating);
+    expect(page.tentativePosition).toBeNull();
+    expect(page.player).toBeNull();
+    expect(modelRatingPage(only(ratings), 'nobody')).toBeNull();
   });
   it('one match: what it did to its models', () => {
     expect(matchRatingsPage(ratings, 'm3').changes.map((c) => c.model)).toEqual(['opus', 'haiku']);
@@ -232,5 +236,64 @@ describe('the pages of the API', () => {
     expect(ratingsPath).toBe('/api/ratings');
     expect(modelRatingPath('org/model:v1')).toBe('/api/ratings/model?name=org%2Fmodel%3Av1');
     expect(matchRatingsPath('abc')).toBe('/api/matches/abc/ratings');
+  });
+});
+
+describe('tentative standings: models with no rated series yet', () => {
+  const series = seriesMatches('s1', 500, {
+    entries: [{ id: 'opus#1', model: 'opus' }, { id: 'sonnet#1', model: 'sonnet' }],
+    pairs: [{ a: 'opus#1', b: 'sonnet#1', verdict: 'ahead', rated: true }],
+  });
+  const singles = [
+    match('m1', 100, ['kimi', 0], ['gemini', 1]),
+    match('m2', 200, ['kimi', 0], ['scripted', 1]),
+    match('m3', 300, ['gemini', 0], ['opus', 0]),
+    match('m4', 400, ['scripted', 0], ['scripted', 1]),
+  ];
+  const s = standingsOf(singles, series);
+
+  it('ranks only series; the tentative table adds the single matches', () => {
+    expect(s.rated.table.map((m) => m.model)).toEqual(['opus', 'sonnet']);
+    expect(s.tentative.table.map((m) => m.model).sort()).toEqual(['gemini', 'kimi', 'opus', 'scripted', 'sonnet']);
+  });
+  it('lists the unranked by their tentative line, best first, without the scripted side', () => {
+    const list = unranked(s);
+    expect(list.map((m) => m.model)).toEqual(['kimi', 'gemini']);
+    expect(list.map((m) => [m.wins, m.draws, m.losses])).toEqual([[2, 0, 0], [0, 1, 1]]);
+    expect(ratingsPage(s)).toEqual({ models: s.rated.table, matches: 1, unranked: list });
+  });
+  it('says whether each match was won, drawn or lost', () => {
+    expect(s.tentative.changes.filter((c) => c.match === 'm3').map((c) => c.result)).toEqual(['drew', 'drew']);
+    expect(s.tentative.changes.filter((c) => c.match === 'm1').map((c) => [c.model, c.result])).toEqual([['kimi', 'won'], ['gemini', 'lost']]);
+  });
+  it('a model page for an unranked model: its tentative line, place and single matches', () => {
+    const page = modelRatingPage(s, 'gemini')!;
+    expect(page.model).toBeNull();
+    expect(page.position).toBeNull();
+    expect(page.history).toEqual([]);
+    expect(page.tentative!.model).toBe('gemini');
+    expect(page.tentativePosition).toBe(2);
+    expect(page.matches.map((c) => c.match)).toEqual(['m3', 'm1']);
+  });
+  it('a ranked model page lists its single matches too, but no series pairs among them', () => {
+    const page = modelRatingPage(s, 'opus')!;
+    expect(page.position).toBe(1);
+    expect(page.tentativePosition).toBeNull();
+    expect(page.history.map((c) => c.series)).toEqual(['s1']);
+    expect(page.matches.map((c) => c.match)).toEqual(['m3']);
+  });
+  it('a player with no matches still has a page; anyone else is not found', () => {
+    const player: Player = { model: 'luna', repo: 'luna', label: 'Luna', vendor: 'OpenAI', tier: 'cheap', enabled: true, note: null, description: 'Low-cost model from OpenAI.', created: 0 };
+    expect(modelRatingPage(s, 'luna', player)).toEqual({ model: null, position: null, history: [], tentative: null, tentativePosition: null, matches: [], player });
+    expect(modelRatingPage(s, 'luna')).toBeNull();
+  });
+  it('which single matches count towards it', () => {
+    const f = (model: string | null, place: number | null) => ({ model, place });
+    expect(tentativeCounts({ status: 'done', public: true, factions: [f('a', 0), f('scripted', 1)] })).toBe(true);
+    expect(tentativeCounts({ status: 'failed', public: true, factions: [f('a', 0), f('b', 1)] })).toBe(false);
+    expect(tentativeCounts({ status: 'done', public: false, factions: [f('a', 0), f('b', 1)] })).toBe(false);
+    expect(tentativeCounts({ status: 'done', public: true, factions: [f('a', 0), f('custom-x/y', 1)] })).toBe(false);
+    expect(tentativeCounts({ status: 'done', public: true, factions: [f('a', 0), f('b', null)] })).toBe(false);
+    expect(tentativeCounts({ status: 'done', public: true, factions: [f('a', 0)] })).toBe(false);
   });
 });

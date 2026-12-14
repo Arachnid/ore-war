@@ -39,7 +39,7 @@ export async function smoke(site: string, opts: SmokeOptions = {}): Promise<Smok
   const createRetries = opts.createRetries ?? 4;
   const base = site.replace(/\/+$/, '');
 
-  for (const page of ['/', '/matches', '/new']) {
+  for (const page of ['/', '/matches']) {
     const r = await f(base + page);
     if (r.status !== 200) throw new Error(`GET ${page} answered ${r.status}`);
     log(`GET ${page}: 200`);

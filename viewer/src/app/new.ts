@@ -1,8 +1,10 @@
-// The setup form: map, factions, limits; sends one MatchRequest and shows where to watch.
+// The admin's New match page: map, factions, limits, and when. Starts the match at once and shows where to watch, or
+// schedules it as a fixture. The page and its API sit behind Cloudflare Access (Zero Trust): it holds no secret.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createMatch, type Adapter, type CreateMatchResponse } from './api';
+import { ROUTES, createFixture, createMatch, type Adapter, type CreateMatchResponse } from './api';
+import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimateNote, validate, type FactionForm, type FieldError, type MatchForm } from './request';
@@ -11,6 +13,8 @@ import { saveStopToken } from './stop-token';
 const form = $<HTMLFormElement>('setup'), mapsBox = $('maps'), rowsBox = $('factions'), addButton = $<HTMLButtonElement>('add-faction');
 const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>('spend-cap'), seed = $<HTMLInputElement>('seed');
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
+const whenNow = $<HTMLInputElement>('when-now'), whenAt = $<HTMLInputElement>('when-at');
+const whenText = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
@@ -151,12 +155,8 @@ function readForm(): MatchForm {
   };
 }
 
-/** Whether the match would spend the server's AI credits: a model plays, or a commentary is written. */
-const spends = (f: MatchForm): boolean => f.factions.some((x) => x.adapter !== 'scripted') || !!f.commentary?.on;
-
 function updateEstimate(): void {
   const f = readForm();
-  $('access-field').hidden = !spends(f);
   const models = f.factions.filter((x) => x.adapter !== 'scripted').map((x) => x.model.trim() || 'a model not yet named');
   const ticks = /^\d{1,5}$/.test(f.tickCap.trim()) ? Math.min(Number(f.tickCap.trim()), LIMITS.maxTicks) : LIMITS.defaultTicks;
   const lines = estimateNote(ticks, models);
@@ -173,6 +173,7 @@ function target(field: string): { input: HTMLElement | null; note: HTMLElement |
   if (field === 'tickCap') return byId('tick-cap', 'tick-cap-error');
   if (field === 'spendCapUsd') return byId('spend-cap', 'spend-cap-error');
   if (field === 'seed') return byId('seed', 'seed-error');
+  if (field === 'when') return byId('when-at', 'when-at-error');
   const c = /^commentary\.(\w+)$/.exec(field)?.[1];
   if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
   const m = /^factions\.(\d+)\.(\w+)$/.exec(field), row = m ? rows()[Number(m[1])] : undefined;
@@ -216,18 +217,41 @@ function showStarted(res: CreateMatchResponse): void {
   done.focus();
 }
 
+function showScheduled(runAt: number): void {
+  $('scheduled-text').textContent = `It starts ${whenText.format(runAt)}.`;
+  form.hidden = true;
+  const done = $('scheduled');
+  done.hidden = false;
+  done.focus();
+}
+
+/** Start now or schedule: the time field and the button follow the choice. */
+function syncWhen(): void {
+  $('when-fields').hidden = whenNow.checked;
+  start.textContent = whenNow.checked ? 'Start the match' : 'Schedule the match';
+}
+
 form.addEventListener('submit', (ev) => {
   ev.preventDefault();
   if (sending) return;
   const values = readForm();
   const errors = validate(values, maps);
+  const when = whenNow.checked ? null : runAtOf(whenAt.value, Date.now());
+  if (when && 'error' in when) errors.push({ field: 'when', message: when.error });
   showErrors(errors);
   if (errors.length) return;
-  sending = true; start.disabled = true; progress.textContent = 'Starting the match…';
-  createMatch(buildRequest(values), undefined, spends(values)).then(showStarted, (e: unknown) => {
-    showErrors([{ field: '', message: `The match was not started. ${e instanceof Error ? e.message : ''}` }]);
+  sending = true; start.disabled = true; progress.textContent = when ? 'Scheduling the match…' : 'Starting the match…';
+  const request = buildRequest(values);
+  const sent = when && 'runAt' in when
+    ? createFixture({ runAt: when.runAt, match: request }).then((f) => showScheduled(f.runAt))
+    : createMatch(request, undefined, true).then(showStarted);
+  sent.catch((e: unknown) => {
+    showErrors([{ field: '', message: `The match was not ${when ? 'scheduled' : 'started'}. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
 });
+
+for (const input of [whenNow, $<HTMLInputElement>('when-later')]) input.addEventListener('change', () => { syncWhen(); if (!whenNow.checked) whenAt.focus(); });
+syncWhen();
 
 $('copy-token').addEventListener('click', () => {
   const said = $('copied');
@@ -238,7 +262,6 @@ $('copy-token').addEventListener('click', () => {
   );
 });
 
-for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="new"]')) a.href = ROUTES.newMatch;
 for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="gallery"]')) a.href = ROUTES.gallery;
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));
 mapsBox.addEventListener('change', fitFactions);

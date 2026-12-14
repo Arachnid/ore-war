@@ -47,7 +47,7 @@ function show(kind: 'loading' | 'empty' | 'error' | 'none', message = ''): void 
   state.hidden = kind === 'none';
   state.className = kind === 'error' ? 'state bad' : 'state';
   if (kind === 'loading') state.append(h('p', {}, 'Loading matches…'));
-  if (kind === 'empty') state.append(h('p', {}, 'No matches have finished yet.'), h('a', { class: 'button primary', href: ROUTES.newMatch }, 'Start the first one'));
+  if (kind === 'empty') state.append(h('p', {}, 'No matches have finished yet.'));
   if (kind === 'error') {
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void load(shown === 0); });
@@ -82,7 +82,6 @@ async function load(first: boolean): Promise<void> {
   }
 }
 
-for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="new"]')) a.href = ROUTES.newMatch;
 for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="gallery"]')) a.href = ROUTES.gallery;
 more.addEventListener('click', () => { void load(false); });
 void load(true);

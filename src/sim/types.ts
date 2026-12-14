@@ -72,6 +72,8 @@ export interface Heard { tick: number; ch: number; word: number; bearing: number
 /** Something a faction's own side knows happened. Shown to its agent. */
 export interface FactionEvent {
   tick: number; type: string; id?: number; x?: number; y?: number; amount?: number; designId?: number; fromFaction?: number;
+  /** 'captured': the ore and crystal the wreck brought the base */
+  ore?: number; crystal?: number;
   /** the own unit that did it (for 'sighted': that saw it) */
   by?: number;
   /** 'sighted': the faction and kind of the unit seen */

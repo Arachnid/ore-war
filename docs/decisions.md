@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: wake reports give each wreck's value
+**[Nick]** Wakes report the value of each wreck, not just its presence. The "Wrecks in sight now" table has the ore the wreck would give if delivered (`Match.wreckValue`: scrapPct% of its build cost plus the ore in its cargo) and the crystal in its cargo; a delivery's event says what it brought.
+
 ## 2026-12-14: at the tick cap, value destroyed before damage to bases
 **[Nick]** (match review comment) Rank survivors' ties first on remaining base hit points, then on value destroyed. The ore build cost of other factions' bots destroyed now comes before the damage done to other bases, which is kept as the last tiebreak (it only separates survivors when three or more factions play).
 
