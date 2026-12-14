@@ -19,7 +19,7 @@ export function gitSnapshot(dir: string, ref = 'HEAD'): RepoSnapshot {
 }
 
 /** Write a setup's files into `dir` and commit them, making the repository if there is none. Answers the commit. */
-export function writeRepo(dir: string, file: PrepFile, message = 'Ore War setup'): string {
+export function writeRepo(dir: string, file: PrepFile, message = 'Ore Wars setup'): string {
   for (const [path, body] of repoFiles(file)) {
     mkdirSync(dirname(join(dir, path)), { recursive: true });
     writeFileSync(join(dir, path), body);
@@ -30,6 +30,6 @@ export function writeRepo(dir: string, file: PrepFile, message = 'Ore War setup'
   try { top = realpathSync(git('rev-parse', '--show-toplevel').trim()); } catch { /* not in a repository */ }
   if (top !== realpathSync(dir)) git('init', '-q', '-b', 'main');
   git('add', '-A');
-  git('-c', 'user.name=Ore War', '-c', 'user.email=ore-war@localhost', 'commit', '-q', '--allow-empty', '-m', message);
+  git('-c', 'user.name=Ore Wars', '-c', 'user.email=ore-war@localhost', 'commit', '-q', '--allow-empty', '-m', message);
   return git('rev-parse', 'HEAD').trim();
 }

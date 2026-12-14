@@ -71,7 +71,7 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
-  document.title = `Ore War: ${name}`;
+  document.title = `Ore Wars: ${name}`;
   $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Unranked · tentative ${page.tentativePosition}` : 'Unranked';
   $('name').textContent = name;
   $('modelid').textContent = id;

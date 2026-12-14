@@ -39,7 +39,7 @@ function showNotes(id: string, file: NotesFile): void {
 function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const id = String(m.id), date = matchDate(m), words = resultWords(m.factions).text;
   const headline = m.void ? String(m.void) : words || (STATUS[m.status] ?? `A match on ${String(m.map)}`);
-  document.title = `Ore War: ${headline}`;
+  document.title = `Ore Wars: ${headline}`;
   $('kicker').textContent = [date ? dayText.format(date) : '', String(m.map), `${ticksLabel(m)} ticks`, m.rated ? 'rated' : 'not rated'].filter(Boolean).join(' · ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));

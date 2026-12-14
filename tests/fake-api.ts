@@ -356,5 +356,5 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dist = join(fileURLToPath(new URL('..', import.meta.url)), 'viewer', 'dist');
   if (!existsSync(join(dist, 'home.html'))) { console.error('Build the pages first: npm run build:viewer'); process.exit(1); }
-  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore War pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
+  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore Wars pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
 }

@@ -1,4 +1,4 @@
-# Ore War, hosted on Cloudflare
+# Ore Wars, hosted on Cloudflare
 
 This folder is the hosted app's server side: a Worker that serves the built viewer and the API, one Durable Object per match (`MatchRoom`), the runner as a Container (the repository's `Dockerfile`, one instance per match), D1 for the index of matches and R2 for replays, and for the notes and shots of matches that asked for a commentary. The design is in [`docs/superpowers/specs/2026-12-13-m3-hosted.md`](../docs/superpowers/specs/2026-12-13-m3-hosted.md).
 

@@ -207,7 +207,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await model.parked();
     await page.waitForSelector('#live[data-phase="running"]', { timeout: 120_000 });
     expect(await arena(page, 'a.live !== null')).toBe(true);
-    expect(await page.locator('#brand b').innerText()).toBe('ORE WAR');
+    expect(await page.locator('#brand b').innerText()).toBe('ORE WARS');
     await expect.poll(() => length(page), { timeout: 60_000 }).toBe(100);
     expect(await arena(page, 'a.controller.live.following')).toBe(true);
 
