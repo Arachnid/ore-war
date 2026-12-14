@@ -14,7 +14,7 @@ import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetai
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
-import { mapsIndex } from '../viewer/vite.config';
+import { mapsIndex, rootLinks } from '../viewer/vite.config';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -545,5 +545,11 @@ describe('the models page', () => {
     expect(playable(lab, [])).toEqual({ ok: false, why: 'No endpoint lab' });
     expect(playable(lab, [{ slug: 'lab', enabled: false }])).toEqual({ ok: false, why: 'Endpoint lab off' });
     expect(playable(lab, [{ slug: 'lab', enabled: true }])).toEqual({ ok: true, why: 'On' });
+  });
+});
+
+describe('the not-found page', () => {
+  it('links its own files from the root, since it answers addresses at any depth', () => {
+    expect(rootLinks('<link href="./favicon.svg"><script src="./assets/a.js"></script><a href="/matches">x</a><a href="#main">')).toBe('<link href="/favicon.svg"><script src="/assets/a.js"></script><a href="/matches">x</a><a href="#main">');
   });
 });
