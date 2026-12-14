@@ -43,6 +43,8 @@ beforeEach(async () => {
 
 afterAll(async () => { await browser?.close(); await api?.close(); });
 
+/** How long to wait for the viewer in a page's frame, which shares the page's time with a 3D map. */
+const SLOW = { timeout: 30_000 };
 const rowsOf = (list: string) => page.locator(`${list} article.match`);
 /** Sets faction n's model: picked from the pulldown when it is offered there, else typed under "Other". */
 async function setModel(n: number, id: string): Promise<void> {
@@ -395,41 +397,43 @@ describe('a match report', () => {
     const frame = page.frame({ url: /frame=small/ })!;
     await frame.waitForFunction(() => (window as any).__arena?.frame, undefined, { timeout: 60_000 });
     // No cut: Timeline, and Commentary cannot be chosen, on the page or in the viewer.
-    await expect.poll(() => page.locator('#view-modes [data-mode="timeline"]').getAttribute('aria-pressed')).toBe('true');
+    await expect.poll(() => page.locator('#view-modes [data-mode="timeline"]').getAttribute('aria-pressed'), SLOW).toBe('true');
     expect(await page.locator('#view-modes [data-mode="commentary"]').isDisabled()).toBe(true);
     expect(await frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    // Held still: on a slow machine a playing map takes most of the time the page and its frame share.
+    await frame.evaluate(() => (window as any).__arena.controller.pause());
 
     // A press on the small viewer opens it over the page; Shrink (in the viewer) brings it back.
     await frame.locator('#small-hit').click();
-    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full'))).toBe(true);
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full')), SLOW).toBe(true);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
     const box = (await page.locator('#viewer').boundingBox())!;
     expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 800]);
     await frame.locator('#shrink').click();
-    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full'))).toBe(false);
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full')), SLOW).toBe(false);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
     // Full screen from the page's button; Esc on the page shrinks it.
     await page.locator('#expand').click();
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
     await page.locator('#headline').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
     await page.keyboard.press('Escape');
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
     // And the browser's back does too.
     await page.locator('#expand').click();
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('full');
     await page.goBack();
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout), SLOW).toBe('small');
     expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
 
     // A note's tick sends the viewer there, on the timeline (as near as it can: the stand-in replay is 400 ticks).
     await frame.evaluate(() => (window as any).__arena.controller.goTo(10));
     await page.locator('#notes .tick').nth(1).click();
-    await expect.poll(() => frame.evaluate(() => (window as any).__arena.controller.state.tick)).toBe(399);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.controller.state.tick), SLOW).toBe(399);
     expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-viewer-mobile.png'), fullPage: true });
-  });
+  }, 180_000);
 
   it('says so for no id and for a match that does not exist', async () => {
     await page.goto(`${api.url}/match`);
