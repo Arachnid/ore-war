@@ -28,11 +28,11 @@ jobs:
     # The token is an environment secret: only jobs that name this environment, on the branches it allows, see it.
     environment:
       name: production
-      url: https://ore-war.arachnid-857.workers.dev
+      url: https://orewars.ai
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 857d6e4e27de95cb0486b3f85a6e7a9a
-      ORE_WAR_SITE: https://ore-war.arachnid-857.workers.dev
+      ORE_WAR_SITE: https://orewars.ai
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - name: The token is set
