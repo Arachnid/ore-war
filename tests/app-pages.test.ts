@@ -331,7 +331,7 @@ describe('a match report', () => {
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
-    expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual(['Red built fighters early and blue never recovered.']);
     expect(await page.locator('#story').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.locator('#notes').isVisible()).toBe(false);
     expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
