@@ -375,14 +375,50 @@ describe('flashing', () => {
   it('a target that moves off before the count is up keeps its program, and the count starts again', async () => {
     const m = world(open(12, 8));
     const virus = await addDesign(m, 0, VIRUS, { sensor: 2 });
-    const dodge = await addDesign(m, 1, `export function tick(): void { if (now() == 10) move(E); if (now() == 16) move(W); }`);
+    // It steps off on the last tick before the count is up, and comes back a few ticks later.
+    const back = RULES.flashTicks + 5;
+    const dodge = await addDesign(m, 1, `export function tick(): void { if (now() == ${RULES.flashTicks - 1}) move(E); if (now() == ${back}) move(W); }`);
     const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, dodge, 6, 4);
-    const recs = run(m, 17 + RULES.flashTicks - 1);
+    const recs = run(m, back + RULES.flashTicks);
     expect(b.programDesign).toBe(dodge);
     expect(said(recs, a.id)).toContain('2: -1');
     expect(said(recs, a.id).filter((l) => l === `2: ${RULES.flashTicks - 1}`).length).toBe(2);
     run(m, 1);
     expect(b.programDesign).toBe(virus);
+  });
+  it('is quick: a bot that does not step away the tick it sees a boarder is taken; one as fast that does escapes, until it runs out of room', async () => {
+    expect(RULES.flashTicks).toBe(2);
+    // The boarder walks at the nearest stranger and flashes it once beside it; the others step directly away from it.
+    const BOARD = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) {
+      const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+      if (max(abs(dx), abs(dy)) <= 1) flash(seenId(i)); else if (abs(dx) >= abs(dy)) move(dx > 0 ? E : W); else move(dy > 0 ? S : N);
+      return; } }`;
+    const FLEE = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) {
+      const dx = posX() - seenX(i), dy = posY() - seenY(i);
+      if (max(abs(dx), abs(dy)) <= 2) { if (abs(dx) >= abs(dy)) move(dx >= 0 ? E : W); else move(dy >= 0 ? S : N); }
+      return; } }`;
+    const chase = async (target: string, drive: number, from = 18) => {
+      const m = world(open(40, 12), { sites: [{ x: 1, y: 1 }, { x: 1, y: 10 }] });
+      // Plant 2 on both, so that neither runs its battery flat over the chase.
+      const boarder = await addDesign(m, 0, BOARD, { drive: 2, plant: 2, sensor: 2 }), them = await addDesign(m, 1, target, { drive, plant: 2, sensor: 2 });
+      m.spawn(0, boarder, from - 3, 6);
+      const b = m.spawn(1, them, from, 6);
+      run(m, 30);
+      return b.faction;
+    };
+    expect(await chase(IDLE, 2)).toBe(0);           // one that is not watching
+    expect(await chase(FLEE, 2, 18)).toBe(1);       // as fast, steps off at once, and has room to run
+    expect(await chase(FLEE, 2, 36)).toBe(0);       // the same, with its back to the edge of the map
+  });
+  it('a match plays by the flashing numbers it was started with, so older replays (20 ticks) re-run as recorded', async () => {
+    const m = world(open(12, 8), { rules: { flashTicks: 20, flashPower: 40 } });
+    const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE);
+    const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 4);
+    const recs = run(m, 19);
+    expect(b.faction).toBe(1);
+    expect(said(recs, a.id)[0]).toBe('2: 19');
+    run(m, 1);
+    expect(b.faction).toBe(0);
   });
   it('flash refuses a base and a bot that is not adjacent, and a bot that cannot pay for it does not flash', async () => {
     const m = world(open(12, 8));
