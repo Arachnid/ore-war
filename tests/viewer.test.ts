@@ -57,6 +57,7 @@ describe('viewer', () => {
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
     await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
     expect(await page.locator('#panel').innerText()).toContain(target.design);
+    expect(await page.locator('#panel').innerText()).not.toMatch(/Contact|linked to its base/); // open radio reaches anywhere
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
   });
