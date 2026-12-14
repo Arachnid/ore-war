@@ -2,6 +2,7 @@
 import { ReplayModel } from '../model';
 import { STATS, boxScore, statChart, type Box, type StatKey } from './box';
 import { $, cssColour, h } from './dom';
+import { matchClock } from './format';
 import { loadReplay } from './replay-file';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -47,13 +48,13 @@ function plot(box: Box, key: StatKey): void {
   shown = key;
   const label = STATS.find((s) => s.key === key)!.label, chart = statChart(box, key, chartWidth()), graph = $('hp') as unknown as SVGSVGElement;
   for (const b of $('stat-picks').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.stat === key));
-  $('chart-title').textContent = `${label} by tick`;
+  $('chart-title').textContent = `${label} over the match`;
   const end = box.stats[key].map((s) => s[s.length - 1] ?? 0);
   graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
   graph.setAttribute('aria-label', `${label} over the match. At the end: ${box.rows.map((r, i) => `${r.name} ${end[i]}`).join(', ')}.`);
   graph.replaceChildren(
     ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, count(r.value))]),
-    ...chart.marks.map((m, i) => svg('text', { x: m.x, y: chart.height - 4, 'text-anchor': i === 0 ? 'start' : i === chart.marks.length - 1 ? 'end' : 'middle' }, count(m.tick))),
+    ...chart.marks.map((m, i) => svg('text', { x: m.x, y: chart.height - 4, 'text-anchor': i === 0 ? 'start' : i === chart.marks.length - 1 ? 'end' : 'middle' }, matchClock(m.tick))),
     ...chart.lines.map((points, i) => svg('polyline', { points, fill: 'none', stroke: cssColour(box.rows[i].colour), 'stroke-width': 3, 'stroke-linejoin': 'round' })),
     ...chart.ends.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: 5, fill: cssColour(box.rows[i].colour), stroke: '#1a1410', 'stroke-width': 2 })),
   );

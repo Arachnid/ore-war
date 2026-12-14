@@ -2,6 +2,7 @@
 import type { FactionSpend, MatchInfo } from './api';
 import { modelLabel } from './names';
 import { TICKS_PER_SECOND } from '../controller';
+import { parseRandomMapName } from '../../../src/sim/mapgen';
 
 export function ordinal(n: number): string {
   const t = n % 100, u = n % 10;
@@ -65,10 +66,15 @@ export function matchDate(m: Pick<MatchInfo, 'created' | 'finished'>): Date | nu
   return null;
 }
 
-export function ticksLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
+/** How long a match ran, in match time, and the most it could have: "1:45 of 6:40". */
+export function lengthLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
   if (typeof m.ticks !== 'number') return '–';
-  return m.ticks.toLocaleString('en-US') + (typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : '');
+  return matchClock(m.ticks) + (typeof m.tickCap === 'number' ? ` of ${matchClock(m.tickCap)}` : '');
 }
+
+/** A map's name for people: a named map's own ("highlands"); none for a generated one, whose name ("random-2p-632")
+ *  only says how to make it again. */
+export const mapLabel = (name: string): string => (parseRandomMapName(name) ? '' : name);
 
 /** A finished match in a line: who beat whom, by model, or by faction name when the models are the same.
  *  `winners` are the names to set in bold. Empty when the match has no result. */
@@ -110,8 +116,8 @@ export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary' | 'replayUrl'>
 /** Under a result: the map, the length, and the model when every faction ran the same one. */
 export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
   const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)));
-  const parts = [String(m.map)];
-  if (typeof m.ticks === 'number') parts.push(`${m.ticks.toLocaleString('en-US')} ticks`);
+  const parts = [mapLabel(String(m.map))].filter(Boolean);
+  if (typeof m.ticks === 'number') parts.push(matchClock(m.ticks));
   if (models.size === 1 && (m.factions?.length ?? 0) > 1) parts.push(`all ${[...models][0]}`);
   return parts.join(' · ');
 }

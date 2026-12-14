@@ -7,7 +7,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { matchDate } from './format';
+import { mapLabel, matchClock, matchDate } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 import { mapNamed } from './random-map';
 
@@ -71,7 +71,7 @@ function card(m: MatchInfo): HTMLElement {
   if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
-  const meta = [String(m.map), typeof m.ticks === 'number' ? `${m.ticks.toLocaleString('en-US')} ticks` : ''].filter(Boolean).join(' · ');
+  const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
   what.append(h('span', { class: 'meta' }, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
   const names = factions.map((f) => modelLabel(f.model)).join(', ');

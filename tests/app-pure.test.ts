@@ -16,7 +16,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -84,8 +84,11 @@ describe('gallery figures', () => {
     expect(spendLabel(spend(6.42, 2.18))).toBe('$8.60');
     expect(spendLabel(spend(3.05, null))).toBe('$3.05+');
     expect(spendLabel(null)).toBe('–');
-    expect(ticksLabel({ ticks: 4312, tickCap: 6000 })).toBe('4,312 / 6,000');
-    expect(ticksLabel({ ticks: 600, tickCap: null })).toBe('600');
+    expect(lengthLabel({ ticks: 4312, tickCap: 6000 })).toBe('7:11 of 10:00'); // match time, never ticks
+    expect(lengthLabel({ ticks: 600, tickCap: null })).toBe('1:00');
+    expect(mapLabel('highlands')).toBe('highlands');
+    expect(mapLabel('random-2p-632')).toBe(''); // a generated map's name only says how to make it again
+    expect(mapLabel('random-4p-9-frost')).toBe('');
     expect(matchDate({ created: 1765620000000, finished: 1765623600000 })?.getTime()).toBe(1765623600000);
     expect(matchDate({ created: 1765620000000, finished: null })?.getTime()).toBe(1765620000000);
     expect(matchDate({ created: NaN, finished: null })).toBeNull();
@@ -315,8 +318,9 @@ describe('a result in words', () => {
     expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
   });
   it('adds the map, the length and a shared model', () => {
-    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all A');
-    expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 8:14 · all A');
+    expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 0:01');
+    expect(resultDetail({ map: 'random-2p-632', ticks: 1558, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('2:35');
     expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
   });
 });

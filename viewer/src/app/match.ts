@@ -8,7 +8,7 @@ import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
-import { matchDate, placeLabels, resultWords, storyParagraphs, ticksLabel } from './format';
+import { lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 
 let viewer: WatchBox | null = null;
@@ -53,7 +53,8 @@ function showNotes(id: string, file: NotesFile): void {
   $('analysis-title').textContent = `Full analysis · ${file.notes.length} ${file.notes.length === 1 ? 'moment' : 'moments'}`;
   $('analysis').hidden = file.notes.length === 0;
   $('notes').replaceChildren(...file.notes.map((n) => {
-    const tick = Number(n.tick), link = h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Show the match at tick ${n.tick}` }, tick.toLocaleString('en-US'));
+    const tick = Number(n.tick), end = Number(n.endTick), when = matchClock(tick) + (end > tick ? `–${matchClock(end)}` : '');
+    const link = h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Show the match at ${matchClock(tick)}` }, when);
     // The viewer on this page goes there; the address still works on its own, to share.
     link.addEventListener('click', (e) => { if (!viewer || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); viewer.goTo(tick); });
     return h('li', {}, link, h('p', {}, h('b', {}, String(n.title)), ' ', String(n.text)));
@@ -67,10 +68,10 @@ const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'f
 /** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
 function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   const date = matchDate(m), words = resultWords(m.factions).text, live = isLive(m);
-  const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? `A match on ${String(m.map)}`);
+  const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
   document.title = `Ore Wars: ${headline}`;
   const ticks = score ? { ticks: score.tick, tickCap: score.tickCap } : m;
-  $('kicker').textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', String(m.map), `${ticksLabel(ticks)} ticks`, m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  $('kicker').textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes, live)));

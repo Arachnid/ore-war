@@ -16,6 +16,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHosted, type Hosted } from '../scripts/dev-hosted';
 import { parseReplay } from '../src/replay/reader';
+import { matchClock } from '../viewer/src/app/format';
 import { verifyReplay } from '../src/replay/verify';
 import type { GalleryPage, MatchInfo } from '../src/server/api';
 import { copyViewerDist } from './viewer-build';
@@ -172,7 +173,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await card.waitFor();
     // Each side once, in the headline: winner first, or both when drawn; the places are on the match page.
     const drawn = listed.factions[0].place === listed.factions[1].place;
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`Scripted ${drawn ? 'and Scripted drew' : 'beat Scripted'} .*faultline · ${listed.ticks.toLocaleString('en-US')} ticks`));
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`Scripted ${drawn ? 'and Scripted drew' : 'beat Scripted'} .*faultline · ${matchClock(listed.ticks)}`));
     expect(await card.locator('.result .team').count()).toBe(2);
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
