@@ -22,7 +22,7 @@ body.has-bar #sound, body.has-bar #cut-sound { display: none !important; }
 #shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #6e655c; }
 /* The bar has the site's name: the old one in the faction row goes. */
 body.has-bar #brand { display: none; }
-#below, #above { display: none; }
+#below { display: none; }
 
 /* Commentary: the cut alone over the map, like television. The explorer's controls and panels go. */
 body.mode-commentary #top, body.mode-commentary #transport, body.mode-commentary #hud, body.mode-commentary #notes,
@@ -46,15 +46,6 @@ body.stacked #cut-bar span { min-width: 0; }
 /* The map keeps its shape (a little wider than tall) and the room left over goes to the words under it. */
 body.stacked #stage { flex: none; aspect-ratio: 4 / 3; max-height: 62vh; }
 body.stacked #below { flex: 1 1 auto; overflow-y: auto; }
-body.stacked #above:has(#cut-score:not([hidden])) { display: block; padding: 6px 8px; background: #1a1410; }
-body.stacked #above > #cut-score { position: static !important; transform: none !important; display: flex; gap: 8px; width: 100%; }
-body.stacked #cut-score[hidden] { display: none !important; }
-body.stacked #cut-score .side { min-width: 0; flex: 1 1 0; padding: 4px 8px 5px; border-top-width: 3px; }
-body.stacked #cut-score .name { font-size: 14px; max-width: none; }
-body.stacked #cut-score .hp { height: 5px; margin: 3px 0; }
-/* One line of stats: base and bots. The rest is in the full-width view. */
-body.stacked #cut-score .stats { flex-wrap: nowrap; gap: 0 8px; font-size: 12px; overflow: hidden; }
-body.stacked #cut-score .stats > :not(:nth-child(1)):not(:nth-child(4)) { display: none; }
 body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
 body.stacked #cut-lower .name { font-size: 22px; }
 body.stacked #cut-quote { padding: 10px 12px; border-left-width: 5px; }
@@ -106,6 +97,10 @@ body.drawers #inspector { z-index: 2; }
 body.mode-commentary #overlay, body.layout-small #overlay { display: none; }
 body.drawers #top { position: absolute; top: 8px; left: 50%; transform: translateX(-50%); width: max-content; max-width: calc(100% - 16px); padding: 0; background: none; border: 0; gap: 6px; }
 body.drawers #top #factions { flex-wrap: wrap; justify-content: center; }
+/* The result banner sits under the cards (frame.ts puts it in #top): over them it was text on text. */
+body.drawers #top { flex-direction: column; align-items: center; }
+body.drawers #top #factions { flex: none; max-width: 100%; }
+body.drawers #top #banner { position: static; transform: none; }
 body.drawers .faction { min-width: 180px; background: rgba(18, 21, 26, 0.92); }
 body.drawers #minimap { position: absolute; left: 8px; bottom: 8px; background: #101317; border: 1px solid var(--edge-hi); border-radius: 3px; }
 body.drawers #panel, body.drawers #feed, body.drawers #radio { display: none; position: absolute; right: 8px; overflow: auto; padding: 8px 10px; background: rgba(16, 19, 23, 0.96); border: 1px solid var(--edge-hi); border-radius: 3px; }
@@ -144,4 +139,29 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body.drawers #panel { top: auto; bottom: 0; right: 0; width: 100%; max-height: 55%; border-radius: 0; }
   body.drawers #feed, body.drawers #radio { right: 0; bottom: 0; width: 100%; border-radius: 0; }
   #notes, #agents { width: 100% !important; }
+}
+
+/* A small screen (a phone either way up, or a small frame): each side's card is one line, in the map's top corners,
+   and the middle of the map is left clear. Timeline's faction cards and the cut's score alike. */
+@media (max-width: 700px), (max-height: 500px) {
+  body.drawers #top { left: 4px; right: 4px; top: 4px; transform: none; width: auto; max-width: none; flex-direction: column; align-items: stretch; pointer-events: none; }
+  body.drawers #top #factions { justify-content: space-between; align-items: flex-start; gap: 4px 8px; }
+  body.drawers #top .faction { pointer-events: auto; position: relative; flex: 0 1 auto; min-width: 0; max-width: calc(50% - 4px); padding: 3px 7px 4px; border-left-width: 4px; }
+  body.drawers .faction .row { gap: 6px; }
+  body.drawers .faction .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  body.drawers .faction .model, body.drawers .faction .kills, body.drawers .faction .stats { display: none; }
+  body.drawers .faction .brief { display: inline; flex-shrink: 0; color: var(--dim); font-size: 11.5px; }
+  body.drawers .faction .brief b { color: var(--text); font-weight: 600; }
+  body.drawers .faction .place { margin-left: 0; }
+  body.drawers .faction .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; margin: 0; border-radius: 0; }
+  body.drawers #minimap { display: none; }
+  body.drawers #top #banner { align-self: center; max-width: 100%; margin-top: 4px; padding: 3px 10px; font-size: 12px; white-space: normal; text-align: center; }
+  body #cut-score { left: 6px !important; right: 6px; top: 6px !important; transform: none !important; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 4px 8px; }
+  body #cut-score .side { position: relative; display: flex; align-items: baseline; gap: 6px; min-width: 0; max-width: calc(50% - 4px); padding: 3px 7px 4px; border-top-width: 1px; border-left: 4px solid var(--c); }
+  body #cut-score .name { font-size: 13px; min-width: 0; max-width: none; }
+  body #cut-score .hp { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; margin: 0; border-radius: 0; }
+  body #cut-score .stats { flex-wrap: nowrap; flex-shrink: 0; gap: 0 6px; font-size: 11.5px; max-width: none; }
+  body #cut-score .stats > :not(:nth-child(1)):not(:nth-child(4)) { display: none; }
+  /* The small viewer's chip and full-screen button hold the very corners. */
+  body.layout-small #cut-score { top: 40px !important; }
 }
