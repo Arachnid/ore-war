@@ -228,7 +228,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     else if (existsSync(p)) prep = readPrep(p);
     else log(`${f.name}: no prep file at ${p}; starting ${cfg.examples === false ? 'with an empty library' : 'from the example designs'}. Run "arena prep" first to give it one.`);
     return {
-      name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions,
+      name: f.name, model: f.model!, prep, vision: !!f.vision, instructions: f.instructions, ...(f.price ? { price: f.price } : {}),
       makeAgent: (system) => new LlmAgent(adapter, { system, model: f.model!, vision: !!f.vision, budgets }),
     };
   });

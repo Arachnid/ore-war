@@ -63,7 +63,7 @@ export class FactionView {
 }
 
 /** A token count, short: 950, 12k, 1.4M. */
-const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${(n / 1_000_000).toFixed(1)}M`);
+const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${+(n / 1_000_000).toFixed(2)}M`);
 
 const table = (rows: (string | number)[][]): string => {
   const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => String(r[i]).length)));
@@ -92,7 +92,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up ${planText(plan)}`}. ===`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
-  if (opts.budget) put('budget', `Token budget: ${tokens(Math.max(0, opts.budget.total - opts.budget.used))} of ${tokens(opts.budget.total)} left for this match (prompt and output tokens together). When it is spent you are woken no more, and your side plays on by its programs.`);
+  if (opts.budget) put('budget', `Token budget: ${tokens(Math.max(0, opts.budget.total - opts.budget.used))} of ${tokens(opts.budget.total)} left for this match (prompt tokens not read from the cache, and output tokens). When it is spent you are woken no more, and your side plays on by its programs.`);
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };

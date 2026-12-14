@@ -319,6 +319,7 @@ export class Runner {
     const setup = this.boxStart[i]?.setup ?? box.setup, commit = this.boxStart[i]?.commit ?? box.commit;
     return {
       name: f.name, model: f.model!, prep: setup, simulate: true,
+      ...((this.o.prices ?? PRICES)[f.model!] ? { price: (this.o.prices ?? PRICES)[f.model!] } : {}),
       ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
         const opening = this.setupOver[i];
