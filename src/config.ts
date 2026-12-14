@@ -103,6 +103,10 @@ export const PARTS = {
 
 export const PART_NAMES = Object.keys(PARTS) as (keyof Parts)[];
 
+/** A table of part levels shaped like PARTS. A match plays by its own (a replay's header records it), so that a match
+ *  recorded before the prices or stats changed still re-runs as it was played. */
+export type PartTable = { readonly [K in keyof typeof PARTS]: { readonly [F in keyof (typeof PARTS)[K]]: (typeof PARTS)[K][F] extends readonly number[] ? readonly number[] : (typeof PARTS)[K][F] } };
+
 export function validateParts(p: Parts): string | null {
   if (!p || typeof p !== 'object') return 'parts must be an object';
   for (const name of PART_NAMES) {
@@ -116,16 +120,16 @@ export function validateParts(p: Parts): string | null {
   return null;
 }
 
-export function designCost(p: Parts): number {
+export function designCost(p: Parts, T: PartTable = PARTS): number {
   let c = 0;
-  for (const name of PART_NAMES) c += PARTS[name].cost[p[name]];
+  for (const name of PART_NAMES) c += T[name].cost[p[name]];
   return c;
 }
 
 /** Crystal a design takes from the base's store when its build starts. */
-export function designCrystal(p: Parts): number {
+export function designCrystal(p: Parts, T: PartTable = PARTS): number {
   let c = 0;
-  for (const name of PART_NAMES) c += PARTS[name].crystal[p[name]];
+  for (const name of PART_NAMES) c += T[name].crystal[p[name]];
   return c;
 }
 
@@ -135,7 +139,8 @@ export interface Stats {
   cargo: number; hitch: boolean; txRange: number; sight: number; steps: number;
 }
 
-export function designStats(p: Parts): Stats {
+export function designStats(p: Parts, T: PartTable = PARTS): Stats {
+  const PARTS = T;
   return {
     moveEvery: PARTS.drive.moveEvery[p.drive],
     plant: PARTS.plant.watts[p.plant],

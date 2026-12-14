@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: a match plays by its own part table
+**[call]** (crystal rework, first step) `Match` takes `parts` (a replay header's) and keeps it as `match.parts`; build costs, crystal and stats come from it, and the recorder writes it to the header. Re-simulation, verification and the commentary analyst pass the header's table, so a match recorded before part prices or stats change still re-runs and verifies as it was played (the header has always recorded `parts`). What changes if this is wrong: nothing for new matches; old replays would stop verifying after any price change.
+
 ## 2026-12-14: looks in a dev box come from orewar.json
 **[Nick]** Fix the look issues in the dev box. A repository player's rulebook (`looks(true)`) says looks live in orewar.json: a design entry's `look`, and `livery` and `baseLook`. save_design's answer carries the look's picture, which `orewar` writes to a file (`OREWAR_PICTURES`, else a temp folder) and names. set_livery there takes only the commit and applies orewar.json's livery and base look. The file is the record, so a design saved with no `look`, or a livery applied with no `baseLook`, gets the default look; the rulebook says so. set_look and edit_design stay off the record. Change: if agents want to try a look without committing, offer set_look as a preview that says it will not last.
 
