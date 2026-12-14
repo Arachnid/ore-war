@@ -55,8 +55,8 @@ describe('the render service', () => {
       seen = o;
       log('render: 2.0 s of 8.0 s');
       await gate;
-      writeFileSync(o.mp4!, 'MP4 BYTES');
-      return { out: o.out, vtt: '', mp4: o.mp4, cutMs: 8000, recordMs: 1, width: 1280, height: 720 };
+      writeFileSync(o.out, 'MP4 BYTES');
+      return { out: o.out, vtt: '', cutMs: 8000, recordMs: 1, width: 1280, height: 720 };
     } });
     const base = await listen(svc.server);
     expect(JSON.parse((await call(base, '/health')).text)).toEqual({ state: 'idle', ms: 0, total: 0 });
@@ -68,6 +68,8 @@ describe('the render service', () => {
     expect((await call(base, '/render', { match: 'good' })).status).toBe(409);
     // What it was given to record: the files, fetched from the site, and the size asked for (the defaults).
     expect(seen).toMatchObject({ width: 1280, height: 720, fps: 30, dist: '/viewer' });
+    expect(seen!.out).toMatch(/\.mp4$/); // the MP4 alone: no WebM to encode as well
+    expect(seen!.mp4).toBeUndefined();
     expect(readFileSync(seen!.replay, 'utf8')).toBe('REPLAY');
     expect(JSON.parse(readFileSync(seen!.shots, 'utf8'))).toEqual(CUT);
     expect(readFileSync(seen!.notes!, 'utf8')).toBe('{"notes":[]}');

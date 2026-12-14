@@ -169,6 +169,16 @@ describe('arena render', () => {
     expect(Number(/min:([\d.]+|inf)/.exec(psnr)![1].replace('inf', '99'))).toBeGreaterThan(40);
     const loudness = (file: string) => Number(/mean_volume: (-?[\d.]+) dB/.exec(spawnSync('ffmpeg', ['-v', 'info', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)![1]);
     expect(Math.abs(loudness(three) - loudness(one))).toBeLessThan(0.5); // the game's sound from every part, not the first alone
+    // An MP4 alone, frame by frame: H.264 with its sound, no WebM made, and the same pictures.
+    const lone = join(video, 'lone.mp4');
+    const only = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', lone, '--width', '320', '--height', '180', '--fps', '10', '--parts', '1');
+    expect(only.code, only.said).toBe(0);
+    const p = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,nb_read_frames', '-of', 'json', lone], { encoding: 'utf8' })).streams;
+    expect(p.map((x: { codec_type: string; codec_name: string }) => `${x.codec_type}:${x.codec_name}`).sort()).toEqual(['audio:aac', 'video:h264']);
+    expect(p.find((x: { codec_type: string }) => x.codec_type === 'video').nb_read_frames).toBe('81');
+    expect(readdirSync(video).filter((f) => f.startsWith('lone'))).toEqual(['lone.mp4', 'lone.mp4.vtt']);
+    const pictures = (file: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v', '-f', 'framemd5', '-'], { encoding: 'utf8' }).split('\n').filter((l) => /^\d/.test(l)).map((l) => l.split(',').pop());
+    expect(pictures(lone)).toEqual(pictures(one));
   }, 300_000);
 
   it.runIf(ffmpeg && ffprobe)('lays the voiced lines on the video with --voice, as long as the cut', async () => {
@@ -241,7 +251,9 @@ describe('arena render', () => {
     await fails([replay, '--shots', shots], /usage: arena render/);
     await fails([replay, '--out', out], /usage: arena render/);
     await fails(['--shots', shots, '--out', out], /usage: arena render/);
-    await fails([replay, '--shots', shots, '--out', join(video, 'cut.mp4')], /--out must be a \.webm file/);
+    await fails([replay, '--shots', shots, '--out', join(video, 'cut.mp4')], /--out must be a \.webm file, or a \.mp4 file with --fps/);
+    await fails([replay, '--shots', shots, '--out', join(video, 'cut.mov'), '--fps', '10'], /--out must be a \.webm file/);
+    await fails([replay, '--shots', shots, '--out', join(video, 'cut.mp4'), '--fps', '10', '--mp4', join(video, 'more.mp4')], /--out is an MP4 already: leave --mp4 out/);
     await fails([replay, '--shots', shots, '--out', out, '--mp4', join(video, 'cut.mov')], /--mp4 must be a \.mp4 file/);
     // --mp4 with no name of its own does not take the next flag for one.
     await fails([replay, '--shots', shots, '--out', out, '--mp4', '--width', '100'], /--width must be an even whole number from 160 to 3840/);

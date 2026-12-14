@@ -195,7 +195,9 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
   const width = o.width ?? RENDER.width, height = o.height ?? RENDER.height, out = resolve(o.out);
   for (const [name, v] of [['--width', width], ['--height', height]] as const)
     if (!Number.isInteger(v) || v < RENDER.minSize || v > RENDER.maxSize || v % 2) throw new RenderError(`${name} must be an even whole number from ${RENDER.minSize} to ${RENDER.maxSize}`);
-  if (extname(out).toLowerCase() !== '.webm') throw new RenderError(`--out must be a .webm file (the recording is WebM; add --mp4 <file.mp4> for an MP4 as well): ${o.out}`);
+  const kind = extname(out).toLowerCase();
+  if (kind !== '.webm' && !(kind === '.mp4' && o.fps !== undefined)) throw new RenderError(`--out must be a .webm file, or a .mp4 file with --fps (recorded in real time, the video is WebM; add --mp4 <file.mp4> for an MP4 as well): ${o.out}`);
+  if (kind === '.mp4' && o.mp4 !== undefined) throw new RenderError('--out is an MP4 already: leave --mp4 out');
   if (o.mp4 !== undefined && extname(o.mp4).toLowerCase() !== '.mp4') throw new RenderError(`--mp4 must be a .mp4 file: ${o.mp4}`);
   if (o.parts !== undefined && (!Number.isInteger(o.parts) || o.parts < 1 || o.parts > 16)) throw new RenderError('--parts must be a whole number from 1 to 16');
   if (o.fps !== undefined && (!Number.isInteger(o.fps) || o.fps < 1 || o.fps > RENDER.fpsMax)) throw new RenderError(`--fps must be a whole number from 1 to ${RENDER.fpsMax}`);
@@ -213,7 +215,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
   try { pw = await (o.playwright ?? loadPlaywright)(); }
   catch (e) { throw new RenderError(`arena render records the viewer in a browser, and needs Playwright for it: ${(e as Error).message.split('\n')[0]}\nInstall it with: npm install && npx playwright install chromium`); }
 
-  const total = cutMs(file), tmp = mkdtempSync(join(tmpdir(), 'arena-render-')), video = join(tmp, 'cut.webm');
+  const total = cutMs(file), tmp = mkdtempSync(join(tmpdir(), 'arena-render-')), video = join(tmp, `cut${kind}`);
   let server: http.Server | null = null;
   const browsers: Browser[] = [];
   try {
@@ -290,7 +292,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
         if (o.voice !== undefined) soundtrack(file, o.voice, voices, ff);
         if (o.voice !== undefined && sounded) mixTracks(voices, sfx, track, ff);
         else copyFileSync(o.voice !== undefined ? voices : sfx, track);
-        final = join(tmp, 'voiced.webm');
+        final = join(tmp, `voiced${kind}`);
         muxAudio(video, track, final, ff);
         if (mp4) { const silent = join(tmp, 'silent.mp4'); copyFileSync(mp4, silent); muxAudio(silent, track, mp4, ff); }
       } catch (e) {
@@ -327,11 +329,14 @@ export function mixTracks(voices: string, sound: string, out: string, ffmpeg = '
     '-map', '[out]', '-c:a', 'pcm_s16le', out], { stdio: ['ignore', 'ignore', 'pipe'] });
 }
 
-/** ffmpeg's arguments to make a video from JPEG frames on its input: a VP9 WebM at `webm`, and an H.264 MP4 at `mp4` too if asked. */
-export function frameEncodeArgs(fps: number, webm: string, mp4?: string): string[] {
+/** ffmpeg's arguments to make a video from JPEG frames on its input: at `out`, VP9 for a WebM or H.264 for an MP4,
+ *  and an H.264 MP4 at `mp4` as well if asked. */
+export function frameEncodeArgs(fps: number, out: string, mp4?: string): string[] {
+  const h264 = (to: string) => ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', to];
   return ['-y', '-loglevel', 'error', '-f', 'image2pipe', '-framerate', String(fps), '-c:v', 'mjpeg', '-i', '-',
-    '-c:v', 'libvpx-vp9', '-crf', '30', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p', webm,
-    ...(mp4 ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4] : [])];
+    ...(out.toLowerCase().endsWith('.mp4') ? h264(out)
+      : ['-c:v', 'libvpx-vp9', '-crf', '30', '-b:v', '0', '-row-mt', '1', '-deadline', 'good', '-cpu-used', '4', '-pix_fmt', 'yuv420p', out]),
+    ...(mp4 ? h264(mp4) : [])];
 }
 
 /** How many frames a cut of `total` milliseconds makes at `fps`: one for each step, and its last moment. */
@@ -348,9 +353,9 @@ export function partBounds(frames: number, parts: number): number[] {
  * cut at once (drawing in software leaves most of a machine's cores idle), going to the frame before its part first;
  * the first part goes to ffmpeg as it is drawn, the others to files that follow it in order. Gives the frame count.
  */
-async function stepFrames(viewers: Viewer[], fps: number, total: number, margin: number, webm: string, mp4: string | undefined, ffmpeg: string, tmp: string, log: (line: string) => void): Promise<number> {
+async function stepFrames(viewers: Viewer[], fps: number, total: number, margin: number, out: string, mp4: string | undefined, ffmpeg: string, tmp: string, log: (line: string) => void): Promise<number> {
   if (mp4) mkdirSync(dirname(mp4), { recursive: true });
-  const enc = spawn(ffmpeg, frameEncodeArgs(fps, webm, mp4), { stdio: ['pipe', 'ignore', 'pipe'] });
+  const enc = spawn(ffmpeg, frameEncodeArgs(fps, out, mp4), { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   enc.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
   enc.stdin.on('error', () => {}); // ffmpeg gone: said below, by its exit
