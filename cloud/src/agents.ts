@@ -1,7 +1,8 @@
 // What each side's agent did in its repository during a match, for the match page: the commits on its match branch
 // since the commit it started from, and its code at any of them, read-only. The player repositories stay private;
 // only what was on a match branch is shown, and only through these two calls.
-import type { AgentRepo, AgentsPage, CodeTree, RepoCommit } from '../../src/server/api';
+import type { AgentRepo, AgentsPage, CodeDiff, CodeTree, FileDiff, RepoCommit } from '../../src/server/api';
+import { countChanges, hunksOf } from '../../src/server/line-diff';
 import type { HeaderLine } from '../../src/replay/format';
 import { COMMIT, RepoError, checkPath, fleetAt, type Fleet } from '../../src/harness/repo';
 import { artifactsSnapshot, headOf, repoName, type ArtifactsNamespace } from './devbox';
@@ -106,6 +107,65 @@ export async function codeAt(ns: ArtifactsNamespace | undefined, header: HeaderL
   const bytes = new Uint8Array(await blob.arrayBuffer());
   if (bytes.includes(0)) throw new CodeError(415, `${path} is not text`);
   return { file: new TextDecoder().decode(bytes) };
+}
+
+/** The most files a diff shows, and the most changed lines in all of them together. */
+export const MAX_DIFF_FILES = 60;
+export const MAX_DIFF_LINES = 20_000;
+
+type Entry = { name: string; hash: string; type: string };
+const isFile = (e: Entry | undefined): boolean => e?.type === 'blob' || e?.type === 'exec';
+
+/**
+ * What a side's commit changed from the commit before it on its match branch (the one it started from, for its first).
+ * Only commits made since the match began: the code before that is the side's own business. Throws CodeError.
+ */
+export async function diffAt(ns: ArtifactsNamespace | undefined, header: HeaderLine, faction: number, commit: string): Promise<CodeDiff> {
+  const f = header.factions[faction];
+  if (!f?.repo || !f.model) throw new CodeError(404, 'that side did not play from a repository');
+  if (!COMMIT.test(commit)) throw new CodeError(400, 'commit must be a full commit id');
+  if (!ns) throw new CodeError(503, 'repositories are not set up on this server');
+  const repo = (await ns.get(repoName(f.model))) as ReadableRepo;
+  if (!repo.log || !repo.readCommit || !repo.readTree || !repo.readBlob) throw new CodeError(503, 'repositories cannot be read here');
+  const since = commitsSince(await repo.log({ ref: f.repo.branch, limit: LOG_LIMIT }), f.repo.commit), i = since.findIndex((c) => c.hash === commit);
+  if (i < 0) throw new CodeError(404, commit === f.repo.commit ? 'that is the commit the side started from' : `commit ${commit.slice(0, 12)} is not one of this side's commits in the match`);
+  const parent = i ? since[i - 1].hash : f.repo.commit;
+  const [was, now] = await Promise.all([repo.readCommit(parent), repo.readCommit(commit)]);
+  if (!was?.treeHash || !now?.treeHash) throw new CodeError(404, 'that commit cannot be read');
+  const r = repo as Required<ReadableRepo>;
+  const files: FileDiff[] = [];
+  let more = 0, lines = 0;
+  const text = async (hash: string): Promise<string | { note: string }> => {
+    const blob = await r.readBlob(hash);
+    if (!blob) return { note: 'cannot be read' };
+    if (blob.size > MAX_FILE_BYTES) return { note: 'too big to show' };
+    const bytes = new Uint8Array(await blob.arrayBuffer());
+    return bytes.includes(0) ? { note: 'not text' } : new TextDecoder().decode(bytes);
+  };
+  const file = async (path: string, before: Entry | undefined, after: Entry | undefined): Promise<void> => {
+    if (files.length >= MAX_DIFF_FILES) { more++; return; }
+    const change = !before ? 'added' : !after ? 'removed' : 'changed';
+    const [a, b] = await Promise.all([before ? text(before.hash) : '', after ? text(after.hash) : '']);
+    if (typeof a !== 'string' || typeof b !== 'string') { files.push({ path, change, adds: 0, dels: 0, hunks: [], note: (typeof b !== 'string' ? b : a as { note: string }).note }); return; }
+    const hunks = hunksOf(a, b), n = countChanges(hunks);
+    if (lines + n.adds + n.dels > MAX_DIFF_LINES) { files.push({ path, change, ...n, hunks: [], note: 'too many changed lines to show' }); return; }
+    lines += n.adds + n.dels;
+    files.push({ path, change, ...n, hunks });
+  };
+  // Down both trees together, skipping whatever kept its hash.
+  const walk = async (beforeTree: string | null, afterTree: string | null, prefix: string): Promise<void> => {
+    const [x, y] = await Promise.all([beforeTree ? r.readTree(beforeTree) : [], afterTree ? r.readTree(afterTree) : []]);
+    const olds = new Map((x ?? []).map((e) => [e.name, e])), news = new Map((y ?? []).map((e) => [e.name, e]));
+    for (const name of [...new Set([...olds.keys(), ...news.keys()])].sort()) {
+      const a = olds.get(name), b = news.get(name), path = `${prefix}${name}`;
+      if (a && b && a.hash === b.hash && a.type === b.type) continue;
+      const aDir = a?.type === 'tree', bDir = b?.type === 'tree';
+      if (aDir || bDir) await walk(aDir ? a.hash : null, bDir ? b.hash : null, `${path}/`);
+      if (isFile(a) || isFile(b)) await file(path, isFile(a) ? a : undefined, isFile(b) ? b : undefined);
+    }
+  };
+  await walk(was.treeHash, now.treeHash, '');
+  return { commit, parent, files, more };
 }
 
 /** A model's fleet as its repository's main branch holds it now (fleetAt). CodeError 404 when it has no repository

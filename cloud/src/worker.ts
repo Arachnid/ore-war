@@ -6,7 +6,7 @@ import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePat
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
-import { CodeError, agentsOf, codeAt, fleetOf, replayHeader } from './agents';
+import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
@@ -298,6 +298,19 @@ async function code(request: Request, env: Env, id: string, faction: number): Pr
   }
 }
 
+/** `GET /api/matches/:id/diff/:faction?commit=`: what a side's commit changed (JSON CodeDiff). */
+async function diff(request: Request, env: Env, id: string, faction: number): Promise<Response> {
+  const got = await headerOf(env, id);
+  if (got instanceof Response) return got;
+  if (!got.header) return fail(500, 'the replay cannot be read');
+  try {
+    return json(await diffAt(env.ARTIFACTS, got.header, faction, new URL(request.url).searchParams.get('commit') ?? ''), 200, { 'cache-control': 'public, max-age=86400' });
+  } catch (e) {
+    if (e instanceof CodeError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
 /** `GET /api/models/fleet?name=`: a model's designs, colours and a line of its notes, from its repository's main. */
 async function fleet(env: Env, model: string): Promise<Response> {
   try { return json(await fleetOf(env.ARTIFACTS, model), 200, { 'cache-control': 'public, max-age=300' }); } catch (e) {
@@ -533,8 +546,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
-  const codeAsk = /^\/api\/matches\/([^/]+)\/code\/(\d{1,2})$/.exec(path);
-  if (codeAsk) return !ID.test(codeAsk[1]) ? fail(404, 'no such match') : method === 'GET' ? code(request, env, codeAsk[1], Number(codeAsk[2])) : fail(405, 'method not allowed');
+  const codeAsk = /^\/api\/matches\/([^/]+)\/(code|diff)\/(\d{1,2})$/.exec(path);
+  if (codeAsk) return !ID.test(codeAsk[1]) ? fail(404, 'no such match') : method !== 'GET' ? fail(405, 'method not allowed') : (codeAsk[2] === 'code' ? code : diff)(request, env, codeAsk[1], Number(codeAsk[3]));
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;

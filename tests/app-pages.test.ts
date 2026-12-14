@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -476,7 +476,7 @@ describe('a match report', () => {
     expect(await rows.nth(1).locator('.msg').innerText()).toBe('<b>Raiders</b> wait'); // a model's words stay text
     expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
     expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
-    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${a}`);
+    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${a}&diff=1`); // what it changed
     expect(await red.locator('.code a').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${b}`);
     // The house bot: no model, no repository.
     expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
@@ -601,6 +601,8 @@ describe("a side's code", () => {
     await page.locator('#tree a').click();
     await page.waitForSelector('#file .line');
     expect(await page.locator('#file .line').count()).toBe(3);
+    expect(await page.locator('#file .hl-keyword').allInnerTexts()).toEqual(['export', 'function', 'void']); // coloured
+    expect(await page.locator('#file .hl-comment').count()).toBe(1);
     expect(await page.locator('#file').innerText()).toContain('<img src=x'); // a model's code stays text
     expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
     expect(await page.locator('#crumbs a').allInnerTexts()).toEqual(['repository', 'bots']);
@@ -608,6 +610,54 @@ describe("a side's code", () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-code-desktop.png'), fullPage: true });
+  });
+  it("shows what a commit changed, coloured, linking on to the code at that commit", async () => {
+    const parent = 'b'.repeat(40);
+    api.agents = { agents: [{ faction: 0, branch: 'match/x', start: parent, commits: [{ hash: commit, message: 'Miners first\n\nmore', at: 1 }] }] };
+    api.diffs = { [commit]: { commit, parent, more: 2, files: [
+      { path: 'bots/miner.ts', change: 'changed', adds: 1, dels: 1, hunks: [
+        { lines: [{ k: 'same', text: 'export function tick(): void {', a: 1, b: 1 }, { k: 'del', text: '  go(1);', a: 2 }, { k: 'add', text: '  go(2); // <img src=x onerror="window.__xss=1">', b: 2 }] },
+        { lines: [{ k: 'same', text: '}', a: 40, b: 40 }] },
+      ] },
+      { path: 'old.ts', change: 'removed', adds: 0, dels: 1, hunks: [{ lines: [{ k: 'del', text: 'x', a: 1 }] }] },
+      { path: 'art.png', change: 'added', adds: 0, dels: 0, hunks: [], note: 'not text' },
+    ] } };
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&diff=1`);
+    await page.waitForSelector('.difffile');
+    expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's commit");
+    expect(await page.locator('#crumbs').isHidden()).toBe(true);
+    expect(await page.locator('#diff > p.note').first().innerText()).toBe('5 files changed, 1 line added, 2 removed.');
+    expect(await page.locator('#diff > p.note').last().innerText()).toBe('2 more files changed, not shown here.');
+    const files = page.locator('.difffile');
+    expect(await files.locator('h2 a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual([
+      `/code?match=${id}&side=0&commit=${commit}&path=bots%2Fminer.ts`, `/code?match=${id}&side=0&commit=${parent}&path=old.ts`, `/code?match=${id}&side=0&commit=${commit}&path=art.png`,
+    ]);
+    const first = files.first();
+    expect(await first.locator('.change').innerText()).toMatch(/changed/i);
+    expect(await first.locator('.counts').innerText()).toBe('+1 −1');
+    expect(await first.locator('.line').count()).toBe(4);
+    expect(await first.locator('.line.add').innerText()).toContain('<img src=x'); // a model's code stays text
+    expect(await page.evaluate(() => (window as unknown as { __xss?: number }).__xss)).toBeUndefined();
+    expect(await first.locator('.line.add .hl-comment').count()).toBe(1);
+    expect(await first.locator('.line.del .hl-number').innerText()).toBe('1');
+    expect(await first.locator('.gap').count()).toBe(1);
+    expect(await first.locator('.line').nth(1).locator('.no').allInnerTexts()).toEqual(['2', '']);
+    expect(await files.nth(2).locator('.note').innerText()).toBe('Not shown: not text.');
+    // The diff links to the code at its commit, and the code back to the diff.
+    await expect.poll(() => page.locator('#commit').innerText()).toContain('Miners first');
+    expect(await page.locator('#commit a.what').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${commit}`);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-code-diff-desktop.png'), fullPage: true });
+    api.code = { '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }] } };
+    await page.locator('#commit a.what').click();
+    await page.waitForSelector('#tree li');
+    await expect.poll(() => page.locator('#commit a.what').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${commit}&diff=1`);
+    expect(errors).toEqual([]);
+    // The start commit has no diff: say so, and offer its code.
+    await page.goto(`${api.url}/code?match=${id}&side=0&commit=${parent}&diff=1`);
+    await page.waitForSelector('.state.bad');
+    expect(await page.locator('#state p').innerText()).toBe('This commit cannot be shown: that is the commit the side started from.');
+    expect(await page.locator('#state a').first().getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${parent}`);
   });
   it('says why it cannot show code', async () => {
     await page.goto(`${api.url}/code?match=${id}&side=0&commit=${commit}&path=nope.ts`);

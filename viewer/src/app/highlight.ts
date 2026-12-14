@@ -37,8 +37,29 @@ export function highlight(source: string): Piece[] {
 
 /** Fills `code` with the highlighted source: plain text nodes and spans classed `hl-<kind>`. */
 export function paint(code: HTMLElement, source: string): void {
-  code.replaceChildren(...highlight(source).map((p) => {
+  code.replaceChildren(...nodesOf(highlight(source)));
+}
+
+/** Whether a file's name says it is code the tokenizer reads: TypeScript, AssemblyScript, JavaScript or JSON. */
+export const highlightable = (path: string): boolean => /\.(ts|tsx|mts|cts|as|js|mjs|cjs|jsx|json)$/i.test(path);
+
+/** `source` highlighted and cut into lines (without their newlines), so a comment or string over several lines keeps
+ *  its colour on each. A file the tokenizer does not read is plain. */
+export function highlightLines(source: string, path: string): Piece[][] {
+  const lines: Piece[][] = [[]];
+  for (const p of highlightable(path) ? highlight(source) : [{ text: source, kind: 'plain' as Kind }]) {
+    p.text.split('\n').forEach((t, i) => {
+      if (i) lines.push([]);
+      if (t) lines[lines.length - 1].push({ text: t, kind: p.kind });
+    });
+  }
+  return lines;
+}
+
+/** One line's pieces as nodes: plain text, and spans classed `hl-<kind>`. */
+export function nodesOf(pieces: readonly Piece[]): Node[] {
+  return pieces.map((p) => {
     if (p.kind === 'plain') return document.createTextNode(p.text);
     const s = document.createElement('span'); s.className = `hl-${p.kind}`; s.textContent = p.text; return s;
-  }));
+  });
 }
