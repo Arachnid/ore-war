@@ -62,7 +62,7 @@ export interface ArenaConfig {
   examples?: boolean;
   /** True: one-shot play. Each agent is woken once, at tick 0, and the match then runs with no model calls. Prep is told so. */
   oneShot?: boolean;
-  /** A map file for simulate_match in prep, relative to the config. Default: the built-in practice map, so that prep learns nothing of the match map. */
+  /** A map file for simulate_match in prep, relative to the config. Default: a random two-faction map drawn from each practice game's seed, so that prep learns nothing of the match map. */
   practiceMap?: string;
 }
 /** What `arena commentate` reads: the commentator's model, named as a match config names a faction's. */

@@ -207,7 +207,7 @@ function paintDivide(c: Ctx, rng: Rng, sites: [number, number][]) {
   }
 }
 
-/** Deposits for site 0, copied to every other site: home ore and crystal near the base, more ore further out on its
+/** Deposits for site 0, copied to every other site: home ore near the base (no crystal), more ore further out on its
  *  own side, and rich ore and crystal on the line where neighbouring sites are equally far on foot. */
 function placeDeposits(c: Ctx, sites: [number, number][], pick: (lo: number, hi: number) => number): PlacedDeposit[] | null {
   const { W, H, grid } = c;
@@ -244,15 +244,13 @@ function placeDeposits(c: Ctx, sites: [number, number][], pick: (lo: number, hi:
   const ok = [
     place('ore', 1500, (d0, o) => d0 >= 3 && d0 <= 6 && mine(4)(d0, o)),
     place('ore', 800, (d0, o) => d0 >= 4 && d0 <= 9 && mine(4)(d0, o)),
-    place('crystal', 300, (d0, o) => d0 >= 5 && d0 <= 10 && mine(4)(d0, o)),
-    place('crystal', 300, (d0, o) => d0 >= 6 && d0 <= 12 && mine(4)(d0, o)),
     place('ore', 1100, (d0, o) => d0 >= apart * 0.25 && d0 <= apart * 0.45 && mine(6)(d0, o)),
     // Contested: as near site 0 as its neighbour (site 1), and nearer those two than any other site.
     place('ore', MIDDLE.ore, (d0, o) => d0 >= apart * 0.35 && Math.abs(o[0] - d0) <= 1 && o.slice(1).every((d) => d < 0 || d > d0)),
     place('crystal', MIDDLE.crystal, (d0, o) => d0 >= apart * 0.3 && Math.abs(o[0] - d0) <= 2 && o.slice(1).every((d) => d < 0 || d > d0)),
   ];
-  // Home deposits are a must; the far ones are a bonus a cramped map may lack.
-  if (!ok[0] || !ok[1] || !ok[2] || !ok[4] || !ok[5]) return null;
+  // All are a must: there is no crystal at home, so the contested crystal is every site's.
+  if (!ok.every(Boolean)) return null;
   return out;
 }
 

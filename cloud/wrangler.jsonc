@@ -6,6 +6,14 @@
   "main": "src/index.ts",
   "compatibility_date": "2026-11-01",
 
+  // The site's address: orewars.ai (a zone in this account), with www as well. The workers.dev address stays on, and
+  // the Worker sends it and www to CANONICAL_ORIGIN (src/routes.ts, canonicalUrl).
+  "routes": [
+    { "pattern": "orewars.ai", "custom_domain": true },
+    { "pattern": "www.orewars.ai", "custom_domain": true }
+  ],
+  "workers_dev": true,
+
   // The built app (`npm run build:viewer` at the repository root). The Worker answers /api/* itself and routes the pages.
   "assets": {
     "directory": "../viewer/dist",
@@ -101,7 +109,8 @@
     "CLOUDFLARE_ACCOUNT_ID": "857d6e4e27de95cb0486b3f85a6e7a9a", // for custom endpoints (with the GATEWAY_ADMIN_TOKEN secret)
     "SECRETS_STORE_ID": "3e9b78a9591741a0aca2de4b2ad3011c",      // the gateway's Secrets Store, where endpoint keys are kept
     "WATCH_PAGE": "/",                    // the asset served for /m/:id: the viewer (index.html, which assets serve at /)
-    "HOME_PAGE": "/home"                  // the asset served for /: the standings (home.html)
+    "HOME_PAGE": "/home",                 // the asset served for /: the standings (home.html)
+    "CANONICAL_ORIGIN": "https://orewars.ai" // the site's one address: the workers.dev one and www redirect here
   },
 
   // Every minute the Worker starts the scheduled matches (fixtures) that are due: src/fixtures.ts.

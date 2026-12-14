@@ -1,12 +1,11 @@
 {
-  "map": "../maps/faultline.json",
+  "map": "random-2p-41",
   "seed": 7,
   "out": "../out/live-one-shot",
   "oneShot": true,
   "rules": {
     "tickCap": 6000
   },
-  "practiceMap": "../maps/faultline.json",
   "prep": {
     "toolCalls": 80,
     "outputTokens": 120000,

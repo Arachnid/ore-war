@@ -249,6 +249,12 @@ export class Match {
         if (x.firmware !== undefined) { const fd = own(x.firmware, 'bot'); if (typeof fd === 'string') return fd; }
         return { ...(x.message ? { message: x.message.map((b) => b & 255) } : {}), ...(x.firmware === undefined ? {} : { firmware: x.firmware }) };
       };
+      // A resignation: the base is at 0 hit points, and the tick's deaths take it like any other fallen base.
+      if (c.t === 'concede') {
+        base.hp = 0;
+        this.pendingEv.push({ type: 'conceded', faction: c.faction, id: base.id });
+        return { ok: true };
+      }
       if (c.t === 'build') {
         const d = own(c.designId, 'bot');
         if (typeof d === 'string') return { ok: false, error: d };

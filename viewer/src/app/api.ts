@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { ADMIN_SUGGESTIONS_PATH, type Suggestion, type SuggestionsPage } from '../../../src/server/suggest';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
@@ -85,6 +85,13 @@ export function modelName(model: string, players: readonly Pick<Player, 'model' 
 
 // The admin calls carry no secret of their own: the admin pages sit behind Cloudflare Access, whose sign-in rides
 // along with requests to this site. A 401 means that sign-in is missing or has run out.
+
+/** The scheduled matches still to come, soonest first (anyone may read them). */
+export async function upcomingFixtures(doFetch: Fetch = theFetch): Promise<Fixture[]> {
+  const page = await json<FixturesPage>(doFetch, FIXTURES_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.fixtures)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.fixtures;
+}
 
 /** Every fixture, for the admin: those to come, then the latest that are over. */
 export async function listFixtures(doFetch: Fetch = theFetch): Promise<Fixture[]> {

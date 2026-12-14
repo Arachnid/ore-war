@@ -30,4 +30,6 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   /** The asset served for `/m/:id` (the viewer) and for `/` (the standings). */
   WATCH_PAGE?: string;
   HOME_PAGE?: string;
+  /** The site's own address (`https://orewars.ai`): requests to its workers.dev address or `www.` are sent there. */
+  CANONICAL_ORIGIN?: string;
 }

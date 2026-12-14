@@ -40,6 +40,11 @@ describe('link previews', () => {
     // A match with no poster of its own borrows the latest.
     expect((await tags('/match?id=meta000000000003&html'))['og:image']).toBe('https://ore.example/api/matches/meta000000000002/poster?v=77');
   });
+  it('shows the brand\'s share card while no match has a poster', async () => {
+    await insert('meta000000000005', { poster: null });
+    expect((await tags('/?html'))['og:image']).toBe('https://ore.example/brand/share.png');
+    expect(await tags('/match?id=meta000000000005&html')).toMatchObject({ 'og:image': 'https://ore.example/brand/share.png', 'twitter:card': 'summary_large_image' });
+  });
   it('says nothing of a private or unknown match, and leaves admin pages and other files alone', async () => {
     await insert('meta000000000004', { public: 0 });
     expect((await tags('/match?id=meta000000000004&html'))['og:title']).toBe('Ore Wars');

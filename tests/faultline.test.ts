@@ -79,7 +79,7 @@ describe('the faultline map', () => {
     expect([m.width, m.height, m.sites.length]).toEqual([64, 44, 2]);
     expect(m.walls.some((c) => c === 1) && m.water.some((c) => c === 1)).toBe(true);
     expect(m.deposits.some((d) => d.kind === 'ore')).toBe(true);
-    expect(m.deposits.filter((d) => d.kind === 'crystal').length).toBeGreaterThanOrEqual(4);
+    expect(m.deposits.filter((d) => d.kind === 'crystal').length).toBeGreaterThanOrEqual(2);
   });
 
   it('is the same from both sites: a half turn about the centre maps terrain, deposits and sites onto themselves', () => {
@@ -136,14 +136,15 @@ describe('the faultline map', () => {
     }
   });
 
-  it('the rich contested crystal is as far on foot from one base as from the other, and each side has crystal of its own', () => {
+  it('all the crystal is contested: as far on foot from one base as from the other, and none near a base', () => {
     const m = loadMap(file(), 2), [a, b] = m.sites;
     const wa = walk(m, a), wb = walk(m, b);
-    const rich = m.deposits.filter((d) => d.kind === 'crystal' && d.amount >= 1000);
-    expect(rich.length).toBeGreaterThanOrEqual(2);
-    for (const d of rich) expect(Math.abs(wa.at(d)! - wb.at(d)!), `crystal at ${d.x},${d.y}`).toBeLessThanOrEqual(2);
-    const home = m.deposits.filter((d) => d.kind === 'crystal' && wa.at(d)! <= 12);
-    expect(home.length).toBeGreaterThanOrEqual(1);
+    const crystal = m.deposits.filter((d) => d.kind === 'crystal');
+    expect(crystal.length).toBeGreaterThanOrEqual(2);
+    for (const d of crystal) {
+      expect(Math.abs(wa.at(d)! - wb.at(d)!), `crystal at ${d.x},${d.y}`).toBeLessThanOrEqual(2);
+      expect(Math.min(wa.at(d)!, wb.at(d)!), `crystal at ${d.x},${d.y}`).toBeGreaterThanOrEqual(20);
+    }
   });
 
   it('the duel example plays on faultline with two factions', async () => {

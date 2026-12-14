@@ -22,7 +22,8 @@ MODEL="$MODEL" AI_URL="$AI_URL" node -e '
   const cfg = { provider: { orewar: { npm: "@ai-sdk/openai-compatible", name: "Ore Wars", options: { baseURL: process.env.AI_URL, apiKey: "none" },
     models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 16000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
-    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny" } };
+    // doom_loop: a call repeated after failing asks whether to go on, and nobody can answer (it would hold the turn).
+    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" } };
   require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)

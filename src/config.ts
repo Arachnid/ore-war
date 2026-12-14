@@ -23,7 +23,8 @@ export const RULES = {
   // base hp: with power and crystal nothing sends attackers home, so hit points alone set how fast an unanswered attack
   // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
   // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
-  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
+  // startCrystal 0: crystal lies away from the bases, mostly on ground other factions want too, so it has to be won.
+  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 0 },
   // The base's gun (2026-12-14, after hosted matches where raiders parked beside a base decided the game while every
   // new bot died at the factory door). Its program fires it with fire(id), as a bot does: `range` and `damage` as a
   // weapon's, no power, and then it reloads for `every` ticks (fire() is refused meanwhile). Weak on purpose: at most an
@@ -80,17 +81,21 @@ export interface Parts {
 
 // Index = level. `min` is the lowest level allowed.
 // `crystal` is what a level takes from the base's crystal store when the build starts, on top of its ore cost.
-// Only top levels take any: a faction with no crystal can still build, move and shoot.
+// Only top levels take any, and every level below needs only ore: a faction with no crystal can build every ordinary
+// bot. Crystal buys the upgrade, not the army.
 export const PARTS = {
   drive: { min: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], moveEvery: [0, 3, 2, 1] },
   plant: { min: 1, cost: [0, 0, 20, 50], crystal: [0, 0, 0, 20], watts: [0, 30, 60, 120] },
   battery: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], capacity: [0, 600, 1500, 3000] }, // watt-ticks
-  // armour and weapon are tuned so that each level wins at equal cost in fights of some size, with crystal priced as ore
-  // and a fighter's real plant (scripts/part-duel.ts; docs/decisions.md). Level 0 armour is for bots not meant to fight.
-  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 20, 50], hp: [20, 40, 50, 70] },
-  // weapon: the two levels hit alike. Level 2 buys reach and fires half as often again on the same power; level 1 is
-  // the better buy in a small fight, level 2 when bots are massed.
-  weapon: { min: 0, cost: [0, 35, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 450, 300] },
+  // armour and weapon: the levels below the top need only ore and are tuned so that each wins at equal cost in fights
+  // of some size, with a fighter's real plant (level 1 small, level 2 massed; scripts/part-duel.ts, docs/decisions.md).
+  // The top level is the crystal upgrade (2026-12-14, Nick: crystal is a late-game upgrade that is fought for, never a
+  // staple): far stronger, so that a bot with both beats ordinary fighters of equal ore until a crystal is worth about
+  // 4 ore. Level 0 armour is for bots not meant to fight.
+  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 120] },
+  // weapon: levels 1 and 2 hit alike; level 2 buys reach and fires a little more often on the same power. Level 3, the
+  // crystal gun, hits more than twice as hard and fires faster still, at level 2's reach (so it cannot outrange a base).
+  weapon: { min: 0, cost: [0, 35, 60, 70], crystal: [0, 0, 0, 50], range: [0, 2, 3, 3], damage: [0, 5, 5, 12], energy: [0, 450, 375, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
   // antenna: with open radio, level 1 is the only one a new design can have: any antenna reaches the whole map. Levels 2
@@ -209,6 +214,11 @@ export const HARNESS = {
   // wakes it sooner; a trigger wakes it no sooner than minGap ticks after its last wake-up. nearBase: how close an
   // enemy bot is for enemy_near_base.
   wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10 },
+  // Tokens one agent may spend in one match, prompt tokens (cached ones included) and output tokens together, setup and
+  // debrief turns apart. Nick, 2026-12-14: "give each agent a fixed per-match budget in tokens, and let them manage it".
+  // Spent, it is woken no more and its side plays on by its programs. In the first hosted matches agents spent 2.7 to
+  // 15.8 million (Sonnet 5.5 8.4M and Gemini 3.5 Flash 15.8M over 30 wake-ups; Kimi K3.1 Pro 2.7M over 7).
+  matchTokens: 8_000_000,
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },

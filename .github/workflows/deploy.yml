@@ -28,11 +28,11 @@ jobs:
     # The token is an environment secret: only jobs that name this environment, on the branches it allows, see it.
     environment:
       name: production
-      url: https://ore-war.arachnid-857.workers.dev
+      url: https://orewars.ai
     env:
       CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
       CLOUDFLARE_ACCOUNT_ID: 857d6e4e27de95cb0486b3f85a6e7a9a
-      ORE_WAR_SITE: https://ore-war.arachnid-857.workers.dev
+      ORE_WAR_SITE: https://orewars.ai
       WRANGLER_SEND_METRICS: 'false'
     steps:
       - name: The token is set
@@ -55,9 +55,18 @@ jobs:
       - name: D1 migrations
         working-directory: cloud
         run: npx wrangler d1 migrations apply ore-war --remote
+      # Cloudflare sometimes refuses a Container update with "application changed during the update; retry the
+      # request" (a clash on its side, seen 2026-12-14). Retry that one error twice; any other failure stops here.
       - name: wrangler deploy
         working-directory: cloud
-        run: npx wrangler deploy
+        shell: bash
+        run: |
+          for attempt in 1 2 3; do
+            npx wrangler deploy 2>&1 | tee "$RUNNER_TEMP/deploy.log" && exit 0
+            grep -q "retry the request" "$RUNNER_TEMP/deploy.log" || exit 1
+            echo "::warning::Cloudflare asked for a retry (attempt $attempt)"; sleep 30
+          done
+          exit 1
       - name: Smoke test (a scripted match on the live site)
         run: npx tsx scripts/smoke-hosted.ts "$ORE_WAR_SITE"
       - name: Summary

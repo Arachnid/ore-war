@@ -4,6 +4,7 @@ import { Controller } from './controller';
 import { GameSound } from './sound';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
+import { Bubbles } from './bubbles';
 import { Frame } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
@@ -155,6 +156,8 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const feed = session?.feed ?? new AgentFeed(model.replay);
   const agents = new AgentPanel(feed, model, controller, document.getElementById('agents')!, document.getElementById('agents-toggle')!);
   scene.onFrame(() => agents.flush());
+  const bubbles = new Bubbles(model, controller, scene, feed, document.getElementById('stage')!);
+  scene.onFrame(() => bubbles.flush());
   // The game's sound (sound.ts): live, what each frame passed; for a video (?record), noted against the cut's clock.
   const sound = new GameSound(model);
   document.getElementById('agents-toggle')?.after(sound.button);
@@ -193,7 +196,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const record = params.get('record') === '1' || params.get('record') === 'wait';
   const frame = record ? null : new Frame(model, controller, scene, params);
   if (session) frame?.attach(null, false); // a match in progress has no cut yet
-  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
+  (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, bubbles, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
 }
 
 async function load(url: string): Promise<void> {

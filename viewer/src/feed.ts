@@ -155,6 +155,7 @@ export function commandText(c: Command, design: (id: number) => string): string 
     case 'reflash': return `reflash #${c.unitId} with ${design(c.designId)}${message(c.message)}${fw(c)}`;
     case 'touch': return `touch-send [${c.message.join(', ')}] to #${c.unitId}`;
     case 'scrap': return `scrap #${c.unitId}`;
+    case 'concede': return 'concede the match';
     default: return JSON.stringify(c);
   }
 }

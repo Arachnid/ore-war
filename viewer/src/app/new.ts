@@ -91,9 +91,8 @@ function randomCard(): HTMLElement {
   rnd.seed.addEventListener('input', changed);
   // The button sits in the card's label: its click must not land on the radio as well.
   rnd.reroll.addEventListener('click', (e) => { e.preventDefault(); rnd.seed.value = newSeed(); clearTimeout(remakeTimer); radio.checked = true; remakeRandom(); });
-  // Made when first chosen, not on every visit to the page: a big one takes a moment.
+  // Made again if chosen after a seed that would not do.
   radio.addEventListener('change', () => { if (radio.checked && !randomMap) remakeRandom(); });
-  rnd.pic.replaceChildren(h('span', { class: 'note' }, 'A new map from a seed. Choose it to see it.'));
   return card;
 }
 
@@ -106,9 +105,12 @@ async function loadMaps(): Promise<void> {
     const index = await res.json() as MapIndex;
     if (!Array.isArray(index.maps) || !index.maps.length) throw new Error('empty');
     maps = index.maps;
-    mapsBox.replaceChildren(...maps.map((m, i) => mapCard(m, i === 0)), randomCard());
+    // Random maps are the standard (Nick, 2026-12-14): a fresh one is chosen to start with; the fixed maps follow.
+    const random = randomCard();
+    mapsBox.replaceChildren(random, ...maps.map((m) => mapCard(m, false)));
+    random.querySelector<HTMLInputElement>('input[name="map"]')!.checked = true;
+    remakeRandom();
     start.disabled = false;
-    fitFactions();
   } catch {
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void loadMaps(); });

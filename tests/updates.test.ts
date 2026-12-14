@@ -37,7 +37,7 @@ function woken(lib: Library, side: SimSide, ticks: number, seed: number): { repo
 describe('turn updates', () => {
   it('say everything the wake-up reports of a woken agent would have said, and nothing twice', async () => {
     const lib = await Library.withExamples();
-    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'] };
+    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] };
     const r = simulateMatch([side, side], { map: practiceMap(), ticks: TICKS, seed: 4 }) as SimReport;
     const { reports, maps, deposits } = woken(lib, side, TICKS, 4);
     const updates = r.updates[0].text;
@@ -94,7 +94,7 @@ describe('turn updates', () => {
 
   it('at a longer interval, each update covers everything since the one before', async () => {
     const lib = await Library.withExamples();
-    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'] };
+    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] };
     const r = simulateMatch([side, side], { map: practiceMap(), ticks: 700, seed: 4 }) as SimReport;
     const built = (u: { text: string[] }) => u.text.join('\n').match(/tick \d+: built unit \d+ \(\w+\)/g);
     expect(built(r.updates[0])!.length).toBeGreaterThan(4);
@@ -104,7 +104,7 @@ describe('turn updates', () => {
 
   it('the shortest interval that fits is shown, a longer one if asked for, and what does not fit is counted', async () => {
     const lib = await Library.withExamples();
-    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'] };
+    const side: SimSide = { name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] };
     const r = simulateMatch([side, side], { map: practiceMap(), ticks: 700, seed: 4 }) as SimReport;
     const size = (i: number) => r.updates[i].text.join('\n\n').length;
     expect(size(0)).toBeLessThan(HARNESS.simulate.recordChars);

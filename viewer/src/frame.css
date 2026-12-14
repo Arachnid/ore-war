@@ -3,18 +3,18 @@
 body.layout-full #app, body.layout-small #app { display: flex; flex-direction: column; }
 body.layout-full #stage, body.layout-small #stage { flex: 1 1 0; }
 body.layout-full #app > :not(#stage) { flex: none; }
-body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 12px; background: #14161a; border-bottom: 3px solid var(--accent); font-family: "IBM Plex Sans", system-ui, sans-serif; }
+body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-height: 52px; padding: 6px 12px; background: #1a1410; border-bottom: 3px solid var(--accent); font-family: "IBM Plex Sans", system-ui, sans-serif; }
 #home { display: flex; align-items: center; gap: 8px; color: #fff; text-decoration: none; font: 800 20px/1 Archivo, "Arial Black", system-ui, sans-serif; letter-spacing: -0.02em; white-space: nowrap; }
-#home:hover { color: var(--accent); }
-#home svg { width: 22px; height: 22px; flex: none; }
-#bar-title { color: #c4c7cc; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#home:hover { opacity: 0.85; }
+#home img { display: block; height: 26px; width: auto; flex: none; }
+#bar-title { color: #d9d2ca; font-size: 14px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #modes { display: flex; margin: 0 auto; border: 1px solid #fff; flex: none; }
 #modes button { min-height: 36px; padding: 4px 16px; border: 0; border-radius: 0; background: transparent; color: #fff; font: 500 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; }
-#modes button.on { background: var(--accent); color: #14161a; font-weight: 600; }
+#modes button.on { background: var(--accent); color: #1a1410; font-weight: 600; }
 #modes button:disabled { color: #6b7280; cursor: default; }
-#shrink { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px; border: 1px solid #fff; border-radius: 0; background: #fff; color: #14161a; font: 600 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
+#shrink { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 4px 14px; border: 1px solid #fff; border-radius: 0; background: #fff; color: #1a1410; font: 600 14px "IBM Plex Sans", system-ui, sans-serif; cursor: pointer; flex: none; }
 #shrink[hidden] { display: none; }
-#shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #5b6068; }
+#shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #6e655c; }
 /* The bar has the site's name: the old one in the faction row goes. */
 body.has-bar #brand { display: none; }
 #below { display: none; }
@@ -32,7 +32,7 @@ body.mode-timeline #cut-title, body.mode-timeline #cut-caption, body.mode-timeli
 body.mode-timeline #cut-lower, body.mode-timeline #cut-quote, body.mode-timeline #cut-callouts, body.mode-timeline #cut-notes { display: none !important; }
 
 /* On a narrow or upright screen the caption and the cut's controls go under the map, not over it. */
-body.stacked #below { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #14161a; border-top: 1px solid var(--edge); }
+body.stacked #below { display: flex; flex-direction: column; gap: 8px; padding: 10px 12px; background: #1a1410; border-top: 1px solid var(--edge); }
 body.stacked #below > * { position: static !important; transform: none !important; width: auto !important; max-width: none !important; }
 body.stacked #cut-caption { font-size: 16px; text-align: left; border: 0; padding: 0; background: none; }
 body.stacked #cut-notes { border: 0; padding: 0; background: none; }
@@ -48,7 +48,8 @@ body.stacked #cut-quote blockquote { font-size: 17px; }
 body.stacked #cut-title h1 { font-size: 24px; }
 @media (max-width: 700px) {
   body.layout-full #bar { gap: 8px; padding: 6px 8px; }
-  #bar-title, #home b, #shrink kbd { display: none; }
+  #bar-title, #shrink kbd { display: none; }
+  #home img { height: 20px; }
   #modes { margin-left: auto; margin-right: 0; }
   #modes button { padding: 4px 10px; min-height: 42px; }
   #shrink { min-height: 44px; padding: 4px 10px; }
@@ -62,7 +63,7 @@ body.layout-small #resim, body.layout-small #banner, body.layout-small #notes-ms
 body.layout-small #cut-quote, body.layout-small #cut-notes, body.layout-small #watch-cut, body.layout-small #live, body.layout-small #message button { display: none !important; }
 body.layout-small #small-hit { display: block; position: absolute; inset: 0; z-index: 20; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: transparent; cursor: zoom-in; }
 body.layout-small #small-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
-#small-chip { position: absolute; left: 10px; top: 10px; background: var(--accent); color: #14161a; padding: 5px 8px; font: 600 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: 0.06em; }
+#small-chip { position: absolute; left: 10px; top: 10px; background: var(--accent); color: #1a1410; padding: 5px 8px; font: 600 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: 0.06em; }
 #small-open { position: absolute; right: 10px; top: 10px; background: rgba(20, 22, 26, 0.82); color: #fff; padding: 5px 9px; font: 500 13px/1 "IBM Plex Sans", system-ui, sans-serif; }
 body.layout-small #cut-caption { bottom: 14px; font-size: 14px; padding: 5px 12px; max-width: 88%; }
 body.layout-small #cut-score { top: 40px; transform: translateX(-50%) scale(0.8); transform-origin: top center; }

@@ -265,7 +265,7 @@ describe('set_base_program with blueprints', () => {
   it('sends the blueprints with the program, in order, and remembers them in the library', async () => {
     const { m, lib, tools } = await linked();
     // foreman names the design it expects at each slot: blueprints that put others there are refused.
-    expect((await tools.call('set_base_program', { design: 'foreman', blueprints: ['raider', 'miner'] })).text).toMatch(/^not set: "foreman" builds by slot number and expects blueprints 0 miner, 1 relay, 2 raider: slot 0 should be "miner", not "raider"; slot 1 should be "relay", not "miner"; slot 2 should be "raider", but it is empty/);
+    expect((await tools.call('set_base_program', { design: 'foreman', blueprints: ['raider', 'miner'] })).text).toMatch(/^not set: "foreman" builds by slot number and expects blueprints 0 miner, 1 relay, 2 raider, 3 heavy: slot 0 should be "miner", not "raider"; slot 1 should be "relay", not "miner"; slot 2 should be "raider", but it is empty; slot 3 should be "heavy", but it is empty/);
     expect(tools.commands).toEqual([]);
     const r = await tools.call('set_base_program', { design: 'base', blueprints: ['raider', 'miner'] });
     expect(r.text).toBe('base program is now "base". Blueprints: 0 raider, 1 miner');
@@ -288,7 +288,7 @@ describe('set_base_program with blueprints', () => {
     expect((await tools.call('set_base_program', { design: 'base', blueprints: Array(17).fill('miner') })).text).toMatch(/must be a list of at most 16/);
     expect(tools.commands).toEqual([]);
     expect(m.state.factions[0].blueprints).toEqual([]);
-    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
+    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'heavy', 'fighter']);
   });
 
   it('holds a design as saved when given: a new version reaches the base only when set_base_program is called again', async () => {
@@ -308,7 +308,7 @@ describe('set_base_program with blueprints', () => {
   it('in prep it only chooses what the base starts with, and the choice is kept in the prep file', async () => {
     const lib = await Library.withExamples();
     const tools = new ToolExecutor(lib);
-    expect((await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] })).isError).toBeUndefined();
+    expect((await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] })).isError).toBeUndefined();
     expect((await tools.call('set_base_program', { design: 'base', blueprints: ['miner', 'raider'] })).isError).toBeUndefined();
     expect((await tools.call('save_design', { name: 'miner', kind: 'bot', parts: BASIC, source: IDLE })).text).toMatch(/one of your starting blueprints, which are held by name: no need to call set_base_program again/);
     const file = lib.toFile('m');

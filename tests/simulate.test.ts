@@ -22,7 +22,7 @@ const SMALL: MapFile = {
   deposits: [{ x: 7, y: 4, kind: 'ore', amount: 1500 }, { x: 24, y: 9, kind: 'ore', amount: 1500 }, { x: 5, y: 8, kind: 'crystal', amount: 400 }, { x: 26, y: 5, kind: 'crystal', amount: 400 }],
   sites: [{ x: 2, y: 2 }, { x: 29, y: 11 }],
 };
-const side = (lib: Library, o: Partial<SimSide> = {}): SimSide => ({ name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider'], ...o });
+const side = (lib: Library, o: Partial<SimSide> = {}): SimSide => ({ name: 'side', designs: lib.designs, base: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'], ...o });
 const report = (r: SimReport | { error: string }): SimReport => { if ('error' in r) throw new Error(r.error); return r; };
 
 describe('the practice map', () => {
@@ -58,7 +58,7 @@ describe('simulateMatch', () => {
     expect(r.updates.map((u) => u.every)).toEqual(HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval));
     expect(r.updates[0].text.map((t) => t.split('\n')[0])).toEqual([...Array.from({ length: 6 }, (_x, i) => `=== Tick ${i * 100} ===`), '=== Tick 600, the end of the match ===']);
     expect(r.updates[1].text.map((t) => t.split('\n')[0])).toEqual(['=== Tick 0 ===', '=== Tick 200 ===', '=== Tick 400 ===', '=== Tick 600, the end of the match ===']);
-    expect(r.updates[0].text[0]).toContain(', 1000 hp, 400 ore, 150 crystal, program: foreman');
+    expect(r.updates[0].text[0]).toContain(', 1000 hp, 400 ore, 0 crystal, program: foreman');
     expect(r.updates[0].text.join('\n')).toMatch(/tick \d+: built unit \d+ \(miner\)/);
   });
 
@@ -239,7 +239,7 @@ describe('the simulate_match tool', () => {
     const other = await tools.call('simulate_match', { base: 'idle', blueprints: [], opponent_base: 'idle', ticks: 50 });
     expect(other.text).toContain(', program: idle\nFactory queue: empty\nYour linked units: none\n');
     expect(lib.baseProgram).toBe('foreman');
-    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'fighter']);
+    expect(lib.blueprints).toEqual(['miner', 'relay', 'raider', 'heavy', 'fighter']);
   });
 
   it('uses the practice map and rules it was given', async () => {
@@ -323,7 +323,7 @@ describe('prep with practice matches', () => {
     const file = await runPrep(new ScriptedAgent(async (o, tools) => {
       told = o.text;
       seen.push((await tools.call('simulate_match', { ticks: 13, opponent: 'mirror' })).text);
-      await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] });
+      await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] });
       seen.push((await tools.call('simulate_match', { ticks: 13, opponent: 'mirror' })).text);
     }), 'scripted', { practice: { map: SMALL, rules: { buildRate: 1000 } } });
     expect(told).toContain('try the whole setup with simulate_match');

@@ -24,7 +24,7 @@ let scripted: ReplayLine[], agents: ReplayLine[], lateDesign: ReplayLine[];
 beforeAll(async () => {
   const out = mkdtempSync(join(tmpdir(), 'arena-live-'));
   // Long enough for first contacts, bots destroyed and a burst of shots at a base.
-  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2200'], () => {})).toBe(0);
+  expect(await main(['run', join(__dirname, '../examples/scripted.json'), '--out', out, '--ticks', '2200', '--seed', '3'], () => {})).toBe(0);
   scripted = parseReplayLines(readFileSync(join(out, 'match-1.replay.gz')));
   agents = parseReplayLines(await agentMatch(400)); // wake-ups with transcripts, notes, direct messages and a failed call
   lateDesign = parseReplayLines(await agentMatch(400, 3)); // and a design first saved and built at tick 300

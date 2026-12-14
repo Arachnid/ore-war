@@ -3,7 +3,7 @@
 import { baseChecks, botChecks } from './lint';
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
-import { practiceMap } from './practice';
+import { practiceMapFor } from './practice';
 import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
 import type { Match } from '../sim/sim';
@@ -25,7 +25,8 @@ export interface MatchLink {
   /** simulate_match is offered in this match too (a dev-box faction): the same runs as a prep session, for the whole match. */
   simulate?: boolean;
 }
-/** What simulate_match plays on. Left out: the built-in practice map and the standard rules. */
+/** What simulate_match plays on. Map left out: a random two-faction map drawn from the game's seed, as matches are
+ *  played on (practiceMapFor). Rules left out: the standard rules. */
 export interface Practice {
   map?: MapFile; rules?: Partial<Rules>;
   /** Other agents' setups that simulate_match can play against by name (a revision session: src/harness/revise.ts).
@@ -43,7 +44,7 @@ interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** A pr
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
-const ONE_SHOT_HIDES = new Set(['send_dm']);
+const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
@@ -343,7 +344,7 @@ export class ToolExecutor {
         prepOnly: true, simulation: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a practice map (not a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -373,7 +374,7 @@ export class ToolExecutor {
           const slotted = slotProblem(lib.designs.get((a.base as string | undefined) ?? lib.baseProgram ?? ''), mine);
           if (slotted) return err(`not played: your setup's base program does not fit its blueprints: ${slotted}`);
           const me: SimSide = { name: 'you', designs: lib.designs, base: (a.base as string | undefined) ?? lib.baseProgram, blueprints: mine, opening };
-          const map = this.practice.map ?? practiceMap();
+          const map = this.practice.map ?? practiceMapFor((a.seed as number | undefined) ?? 1);
           const site = (a.site as number | undefined) ?? 0;
           let them: SimSide;
           if (a.opponent_base !== undefined || a.opponent_blueprints !== undefined) {
@@ -580,6 +581,18 @@ export class ToolExecutor {
           if (typeof a.text !== 'string' || !a.text) return err('text must be a non-empty string');
           this.dms.push({ to, text: a.text.slice(0, HARNESS.dmChars) });
           return ok(`message to ${fs[to].name} will arrive at their next wake-up`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }, ['confirm']) },
+        run: (a) => {
+          if (a.confirm !== 'concede') return err('to resign, call concede with confirm: "concede"');
+          const { faction } = this.link!;
+          const refused = this.send({ t: 'concede', faction });
+          if (refused) return refused;
+          this.ended = true;
+          return ok('you have conceded: your base falls at the end of the next tick. Your turn is over.');
         },
       },
       {
