@@ -1,5 +1,7 @@
-/* The site's pages: standings, matches and the setup form. White ground, black rules, one yellow marker. */
-:root { --bg: #ffffff; --bar: #14161a; --card: #f2f3f0; --edge: #d5d7d2; --edge-hi: #14161a; --text: #14161a; --dim: #5b6068; --accent: #ffd23f; --bad: #c8322f; --good: #1b7a43; --well: #ffffff;
+/* The site's pages: standings, matches and the setup form. The brand book's colours (docs/brand/README.md): an off-white ground,
+   warm black text and rules, ore orange for the logo and icons only (Nick: keep it out of the page chrome; as text it is large-only, 3.5:1), amber yellow as the marker (never under
+   light text). */
+:root { --bg: #fafaf8; --bar: #1a1410; --card: #f1efea; --edge: #dcd7cf; --edge-hi: #1a1410; --text: #1a1410; --dim: #5e564e; --accent: #ffc107; --brand: #d4651d; --bad: #c8322f; --good: #1b7a43; --well: #ffffff;
   --sans: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif; --mono: "IBM Plex Mono", ui-monospace, Menlo, Consolas, monospace; --display: Archivo, "Arial Black", system-ui, sans-serif; color-scheme: light; }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -15,14 +17,14 @@ a:hover { color: var(--dim); }
 #onair { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 18px; background: var(--bar); color: #fff; padding: 12px 32px; text-decoration: none; font: 14px/1.5 var(--mono); }
 #onair:hover { color: #fff; }
 #onair .tag { background: var(--accent); color: var(--text); font-weight: 600; padding: 2px 8px; }
-#onair .where { color: #c4c7cc; }
+#onair .where { color: #d9d2ca; }
 #onair .go { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
 #onair.next .go { display: none; }
 
 #top { max-width: 1216px; margin: 0 auto; padding: 22px 32px 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 40px; }
 #top::after { content: ""; flex: 0 0 100%; border-bottom: 4px solid var(--text); margin-top: 2px; }
-#brand { display: flex; align-items: center; gap: 10px; text-decoration: none; font: 800 44px/0.9 var(--display); letter-spacing: -0.03em; color: var(--text); }
-#brand svg { width: 0.86em; height: 0.86em; flex: none; }
+#brand { display: flex; align-items: center; text-decoration: none; }
+#brand img { display: block; width: auto; height: 40px; }
 #top nav { display: flex; flex-wrap: wrap; gap: 4px 28px; flex: 1 1 320px; align-items: center; font-weight: 500; }
 #top nav a { color: var(--text); text-decoration: none; padding: 10px 0; border-bottom: 3px solid transparent; }
 #top nav a:hover { color: var(--dim); }
@@ -40,7 +42,7 @@ button, .button { font: inherit; font-weight: 500; color: var(--text); backgroun
 button:hover, .button:hover { background: var(--card); color: var(--text); }
 button:disabled { opacity: 0.55; cursor: default; }
 .primary { background: var(--accent); color: #111; border-color: var(--text); font-weight: 600; }
-.primary:hover { background: #ffdc66; }
+.primary:hover { background: #ffd04d; }
 button.small { min-height: 44px; padding: 4px 12px; }
 
 .note { color: var(--dim); }
@@ -230,6 +232,7 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 @media (max-width: 700px) {
   #top { padding: 16px 20px 0; }
   #onair { padding: 12px 20px; }
+  #brand img { height: 32px; }
   main { padding: 20px 20px 48px; }
   h1 { font-size: 36px; }
   .hm { display: none; }

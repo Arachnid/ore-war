@@ -32,9 +32,9 @@ function drawGraph(changes: RatingChange[], tentative: boolean): void {
   graph.setAttribute('aria-label', first ? `${tentative ? 'Tentative rating' : 'Rating'} from ${first.after} to ${last.after} over ${n} ${what}, with its uncertainty` : 'No results');
   graph.replaceChildren(
     ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, String(r.rating))]),
-    svg('polygon', { points: chart.band, fill: '#ffd23f', opacity: 0.4 }),
-    svg('polyline', { points: chart.line, fill: 'none', stroke: '#14161a', 'stroke-width': 3, 'stroke-linejoin': 'round' }),
-    ...chart.points.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: i === chart.points.length - 1 ? 7 : 4, fill: i === chart.points.length - 1 ? '#ffd23f' : '#14161a', stroke: '#14161a', 'stroke-width': 2 })),
+    svg('polygon', { points: chart.band, fill: '#ffc107', opacity: 0.4 }),
+    svg('polyline', { points: chart.line, fill: 'none', stroke: '#1a1410', 'stroke-width': 3, 'stroke-linejoin': 'round' }),
+    ...chart.points.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: i === chart.points.length - 1 ? 7 : 4, fill: i === chart.points.length - 1 ? '#ffc107' : '#1a1410', stroke: '#1a1410', 'stroke-width': 2 })),
   );
 }
 
