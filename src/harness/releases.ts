@@ -84,6 +84,12 @@ export const RELEASES: Release[] = [
       'Level 3 armour now gives 70 hp (was 80). Its price and the level 3 weapon are unchanged. A fighter with both is still the best bot for its cost, but an early attack can now beat a side that waits for its crystal fighters; check any plan that counts on them.',
     ],
   },
+  {
+    version: 11, date: '2026-12-14 22:51',
+    notes: [
+      'Your base now pays 1 ore from its store for every word it transmits (bots still pay 75 Wt). With no ore in store the word is not sent. A base program that transmits every tick now spends 1 ore a tick: check how often yours sends.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -94,7 +100,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'a9600911997a39b5';
+export const AGENT_FINGERPRINT = '5747a10b7f9b5613';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

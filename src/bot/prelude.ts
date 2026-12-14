@@ -53,7 +53,7 @@ export const BOT_API: ApiFn[] = [
   f('radioWord(i: i32): i32', 'The 32-bit word. If several units sent on this channel in the same tick, this is the XOR of all their words.'),
   f('radioBearing(i: i32): i32', 'Direction of the sender, 0..15 clockwise from north, or -1 if several words were mixed.'),
   f('radioStrength(i: i32): i32', 'Always 0: radio has no signal strength (kept so that older programs compile).'),
-  f('transmit(channel: i32, word: i32, power: i32 = 0): i32', `Send one word to every unit on the map listening on the channel; it arrives next tick. Needs an antenna; costs ${RULES.txFlat} Wt (a base: nothing). power is ignored (kept so that older programs compile). One per tick. Returns 1 when the request is taken.`),
+  f('transmit(channel: i32, word: i32, power: i32 = 0): i32', `Send one word to every unit on the map listening on the channel; it arrives next tick. Needs an antenna; costs ${RULES.txFlat} Wt (a base: ${RULES.base.txOre} ore from its store, and with less the word is not sent). power is ignored (kept so that older programs compile). One per tick. Returns 1 when the request is taken.`),
   // touch
   f('touchCount(): i32', 'Touch packets received this tick. A packet can be read only on the tick it arrives: copy what you need into your own variables.'),
   f('touchFrom(i: i32): i32', 'Sender id of packet i: the true id, of whoever it was. Any unit beside you can send you one.'),

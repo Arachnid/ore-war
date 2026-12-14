@@ -559,6 +559,9 @@ export class Match {
       const power = open ? 0 : Math.max(1, Math.min(x[2], range));
       const cost = open ? R.txFlat : txCost(power, R);
       if (!this.canPay(u, cost)) continue;
+      // On open radio a base pays in ore (rules.base.txOre; older replays have none): no ore, no word.
+      const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
+      if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; }
       this.draw(u, this.perWt(cost));
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);

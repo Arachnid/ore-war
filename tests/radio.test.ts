@@ -164,3 +164,25 @@ describe('open radio and older replays', () => {
     expect(lib.designs.get('dish')!.parts!.antenna).toBe(1);
   });
 });
+
+describe('a base pays ore to transmit on open radio', () => {
+  it('each word costs base.txOre from its store; with less, nothing is sent', async () => {
+    expect(RULES.base.txOre).toBe(1);
+    const m = world(open(16, 8));
+    const prog = await addDesign(m, 0, `export function tick(): void { transmit(3, 0x1234); }`, {}, 'base');
+    expect(m.apply([{ t: 'baseProgram', faction: 0, designId: prog }])[0].ok).toBe(true);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    base.ore = 3;
+    const recs = run(m, 5);
+    expect(recs.map((r) => r.tx.filter((t) => t[0] === base.id).length)).toEqual([1, 1, 1, 0, 0]);
+    expect(base.ore).toBe(0);
+  });
+  it('older matches (no txOre in their rules) let a base transmit for free', async () => {
+    const m = world(open(16, 8), { rules: { base: { ...RULES.base, txOre: undefined as unknown as number } } });
+    const prog = await addDesign(m, 0, `export function tick(): void { transmit(3, 0x1234); }`, {}, 'base');
+    m.apply([{ t: 'baseProgram', faction: 0, designId: prog }]);
+    const base = m.unit(m.state.factions[0].baseId)!;
+    base.ore = 0;
+    expect(run(m, 3).every((r) => r.tx.some((t) => t[0] === base.id))).toBe(true);
+  });
+});

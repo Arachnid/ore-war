@@ -188,7 +188,7 @@ ${R.flashing ? `- Flashing: a bot can overwrite another bot's program (flash). W
 
 # Radio
 
-- ${R.channels} channels (0..${R.channels - 1}). A transmission is one 32-bit word, and it reaches the whole map: there is no range and no signal strength. One transmission per unit per tick. It is heard on the next tick. A bot needs an antenna to transmit or to hear, and pays ${R.txFlat} Wt a transmission; a base needs none and pays nothing.
+- ${R.channels} channels (0..${R.channels - 1}). A transmission is one 32-bit word, and it reaches the whole map: there is no range and no signal strength. One transmission per unit per tick. It is heard on the next tick. A bot needs an antenna to transmit or to hear, and pays ${R.txFlat} Wt a transmission; a base needs none and pays ${R.base.txOre ? `${R.base.txOre} ore a transmission from its store (with less, the word is not sent)` : 'nothing'}.
 - A bot listens to one channel at a time. A base hears every channel and logs it (radio_log).
 - A receiver learns the word, the channel and the bearing (16 points) of the sender. It never learns who sent it. Anyone with an antenna can listen and anyone can transmit, on any channel. If your bots obey words they hear, deciding which words are really yours is your problem to solve.
 - When several units transmit on one channel in the same tick, every listener on that channel, anywhere, receives the XOR of all their words, with bearing -1. So any word sent on your channel in the same tick as yours garbles it, for everyone.

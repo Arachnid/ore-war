@@ -1023,3 +1023,13 @@ crystal 0.62, and an early rush beats tech 0.59 (32 games). Weakening the crysta
 375 Wt a shot) made going for crystal a mistake (tech v no-crystal tech 0.28-0.31); dearer crystal (60/75) at 80 hp
 worked about as well as the hp cut. tests/part-levels.test.ts now checks the whole crystal fighter (armour 3 and
 weapon 3) holds its own against level 2 at 1 ore a crystal and loses at 2, instead of armour 3 alone winning at 1.
+
+## A base pays 1 ore a radio word (2026-12-14)
+
+Third balance review, information pass: a base needs no power, so on open radio its words were free, and one line of
+base code could jam a channel every tick for a whole match (it took the example radio to 0% delivery and swung a
+radio-reliant rush from 16-8 to 22-2 in scripted matches). Everything else in radio and code security settles on the
+defender's side (per-bot keys handed over by touch survive capture), so this was the one dominant action. Nick
+agreed to a cost or a send-rate cap; a cost was chosen because a cap still leaves free jamming on some ticks and
+slows the one-order-per-bot schemes the secure end state needs. `RULES.base.txOre` 1: ordinary orders stay cheap,
+jamming one channel all match costs about 4,000 ore. Replays recorded before have no txOre and play with words free.

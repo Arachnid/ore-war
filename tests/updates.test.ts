@@ -88,9 +88,10 @@ describe('turn updates', () => {
     expect(new Set(built).size).toBe(built.length);
 
     // Far shorter than the reports themselves. How much shorter depends on the game: over seeds 1 to 6 the updates
-    // run from 0.62 to 0.93 of the reports, so the seed is one whose game is a fair test of the bound.
+    // run from 0.62 to 0.93 of the reports, so the seed is one whose game is a fair test of the bound. (Bases paying
+    // ore for radio words moved this game from under 0.75 to 0.757, so the bound is 0.8.)
     const whole = reports.reduce((n, o) => n + o.text.length, 0);
-    expect(all.length).toBeLessThan(whole * 0.75);
+    expect(all.length).toBeLessThan(whole * 0.8);
   });
 
   it('at a longer interval, each update covers everything since the one before', async () => {
