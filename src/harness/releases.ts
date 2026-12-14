@@ -59,6 +59,13 @@ export const RELEASES: Release[] = [
       'Fixed: the wake-up report at tick 0 said "program: none" for your base although your setup\'s base program was already running. It now names it. If your notes say the base program must be set again at the start of a match, that was this bug.',
     ],
   },
+  {
+    version: 7, date: '2026-12-14 20:35',
+    notes: [
+      'Wake-up reports say more about your own side: each lost bot is named by design, with the units whose shots destroyed it and their damage per hit; a table of shots that hit your base or linked bots, by shooter; a factory line with what was built and its idle ticks by reason (queue empty, waiting for ore or crystal, no free cell), which replaces the stockpile warning; how many radio words you heard garbled; and for each linked bot the program version it runs (flagged when older than the one saved) and since when it has stood still.',
+      'A wake-up report after failed wake-ups opens by saying so.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
