@@ -24,6 +24,11 @@ export interface MatchCommentary {
   error: string | null;
   /** Set once the file is saved. A match "has a cut" when it has a `shotsUrl`. */
   notesUrl: string | null; shotsUrl: string | null;
+  /** The voicing of the cut's spoken lines: `none` when it has none. While `voicing`, the cut is the unvoiced one. */
+  production?: 'none' | 'voicing' | 'done' | 'failed';
+  productionError?: string | null;
+  /** Where a voiced cut's clips are: a line's `audio` is a name under it. Null until voiced. */
+  voiceUrl?: string | null;
 }
 
 export interface MatchFaction {
@@ -117,6 +122,8 @@ export const replayPath = (id: string): string => `/api/matches/${id}/replay`;
 export const notesPath = (id: string): string => `/api/matches/${id}/notes`;
 /** `GET` answers the shots file (src/commentary/shots.ts) as JSON; 404 when the match has none. */
 export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
+/** A voiced cut's clips: `${voicePath(id)}${line.audio}`. */
+export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** The watch page playing the match's cut, with its notes when it has them. */
 export const cutPath = (id: string, notes: boolean): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}&play=1`;
 

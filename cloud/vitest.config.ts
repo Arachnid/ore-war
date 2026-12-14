@@ -29,6 +29,7 @@ export default defineConfig(async () => {
             ROOM: { className: 'MatchRoom', useSQLite: true },
             RUNNER: { className: 'FakeRunner', useSQLite: true },
             JOBS: { className: 'CommentaryJob', useSQLite: true },
+            STUDIO: { className: 'Studio', useSQLite: true },
           },
           // The Worker's only outbound call is for the Access keys.
           outboundService: (request: { url: string }) => (request.url === 'https://test-team.cloudflareaccess.com/cdn-cgi/access/certs'

@@ -10,6 +10,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
+import { CLIP } from './studio';
 import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -19,6 +20,7 @@ interface Row {
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null;
+  production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -54,7 +56,8 @@ function infoOf(row: Row): MatchInfo {
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
     commentary: row.commentary === 'none' ? null
-      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key }),
+      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key,
+        production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null }),
   };
 }
 
@@ -189,6 +192,16 @@ async function commentaryFile(env: Env, id: string, what: 'notes' | 'shots'): Pr
       'cache-control': row.status === 'done' ? 'no-cache' : 'no-store',
     },
   });
+}
+
+/** A voiced line's clip (studio.ts). Its folder is stamped with the voicing, so a clip never changes: kept a year. */
+async function voiceClip(env: Env, id: string, clip: string): Promise<Response> {
+  if (!CLIP.test(clip)) return fail(404, 'no such clip');
+  const row = await rowOf(env, id);
+  if (!row?.voice_prefix) return fail(404, row ? 'this match has no voiced commentary' : 'no such match');
+  const object = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`);
+  if (!object) return fail(404, 'no such clip');
+  return new Response(object.body, { headers: { 'content-type': 'audio/mpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' } });
 }
 
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
@@ -375,6 +388,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
+  const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
+  if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(env, clip[1], clip[2]) : fail(404, 'no such match');
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;

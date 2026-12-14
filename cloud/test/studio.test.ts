@@ -1,0 +1,112 @@
+// The studio (studio.ts): a commentary's spoken lines voiced a few at a time, the clips kept in R2 and served,
+// the voiced cut saved and the row pointed at it; a speech service that keeps failing ends it, and the cut stands.
+import { runDurableObjectAlarm } from 'cloudflare:test';
+import { afterEach, describe, expect, it } from 'vitest';
+import type { ShotsFile } from '../../src/commentary/shots';
+import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
+import { E, get, info } from './helpers';
+
+/** `frames` MPEG-1 layer III frames, 128 kbit/s at 44.1 kHz: 26.1 ms each. */
+function mp3(frames: number): Uint8Array {
+  const frame = new Uint8Array(417);
+  frame.set([0xff, 0xfb, 0x90, 0x00]);
+  const out = new Uint8Array(417 * frames);
+  for (let i = 0; i < frames; i++) out.set(frame, i * 417);
+  return out;
+}
+const SHA = 'ab'.repeat(32);
+const CAST = [{ name: 'Jax', voice: 'voice-a' }, { name: 'Ada', voice: 'voice-b' }];
+const FILE: ShotsFile = { version: 1, replay: SHA, author: 'm', title: 'T', cast: CAST, shots: [
+  { from: 0, to: 9, speed: 10, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 0, text: 'One.' }, { speaker: 1, text: 'Two.' }, { speaker: 0, text: 'Three.' }] },
+  { from: 10, to: 10, speed: 0, camera: { fit: 'map' }, narration: 'A still.' },
+  { from: 11, to: 20, speed: 10, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 1, text: 'Four.' }, { speaker: 0, text: 'Five.' }] },
+] };
+const ids: string[] = [];
+afterEach(async () => { for (const id of ids.splice(0)) await E.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); });
+
+async function matchWith(id: string, file: ShotsFile = FILE): Promise<string> {
+  ids.push(id);
+  const key = `replays/${id}.shots.json`;
+  await E.REPLAYS.put(key, JSON.stringify(file));
+  await E.DB.prepare(`INSERT INTO matches (id, created, finished, status, map, seed, factions, stop_token_hash, commentary, commentary_spend, shots_key)
+    VALUES (?, 1, 2, 'done', 'faultline', 1, '[]', 'x', 'done', '{"model":"m","usd":1}', ?)`).bind(id, key).run();
+  return key;
+}
+const fresh = (id: string, shotsKey: string): Production => ({ id, shotsKey, stamp: 77, state: 'voicing', voiced: [], characters: 0, tries: 0, error: null });
+
+describe('the studio', () => {
+  it('takes the audio in any shape the binding gives it', async () => {
+    const bytes = new Uint8Array([1, 2, 3]);
+    const fetcher = (async (url: string) => (url === 'https://r2.example/a.mp3' ? new Response(bytes) : new Response('', { status: 403 }))) as unknown as typeof fetch;
+    expect(await audioOf(bytes)).toEqual(bytes);
+    expect(await audioOf(bytes.buffer)).toEqual(bytes);
+    expect(await audioOf(new Response(bytes).body)).toEqual(bytes);
+    expect(await audioOf({ audio: 'https://r2.example/a.mp3' }, fetcher)).toEqual(bytes);
+    expect(await audioOf({ result: { audio: btoa('\x01\x02\x03') } })).toEqual(bytes);
+    await expect(audioOf({ audio: 'https://r2.example/gone.mp3' }, fetcher)).rejects.toThrow(/HTTP 403/);
+    await expect(audioOf({ nothing: 1 })).rejects.toThrow(/no audio/);
+  });
+
+  it('lists the lines in cut order, and gives each its clip and length', () => {
+    expect(linesOf(FILE).map(([s, l, t, v]) => `${s}.${l} ${v} ${t}`)).toEqual(['0.0 voice-a One.', '0.1 voice-b Two.', '0.2 voice-a Three.', '2.0 voice-b Four.', '2.1 voice-a Five.']);
+    expect(() => linesOf({ ...FILE, cast: [{ name: 'Jax' }] })).toThrow(/Jax has no voice/);
+    const v = voicedFile(FILE, [[0, 0, 900], [0, 1, 1000], [0, 2, 1100], [2, 0, 500], [2, 1, 600]]);
+    expect(v.shots[0].lines).toEqual([{ speaker: 0, text: 'One.', ms: 900, audio: 's01-l01.mp3' }, { speaker: 1, text: 'Two.', ms: 1000, audio: 's01-l02.mp3' }, { speaker: 0, text: 'Three.', ms: 1100, audio: 's01-l03.mp3' }]);
+    expect(v.shots[0].speed).toBeLessThan(10); // slowed: three lines will not fit in one second of ticks
+    expect(v.shots[1]).toEqual(FILE.shots[1]);
+  });
+
+  it('voices a few lines a step, keeps the clips, then saves the voiced cut and serves it', async () => {
+    const id = 'studio0000000001', key = await matchWith(id);
+    const said: string[] = [];
+    const speak = async (text: string, voice: string) => { said.push(`${voice}: ${text}`); return mp3(40); };
+    const p = fresh(id, key);
+    expect(await voiceStep(E, p, speak)).toBe('more');
+    expect(p.voiced.length).toBe(4);
+    expect(await voiceStep(E, p, speak)).toBe('end');
+    expect(said).toEqual(['voice-a: One.', 'voice-b: Two.', 'voice-a: Three.', 'voice-b: Four.', 'voice-a: Five.']);
+    expect([p.state, p.characters, p.voiced[0][2]]).toEqual(['done', 24, 1045]);
+
+    const row = await E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first<Record<string, unknown>>();
+    expect(row).toMatchObject({ shots_key: voicedKeyOf(id, 77), voice_prefix: voicePrefixOf(id, 77), production: 'done', production_error: null });
+    expect(JSON.parse(row!.production_spend as string)).toEqual({ model: 'elevenlabs/eleven-v3', characters: 24, usd: 0 });
+    // The voiced cut is the match's cut now; its clips are served, and nothing else is.
+    expect(await info(id)).toMatchObject({ commentary: { production: 'done', voiceUrl: `/api/matches/${id}/voice/`, shotsUrl: `/api/matches/${id}/shots` } });
+    const shots = await (await get(`/api/matches/${id}/shots`)).json<ShotsFile>();
+    expect(shots.shots[2].lines![1]).toEqual({ speaker: 0, text: 'Five.', ms: 1045, audio: 's03-l02.mp3' });
+    const clip = await get(`/api/matches/${id}/voice/s03-l02.mp3`);
+    expect([clip.status, clip.headers.get('content-type'), (await clip.arrayBuffer()).byteLength]).toEqual([200, 'audio/mpeg', 417 * 40]);
+    expect((await get(`/api/matches/${id}/voice/s09-l09.mp3`)).status).toBe(404);
+    expect((await get(`/api/matches/${id}/voice/..%2Fshots.json`)).status).toBe(404);
+    expect((await get(`/api/matches/nosuchmatch00000/voice/s01-l01.mp3`)).status).toBe(404);
+  });
+
+  it('tries a failing line again, then gives up; the cut stands unvoiced', async () => {
+    const id = 'studio0000000002', key = await matchWith(id);
+    let n = 0;
+    const speak = async () => { if (++n > 1) throw new Error('quota'); return mp3(10); };
+    const p = fresh(id, key);
+    expect(await voiceStep(E, p, speak)).toBe('retry');
+    expect([p.voiced.length, p.tries, p.error]).toEqual([1, 1, 'line 2 of 5: quota']);
+    expect(await voiceStep(E, p, speak)).toBe('retry');
+    expect(await voiceStep(E, p, speak)).toBe('end');
+    expect(p.state).toBe('failed');
+    expect(await E.DB.prepare('SELECT shots_key, production, production_error FROM matches WHERE id = ?').bind(id).first())
+      .toEqual({ shots_key: key, production: 'failed', production_error: 'the speech service failed: line 2 of 5: quota' });
+    expect(await info(id)).toMatchObject({ commentary: { production: 'failed', voiceUrl: null } });
+  });
+
+  it('is started on a cut with lines, not on one without; and without the AI binding it says why', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id));
+    const quiet = 'studio0000000003', qkey = await matchWith(quiet, { ...FILE, shots: [FILE.shots[1]] });
+    expect(await studio(quiet).start(quiet, qkey)).toEqual({ lines: 0 });
+    expect(await studio(quiet).status()).toBeNull();
+
+    const id = 'studio0000000004', key = await matchWith(id);
+    expect(await studio(id).start(id, key)).toEqual({ lines: 5 });
+    expect(await studio(id).start(id, key)).toEqual({ lines: -1 }); // the same file again: the voicing in hand goes on
+    expect((await info(id)).commentary).toMatchObject({ production: 'voicing', voiceUrl: null });
+    await runDurableObjectAlarm(studio(id));
+    expect(await studio(id).status()).toMatchObject({ state: 'voicing', tries: 1, error: 'line 1 of 5: this Worker has no AI binding' });
+  });
+});

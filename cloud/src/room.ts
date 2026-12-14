@@ -14,7 +14,8 @@
 //    Gateway. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
-import { notesPath, replayPath, shotsPath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
+import { produce } from './studio';
+import { notesPath, replayPath, shotsPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
@@ -75,8 +76,10 @@ export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
 export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `replays/${id}.${what}.json`;
 
 /** A commentary as the API gives it, from what is stored of it (the room's meta, or the D1 row). */
-export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null }): MatchCommentary {
-  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null };
+export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null;
+  production?: MatchCommentary['production']; productionError?: string | null; voicePrefix?: string | null }): MatchCommentary {
+  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null,
+    ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}) };
 }
 
 function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {
@@ -561,6 +564,8 @@ export class MatchRoom extends DurableObject<Env> {
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
           c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, m.id)
         .run();
+      // The cut's spoken lines, if it has any, go to be voiced.
+      if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {
         await this.ctx.storage.setAlarm(Date.now() + 5000);
