@@ -146,15 +146,24 @@ describe('replay model', () => {
 });
 
 describe('replay model: radio', () => {
-  it('lists what a unit recently sent and heard, newest first', () => {
+  it('logs every word sent, newest first, with its true sender and who heard it', () => {
     const m = new ReplayModel(replay);
-    const sent = replay.ticks.find((t) => t.tx.length)!;
-    const [from, ch, word, power] = sent.tx[0];
-    expect(m.recentRadio(from, sent.t, 5)[0]).toEqual({ tick: sent.t, dir: 'tx', ch, word: word >>> 0, power });
-    const heard = replay.ticks.find((t) => t.rx.length)!;
-    const [to, rch, rword, bearing, strength] = heard.rx[0];
-    expect(m.recentRadio(to, heard.t, 50)).toContainEqual({ tick: heard.t, dir: 'rx', ch: rch, word: rword >>> 0, bearing, strength });
-    expect(m.recentRadio(from, sent.t - 1, 5).every((r) => r.tick < sent.t)).toBe(true);
+    const f = replay.ticks.findIndex((t) => t.tx.length && t.rx.length);
+    expect(f).toBeGreaterThanOrEqual(0);
+    const sent = replay.ticks[f], [from, ch, word] = sent.tx[sent.tx.length - 1];
+    const owner = sent.units.find((r) => r[0] === from)![2];
+    const got = m.radioLog(f, 200).find((r) => r.frame === f && r.sender === from && r.ch === ch)!;
+    expect(got).toMatchObject({ tick: sent.t, sender: from, faction: owner, ch, word: word >>> 0, clash: sent.tx.filter((t) => t[1] === ch).length - 1 });
+    // Listeners on that channel, counted by side; the sender is not one of them.
+    const factionOf = new Map(sent.units.map((r) => [r[0], r[2]]));
+    const want = m.factions.map(() => 0);
+    for (const [by, c] of sent.rx) if (c === ch && by !== from && factionOf.has(by)) want[factionOf.get(by)!]++;
+    expect(got.heard).toEqual(want);
+    // Newest first, and nothing after the frame asked for.
+    const log = m.radioLog(f + 5, 200);
+    expect(log.every((r, k) => k === 0 || r.frame <= log[k - 1].frame)).toBe(true);
+    expect(m.radioLog(f - 1, 200).every((r) => r.frame < f)).toBe(true);
+    expect(m.radioLog(f, 1)).toHaveLength(1);
   });
 
   it('knows how far a unit can transmit: nowhere in particular with open radio, its antenna\'s range with range radio', () => {

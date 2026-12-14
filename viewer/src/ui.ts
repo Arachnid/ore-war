@@ -11,9 +11,9 @@ import { type Scene } from './scene';
 import type { SightNow } from './sight';
 
 const SPEEDS = [0.5, 1, 2, 4, 8, 16];
-const COMPASS = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
 const FACING = ['north', 'east', 'south', 'west'];
 const FEED_LINES = 40;
+const RADIO_LINES = 60;
 
 type Kid = Node | string | null | undefined | false;
 function h(tag: string, attrs: Record<string, string> = {}, ...kids: Kid[]): HTMLElement {
@@ -35,6 +35,13 @@ export class Ui {
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene) {
     ctl.onChange(() => { this.dirty = true; });
+    // The radio window is drawn only while open (frame.ts opens it): draw it as it opens.
+    let radioOpen = false;
+    new MutationObserver(() => {
+      const on = document.body.classList.contains('show-radio');
+      if (on && !radioOpen) this.radio();
+      radioOpen = on;
+    }).observe(document.body, { attributes: true, attributeFilter: ['class'] });
     $('mapname').textContent = `${model.map.name} · ${model.map.width}×${model.map.height}`;
     const scrub = $<HTMLInputElement>('scrub');
     scrub.max = String(model.length - 1);
@@ -112,13 +119,14 @@ export class Ui {
       $<HTMLInputElement>('scrub').value = String(s.tick);
       $('tick').textContent = `${this.model.tickOf(s.tick)} / ${this.model.tickOf(this.model.length - 1)}`;
       if (tickChanged || this.model.replay.end) this.factions();
-      if (tickChanged) this.feed();
+      if (tickChanged) { this.feed(); this.radio(); }
       this.banner();
     }
     const seen = this.scene.sight.now(), sightKey = seen.faction === null ? null : seen.sight ?? seen.faction;
     if (tickChanged || selChanged || s.inspector !== this.last.inspector || (s.deposit !== null && sightKey !== this.last.sight)) this.panel();
     for (const b of $('views').children) b.classList.toggle('on', (b as HTMLElement).dataset.view === String(s.view));
     this.viewNote(seen);
+    if (!tickChanged && selChanged) this.radio();
     if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);
     this.inspector.update();
     this.last = { version: this.model.version, tick: s.tick, selected: s.selected, deposit: s.deposit, cam, inspector: s.inspector, sight: sightKey };
@@ -288,12 +296,10 @@ export class Ui {
       // Range radio (old replays) needs a chain of bots back to base; open radio reaches it from anywhere, so there the
       // only thing worth saying is why a bot is cut off (no antenna, or no base), and the Radio column says that.
       !isBase && !open && h('dt', {}, 'Contact'), !isBase && !open && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
+      !isBase && open && !u.linked && h('dt', {}, 'Radio'), !isBase && open && !u.linked && h('dd', {}, this.cutOff(u)),
       u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
-    const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),
-      r.dir === 'tx' ? `sent  ch${r.ch} ${hex(r.word)}${open ? '' : ` power ${r.power}`}` : `heard ch${r.ch} ${hex(r.word)} ${(r.bearing ?? -1) < 0 ? 'mixed' : COMPASS[r.bearing!]}${open ? '' : ` ${r.strength}`}`));
-    for (const li of radio) li.title = open ? 'sent: channel, word. heard: channel, word, direction it came from (mixed: several senders, XORed).' : 'sent: channel, word, power. heard: channel, word, direction it came from, strength.';
     const lines = this.model.recentLines(u.id, tick, 7).map((l) => h('li', { class: l.kind === 'trap' ? 'mono trap' : 'mono', title: l.text }, h('span', { class: 't' }, String(l.tick)), l.kind === 'trap' ? `stopped: ${l.text}` : l.text));
 
     $('panel').replaceChildren(
@@ -304,15 +310,36 @@ export class Ui {
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },
         h('div', {}, stats),
-        h('div', {}, h('h3', {}, 'Radio'), radio.length ? h('ul', {}, ...radio) : h('div', { class: 'hint' }, this.radioHint(u, open))),
         h('div', {}, h('h3', {}, 'Log'), lines.length ? h('ul', {}, ...lines) : h('div', { class: 'hint' }, 'Nothing logged lately.'))));
   }
 
-  /** What the Radio column says when a unit has sent and heard nothing lately. With open radio a bot is cut off from
-   *  its faction only without an antenna, or once its base is gone. */
-  private radioHint(u: UnitView, open: boolean): string {
-    if (!open || u.kind === 'base' || u.linked) return 'Nothing sent or heard lately.';
-    return (u.parts?.antenna ?? 0) > 0 ? 'Its base is gone, so nothing it hears reaches its side.' : 'No antenna: it can neither send nor hear.';
+  /** Why a bot is cut off from its side: with open radio, only for want of an antenna, or of a base. */
+  private cutOff(u: UnitView): string {
+    return (u.parts?.antenna ?? 0) > 0 ? 'cut off: its base is gone' : 'none: no antenna, so it can neither send nor hear';
+  }
+
+  /** The radio window: every word sent lately, newest first, by who really sent it (a word carries no sender, so a
+   *  faction can only guess), on which channel, and how many of each side heard it. */
+  private radio(): void {
+    if (!document.body.classList.contains('show-radio')) return;
+    const { tick, selected } = this.ctl.state, open = this.model.openRadio();
+    const items = this.model.radioLog(tick, RADIO_LINES).map((r) => {
+      const f = this.model.factions[r.faction], unit = this.model.known(r.sender);
+      const who = unit?.kind === 'base' ? `${this.name(r.faction)} base` : this.model.botName(r.sender);
+      const heard = r.heard.map((n, k) => n ? `${this.name(k)} ${n}` : '').filter(Boolean).join(', ') || 'nobody';
+      const li = h('li', { class: r.sender === selected ? 'mono picked' : 'mono', style: `--c:${css(f?.colour ?? COLOURS.wreck)}`,
+        title: `${who} (${this.name(r.faction)}) sent ${hex(r.word)} on channel ${r.ch} at tick ${r.tick}.`
+          + (r.clash ? ` ${r.clash} other${r.clash > 1 ? 's' : ''} sent on that channel the same tick, so listeners heard the words XORed together.` : '')
+          + ` Heard next tick by: ${heard}.` + (open ? '' : ' (Range radio: only listeners in reach heard it.)') },
+        h('i'), h('span', { class: 't' }, String(r.tick)), `${who} `, h('span', { class: 'w' }, `ch${r.ch} `), hex(r.word),
+        r.clash ? h('span', { class: 'clash' }, ` garbled ×${r.clash + 1}`) : '', h('span', { class: 'w' }, ' → '),
+        ...(r.heard.some((n) => n) ? r.heard.flatMap((n, k) => n ? [h('b', { class: 'heard', style: `color:${css(this.model.factions[k]?.colour ?? COLOURS.wreck)}` }, String(n))] : [])
+          : [h('span', { class: 'w' }, 'nobody')]));
+      li.addEventListener('click', () => { this.ctl.pause(); this.ctl.goTo(r.frame); this.ctl.select(r.sender); });
+      return li;
+    });
+    $('radio').replaceChildren(h('h3', {}, 'Radio: who really sent what'),
+      items.length ? h('ul', {}, ...items) : h('div', { class: 'hint' }, 'Nothing sent lately.'));
   }
 
   private miniTerrain(): HTMLCanvasElement {

@@ -93,6 +93,21 @@ describe('viewer', () => {
     await page.locator('#scrub').evaluate((el: HTMLInputElement) => { el.value = '300'; el.dispatchEvent(new Event('input', { bubbles: true })); });
   });
 
+  it('the radio window lists who really sent each word, and the unit panel has no radio column', async () => {
+    expect(await page.locator('#panel').innerText()).not.toMatch(/Nothing sent or heard/);
+    const want = await arena<{ n: number; who: string }>('const r = a.model.radioLog(a.controller.state.tick, 60); return { n: r.length, who: r.length && a.model.known(r[0].sender)?.kind === "bot" ? a.model.botName(r[0].sender) : "" }');
+    expect(await page.locator('#radio').isVisible()).toBe(false);
+    await page.locator('#radio-toggle').click();
+    await expect.poll(() => page.locator('#radio').isVisible(), { timeout: 30_000 }).toBe(true);
+    expect(await page.locator('#radio li').count()).toBe(want.n);
+    if (want.n) expect(await page.locator('#radio li').first().innerText()).toContain(want.who);
+    await page.screenshot({ path: join(root, 'out/viewer-radio.png') });
+    // The feed shares its corner: opening it closes the radio.
+    await page.locator('#feed-toggle').click();
+    expect(await page.locator('#radio').isVisible()).toBe(false);
+    await page.locator('#feed-toggle').click();
+  });
+
   it('clicking empty ground clears the selection', async () => {
     const empty = await page.evaluate(() => {
       const a = (window as any).__arena;

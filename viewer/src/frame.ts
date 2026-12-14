@@ -90,6 +90,7 @@ export class Frame {
   /** The explorer's panels over the map, as drawers (Timeline view): the factions, minimap, unit panel and feed. */
   private overlay = el('div', { id: 'overlay' });
   private feedButton = el('button', { type: 'button', id: 'feed-toggle', title: 'The events of the match, newest first', 'aria-pressed': 'false' }, 'Feed');
+  private radioButton = el('button', { type: 'button', id: 'radio-toggle', title: 'Every word sent on the radio, newest first, with who really sent it', 'aria-pressed': 'false' }, 'Radio');
   private helpButton = el('button', { type: 'button', id: 'help-toggle', title: 'How to look around (and what the marks mean)', 'aria-label': 'Help', 'aria-pressed': 'false' }, '?');
   private stacked = window.matchMedia?.(STACKED) ?? null;
   /** In a page of this origin that can shrink it again. */
@@ -138,18 +139,24 @@ export class Frame {
     // The explorer's panels go over the map, so that it has the screen: the faction cards at the top, the minimap
     // at the bottom left, the unit panel on the right while a unit is chosen (or the help is asked for), the feed
     // on the right when asked for.
-    for (const id of ['top', 'minimap', 'panel', 'feed']) { const e = document.getElementById(id); if (e) this.overlay.append(e); }
+    for (const id of ['top', 'minimap', 'panel', 'feed', 'radio']) { const e = document.getElementById(id); if (e) this.overlay.append(e); }
     stage.append(this.overlay);
     document.body.classList.add('drawers');
-    const toggle = (b: HTMLButtonElement, cls: string) => b.addEventListener('click', () => {
-      const on = !document.body.classList.contains(cls);
+    const set = (b: HTMLButtonElement, cls: string, on: boolean) => {
       document.body.classList.toggle(cls, on);
       b.setAttribute('aria-pressed', String(on));
       b.classList.toggle('on', on);
+    };
+    // The feed and the radio share the bottom corner: opening one closes the other.
+    const toggle = (b: HTMLButtonElement, cls: string, other?: [HTMLButtonElement, string]) => b.addEventListener('click', () => {
+      const on = !document.body.classList.contains(cls);
+      set(b, cls, on);
+      if (on && other) set(other[0], other[1], false);
     });
-    toggle(this.feedButton, 'show-feed');
+    toggle(this.feedButton, 'show-feed', [this.radioButton, 'show-radio']);
+    toggle(this.radioButton, 'show-radio', [this.feedButton, 'show-feed']);
     toggle(this.helpButton, 'show-help');
-    document.getElementById('agents-toggle')?.before(this.feedButton);
+    document.getElementById('agents-toggle')?.before(this.feedButton, this.radioButton);
     document.getElementById('transport')?.append(this.helpButton);
     const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
     this.ctl.onChange(chosen);
