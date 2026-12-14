@@ -120,7 +120,7 @@ export class Match {
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
       this.memory.push({ own: new Map(), deposits: new Map(), eventsRead: 0 });
-      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, blueprints: [], queue: [], captures: [], heard: [], events: [], logs: [] };
+      const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, botValueDestroyed: 0, blueprints: [], queue: [], captures: [], heard: [], events: [], logs: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
       const s = this.map.sites[f.site];
@@ -433,6 +433,8 @@ export class Match {
     }
     // Shooting: all shots land together.
     const damage = new Map<number, number>(), chopped = new Map<number, number>();
+    /** The factions whose shots hit each bot this tick: those a bot that dies of it counts as destroyed by. */
+    const hitBy = new Map<number, Set<number>>();
     for (const u of acting) {
       const at = act(u).fireAt;
       if (!at || u.kind !== 'bot' || !this.here(u)) continue;
@@ -459,6 +461,7 @@ export class Match {
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
       if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += dmg;
+      else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
       rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
@@ -518,6 +521,7 @@ export class Match {
           partsDesign: u.partsDesign, globals: this.instances.get(u.id)?.globals() ?? [], firmware: u.firmware,
         });
         rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
+        for (const by of hitBy.get(u.id) ?? []) if (by !== u.faction) s.factions[by].botValueDestroyed = (s.factions[by].botValueDestroyed ?? 0) + u.cost;
         if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
       } else {
         f.alive = false; f.eliminatedAt = t; f.queue = [];
@@ -695,8 +699,8 @@ export class Match {
   }
 
   /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
-   *  Survivors come first, by base hit points, then by the damage their shots did to other factions' bases; nothing they
-   *  own counts, and survivors equal on both draw.
+   *  Survivors come first, by base hit points, then by the damage their shots did to other factions' bases, then by the
+   *  build cost of other factions' bots their shots destroyed; nothing they own counts, and survivors equal on all three draw.
    *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
   placings(): number[] {
     const fs = this.state.factions;
@@ -705,7 +709,7 @@ export class Match {
     const better = (a: number, b: number): number => {
       const fa = fs[a], fb = fs[b];
       if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
-      return fa.alive ? hp(a) - hp(b) || fa.baseDamage - fb.baseDamage : fa.eliminatedAt - fb.eliminatedAt;
+      return fa.alive ? hp(a) - hp(b) || fa.baseDamage - fb.baseDamage || (fa.botValueDestroyed ?? 0) - (fb.botValueDestroyed ?? 0) : fa.eliminatedAt - fb.eliminatedAt;
     };
     return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
   }
@@ -722,7 +726,7 @@ export class Match {
     return [
       s.tick, this.rng.state, s.units, s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
-      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined })),
+      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined, botValueDestroyed: undefined })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
       [...this.maps].sort((a, b) => a[0] - b[0]).map(([id, m]) => [id, sum(m), this.fresh.get(id)!.length]), this.factionMaps.map((m) => sum(m)),
       // what each unit will hear and be handed next tick, or when its program next runs

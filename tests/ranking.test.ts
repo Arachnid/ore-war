@@ -59,6 +59,29 @@ describe('placings at the tick cap', () => {
     expect(m.placings()).toEqual([2, 0, 0]);
   });
 
+  it('survivors level on both are split by the build cost of other factions\' bots their shots destroyed', async () => {
+    // Test matches 1 and 2 drew 1000 to 1000 although one side had destroyed bots of the other's (Nick, 2026-12-14).
+    const m = world(open(20, 10), { rules: { tickCap: 12 } });
+    const HUNT = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { fire(seenId(i)); break; } }`;
+    const gun = await addDesign(m, 0, HUNT, { weapon: 2 });
+    const prey = await addDesign(m, 1, IDLE);
+    const own = await addDesign(m, 0, IDLE);
+    m.spawn(0, gun, 8, 5);
+    const victim = m.spawn(1, prey, 10, 5);
+    victim.hp = 1;
+    const mine = m.spawn(0, own, 4, 8);
+    mine.hp = 0; // a bot of its own that dies earns faction 0 nothing
+    run(m, 12);
+    const [f0, f1] = m.state.factions;
+    expect(m.unit(victim.id)).toBeUndefined();
+    expect(f0.botValueDestroyed).toBe(victim.cost);
+    expect(f1.botValueDestroyed).toBe(0);
+    expect(m.placings()).toEqual([0, 1]);
+    // Damage to bases still comes first.
+    f1.baseDamage = 1;
+    expect(m.placings()).toEqual([1, 0]);
+  });
+
   it('places count the factions strictly ahead: two drawn for first leave the next third', async () => {
     const m = world(open(20, 10), { rules: { tickCap: 3 }, sites: FOUR });
     m.unit(m.state.factions[2].baseId)!.hp = Math.floor(m.rules.base.hp / 2);
