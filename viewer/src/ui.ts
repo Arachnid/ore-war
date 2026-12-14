@@ -222,7 +222,7 @@ export class Ui {
         h('div', { class: 'legend' },
           h('span', {}, h('i', { style: `background:${css(COLOURS.ore)}` }), 'ore'),
           h('span', {}, h('i', { style: `background:${css(COLOURS.crystal)}` }), 'crystal'),
-          h('span', {}, h('i', { style: 'background:#0e1013;border-color:#cbd5e1;border-radius:50%' }), 'out of contact with its base'),
+          h('span', {}, h('i', { style: 'background:#0e1013;border-color:#cbd5e1;border-radius:50%' }), this.model.openRadio() ? 'cut off: no antenna, or no base' : 'out of contact with its base'),
           h('span', {}, h('i', { style: 'background:#ef4444;border-radius:50%' }), 'battery empty'),
           h('span', {}, 'rings: radio transmissions, in the sender’s colour'),
           h('span', {}, 'in a faction’s view (V): only its own units’ rings, and a tick beside its base towards each signal the base heard; deposits as it last saw them')));
@@ -256,16 +256,18 @@ export class Ui {
     source.addEventListener('click', () => this.showSource(u.programDesign));
     const frac = Math.max(0, u.hp / u.maxHp);
     source.className = 'source';
+    const open = this.model.openRadio();
     const stats = h('dl', {},
       h('dt', {}, 'Hull'), h('dd', {}, `${u.hp} / ${u.maxHp}`, h('div', { class: 'bar' }, h('i', { style: `width:${frac * 100}%;background:${frac > 0.6 ? '#4ade80' : frac > 0.3 ? '#facc15' : '#f87171'}` }))),
       h('dt', {}, isBase ? 'Crystal' : 'Battery'), h('dd', {}, isBase ? String(u.charge) : `${u.charge} / ${u.battery} Wt`),
       h('dt', {}, isBase ? 'Ore' : 'Carrying'), h('dd', {}, isBase ? String(u.ore) : u.ore || u.cargoCrystal ? [u.ore && `${u.ore} ore`, u.cargoCrystal && `${u.cargoCrystal} crystal`].filter(Boolean).join(', ') : 'nothing'),
       h('dt', {}, 'Position'), h('dd', {}, isBase ? `${u.x}, ${u.y}` : `${u.x}, ${u.y}, facing ${FACING[u.facing] ?? u.facing}`),
-      !isBase && h('dt', {}, 'Contact'), !isBase && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
+      // Range radio (old replays) needs a chain of bots back to base; open radio reaches it from anywhere, so there the
+      // only thing worth saying is why a bot is cut off (no antenna, or no base), and the Radio column says that.
+      !isBase && !open && h('dt', {}, 'Contact'), !isBase && !open && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
       u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
-    const open = this.model.openRadio();
     const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),
       r.dir === 'tx' ? `sent  ch${r.ch} ${hex(r.word)}${open ? '' : ` power ${r.power}`}` : `heard ch${r.ch} ${hex(r.word)} ${(r.bearing ?? -1) < 0 ? 'mixed' : COMPASS[r.bearing!]}${open ? '' : ` ${r.strength}`}`));
     for (const li of radio) li.title = open ? 'sent: channel, word. heard: channel, word, direction it came from (mixed: several senders, XORed).' : 'sent: channel, word, power. heard: channel, word, direction it came from, strength.';
@@ -279,8 +281,15 @@ export class Ui {
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },
         h('div', {}, stats),
-        h('div', {}, h('h3', {}, 'Radio'), radio.length ? h('ul', {}, ...radio) : h('div', { class: 'hint' }, 'Nothing sent or heard lately.')),
+        h('div', {}, h('h3', {}, 'Radio'), radio.length ? h('ul', {}, ...radio) : h('div', { class: 'hint' }, this.radioHint(u, open))),
         h('div', {}, h('h3', {}, 'Log'), lines.length ? h('ul', {}, ...lines) : h('div', { class: 'hint' }, 'Nothing logged lately.'))));
+  }
+
+  /** What the Radio column says when a unit has sent and heard nothing lately. With open radio a bot is cut off from
+   *  its faction only without an antenna, or once its base is gone. */
+  private radioHint(u: UnitView, open: boolean): string {
+    if (!open || u.kind === 'base' || u.linked) return 'Nothing sent or heard lately.';
+    return (u.parts?.antenna ?? 0) > 0 ? 'Its base is gone, so nothing it hears reaches its side.' : 'No antenna: it can neither send nor hear.';
   }
 
   private miniTerrain(): HTMLCanvasElement {
