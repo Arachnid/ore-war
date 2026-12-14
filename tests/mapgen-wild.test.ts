@@ -44,11 +44,12 @@ describe('asymmetric random maps', () => {
       expect(s.cutOffByTrees, where).toBeLessThanOrEqual(12);
       expect(s.nearestKept, where).toBe(true);
       for (const site of map.sites) for (let dy = -1; dy <= 1; dy++) expect(map.rows[site.y + dy].slice(site.x - 1, site.x + 2), where).toBe('...');
-      // The home package: each site has ore 1,500 and 800 and a crystal 150, all within 12 steps.
+      // The home package: each site has ore 1,500 and 800 within 12 steps, and no crystal: crystal is fought for.
       const steps = stepsFromSites(map);
       for (let i = 0; i < factions; i++) {
         const home = map.deposits.map((d, k) => ({ d, steps: steps[i][k] })).filter((x) => x.steps <= 12);
-        for (const [kind, amount] of [['ore', 1500], ['ore', 800], ['crystal', 150]] as const)
+        expect(map.deposits.filter((d, k) => d.kind === 'crystal' && steps[i][k] <= 7), `${where} site ${i} crystal at home`).toEqual([]);
+        for (const [kind, amount] of [['ore', 1500], ['ore', 800]] as const)
           expect(home.some((x) => x.d.kind === kind && x.d.amount === amount), `${where} site ${i} ${kind} ${amount}`).toBe(true);
       }
       // One or more outposts: open clearings, not bases, most with a stash of their own.
@@ -57,7 +58,9 @@ describe('asymmetric random maps', () => {
         for (let dy = -1; dy <= 1; dy++) expect(map.rows[o.y + dy].slice(o.x - 1, o.x + 2), where).toBe('...');
         expect(map.sites.some((p) => p.x === o.x && p.y === o.y), where).toBe(false);
       }
-      expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount === 600).length, where).toBeGreaterThanOrEqual(1);
+      expect(map.deposits.filter((d) => d.kind === 'ore' && d.amount === 900).length, where).toBeGreaterThanOrEqual(1);
+      // Crystal is all away from the bases, and there is some: a rich deposit between each pair of rivals.
+      expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount >= 3000).length, where).toBeGreaterThanOrEqual(1);
       // The sites are about equally far apart on foot with every tree standing.
       const g = grid(map), walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0, a.x, a.y));
       expect(spacingSpread(map.sites.map((_a, i) => map.sites.map((b) => walked[i][b.y * g.W + b.x]))), where).toBeLessThanOrEqual(0.15);
