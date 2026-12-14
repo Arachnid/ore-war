@@ -40,7 +40,7 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   $('watch').textContent = m.status === 'done' || m.status === 'failed' ? 'Play the match' : 'Watch live';
   const cut = $<HTMLAnchorElement>('cut'), replay = $<HTMLAnchorElement>('replay');
   cut.hidden = !m.commentary?.shotsUrl;
-  if (m.commentary?.shotsUrl) cut.href = ROUTES.cut(id, !!m.commentary.notesUrl);
+  if (m.commentary?.shotsUrl) cut.href = ROUTES.cut(id, !!m.commentary.notesUrl, !!m.commentary.voiceUrl);
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
   $('state').hidden = true;

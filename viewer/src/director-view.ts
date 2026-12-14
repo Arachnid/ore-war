@@ -11,6 +11,7 @@ import { Director, resolveCamera, validateShots, type DirectorState, type ShotsF
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
+import { CutVoice } from './cut-voice';
 import type { ReplayModel } from './model';
 import { CELL, type Scene } from './scene';
 import { AHEAD_SECONDS } from './sight';
@@ -75,7 +76,9 @@ export class DirectorView {
   private graphics: CutGraphics;
   private tick = () => this.frame();
 
-  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false) {
+  /** The commentators' voices, for a voiced cut played in the browser (cut-voice.ts). */
+  readonly voice: CutVoice | null;
+  constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene, readonly director: Director, readonly record = false, voiceBase: string | null = null) {
     const style = document.createElement('style');
     style.textContent = STYLE;
     document.head.append(style);
@@ -99,6 +102,10 @@ export class DirectorView {
     this.scrub.addEventListener('input', () => director.seek(Number(this.scrub.value)));
     this.label.id = 'cut-where'; this.label.className = 'mono';
     this.bar.append(this.playButton, restart, this.scrub, this.label);
+    // Voices only where someone listens: a recording gets its soundtrack from the clips afterwards.
+    const voiced = director.file.shots.some((s) => s.lines?.some((l) => l.audio));
+    this.voice = voiceBase && voiced && !record ? new CutVoice(director.file, voiceBase) : null;
+    if (this.voice) this.bar.insertBefore(this.voice.button, this.label);
     stage.append(this.card, this.caption, this.bar);
     this.notes = new CutNotes(ctl, director.file, this.caption);
     this.graphics = new CutGraphics(model, scene, stage, (id, time) => this.unitAt(id, time));
@@ -149,6 +156,7 @@ export class DirectorView {
     for (const el of [this.card, this.caption, this.bar]) el.remove();
     this.notes.destroy();
     this.graphics.destroy();
+    this.voice?.destroy();
   }
 
   /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
@@ -168,6 +176,7 @@ export class DirectorView {
     this.applied = { ms: s.ms, playing: s.playing };
     // Every frame: a callout follows its unit, and the camera may be turning.
     this.graphics.show(s, s.time);
+    this.voice?.show(s);
     publish({ done: s.done, shot: s.shot, ms: Math.round(s.ms), total: Math.round(s.total), ...(this.held ? { ready: !this.warming && !this.scene.sight.now().waiting } : {}) });
   }
 
@@ -298,7 +307,9 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
     if (!strict.ok) return refuse(message, 'This shots file cannot be played:', strict.errors, record);
     file = strict.file;
   } catch (e) { return refuse(message, 'The shots file could not be checked.', [(e as Error).message], record); }
-  const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record);
+  // `&voice=<folder>`: where a voiced cut's clips are, on this server (a path from its root).
+  const voice = params.get('voice');
+  const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record, voice && /^\/(?!\/)/.test(voice) ? voice : null);
   if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
   else if (record || params.get('play') === '1') view.start();
   return view;

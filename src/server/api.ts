@@ -125,7 +125,7 @@ export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
 /** A voiced cut's clips: `${voicePath(id)}${line.audio}`. */
 export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** The watch page playing the match's cut, with its notes when it has them. */
-export const cutPath = (id: string, notes: boolean): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}&play=1`;
+export const cutPath = (id: string, notes: boolean, voice = false): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}${voice ? `&voice=${encodeURIComponent(voicePath(id))}` : ''}&play=1`;
 
 /** Spend caps for hosted matches, in dollars: what a request without one gets, and the most one may ask for.
  *  (The Worker's vars can change them; these are its defaults and what the setup form assumes.) */

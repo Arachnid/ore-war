@@ -1,0 +1,142 @@
+// The commentators' voices in the browser (cut-voice.ts): a voiced cut played with `&voice=<folder>` plays each
+// line's clip when the director reaches it, from as far into the line as the cut is, pauses with the cut, follows
+// a seek, and keeps silent between lines; the sound button mutes it, and says when the browser refuses sound until
+// the page is pressed. A stand-in for Audio records what the page asks of it: no sound is made.
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
+import { chromium, type Browser, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { replayDigest } from '../src/commentary/digest';
+import { LINE_TIMING, titleMs, type ShotsFile } from '../src/commentary/shots';
+import { copyViewerDist } from './viewer-build';
+
+const root = join(__dirname, '..');
+let server: http.Server, browser: Browser, url: string;
+const errors: string[] = [];
+const cuts = new Map<string, string>();
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png' };
+
+/** Audio, as the page sees it: every clip made, and each thing asked of it, in order. `refuse`: play() is refused
+ *  as a browser refuses sound before the page is pressed, until `window.__allow()`. */
+const FAKE_AUDIO = `(() => {
+  window.__clips = []; window.__log = []; window.__refuse = new URLSearchParams(location.search).get('refuse') === '1';
+  window.__allow = () => { window.__refuse = false; };
+  class FakeAudio {
+    constructor() { this.src = ''; this.preload = ''; this.paused = true; this.muted = false; this.duration = 2; this._t = 0; window.__clips.push(this); }
+    get currentTime() { return this._t; }
+    set currentTime(v) { this._t = v; }
+    get name() { return this.src.split('/').pop(); }
+    play() {
+      if (window.__refuse) { window.__log.push('refused ' + this.name); const e = new Error('no'); e.name = 'NotAllowedError'; return Promise.reject(e); }
+      this.paused = false; window.__log.push('play ' + this.name + ' at ' + this._t.toFixed(2) + (this.muted ? ' muted' : '')); return Promise.resolve();
+    }
+    pause() { if (!this.paused) window.__log.push('pause ' + this.name); this.paused = true; }
+  }
+  window.Audio = FakeAudio;
+})()`;
+
+let cut: ShotsFile;
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'arena-voice-')), dist = join(dir, 'dist');
+  expect(await main(['run', join(root, 'examples/scripted.json'), '--out', dir, '--ticks', '200'], () => {})).toBe(0);
+  const replay = readFileSync(join(dir, 'match-1.replay.gz'));
+  cut = { version: 1, replay: await replayDigest(replay), author: 'hand', title: 'Voices', cast: [{ name: 'Jax', voice: 'a' }, { name: 'Ada', voice: 'b' }], shots: [
+    { from: 0, to: 99, speed: 20, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 0, text: 'One.', ms: 2000, audio: 's01-l01.mp3' }, { speaker: 1, text: 'Two.', ms: 2000, audio: 's01-l02.mp3' }] },
+    { from: 100, to: 100, speed: 0, holdMs: 1500, camera: { fit: 'map' }, narration: 'A quiet still.' },
+    { from: 120, to: 160, speed: 20, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 0, text: 'Three.', ms: 2000, audio: 's03-l01.mp3' }] },
+  ] };
+  cuts.set('voiced.json', JSON.stringify(cut));
+  copyViewerDist(dist);
+  server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
+    const c = /^\/cuts\/(.+)$/.exec(path)?.[1];
+    if (c && cuts.has(c)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(cuts.get(c)); return; }
+    const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
+    if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+    res.end(readFileSync(file));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/`;
+  browser = await chromium.launch();
+}, 120_000);
+afterAll(async () => { await browser?.close(); server?.close(); });
+
+async function open(query: string): Promise<Page> {
+  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.addInitScript(FAKE_AUDIO);
+  await page.goto(`${url}?shots=cuts/voiced.json&clock=hand${query}`);
+  await page.waitForFunction(() => (window as any).__arena?.director, undefined, { timeout: 30_000 });
+  return page;
+}
+/** Move the cut on by `ms` and let the page draw it. */
+const pass = async (page: Page, ms: number) => {
+  await page.evaluate((m) => (window as any).__arena.director.pass(m), ms);
+  await page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
+};
+const log = (page: Page): Promise<string[]> => page.evaluate(() => (window as any).__log);
+
+describe('voices in the browser', () => {
+  it('plays each line as the cut reaches it, pauses and follows a seek, and is quiet between lines', async () => {
+    const page = await open('&voice=/clips/');
+    expect(await page.textContent('#cut-sound')).toBe('Sound on');
+    // The first clips are asked for ahead, from the folder given.
+    expect(await page.evaluate(() => (window as any).__clips.map((c: { src: string }) => c.src))).toEqual(['/clips/s01-l01.mp3', '/clips/s01-l02.mp3', '/clips/s03-l01.mp3']);
+    await page.click('#cut-play');
+    await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 500);
+    expect(await log(page)).toEqual(['play s01-l01.mp3 at 0.50']);
+    // Paused with the cut, and on again from where the cut is; then kept in step as the cut moves on.
+    await page.click('#cut-play');
+    await pass(page, 0);
+    await page.click('#cut-play');
+    await pass(page, 0);
+    expect((await log(page)).slice(1)).toEqual(['pause s01-l01.mp3', 'play s01-l01.mp3 at 0.50']);
+    await page.evaluate(() => { (window as any).__clips[0].currentTime = 0.2; }); // a clip that has fallen behind
+    await pass(page, 1000);
+    expect(await page.evaluate(() => (window as any).__clips[0].currentTime)).toBeCloseTo(1.5, 1);
+    // On to the second line: the first stops.
+    await pass(page, 500 + LINE_TIMING.gapMs);
+    expect((await log(page)).slice(3)).toEqual(['pause s01-l01.mp3', 'play s01-l02.mp3 at 0.00']);
+    // A seek to the still (no lines): quiet. Then to the third shot.
+    await page.evaluate(() => { const d = (window as any).__arena.director; d.director.seek(1); d.pass(100); });
+    await pass(page, 0);
+    expect((await log(page)).slice(5)).toEqual(['pause s01-l02.mp3']);
+    await page.evaluate((ms) => { const d = (window as any).__arena.director; d.director.seek(2); d.pass(ms); }, LINE_TIMING.leadMs + 100);
+    await pass(page, 0);
+    expect((await log(page)).slice(6)).toEqual(['play s03-l01.mp3 at 0.10']);
+    // Muted: the clip goes on, silent, so that it stays in step.
+    await page.click('#cut-sound');
+    expect([await page.textContent('#cut-sound'), await page.evaluate(() => (window as any).__clips[2].muted)]).toEqual(['Sound off', true]);
+    expect(errors).toEqual([]);
+    await page.close();
+  });
+
+  it('says when the browser refuses sound, and a press on the button brings it', async () => {
+    const page = await open('&voice=/clips/&refuse=1');
+    await page.click('#cut-play');
+    await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 200);
+    await page.waitForFunction(() => document.getElementById('cut-sound')!.textContent === 'Sound off: press');
+    await pass(page, 100);
+    expect(await log(page)).toEqual(['refused s01-l01.mp3']); // asked once, not every frame
+    await page.evaluate(() => (window as any).__allow());
+    await page.click('#cut-sound');
+    expect((await log(page)).slice(1)).toEqual([expect.stringMatching(/^play s01-l01\.mp3 at 0\.[23]\d$/)]);
+    expect(await page.textContent('#cut-sound')).toBe('Sound on');
+    await page.close();
+  });
+
+  it('has no voices without a folder, nor from another site, nor in a recording', async () => {
+    for (const q of ['', '&voice=//evil.example/', '&voice=https://evil.example/', '&voice=/clips/&record=1']) {
+      const page = await open(q);
+      expect(await page.$('#cut-sound'), q).toBeNull();
+      expect(await page.evaluate(() => (window as any).__clips.length)).toBe(0);
+      await page.close();
+    }
+  });
+});
