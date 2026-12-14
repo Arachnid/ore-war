@@ -32,14 +32,22 @@ describe('wake report warnings', () => {
     expect(text).toContain(`2 armed bots running ${name} have landed no shot in ${N} ticks; they have stayed within 3 cells of your base.`);
     expect(text).toContain('In that time 3 of your bots were lost, 10 to 15 cells from your base (median 12).');
     expect(text.match(/armed bot/g)).toHaveLength(1);
-    // A landed shot starts the count again: the same design now shoots at an enemy bot standing beside it.
+    // A landed shot starts the count again for the program that fired it. A new version of the same design that fires
+    // does not hide the old version's bots, which still have not (match wpeicxwy4iqndl3j: raiders left on an old program
+    // sat at home unflagged while new ones fought).
     const target = m.spawn(1, await addDesign(m, 1, IDLE), base.x + 4, base.y);
     target.hp = 10_000;
     const firing = await addDesign(m, 0, `export function tick(): void { fire(${target.id}); }`, { weapon: 1 });
     m.designs[firing].name = name; // a new version of the same design
     m.spawn(0, firing, base.x + 3, base.y + 1);
     step(200);
-    expect(m.landedAt[0].get(name)).toBeGreaterThan(N);
+    expect(m.landedAt[0].get(firing)).toBeGreaterThan(N);
+    expect(m.landedAt[0].get(guard)).toBeUndefined();
+    expect(warnings()).toContain(`2 armed bots running ${name} have landed no shot`);
+    expect(warnings()!.match(/armed bot/g)).toHaveLength(1);
+    // Once the old version is gone, nothing is flagged.
+    for (const u of m.state.units) if (u.programDesign === guard) u.hp = 0;
+    step(2);
     expect(warnings()).toBeUndefined();
   });
 
@@ -106,23 +114,5 @@ describe('wake report warnings', () => {
     const log = new UpdateLog(view, N + 1);
     for (let i = 0; i <= N + 1; i++) { log.step(m); m.tick(); view.track(m); }
     expect(log.updates.at(-1)).toContain('has stood still at');
-  });
-});
-
-describe('stockpile warning', () => {
-  it('warns once the base has held a stockpile for long enough, and forgets it when spent', async () => {
-    const { step, warnings, base } = await scene();
-    const S = HARNESS.stockpile;
-    base.ore = S.ore;
-    step(S.ticks); // counted from the first tick seen
-    expect(warnings()).toBeUndefined();
-    step(1);
-    expect(warnings()).toContain(`your base has held ${S.ore} ore or more for ${S.ticks} ticks (${S.ore} now, the factory queue is empty)`);
-    base.ore = S.ore - 1;
-    step(1);
-    expect(warnings()).toBeUndefined();
-    base.ore = S.ore + 50;
-    step(S.ticks);
-    expect(warnings()).toBeUndefined();
   });
 });

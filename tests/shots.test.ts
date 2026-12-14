@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, cutMs, playMs, resolveCamera, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -461,5 +461,39 @@ describe('graphics on a shot', () => {
     expect(on).toMatchObject({ card: { faction: 1 }, quote: { text: 'I will win.' }, hud: false });
     expect(on.callouts).toHaveLength(2);
     expect(d.at(d.starts[1] + 10)).toMatchObject({ card: null, quote: null, callouts: [], hud: true });
+  });
+});
+
+describe('slowing a shot to fill its time', () => {
+  const cast = [{ name: 'Jax' }];
+  const talk = (ms: number, over: Partial<Shot> = {}): Shot => shot({ from: 0, to: 99, speed: 50, narration: 'x'.repeat(390), lines: [{ speaker: 0, text: 'Go!', ms }], ...over });
+  // Talk is 300 + ms + 400; the ticks take 2 s at 50 a second.
+  it('plays at its own speed when the ticks fill the shot', () => {
+    expect(playSpeed(talk(1000))).toBe(50);
+    expect(playSpeed(shot({ narration: '' }))).toBe(50);
+    expect(playSpeed(shot({ speed: 0, holdMs: 3000 }))).toBe(0);
+  });
+  it('a shot with lines is timed by them, not by its narration, which it does not show', () => {
+    expect(shotMs(talk(1000))).toBe(2000);
+    expect(shotMs(shot({ narration: 'x'.repeat(100) }))).toBe(100 * MS_PER_CHARACTER);
+  });
+  it('slows a little to fill lines that run long, and no further than SLOW_MAX', () => {
+    expect(playSpeed(talk(1800))).toBeCloseTo(40, 9); // 2.5 s of talk over 2 s of ticks
+    expect(playSpeed(talk(5000))).toBeCloseTo(50 / SLOW_MAX, 9); // 5.7 s: as slow as it goes, then the last frame waits
+    // A hold is kept: only the time beyond the ticks and the hold is filled.
+    expect(playSpeed(talk(2300, { holdMs: 500 }))).toBeCloseTo(40, 9);
+    // Narration on a shot without lines slows it too.
+    expect(playSpeed(shot({ narration: 'x'.repeat(50) }))).toBeCloseTo(40, 9);
+    expect(shotMs(talk(1800))).toBe(2500); // and the shot is no longer for it
+  });
+  it('the director plays the slowed shot to its last tick at the end of its time, or holds the rest', () => {
+    const d = new Director(good(file([talk(1800)], { title: '', cast })).file);
+    expect(d.at(0)).toMatchObject({ tick: 0, speed: 40, moving: true });
+    expect(d.at(1250)).toMatchObject({ tick: 50, moving: true });
+    expect(d.at(2499).tick).toBe(99);
+    const long = new Director(good(file([talk(5000)], { title: '', cast })).file), slowest = 50 / SLOW_MAX;
+    expect(long.at(0).speed).toBeCloseTo(slowest, 9);
+    expect(long.at(2999)).toMatchObject({ tick: 99, moving: false }); // 3 s of ticks at two thirds speed
+    expect(long.at(5000)).toMatchObject({ tick: 99, moving: false, shot: 0 });
   });
 });

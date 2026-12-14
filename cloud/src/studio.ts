@@ -8,7 +8,7 @@
 // A line's text is a model's: it goes to the speech service as text, and its clip's name is made here.
 import { DurableObject } from 'cloudflare:workers';
 import type { ShotsFile } from '../../src/commentary/shots';
-import { clipName, mp3Ms, stretch } from '../../src/commentary/speech';
+import { clipName, mp3Ms } from '../../src/commentary/speech';
 import type { Env } from './env';
 
 /** The speech model, and what it costs: about this many dollars a character (list price, through Unified Billing). */
@@ -99,12 +99,12 @@ export function linesOf(file: ShotsFile): [number, number, string, string][] {
   return out;
 }
 
-/** The cut with every line given its clip and length, and moving shots slowed to fit what is said over them. */
+/** The cut with every line given its clip and length. (A shot whose lines run long is slowed as it plays: shots.ts playSpeed.) */
 export function voicedFile(file: ShotsFile, voiced: Production['voiced']): ShotsFile {
   const ms = new Map(voiced.map(([s, l, m]) => [`${s}:${l}`, m]));
-  return { ...file, shots: file.shots.map((shot, i) => !shot.lines?.length ? shot : stretch({
+  return { ...file, shots: file.shots.map((shot, i) => !shot.lines?.length ? shot : {
     ...shot, lines: shot.lines.map((l, j) => ({ ...l, ms: ms.get(`${i}:${j}`)!, audio: clipName(i, j) })),
-  })) };
+  }) };
 }
 
 /**

@@ -71,6 +71,10 @@ beforeAll(async () => {
   // The recording is given notes too (&notes=): a notes file for this replay, with nothing in it.
   cuts.set('none.json', JSON.stringify({ version: 1, replay: digest, author: 'hand', summary: '', notes: [] }));
   cuts.set('wait.json', JSON.stringify({ ...head, title: 'Wait for it', shots: [{ from: 300, to: 300, speed: 0, camera: { fit: 'map' }, view: 1, narration: 'As blue knew it.' }] }));
+  cuts.set('eyes.json', JSON.stringify({ ...head, title: '', shots: [
+    { from: 200, to: 289, speed: 60, camera: { fit: 'map' }, view: 1, narration: 'Through blue\'s eyes.' },
+    still(290, { fit: 'map' }, 'And the truth.'),
+  ] }));
   cuts.set('other.json', JSON.stringify({ ...mainCut, replay: 'cd'.repeat(32) }));
   cuts.set('bad.json', JSON.stringify({ ...mainCut, shots: [{ ...mainCut.shots[0], to: 5000, narration: 'x'.repeat(500) }, { ...mainCut.shots[1], view: 9, camera: { zoom: 2 } }] }));
   cuts.set('past.json', JSON.stringify({ ...mainCut, shots: [{ ...mainCut.shots[0], to: 5000 }, { ...mainCut.shots[1], view: 9 }] }));
@@ -282,7 +286,7 @@ describe('viewer, director', () => {
     expect(await page.locator('#cut-where').innerText()).toBe(`shot 2 / 3 · ${clock(at.starts[1])} / ${clock(total)}`);
     // The unit is chosen and its inspector open, for the Timeline view; the Commentary view keeps them off the map.
     expect(await page.locator('#inspector').isVisible()).toBe(false);
-    expect(await page.locator('#panel').textContent()).toContain(`#${mover.id}`);
+    expect(await page.locator('#panel h2').getAttribute('data-unit')).toBe(String(mover.id));
     await scrubTo(2);
     await frames();
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, camera: c.state.camera })'))
@@ -343,6 +347,36 @@ describe('viewer, director', () => {
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: true, shot: 0, ms: 4000, total: 4000 });
     expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
   });
+
+  it('a recording draws a faction\'s own view of every frame of a shot seen through its eyes, and says whose it is', async () => {
+    await page.goto(`${url}?shots=cuts/eyes.json&record=wait&clock=hand`);
+    await settled();
+    await page.waitForFunction(() => (window as any).__cut.ready === true);
+    await page.evaluate(() => (window as any).__cutStart());
+    await until('d.director.playing');
+    // Frame by frame, as the video renderer steps it (src/commentary/render.ts): pass a frame's time, let it be
+    // drawn, wait for the view to settle and draw again if it had to. Each frame must then be blue's view of its own tick.
+    const seen = await page.evaluate(`(async () => {
+      const a = window.__arena, d = a.director, out = [];
+      const frame = () => new Promise((ok) => requestAnimationFrame(ok));
+      while (d.director.state.shot === 0 && !window.__cut.done) {
+        d.pass(1000 / 30);
+        await frame();
+        if (await d.settle()) await frame();
+        const s = d.director.state, m = a.scene.drawn();
+        out.push({ shot: s.shot, want: s.tick, tick: m.tick, view: m.view, lag: m.lag, waiting: m.waiting, fog: m.fog, eyes: document.getElementById('cut-eyes').hidden ? null : document.getElementById('cut-eyes').querySelector('.who').textContent });
+      }
+      return out;
+    })()`) as { shot: number; want: number; tick: number; view: number; lag: number; waiting: boolean; fog: boolean; eyes: string | null }[];
+    const blue = seen.filter((f) => f.shot === 0);
+    expect(blue.length).toBeGreaterThan(30);
+    for (const f of blue) expect(f).toEqual({ shot: 0, want: f.want, tick: f.want, view: 1, lag: 0, waiting: false, fog: true, eyes: `As ${model.factions[1].name} saw it` });
+    expect(new Set(blue.map((f) => f.want)).size).toBeGreaterThan(30);
+    // The truth again: no badge.
+    await until('d.director.state.shot === 1 || (d.pass(100), false)');
+    await frames();
+    expect(await page.locator('#cut-eyes').isVisible()).toBe(false);
+  }, 120_000);
 
   it('puts the camera at a shot\'s angle, turns it through the shot, and fits a region as seen from there', async () => {
     await page.goto(`${url}?shots=cuts/angles.json`);

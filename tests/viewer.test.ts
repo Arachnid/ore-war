@@ -9,6 +9,7 @@ import { PNG } from 'pngjs';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main, serveViewer } from '../src/cli';
 import { viewerDist } from './viewer-build';
+import { PALETTES } from '../viewer/src/biomes';
 
 const root = join(__dirname, '..');
 let server: Server, browser: Browser, page: Page, url: string;
@@ -38,6 +39,7 @@ describe('viewer', () => {
     expect(await page.locator('#factions .faction').count()).toBe(4);
     expect(await page.locator('#factions').innerText()).toMatch(/red[\s\S]*blue[\s\S]*amber[\s\S]*green/);
     expect(await page.locator('#factions .faction .kills').first().innerText()).toMatch(/^kills\s*0 · 0 ore$/);
+    expect(await page.locator('#factions .faction .model').count()).toBe(0); // no model ids beside the names
     expect(await page.locator('#tick').innerText()).toMatch(/^0\s*\/\s*599$/);
   });
 
@@ -51,11 +53,14 @@ describe('viewer', () => {
     const target = await page.evaluate(() => {
       const a = (window as any).__arena;
       const u = a.model.units(300).find((x: any) => x.kind === 'bot');
-      return { ...a.scene.screenOf(u.x, u.y), id: u.id, design: u.design };
+      return { ...a.scene.screenOf(u.x, u.y), id: u.id, design: u.design, name: `${a.model.factions[u.faction].name}'s ${a.model.botName(u.id)}` };
     });
     await page.mouse.click(target.x, target.y);
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
-    await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
+    // By its side and spectator name; the id only in the tooltip.
+    await expect.poll(() => page.locator('#panel h2').innerText(), { timeout: 30_000 }).toContain(target.name);
+    expect(await page.locator('#panel h2').getAttribute('title')).toBe(`#${target.id}`);
+    expect(await page.locator('#panel').innerText()).not.toContain(`#${target.id}`);
     expect(await page.locator('#panel').innerText()).toContain(target.design);
     expect(await page.locator('#panel').innerText()).not.toMatch(/Contact|linked to its base/); // open radio reaches anywhere
     mkdirSync(join(root, 'out'), { recursive: true });
@@ -169,8 +174,9 @@ describe('viewer', () => {
     await page.waitForSelector('#inspector .vars tr');
     await page.waitForSelector('#inspector .hex .row');
     const text = await page.locator('#inspector').innerText();
-    expect(text).toContain(`#${id}`);
-    expect(text).toContain(await page.evaluate((u) => (window as any).__arena.model.botName(u), id)); // and its spectator name
+    expect(text).not.toContain(`#${id}`);
+    expect(await page.locator('#inspector h2').getAttribute('title')).toBe(`#${id}`);
+    expect(text).toContain(await page.evaluate((u) => (window as any).__arena.model.botName(u), id)); // by its spectator name
     expect(text).toMatch(/Program source/);
     expect(text).toMatch(/byte(s)? changed since the tick before/);
     expect(await page.locator('#inspector .pages button').count()).toBe(64);
@@ -195,13 +201,22 @@ describe('viewer', () => {
       a.controller.goTo(e.frame); a.controller.select(e.id);
       return e.id as number;
     });
-    await page.waitForFunction((w) => document.querySelector('#inspector h2')?.textContent?.includes(`Wreck of`) && document.querySelector('#inspector h2')!.textContent!.includes(`#${w}`), wreck);
+    await page.waitForFunction((w) => document.querySelector('#inspector h2')?.textContent?.includes(`Wreck of`) && document.querySelector('#inspector h2')!.getAttribute('title') === `#${w}`, wreck);
     await page.waitForSelector('#inspector .hex .row');
     // the whole replay checks out against its hashes
     await page.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
+    expect(await page.locator('#resim').isVisible()).toBe(false); // a check that passes is not news to spectators
     await page.screenshot({ path: join(root, 'out/viewer-inspector.png') });
     await page.keyboard.press('i');
     await page.locator('#inspector').waitFor({ state: 'hidden' }); // the page follows on its next frame
+  });
+
+  it('shows the re-simulation check that passed with ?debug', async () => {
+    const p = await browser.newPage();
+    await p.goto(`${url}?debug`);
+    await p.waitForFunction(() => /matches the recording/.test(document.getElementById('resim')!.textContent ?? ''), null, { timeout: 30_000 });
+    expect(await p.locator('#resim').isVisible()).toBe(true);
+    await p.close();
   });
 
   it('a link can open at a tick with a unit selected', async () => {
@@ -209,7 +224,7 @@ describe('viewer', () => {
     await page.goto(`${url}?t=450&select=${id}`);
     await page.waitForFunction(() => (window as any).__arena?.ready === true);
     expect(await tick()).toBe(450);
-    expect(await page.locator('#panel').innerText()).toContain(`#${id}`);
+    expect(await page.locator('#panel h2').getAttribute('data-unit')).toBe(String(id));
   });
 
   it('marks events on the timeline, filters them, and a click on a mark goes there', async () => {
@@ -303,11 +318,11 @@ describe('viewer', () => {
     expect(note).toMatch(/As red knew it/);
     await page.screenshot({ path: join(root, 'out/viewer-faction-view.png') });
 
-    // The buttons and the key do the same, and leave the agent panel alone.
-    await page.locator('#views button[data-view="1"]').click();
+    // The view list and the key do the same, and leave the agent panel alone.
+    await page.selectOption('#view', '1');
     expect(await arena(`return a.controller.state.view;`)).toBe(1);
     await settled();
-    expect(await page.locator('#views button.on').innerText()).toMatch(/blue/);
+    expect(await page.locator('#view').evaluate((e: HTMLSelectElement) => e.selectedOptions[0].textContent)).toMatch(/blue/);
     expect(await page.locator('#viewnote').innerText()).toMatch(/As blue knew it/);
     expect((await arena<any>(`return a.scene.drawn();`)).units).not.toEqual(d.units);
     await page.keyboard.press('v');
@@ -318,7 +333,7 @@ describe('viewer', () => {
     await page.waitForFunction(() => (window as any).__arena.controller.state.tick > 330);
     await arena(`a.controller.pause(); a.controller.setSpeed(1);`);
     await settled();
-    await page.locator('#views button[data-view="truth"]').click();
+    await page.selectOption('#view', 'truth');
     await settled();
     d = await arena<any>(`return a.scene.drawn();`);
     expect(d).toMatchObject({ view: 'truth', fog: false, hiddenUnits: [], ghosts: [] });
@@ -377,6 +392,22 @@ describe('viewer', () => {
     expect(zoomed.x).toBeCloseTo(held.x, 2);
     expect(zoomed.y).toBeCloseTo(held.y, 2);
     await arena(`a.controller.setCamera(a.model.map.width / 2, a.model.map.height / 2, a.scene.fitZoom());`);
+  });
+
+  it('draws the minimap in the map\'s biome colours, as the 3D map has them', async () => {
+    await arena(`a.controller.pause(); a.controller.setView('truth'); a.controller.select(null);`);
+    await page.waitForTimeout(100);
+    // A rock cell in the middle of rock: all cap. A water cell in the middle of water: deep.
+    const got = await arena<{ biome: string | undefined; rock: number[] | null; water: number[] | null }>(`
+      const m = a.model.map, s = Math.min(176 / m.width, 178 / m.height), g = document.getElementById('minimap').getContext('2d');
+      const inner = (t) => { for (let y = 2; y < m.height - 2; y++) for (let x = 2; x < m.width - 2; x++) if ([[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, -1], [1, -1], [-1, 1]].every(([dx, dy]) => m.rows[y + dy][x + dx] === t)) return [x, y]; return null; };
+      const px = (c) => c && [...g.getImageData(Math.floor((c[0] + 0.5) * s), Math.floor((c[1] + 0.5) * s), 1, 1).data.slice(0, 3)];
+      return { biome: m.biome, rock: px(inner('#')), water: px(inner('~')) };`);
+    const look = PALETTES[(got.biome ?? 'meadow') as keyof typeof PALETTES] ?? PALETTES.meadow;
+    const rgb = (c: number) => [c >> 16, (c >> 8) & 255, c & 255];
+    expect(got.rock ?? got.water).not.toBeNull(); // the test map has rock or water to look at
+    if (got.rock) expect(got.rock).toEqual(rgb(look.cap));
+    if (got.water) expect(got.water).toEqual(rgb(look.deep));
   });
 
   it('the camera turns and tilts: by link, by the right button, by keys; and what it shows follows', async () => {

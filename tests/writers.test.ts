@@ -50,7 +50,8 @@ describe("the writers' room", () => {
     expect(p).toContain('0. Jax: caller\n1. Ada: analyst');
     expect(p).toContain('Shot 1 (the cold open): ticks 470 to 500 (0:47 to 0:50) at 10 a second, 3.1 s on screen. Close on (5,5).');
     expect(p).toContain('Shot 2: ticks 0 to 199 (0:00 to 0:19) at 100 a second, 2.0 s on screen. The whole map.\n    Notes known by now: 1.');
-    expect(p).toContain('Shot 3: ticks 200 to 260 (0:20 to 0:26) at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen as faction 1 saw it.');
+    expect(p).toContain('Shot 3: ticks 200 to 260 (0:20 to 0:26) at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen through faction 1\'s eyes (fog of war).');
+    expect(p).toMatch(/The map is drawn as .* saw it, and labelled so: dark where it had never looked/);
     expect(p).toContain('Notes known by now: 1, 2.');
     expect(p).toContain('[2] tick 200-260, combat, seen: Blue raid fails');
     expect(p).not.toContain('Red wins at tick 500.'); // the summary gives the result away

@@ -2,7 +2,8 @@
 import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
-import { artifactsSnapshot, bootBox, boxFetch, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { AGENT_VERSION } from '../../src/harness/releases';
+import { BASELINE_VERSION, artifactsSnapshot, bootBox, playerState, boxFetch, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -130,23 +131,26 @@ describe('dev boxes', () => {
       get: async () => { if (!exists) throw new Error('not found'); return fakeRepo(files); },
       create: async (name) => { created.push(name); exists = true; },
     };
-    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return { first: true }; }, release: async (m: string, played: boolean) => { released.push(`${n} ${m} ${played}`); } }) } as unknown as DurableObjectNamespace;
+    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return booted.length === 1 ? { first: true } : { first: false, seen: 3 }; }, release: async (m: string, played: boolean) => { released.push(`${n} ${m} ${played}`); } }) } as unknown as DurableObjectNamespace;
     const deleted: string[] = [];
     const REPLAYS = { delete: async (k: string) => { deleted.push(k); } } as unknown as R2Bucket;
     const box = await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
     // A new repository: the box forgets any earlier player of that name, and its old saved disk goes.
-    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99, fresh: true }]);
+    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99, version: AGENT_VERSION, fresh: true }]);
     expect(deleted).toEqual(['devbox/anthropic-claude-haiku-5-5/home.tgz']);
     // The repository is there now: the next match is an ordinary one.
-    await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm2', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
+    const again = await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm2', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(booted[1]).not.toHaveProperty('fresh');
+    // A returning player: the newest release it has seen goes to the runner, which gives it an update turn if behind.
+    expect(again).toMatchObject({ first: false, seen: 3 });
     expect(deleted).toHaveLength(1);
     expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
     expect(box.repo).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/repo');
     expect(box.branch).toBe('match/m1');
     // A new player: it gets a setup turn, and the runner reads what it made at the head of the branch.
     expect(box.first).toBe(true);
+    expect(box).not.toHaveProperty('seen');
     expect(box.head).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/head');
     // The setup is the commit the match's branch starts from, and each design says where in it it came from.
     expect(box.commit).toBe(C1);
@@ -193,5 +197,14 @@ describe('a match with dev-box players', () => {
     const f = { adapter: 'devbox', model: 'anthropic/claude-haiku-5.5' };
     const r = await stub.start({ id: 'mirror', created: Date.now(), public: false, rateable: false, request: { map: 'faultline', seed: 1, factions: [{ name: 'a', ...f }, { name: 'b', ...f }] } });
     expect(r).toMatchObject({ ok: false, status: 400, error: expect.stringMatching(/only one faction/) });
+  });
+});
+
+describe('what a box remembers of its player', () => {
+  it('is new until it has played, and then answers the newest release it has seen, the baseline if none was kept', () => {
+    expect(playerState({})).toEqual({ first: true });
+    expect(playerState({ usage: { calls: 1 } })).toEqual({ first: false, seen: BASELINE_VERSION });
+    expect(playerState({ played: true })).toEqual({ first: false, seen: BASELINE_VERSION });
+    expect(playerState({ played: true, seen: AGENT_VERSION })).toEqual({ first: false, seen: AGENT_VERSION });
   });
 });

@@ -87,8 +87,10 @@ export class Previewer {
       const d = (window as unknown as { __arena: { director: { director: { seekMs(ms: number): void } } } }).__arena.director.director;
       d.seekMs(at);
     }, ms);
-    // Drawn, with any faction's view of that moment worked out (or five seconds, whichever is first).
-    await this.page.waitForFunction('(() => { const a = window.__arena; return !a.scene.sight.now().waiting; })()', undefined, { timeout: 5_000, polling: 50 }).catch(() => {});
+    // Drawn, with any faction's view of that moment worked out (or five seconds, whichever is first): a frame first,
+    // so the director has put the viewer on the moment before the view is asked about.
+    await this.page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => ok())));
+    await this.page.waitForFunction('window.__arena.director.viewSettled()', undefined, { timeout: 5_000, polling: 50 }).catch(() => {});
     await this.page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
     return new Uint8Array(await this.page.screenshot(type === 'jpeg' ? { type, quality: 82 } : { type }));
   }
