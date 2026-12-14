@@ -143,7 +143,9 @@ export type Command =
   | { t: 'reflash'; faction: number; unitId: number; designId: number; message?: number[]; firmware?: number }
   /** The base touch-sends a docked bot these bytes: read the next time the bot's program runs. */
   | { t: 'touch'; faction: number; unitId: number; message: number[] }
-  | { t: 'scrap'; faction: number; unitId: number };
+  | { t: 'scrap'; faction: number; unitId: number }
+  /** The faction resigns: its base falls at the end of the next tick, as if destroyed. */
+  | { t: 'concede'; faction: number };
 export interface CommandResult { ok: boolean; error?: string }
 
 /** What a faction's linked bots' shots at units came to, by design, since its agent last read it (see Match.combat). */

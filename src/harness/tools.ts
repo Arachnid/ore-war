@@ -43,7 +43,7 @@ interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** A pr
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
-const ONE_SHOT_HIDES = new Set(['send_dm']);
+const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
@@ -580,6 +580,18 @@ export class ToolExecutor {
           if (typeof a.text !== 'string' || !a.text) return err('text must be a non-empty string');
           this.dms.push({ to, text: a.text.slice(0, HARNESS.dmChars) });
           return ok(`message to ${fs[to].name} will arrive at their next wake-up`);
+        },
+      },
+      {
+        matchOnly: true,
+        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }, ['confirm']) },
+        run: (a) => {
+          if (a.confirm !== 'concede') return err('to resign, call concede with confirm: "concede"');
+          const { faction } = this.link!;
+          const refused = this.send({ t: 'concede', faction });
+          if (refused) return refused;
+          this.ended = true;
+          return ok('you have conceded: your base falls at the end of the next tick. Your turn is over.');
         },
       },
       {

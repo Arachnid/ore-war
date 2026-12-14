@@ -153,10 +153,10 @@ describe('one-shot: what the agent is told', () => {
     expect(p).toContain('# One-shot play');
     expect(p).toContain('This wake-up is the only one you get.');
     expect(p).toContain('In your one wake-up you have 6 tool calls and about 10000 output tokens');
-    expect(p).not.toContain('send_dm, end_turn');
+    expect(p).not.toContain('send_dm, concede, end_turn');
     expect(p).not.toContain('The whole match is one conversation');
     expect(q).toContain('end_turn takes next_wake');
-    expect(q).toContain('send_dm, end_turn');
+    expect(q).toContain('send_dm, concede, end_turn');
     expect(q).toContain('The whole match is one conversation');
     expect(q).not.toContain('one-shot');
     expect(q).not.toContain('One-shot');
@@ -177,11 +177,11 @@ describe('one-shot: what the agent is told', () => {
     expect(observe(m, new FactionView(0), lib, { image: false }).text).toContain('Next wake-up in 100 ticks. ===');
   });
 
-  it('send_dm is neither listed nor run in a one-shot match, and is both in an ordinary one', async () => {
+  it('send_dm and concede are neither listed nor run in a one-shot match, and is both in an ordinary one', async () => {
     const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
     const lib = await Library.withExamples();
     const one = new ToolExecutor(lib, { match: m, faction: 0, oneShot: true }), usual = new ToolExecutor(lib, { match: m, faction: 0 });
-    expect(one.defs().map((d) => d.name)).toEqual(usual.defs().map((d) => d.name).filter((n) => n !== 'send_dm'));
+    expect(one.defs().map((d) => d.name)).toEqual(usual.defs().map((d) => d.name).filter((n) => n !== 'send_dm' && n !== 'concede'));
     expect((await one.call('send_dm', { to: 1, text: 'x' })).isError).toBe(true);
     expect(one.dms).toEqual([]);
     expect((await usual.call('send_dm', { to: 1, text: 'x' })).isError).toBeUndefined();
