@@ -16,7 +16,11 @@ import { whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, r
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
-import { mapsIndex, rootLinks } from '../viewer/vite.config';
+import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
+import { partRows } from '../viewer/src/app/parts';
+import { blocks } from '../viewer/src/app/rulebook';
+import { gameRules } from '../src/harness/prompt';
+import { PART_NAMES, RULES } from '../src/config';
 import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
@@ -620,6 +624,38 @@ describe('what a side is called', () => {
     expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
     // Two sides that would share a name keep their own.
     expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
+  });
+});
+
+describe('how it works and the rulebook', () => {
+  it('publishes the rules every player reads, word for word, and the example miner', () => {
+    const file = JSON.parse(rulesFile()) as { rules: string; example: { name: string; source: string; parts: Record<string, number> } };
+    expect(file.rules).toContain(gameRules(RULES));
+    expect(file.rules.startsWith('The last faction with a base standing wins.')).toBe(true);
+    expect(file.example.name).toBe('miner');
+    expect(file.example.source).toContain('export function tick(): void');
+  });
+
+  it('lists every part with the levels a new design can have, ore by level and crystal for the top', () => {
+    const rows = partRows();
+    expect(rows.map((r) => r.name)).toEqual(PART_NAMES);
+    const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+    expect(by.weapon).toMatchObject({ levels: 'range 2, 5 dmg · range 3, 5 dmg · range 3, 12 dmg', ore: '35 · 60 · 70', crystal: '50' });
+    expect(by.antenna).toMatchObject({ levels: 'the whole map', ore: '10', crystal: '–' });
+    expect(by.hitch.levels).toBe('one level');
+    expect(by.drive.levels).toBe('a step per 3 ticks · a step per 2 ticks · a step a tick');
+    expect(by.battery.levels).toBe('600 Wt · 1500 Wt · 3000 Wt');
+    expect(rows.every((r) => r.role)).toBe(true);
+  });
+
+  it('reads the rulebook into headings, lists, code and runs of API lines', () => {
+    const md = 'Intro `x`.\n\n# The world\n\n- one\n- two\nBot API:\nselfId(): i32  // id\nhp(): i32  // hp\n```ts\nlet a = 1;\n```';
+    expect(blocks(md)).toEqual([
+      { kind: 'p', text: 'Intro `x`.' }, { kind: 'h2', text: 'The world' }, { kind: 'ul', items: ['one', 'two'] },
+      { kind: 'p', text: 'Bot API:' }, { kind: 'pre', text: 'selfId(): i32  // id\nhp(): i32  // hp' }, { kind: 'pre', text: 'let a = 1;' },
+    ]);
+    const real = blocks(gameRules(RULES));
+    expect(real.filter((b) => b.kind === 'h2').map((b) => (b as { text: string }).text)).toContain('Radio');
   });
 });
 
