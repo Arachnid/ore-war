@@ -1,0 +1,20 @@
+# The render service: makes the shareable video of a hosted match's cut (src/server/render-service.ts), in its
+# own Container (cloud/src/renderer.ts). Chromium and its libraries come with Playwright's image, at the version
+# the lock file names; ffmpeg from the distribution. The viewer is built into the image.
+#   docker build -f Dockerfile.render -t ore-war-render .
+FROM mcr.microsoft.com/playwright:v1.63.0-noble
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+WORKDIR /app
+COPY package.json package-lock.json ./
+# Development dependencies too: Vite builds the viewer, tsx runs the service. The browsers are the image's own.
+RUN PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci --ignore-scripts --no-audit --no-fund && npm cache clean --force
+COPY tsconfig.json ./
+COPY src ./src
+COPY maps ./maps
+COPY viewer ./viewer
+RUN npx vite build viewer --logLevel warn
+ENV NODE_ENV=production PORT=8080 HOST=0.0.0.0 ORE_WAR_VIEWER_DIST=/app/viewer/dist ORE_WAR_SITE=http://site.internal
+# Playwright's image has this unprivileged user. Videos are made under /tmp and deleted with the Container.
+USER pwuser
+EXPOSE 8080
+CMD ["node", "node_modules/tsx/dist/cli.mjs", "src/server/render-main.ts"]

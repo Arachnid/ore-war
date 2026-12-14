@@ -21,6 +21,8 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   JOBS: DurableObjectNamespace<CommentaryJob>;
   /** Voicing a commentary's lines, one object per match (studio.ts). */
   STUDIO: DurableObjectNamespace<Studio>;
+  /** The render service's Container, one per video being made (renderer.ts; a fake in tests). */
+  RENDERER: DurableObjectNamespace;
   ASSETS?: Fetcher;
 
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */

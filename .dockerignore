@@ -1,4 +1,4 @@
-# The images take package files, src/ and maps/ only, and the dev box image its own files (cloud/devbox).
+# The images take package files, src/ and maps/ only, the dev box image its own files (cloud/devbox), and the render image the viewer.
 *
 !package.json
 !package-lock.json
@@ -6,3 +6,7 @@
 !src
 !maps
 !cloud/devbox
+# The render image builds the viewer (Dockerfile.render).
+!viewer
+viewer/dist
+viewer/node_modules

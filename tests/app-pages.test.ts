@@ -198,7 +198,8 @@ describe('a match report', () => {
   it('shows the result, the rating changes and the commentary with links into the viewer', async () => {
     const id = fakeId(107);
     api.matches[0].rated = true;
-    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`,
+      production: 'done', voiceUrl: `/api/matches/${id}/voice/`, video: 'done', videoUrl: `/api/matches/${id}/video` };
     api.pageSize = 24;
     await page.goto(`${api.url}/`);
     await page.locator('#results a').first().click();
@@ -210,6 +211,8 @@ describe('a match report', () => {
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
     expect(await page.locator('#watch').getAttribute('href')).toBe(`/m/${id}`);
     expect(await page.locator('#cut').getAttribute('href')).toContain(`/m/${id}?shots=`);
+    expect(await page.locator('#cut').getAttribute('href')).toContain(`&voice=${encodeURIComponent(`/api/matches/${id}/voice/`)}`);
+    expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
     expect(await page.locator('#notes .tick').allInnerTexts()).toEqual(['500', '1,600', '4,250']);
@@ -250,6 +253,7 @@ describe('a match report', () => {
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
     expect(await page.locator('#cut').isHidden()).toBe(true);
+    expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/match?id=${fakeId(104)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#headline').innerText()).toBe('Failed');

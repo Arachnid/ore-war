@@ -15,6 +15,20 @@ import type { Env } from './env';
 export const SPEECH = { model: 'elevenlabs/eleven-v3', usdPerChar: 0.0001, format: 'mp3_44100_128' } as const;
 /** Lines spoken in one alarm, and tries at one line before the voicing is given up. */
 const BATCH = 4, TRIES = 3, RETRY_MS = 15_000;
+/** The longest a render may take before the Container is destroyed regardless, and how often it is asked how it goes. */
+export const RENDER_LIFE_S = 90 * 60;
+const RENDER_POLL_MS = 20_000;
+/** The video's size: what the render service is asked for. */
+export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
+export const rendererName = (id: string): string => `render:${id}`;
+export const videoKeyOf = (id: string, stamp: number): string => `video/${id}/${stamp}.mp4`;
+/** What the studio needs of a renderer (renderer.ts; a fake one in tests). */
+export interface RenderTarget {
+  boot(): Promise<void>;
+  halt(): Promise<void>;
+  fetch(request: Request): Promise<Response>;
+}
+
 /** Clips: R2 keys under this, and their names on the API. */
 export const voicePrefixOf = (id: string, stamp: number): string => `voice/${id}/${stamp}`;
 export const CLIP = /^s\d{2}-l\d{2}\.mp3$/;
@@ -54,7 +68,12 @@ export interface Production {
   id: string;
   /** The shots file being voiced, and the stamp of this voicing (its clips' folder and its file's key). */
   shotsKey: string; stamp: number;
-  state: 'voicing' | 'done' | 'failed';
+  /** Voicing, then making the video; `done` or `failed` is the voicing's outcome once the video is over too. */
+  state: 'voicing' | 'rendering' | 'done' | 'failed';
+  /** The voicing's outcome while the video is made, and the video's own. */
+  voicing?: 'done' | 'failed' | 'none';
+  video?: 'rendering' | 'done' | 'failed';
+  renderBy?: number;
   /** Lines voiced so far, in cut order: [shot, line, ms]. */
   voiced: [number, number, number][];
   characters: number; tries: number; error: string | null;
@@ -131,6 +150,7 @@ export async function produce(env: Pick<Env, 'STUDIO'>, id: string, shotsKey: st
 export class Studio extends DurableObject<Env> {
   private p: Production | undefined;
   private readonly speak: Speak;
+  private renderer(): RenderTarget { return this.env.RENDERER.get(this.env.RENDERER.idFromName(rendererName(this.p!.id))) as unknown as RenderTarget; }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -145,11 +165,13 @@ export class Studio extends DurableObject<Env> {
     if (this.p?.shotsKey === shotsKey && this.p.state !== 'failed') return { lines: -1 };
     const object = await this.env.REPLAYS.get(shotsKey);
     const file = object ? await object.json<ShotsFile>() : null;
-    const lines = file?.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0) ?? 0;
-    if (!lines) return { lines: 0 };
+    if (!file) return { lines: 0 };
+    const lines = file.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0);
+    if (this.p?.state === 'rendering') await this.stopRender();
     this.p = { id, shotsKey, stamp: Date.now(), state: 'voicing', voiced: [], characters: 0, tries: 0, error: null };
     await this.ctx.storage.put('p', this.p);
-    await this.env.DB.prepare(`UPDATE matches SET production = 'voicing', production_error = NULL WHERE id = ? AND shots_key = ?`).bind(id, shotsKey).run();
+    if (lines) await this.env.DB.prepare(`UPDATE matches SET production = 'voicing', production_error = NULL WHERE id = ? AND shots_key = ?`).bind(id, shotsKey).run();
+    else this.p.voicing = 'none'; // nothing to say: straight to the video
     await this.ctx.storage.setAlarm(Date.now());
     return { lines };
   }
@@ -159,10 +181,76 @@ export class Studio extends DurableObject<Env> {
 
   async alarm(): Promise<void> {
     const p = this.p;
-    if (!p || p.state !== 'voicing') return;
-    const next = await voiceStep(this.env, p, this.speak);
+    if (!p) return;
+    if (p.state === 'rendering') return this.pollRender();
+    if (p.state !== 'voicing') return;
+    if (p.voicing !== 'none') {
+      const next = await voiceStep(this.env, p, this.speak);
+      await this.ctx.storage.put('p', p);
+      if (next === 'more') return this.ctx.storage.setAlarm(Date.now());
+      if (next === 'retry') return this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+      p.voicing = (p.state as Production['state']) === 'done' ? 'done' : 'failed';
+    }
+    // Voiced (or not, if it failed or had nothing to say): the video is made from the cut as it now stands.
+    await this.beginRender();
+  }
+
+  private async videoRow(state: 'rendering' | 'done' | 'failed', error: string | null, key: string | null = null): Promise<void> {
+    const p = this.p!;
+    p.video = state;
+    if (state !== 'rendering') { p.state = p.voicing === 'failed' ? 'failed' : 'done'; p.error = error ?? p.error; }
     await this.ctx.storage.put('p', p);
-    if (next === 'more') await this.ctx.storage.setAlarm(Date.now());
-    else if (next === 'retry') await this.ctx.storage.setAlarm(Date.now() + RETRY_MS);
+    await this.env.DB.prepare(`UPDATE matches SET video = ?, video_error = ?, video_key = COALESCE(?, video_key) WHERE id = ?`).bind(state, error, key, p.id).run();
+  }
+
+  private async beginRender(): Promise<void> {
+    const p = this.p!;
+    p.state = 'rendering';
+    p.renderBy = Date.now() + RENDER_LIFE_S * 1000;
+    await this.videoRow('rendering', null);
+    try {
+      const r = this.renderer();
+      await r.boot();
+      const res = await r.fetch(new Request('http://render/render', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: p.id, ...VIDEO }) }));
+      if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    } catch (e) {
+      await this.stopRender();
+      return this.videoRow('failed', `the video could not be started: ${(e as Error).message}`.slice(0, 300));
+    }
+    await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS);
+  }
+
+  private async pollRender(): Promise<void> {
+    const p = this.p!, r = this.renderer();
+    let h: { state?: string; error?: string; bytes?: number };
+    try {
+      const res = await r.fetch(new Request('http://render/health'));
+      h = await res.json();
+    } catch (e) {
+      if (Date.now() < p.renderBy!) { await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS); return; }
+      h = { state: 'failed', error: `the render service stopped answering: ${(e as Error).message}` };
+    }
+    if (h.state === 'rendering' && Date.now() < p.renderBy!) { await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS); return; }
+    if (h.state !== 'done') {
+      await this.stopRender();
+      return this.videoRow('failed', (h.state === 'rendering' ? 'the video took too long' : `the video failed: ${h.error ?? 'no reason given'}`).slice(0, 300));
+    }
+    try {
+      const res = await r.fetch(new Request('http://render/video'));
+      const length = Number(res.headers.get('content-length'));
+      if (!res.ok || !res.body || !Number.isFinite(length) || length <= 0) throw new Error(`the render service answered ${res.status}`);
+      const { readable, writable } = new FixedLengthStream(length);
+      const [, put] = await Promise.all([res.body.pipeTo(writable), this.env.REPLAYS.put(videoKeyOf(p.id, p.stamp), readable, { httpMetadata: { contentType: 'video/mp4' }, customMetadata: { match: p.id } })]);
+      void put;
+    } catch (e) {
+      await this.stopRender();
+      return this.videoRow('failed', `the video could not be kept: ${(e as Error).message}`.slice(0, 300));
+    }
+    await this.stopRender();
+    await this.videoRow('done', null, videoKeyOf(p.id, p.stamp));
+  }
+
+  private async stopRender(): Promise<void> {
+    try { await this.renderer().halt(); } catch (e) { console.error(`studio ${this.p?.id}: the renderer did not stop: ${(e as Error).message}`); }
   }
 }

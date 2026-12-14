@@ -1,0 +1,99 @@
+// The render service (src/server/render-service.ts): told a match, it fetches the cut's files from the site, has
+// them recorded, says how it goes and hands over the MP4; it refuses a second job, a bad body, a cut that is not
+// there and a clip whose name is not a plain file name. The recording itself is a stand-in here (render.test.ts
+// records for real).
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { join } from 'node:path';
+import { afterAll, describe, expect, it } from 'vitest';
+import type { RenderOptions } from '../src/commentary/render';
+import { main, renderService } from '../src/server/render-service';
+
+const closers: (() => void)[] = [];
+afterAll(() => { for (const c of closers) c(); });
+async function listen(server: http.Server): Promise<string> {
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  closers.push(() => { server.closeAllConnections(); server.close(); });
+  return `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+}
+const CUT = { version: 1, title: 'T', cast: [{ name: 'A', voice: 'v' }], shots: [{ from: 0, to: 9, speed: 10, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 0, text: 'Hi.', audio: 's01-l01.mp3', ms: 500 }] }] };
+/** A site with two matches: `good`, with a voiced cut, and `evil`, whose cut names a clip outside its folder. */
+async function site(): Promise<{ url: string; asked: string[] }> {
+  const asked: string[] = [];
+  const files: Record<string, string> = {
+    '/api/matches/good': JSON.stringify({ replayUrl: '/api/matches/good/replay', commentary: { shotsUrl: '/api/matches/good/shots', notesUrl: '/api/matches/good/notes', voiceUrl: '/api/matches/good/voice/' } }),
+    '/api/matches/good/replay': 'REPLAY', '/api/matches/good/shots': JSON.stringify(CUT), '/api/matches/good/notes': '{"notes":[]}', '/api/matches/good/voice/s01-l01.mp3': 'MP3',
+    '/api/matches/evil': JSON.stringify({ replayUrl: '/api/matches/evil/replay', commentary: { shotsUrl: '/api/matches/evil/shots', voiceUrl: '/api/matches/evil/voice/' } }),
+    '/api/matches/evil/replay': 'REPLAY', '/api/matches/evil/shots': JSON.stringify({ ...CUT, shots: [{ ...CUT.shots[0], lines: [{ ...CUT.shots[0].lines[0], audio: '../../etc.mp3' }] }] }),
+    '/api/matches/bare': JSON.stringify({ replayUrl: '/api/matches/bare/replay', commentary: null }),
+  };
+  const url = await listen(http.createServer((req, res) => {
+    asked.push(req.url!);
+    const body = files[req.url!];
+    res.writeHead(body === undefined ? 404 : 200);
+    res.end(body ?? '');
+  }));
+  return { url, asked };
+}
+const call = async (base: string, path: string, body?: unknown) => {
+  const res = await fetch(`${base}${path}`, body === undefined ? {} : { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) });
+  return { status: res.status, text: await res.text(), type: res.headers.get('content-type') };
+};
+const until = async (f: () => Promise<boolean>) => { for (let i = 0; i < 200 && !(await f()); i++) await new Promise((ok) => setTimeout(ok, 25)); };
+
+describe('the render service', () => {
+  it('fetches the cut, records it, says how it goes, and hands over the MP4', async () => {
+    const s = await site();
+    let seen: RenderOptions | null = null, release!: () => void;
+    const gate = new Promise<void>((ok) => { release = ok; });
+    const svc = renderService({ site: s.url, dist: '/viewer', log: () => {}, record: async (o, log) => {
+      seen = o;
+      log('render: 2.0 s of 8.0 s');
+      await gate;
+      writeFileSync(o.mp4!, 'MP4 BYTES');
+      return { out: o.out, vtt: '', mp4: o.mp4, cutMs: 8000, recordMs: 1, width: 1280, height: 720 };
+    } });
+    const base = await listen(svc.server);
+    expect(JSON.parse((await call(base, '/health')).text)).toEqual({ state: 'idle', ms: 0, total: 0 });
+    expect((await call(base, '/video')).status).toBe(404);
+    for (const bad of ['not json', { match: '../x' }, { match: 'good', fps: 2.5 }]) expect((await call(base, '/render', bad)).status).toBe(400);
+    expect((await call(base, '/render', { match: 'good' })).status).toBe(202);
+    await until(async () => JSON.parse((await call(base, '/health')).text).ms === 2000);
+    expect(JSON.parse((await call(base, '/health')).text)).toEqual({ state: 'rendering', match: 'good', ms: 2000, total: 8000 });
+    expect((await call(base, '/render', { match: 'good' })).status).toBe(409);
+    // What it was given to record: the files, fetched from the site, and the size asked for (the defaults).
+    expect(seen).toMatchObject({ width: 1280, height: 720, fps: 30, dist: '/viewer' });
+    expect(readFileSync(seen!.replay, 'utf8')).toBe('REPLAY');
+    expect(JSON.parse(readFileSync(seen!.shots, 'utf8'))).toEqual(CUT);
+    expect(readFileSync(seen!.notes!, 'utf8')).toBe('{"notes":[]}');
+    expect(readFileSync(join(seen!.voice!, 's01-l01.mp3'), 'utf8')).toBe('MP3');
+    release();
+    await until(async () => JSON.parse((await call(base, '/health')).text).state === 'done');
+    expect(JSON.parse((await call(base, '/health')).text)).toMatchObject({ state: 'done', ms: 8000, bytes: 9 });
+    expect(await call(base, '/video')).toEqual({ status: 200, text: 'MP4 BYTES', type: 'video/mp4' });
+    expect((await call(base, '/elsewhere')).status).toBe(404);
+  });
+
+  it('fails a match with no cut, and a clip whose name is not a plain file name', async () => {
+    const s = await site();
+    const svc = renderService({ site: s.url, log: () => {}, record: async () => { throw new Error('not reached'); } });
+    const base = await listen(svc.server);
+    for (const [match, why] of [['bare', 'this match has no cut'], ['evil', 'a clip has a name that is not a plain file name: ../../etc.mp3'], ['gone', '/api/matches/gone: the site answered 404']]) {
+      expect((await call(base, '/render', { match })).status).toBe(202);
+      await until(async () => JSON.parse((await call(base, '/health')).text).state === 'failed');
+      expect(JSON.parse((await call(base, '/health')).text)).toMatchObject({ state: 'failed', match, error: why });
+    }
+    expect(s.asked).not.toContain('/api/matches/evil/voice/../../etc.mp3');
+    expect(existsSync('/etc.mp3')).toBe(false);
+  });
+
+  it('starts from its environment', async () => {
+    const lines: string[] = [];
+    const server = await main({ PORT: '0', HOST: '127.0.0.1' }, (l) => lines.push(l));
+    closers.push(() => server.close());
+    const port = (server.address() as AddressInfo).port;
+    expect(lines).toEqual([`render service on port ${port}`]);
+    expect(JSON.parse((await call(`http://127.0.0.1:${port}`, '/health')).text).state).toBe('idle');
+  });
+});

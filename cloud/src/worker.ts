@@ -21,6 +21,7 @@ interface Row {
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
+  video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -57,7 +58,8 @@ function infoOf(row: Row): MatchInfo {
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key,
-        production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null }),
+        production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
+        video: row.video ?? 'none', videoError: row.video_error ?? null, videoKey: row.video_key ?? null }),
   };
 }
 
@@ -202,6 +204,26 @@ async function voiceClip(env: Env, id: string, clip: string): Promise<Response> 
   const object = await env.REPLAYS.get(`${row.voice_prefix}/${clip}`);
   if (!object) return fail(404, 'no such clip');
   return new Response(object.body, { headers: { 'content-type': 'audio/mpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=31536000, immutable' } });
+}
+
+/** A cut's video (studio.ts), with ranges so a player can seek in it. `?download=1` asks the browser to save it. */
+async function video(request: Request, env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.video_key) return fail(404, row ? 'this match has no video' : 'no such match');
+  const range = request.headers.get('range');
+  const m = range ? /^bytes=(\d*)-(\d*)$/.exec(range) : null;
+  const object = await env.REPLAYS.get(row.video_key, m ? { range: request.headers } : {});
+  if (!object) return fail(404, 'the video is gone');
+  const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=3600' };
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.mp4"`;
+  const r = (object as R2ObjectBody & { range?: { offset?: number; length?: number } }).range;
+  if (m && r && r.offset !== undefined && r.length !== undefined) {
+    headers['content-range'] = `bytes ${r.offset}-${r.offset + r.length - 1}/${object.size}`;
+    headers['content-length'] = String(r.length);
+    return new Response(object.body, { status: 206, headers });
+  }
+  headers['content-length'] = String(object.size);
+  return new Response(object.body, { headers });
 }
 
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
@@ -399,8 +421,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
+  if (action === '/video' && method === 'GET') return video(request, env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

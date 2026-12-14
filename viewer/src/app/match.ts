@@ -41,6 +41,10 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const cut = $<HTMLAnchorElement>('cut'), replay = $<HTMLAnchorElement>('replay');
   cut.hidden = !m.commentary?.shotsUrl;
   if (m.commentary?.shotsUrl) cut.href = ROUTES.cut(id, !!m.commentary.notesUrl, !!m.commentary.voiceUrl);
+  // The cut as a video, made on the server for sharing: a link to pass on, and a press to save it.
+  const video = $<HTMLAnchorElement>('video'), videoUrl = m.commentary?.videoUrl;
+  video.hidden = !videoUrl;
+  if (videoUrl) { video.href = videoUrl; video.title = 'The cut as a video (MP4) to share'; }
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
   $('state').hidden = true;
