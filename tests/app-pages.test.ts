@@ -263,7 +263,8 @@ describe('a model', () => {
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('model · rank 1');
     expect(await page.locator('#spread').innerText()).toBe('±212');
     expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
-    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Per match 48 model calls · 2.1M in · 18k out Cost per match $1.23');
+    // Spend per match in short rows, not one line that wraps.
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Model calls per match 48 Tokens per match 2.1M in · 18k out Cost per match $1.23');
     api.modelSpend = {};
     expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
     expect(await page.locator('#about').isHidden()).toBe(true);
@@ -294,7 +295,7 @@ describe('a model', () => {
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
   });
 
-  it('an unranked model: its name and line, its tentative place and graph, its matches', async () => {
+  it('an unranked model: its name and line, its tentative place, its matches', async () => {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(`${api.url}/`);
     await page.locator('#unranked-rows a', { hasText: 'Kimi K3.1 Pro' }).click();
@@ -305,9 +306,9 @@ describe('a model', () => {
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('provisional #1');
     expect(await page.locator('#rating').innerText()).toBe('1031');
-    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
-    expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
-    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Tentative rating from 1011 to 1031 over 2 matches, with its uncertainty');
+    // Two matches: the rating plainly, said to be unsettled; no ± and no graph of two dots.
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('2 matches: not settled yet');
+    expect(await page.locator('#graph-box').isHidden()).toBe(true);
     expect(await page.locator('#history-box').isHidden()).toBe(true);
     expect(await page.locator('#matches a').count()).toBe(2);
     expect(await page.locator('#matches a').first().innerText()).toContain('v Gemini 3.5 Flash');
@@ -320,8 +321,28 @@ describe('a model', () => {
     await page.screenshot({ path: join(root, 'out/app-model-unranked-mobile.png'), fullPage: true });
   });
 
+  it('a model with a few matches: its tentative graph', async () => {
+    await page.goto(`${api.url}/models/google/gemini-3.5-flash`);
+    await page.waitForSelector('#matches a');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±251 · tentative');
+    expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
+    expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Tentative rating from 938 to 978 over 3 matches, with its uncertainty');
+  });
+
+  it('a model with one match: not settled yet', async () => {
+    api.unranked = cannedUnranked().map((m) => (m.model === 'moonshotai/kimi-k3.1-pro' ? { ...m, matches: 1, wins: 1 } : m));
+    await page.goto(`${api.url}/models/moonshotai/kimi-k3.1-pro`);
+    await page.waitForSelector('#matches a');
+    expect(await page.locator('#rating').innerText()).toBe('1031');
+    expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('1 match: not settled yet');
+    expect(await page.locator('#graph-box').isHidden()).toBe(true);
+  });
+
   it('a player that has not played: its name and line, and no matches yet', async () => {
     await page.goto(`${api.url}/models/openai/gpt-6-luna`);
+    await expect.poll(() => page.locator('#profile').isVisible()).toBe(true);
+    // No repository yet, so no fleet to ask for (it would only be refused).
+    expect(api.requests.filter((r) => r.includes('/api/models/fleet'))).toEqual([]);
     await expect.poll(() => page.locator('#profile').isVisible()).toBe(true);
     expect(await page.locator('#name').innerText()).toBe('GPT-6 Luna');
     expect(await page.locator('#kicker').innerText()).toMatch(/^unranked$/i);

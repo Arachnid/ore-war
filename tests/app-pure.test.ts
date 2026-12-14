@@ -71,7 +71,7 @@ describe('gallery figures', () => {
   });
   it('prints what a model spends per match', () => {
     expect([tokensText(950), tokensText(12_400), tokensText(1_430_000)]).toEqual(['950', '12k', '1.4M']);
-    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ work: '48 model calls · 2.1M in · 18k out', cost: '$1.23' });
+    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ calls: '48', tokens: '2.1M in · 18k out', cost: '$1.23' });
     // Only the matches whose cost is known count for the cost.
     expect(spendPerMatch({ matches: 3, calls: 3, input: 3, output: 3, usd: 2, priced: 1 })!.cost).toBe('$2.00');
     expect(spendPerMatch({ matches: 2, calls: 2, input: 2, output: 2, usd: 0, priced: 0 })!.cost).toBe('–');
