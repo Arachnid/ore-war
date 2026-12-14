@@ -39,7 +39,7 @@ export function tick(): void {
 }`;
   it('is 1 after a shot that landed and 0 after one at a target out of range', async () => {
     const m = world(open(20, 8));
-    const gun = await addDesign(m, 0, SHOOT, { weapon: 2, sensor: 2 });
+    const gun = await addDesign(m, 0, SHOOT, { weapon: 2, battery: 2, sensor: 2 });
     const near = m.spawn(0, gun, 5, 3), far = m.spawn(0, gun, 12, 1);
     const victim = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 7, 3);
     const recs = run(m, 3);

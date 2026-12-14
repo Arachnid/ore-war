@@ -76,7 +76,7 @@ describe('forest rules', () => {
 
   it('fireAt on a forest cell in range takes the weapon\'s damage from it, costs a shot\'s energy and counts as fired', async () => {
     const m = world(plant(open(10, 8), [5, 3]));
-    const bot = m.spawn(0, await addDesign(m, 0, feller(5, 3), { weapon: 2 }), 3, 3);
+    const bot = m.spawn(0, await addDesign(m, 0, feller(5, 3), { weapon: 2, battery: 2 }), 3, 3);
     const recs = run(m, 2);
     expect(recs[0].trees).toEqual([[5, 3, RULES.forestHp - DMG]]);
     expect(recs[0].chops).toEqual([[bot.id, 5, 3, DMG]]); // who shot it, for the viewer's tracer and turret
@@ -85,8 +85,9 @@ describe('forest rules', () => {
     expect(logsOf(recs, bot.id)).toEqual(['1: 0', '2: 5', '1: 1', '2: 5']);
     // two shots, less what the plant put back in the second tick and what the program's steps cost
     const charge = m.chargeOf(bot);
-    expect(charge).toBeLessThanOrEqual(FULL - 2 * SHOT + PARTS.plant.watts[1]);
-    expect(charge).toBeGreaterThanOrEqual(FULL - 2 * SHOT + PARTS.plant.watts[1] - 2);
+    const full = PARTS.battery.capacity[2];
+    expect(charge).toBeLessThanOrEqual(full - 2 * SHOT + PARTS.plant.watts[1]);
+    expect(charge).toBeGreaterThanOrEqual(full - 2 * SHOT + PARTS.plant.watts[1] - 2);
   });
 
   it('a shot out of range, with no clear line, or at a cell with no forest does nothing and costs nothing', async () => {
@@ -130,7 +131,7 @@ describe('forest rules', () => {
   it('two bots shooting one tree in a tick add their damage, and it falls once, in one record', async () => {
     const m = world(plant(open(10, 8), [4, 3], [4, 4]));
     m.map.forest[at(m, 4, 3)] = DMG + 1;
-    const a = await addDesign(m, 0, feller(4, 3), { weapon: 2 }), b = await addDesign(m, 0, feller(4, 4), { weapon: 2 });
+    const a = await addDesign(m, 0, feller(4, 3), { weapon: 2, battery: 2 }), b = await addDesign(m, 0, feller(4, 4), { weapon: 2, battery: 2 });
     const u = [m.spawn(0, a, 3, 3), m.spawn(0, a, 5, 3), m.spawn(0, b, 3, 4), m.spawn(0, b, 5, 4)];
     const recs = run(m, 2);
     expect(recs[0].trees).toEqual([[4, 3, 0], [4, 4, RULES.forestHp - 2 * DMG]]);
@@ -256,7 +257,7 @@ describe('forest in the rulebook and the reports', () => {
 describe('forest in the test bench', () => {
   it('plants a tree, and reads its hit points as bots shoot it', async () => {
     const src = feller(5, 3);
-    const designs = [{ name: 'axe', kind: 'bot' as const, parts: { ...BASIC, weapon: 2 }, source: src, wasm: await wasmOf(src) }];
+    const designs = [{ name: 'axe', kind: 'bot' as const, parts: { ...BASIC, weapon: 2, battery: 2 }, source: src, wasm: await wasmOf(src) }];
     const r = await runTest(`export function run(): void {
       world(10, 8); forest(5, 3);
       check(forestHp(5, 3) == ${RULES.forestHp}, 'planted'); check(forestHp(4, 3) == 0, 'open');
@@ -280,7 +281,7 @@ describe('forest in replays', () => {
   const MAP: MapFile = { name: 'woods', width: 24, height: 16, rows, deposits: [], sites: [{ x: 2, y: 3 }, { x: 21, y: 12 }] };
 
   async function record(version?: number, map: MapFile = MAP): Promise<{ bytes: Uint8Array; forests: Uint8Array[] }> {
-    const m = new Match({ map: loadMap(map, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }], rules: { memKeyframe: 100 } });
+    const m = new Match({ map: loadMap(map, 2), seed: 7, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }], rules: { memKeyframe: 100, base: { ...RULES.base, startCrystal: 200 } } });
     const w = new ReplayWriter(), r = new MatchRecorder(w, m);
     r.header(map, 7, [{ name: 'a', site: 0, model: 'scripted' }, { name: 'b', site: 1, model: 'scripted' }]);
     const wasm = await wasmOf(LUMBER);

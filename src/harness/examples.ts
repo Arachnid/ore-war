@@ -105,7 +105,7 @@ const NEED_CRYSTAL: i32 = 0xC0;
 const CALL: i32 = 12;
 let want: i32 = ORE; let wantUntil: i32 = 0;
 let oreX: i32 = -1; let oreY: i32 = -1; let cryX: i32 = -1; let cryY: i32 = -1;
-let roamX: i32 = -1; let roamY: i32 = -1;
+let roamX: i32 = -1; let roamY: i32 = -1; let roamCry: bool = false;
 let loads: i32 = 0;
 
 export function tick(): void {
@@ -151,11 +151,14 @@ export function tick(): void {
     if (d >= 0) mine(d); else go(tx, ty);
     return;
   }
-  // Nothing known: look around, not too far from home. A spot off the map is given up as soon as it is picked, the
-  // same way on every side of the map.
-  if (!onMap(roamX, roamY) || near(roamX, roamY) || closed(roamX, roamY)) {
-    const dx = random() % 31 - 15, dy = random() % 31 - 15;
-    roamX = bx + turnX(dx, dy); roamY = by + turnY(dx, dy);
+  // Nothing known: look around, not too far from home; for crystal, around the middle of the map, where it mostly
+  // lies. A spot off the map is given up as soon as it is picked, the same way on every side of the map.
+  if (!onMap(roamX, roamY) || near(roamX, roamY) || closed(roamX, roamY) || roamCry != seekCry) {
+    roamCry = seekCry;
+    const span = seekCry ? 7 : 15;
+    const dx = random() % (2 * span + 1) - span, dy = random() % (2 * span + 1) - span;
+    const cx = seekCry ? mapW() >> 1 : bx, cy = seekCry ? mapH() >> 1 : by;
+    roamX = cx + turnX(dx, dy); roamY = cy + turnY(dx, dy);
   }
   go(roamX, roamY);
 }`;
@@ -257,12 +260,16 @@ export function tick(): void {
 }`;
 
 const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
-// It expects the blueprints miner, relay, raider in that order (slots 0, 1, 2): two miners to start, two more
-// as ore comes in, then raiders while ore and crystal allow, and another miner now and then to make up losses.
+// It expects the blueprints miner, relay, raider and, optionally, heavy in that order (slots 0 to 3): two miners
+// to start, two more as ore comes in, then raiders, and another miner now and then to make up losses. Raiders need
+// only ore. When the store holds the crystal for a heavy (the crystal-armed raider), it builds one of those instead,
+// and from tick 800 on, short of crystal, it calls NEED_CRYSTAL every 300 ticks, which sends the miners near home out
+// to fetch some. Crystal lies away from home, so a call is a trip onto contested ground.
 // It also does everything the plain base program does on the radio, and fires the base's gun.
 ${SIGNING}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_CRYSTAL: u32 = 0xC0;
-const MINER: i32 = 0; const RAIDER: i32 = 2;
+const MINER: i32 = 0; const RAIDER: i32 = 2; const HEAVY: i32 = 3;
+const CRYSTAL_FROM: i32 = 800;        // the tick from which it sends miners for crystal: raiders first, upgrades later
 let seq: u32 = 0;
 let miners: i32 = 0; let raiders: i32 = 0; let lastMiner: i32 = 0;
 function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
@@ -274,7 +281,9 @@ function factory(): void {
     if (ore >= blueprintCost(MINER) && buildBot(MINER) == 1) { miners++; lastMiner = now(); }
     return;
   }
-  if (ore >= blueprintCost(RAIDER) && crystal() >= blueprintCrystal(RAIDER) && buildBot(RAIDER) == 1) raiders++;
+  // The heavy when the crystal is there for it; a raider otherwise.
+  const kind = blueprints() > HEAVY && crystal() >= blueprintCrystal(HEAVY) ? HEAVY : RAIDER;
+  if (ore >= blueprintCost(kind) && crystal() >= blueprintCrystal(kind) && buildBot(kind) == 1) raiders++;
 }
 
 // The base's gun: shoot the nearest enemy bot in range (scan() lists the nearest first). It reloads between shots,
@@ -301,8 +310,9 @@ export function tick(): void {
       if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT); return; }
     }
   }
-  // Short of crystal for the next raider: miners that hear this fetch crystal instead of ore for a while.
-  if (t % 60 == 20 && blueprints() > RAIDER && cargoOre() >= blueprintCost(RAIDER) && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL); return; }
+  // Later on, with no crystal for a heavy: miners near home that hear this fetch crystal instead of ore for a while.
+  // Each faction calls at its own time: words sent on a channel in the same tick garble, and two foremen would cancel.
+  if (t >= CRYSTAL_FROM && t % 300 == 20 + 40 * (faction() & 3) && blueprints() > HEAVY && crystal() < blueprintCrystal(HEAVY)) { say(NEED_CRYSTAL); return; }
   if (t % 100 == 50) say(BEACON);
 }`;
 
@@ -336,8 +346,9 @@ export function tick(): void {
 }`;
 
 const RUSHER = `// Rusher: a base program that plays a rush with nobody awake. It expects the blueprints miner, fighter in that
-// order (slots 0, 1): two miners, then a fighter every time the stores can pay for one in ore and crystal, and
-// another miner whenever ore stops coming in. The fighters go straight for the point opposite this base. While it is short of crystal for the next fighter it calls NEED_CRYSTAL, which the miners answer by fetching crystal.
+// order (slots 0, 1): two miners, then a fighter every time the stores can pay for one, and another miner
+// whenever ore stops coming in. The fighters go straight for the point opposite this base. Given a fighter that
+// takes crystal, it calls NEED_CRYSTAL while short of it, which the miners answer by fetching crystal.
 ${SIGNING}
 const BEACON: u32 = 0xBE; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const FIGHTER: i32 = 1;
@@ -392,9 +403,11 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns on a signed alert.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
-  { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',
-    parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
+  { name: 'heavy', kind: 'bot', about: 'The raider with crystal armour and the crystal gun: costs crystal, and is worth several raiders in a fight.',
+    parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 3, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
+  { name: 'fighter', kind: 'bot', about: 'Armed and armoured, ore only. Drives to the point opposite its own base and shoots the base there; never comes home.',
+    parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon, enemy alert, and the base gun fired at the nearest enemy bot in range.', parts: null, source: BASE },
-  { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
-  { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and crystal last.', parts: null, source: RUSHER },
+  { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider', 'heavy'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider, heavy): the faction keeps building with nobody awake, and builds heavies when it has the crystal.', parts: null, source: FOREMAN },
+  { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as the ore lasts.', parts: null, source: RUSHER },
 ];
