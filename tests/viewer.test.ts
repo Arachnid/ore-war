@@ -323,7 +323,8 @@ describe('viewer', () => {
     expect(await arena(`return a.controller.state.view;`)).toBe(1);
     await settled();
     expect(await page.locator('#view').evaluate((e: HTMLSelectElement) => e.selectedOptions[0].textContent)).toMatch(/blue/);
-    expect(await page.locator('#viewnote').innerText()).toMatch(/As blue knew it/);
+    // The note is redrawn on the next frame, which on a slow CI runner can come after settled(): wait for it.
+    await expect.poll(() => page.locator('#viewnote').innerText(), { timeout: 10_000 }).toMatch(/As blue knew it/);
     expect((await arena<any>(`return a.scene.drawn();`)).units).not.toEqual(d.units);
     await page.keyboard.press('v');
     expect(await arena(`return a.controller.state.view;`)).toBe(2);
