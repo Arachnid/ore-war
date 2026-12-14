@@ -121,10 +121,13 @@ async function setUp(page: Page, tickCap: number): Promise<string> {
   await page.waitForSelector('#done:not([hidden])', { timeout: 60_000 });
   return /\/m\/([a-z0-9]{16})$/.exec((await page.locator('#watch-go').getAttribute('href'))!)![1];
 }
-/** Follow the link the setup page offers, to the watch page at /m/<id>. */
+/** Follow the link the setup page offers, to the match's page at /m/<id>, which holds the viewer small in a frame;
+ *  then open the viewer on its own (`?frame=full`), as its Full screen does, where the test can reach it. */
 async function watch(page: Page, id: string): Promise<void> {
   await page.locator('#watch-go').click();
   await page.waitForURL(`${hosted.url}/m/${id}`);
+  await page.waitForSelector(`#viewer-frame[src="/m/${id}?frame=small"]`, { state: 'attached', timeout: 60_000 });
+  await page.goto(`${hosted.url}/m/${id}?frame=full`);
 }
 /** Make red a model, in its dev box, on the setup page: its model's name is all the form asks for. Returns what the form posted. */
 async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
@@ -173,6 +176,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
     await page.waitForURL(`${hosted.url}/m/${id}`);
+    await page.goto(`${hosted.url}/m/${id}?frame=full`); // the viewer the match page holds, on its own
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
     expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, listed.ticks]);
     await page.evaluate(() => (window as any).__arena.controller.goTo(1499));
@@ -252,7 +256,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     // Someone else opens the link mid-match. The server no longer holds the first lines, so they come from the
     // replay so far; this tab has no stop token, so no Stop button.
     const other = await watchedPage(await browser.newContext({ viewport: { width: 1280, height: 800 } }));
-    await other.page.goto(`${hosted.url}/m/${id}`);
+    await other.page.goto(`${hosted.url}/m/${id}?frame=full`);
     await other.page.waitForSelector('#live[data-phase="running"]', { timeout: 120_000 });
     await expect.poll(() => length(other.page), { timeout: 60_000 }).toBe(500);
     expect(JSON.parse(other.frames[0])).toMatchObject({ type: 'gap', replayUrl: `/api/matches/${id}/replay` });
@@ -284,7 +288,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(model.calls).toBe(6); // the six wake-ups let through: a stopped match has no debrief
 
     // The token: at the box, and in nothing the browser sent or got back, nothing stored and nothing logged.
-    await page.goto(`${hosted.url}/m/${id}`); // the finished match again, as a replay, so the browser fetches that too
+    await page.goto(`${hosted.url}/m/${id}?frame=full`); // the finished match again, as a replay, so the browser fetches that too
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
     const marker = 'E2E-0123456789';
     expect(posted()).not.toContain(marker);

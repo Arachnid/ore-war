@@ -339,7 +339,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     }
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
-    const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
+    const to = pagePath(path, url.searchParams, '/index.html', '/home.html', '/match.html');
     if (MOVED[path]) { res.writeHead(301, { location: MOVED[path] }); res.end(); return; }
     // A page's address without .html, as the assets serve it.
     const file = resolve(root, '.' + (/^\/[a-z-]+$/.test(to) && existsSync(resolve(root, `.${to}.html`)) ? `${to}.html` : to));

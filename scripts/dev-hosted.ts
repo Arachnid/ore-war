@@ -454,7 +454,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
 
   function page(res: http.ServerResponse, url: URL): void {
     if (MOVED[url.pathname]) { res.writeHead(301, { location: MOVED[url.pathname] }); res.end(); return; }
-    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/home.html');
+    const to = pagePath(url.pathname, url.searchParams, '/index.html', '/home.html', '/match.html');
     // As the Worker's assets do: `/matches` is matches.html, `/admin/new` is admin-new.html.
     const file = [resolve(dist, `.${to}`), resolve(dist, `.${to}.html`)].find((f) => f.startsWith(dist + sep) && existsSync(f) && statSync(f).isFile());
     if (!file) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }

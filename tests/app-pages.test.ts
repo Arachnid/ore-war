@@ -35,7 +35,9 @@ beforeEach(async () => {
   // Errors from the two app pages only: not the browser's own note about a failed request (tests stage those),
   // and not the viewer, which the last step of a create opens with no match behind it.
   const ours = () => !page.url().includes('/m/');
-  page.on('console', (m) => { consoleText.push(m.text()); if (m.type() === 'error' && ours() && !m.text().startsWith('Failed to load resource')) errors.push(m.text()); });
+  // Nor the fake API's refusal of a live match's socket (it serves none), which the small viewer on a match page asks for.
+  const noSocket = (t: string) => /^WebSocket connection to .*\/live' failed/.test(t);
+  page.on('console', (m) => { consoleText.push(m.text()); if (m.type() === 'error' && ours() && !m.text().startsWith('Failed to load resource') && !noSocket(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => { if (ours()) errors.push(String(e)); });
 });
 
@@ -318,9 +320,9 @@ describe('a match report', () => {
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
     expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st red claude-opus-5-5 1000 to 1024 (+24)', '2nd blue claude-sonnet-5-5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
-    expect(await page.locator('#watch').getAttribute('href')).toBe(`/m/${id}`);
-    expect(await page.locator('#cut').getAttribute('href')).toContain(`/m/${id}?shots=`);
-    expect(await page.locator('#cut').getAttribute('href')).toContain(`&voice=${encodeURIComponent(`/api/matches/${id}/voice/`)}`);
+    // The viewer is on the page, small, in a frame: the match and its cut are one page now.
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
+    expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
@@ -370,7 +372,6 @@ describe('a match report', () => {
     expect(await page.locator('#headline').innerText()).toBe('claude-sonnet-5-5 and gpt-x drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
-    expect(await page.locator('#cut').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/match?id=${fakeId(104)}`);
     await page.waitForSelector('#sides li');
@@ -379,7 +380,55 @@ describe('a match report', () => {
     await page.goto(`${api.url}/match?id=${fakeId(108)}`);
     await page.waitForSelector('#sides li');
     expect(await page.locator('#headline').innerText()).toBe('Running now');
-    expect(await page.locator('#watch').innerText()).toBe('Watch live');
+    expect(await page.locator('#watchbox').isVisible()).toBe(true); // followed live in the small viewer
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${fakeId(108)}?frame=small`);
+  });
+
+  it('is the page at /m/<id> too; the viewer opens full screen and shrinks back, and a note\'s tick sends it there', async () => {
+    const id = fakeId(107);
+    api.replay = replay;
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: null,
+      production: 'none', voiceUrl: null, video: 'none', videoUrl: null };
+    await page.goto(`${api.url}/m/${id}?t=500`);
+    await page.waitForSelector('#notes li');
+    expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small&t=500`);
+    const frame = page.frame({ url: /frame=small/ })!;
+    await frame.waitForFunction(() => (window as any).__arena?.frame, undefined, { timeout: 60_000 });
+    // No cut: Timeline, and Commentary cannot be chosen, on the page or in the viewer.
+    await expect.poll(() => page.locator('#view-modes [data-mode="timeline"]').getAttribute('aria-pressed')).toBe('true');
+    expect(await page.locator('#view-modes [data-mode="commentary"]').isDisabled()).toBe(true);
+    expect(await frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+
+    // A press on the small viewer opens it over the page; Shrink (in the viewer) brings it back.
+    await frame.locator('#small-hit').click();
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full'))).toBe(true);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    const box = (await page.locator('#viewer').boundingBox())!;
+    expect([box.x, box.y, box.width, box.height]).toEqual([0, 0, 1280, 800]);
+    await frame.locator('#shrink').click();
+    await expect.poll(() => page.locator('#viewer').evaluate((el) => el.classList.contains('full'))).toBe(false);
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    // Full screen from the page's button; Esc on the page shrinks it.
+    await page.locator('#expand').click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    await page.locator('#headline').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await page.keyboard.press('Escape');
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    // And the browser's back does too.
+    await page.locator('#expand').click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('full');
+    await page.goBack();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.frame.layout)).toBe('small');
+    expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
+
+    // A note's tick sends the viewer there, on the timeline (as near as it can: the stand-in replay is 400 ticks).
+    await frame.evaluate(() => (window as any).__arena.controller.goTo(10));
+    await page.locator('#notes .tick').nth(1).click();
+    await expect.poll(() => frame.evaluate(() => (window as any).__arena.controller.state.tick)).toBe(399);
+    expect(new URL(page.url()).pathname).toBe(`/m/${id}`);
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-viewer-mobile.png'), fullPage: true });
   });
 
   it('says so for no id and for a match that does not exist', async () => {
