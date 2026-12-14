@@ -14,7 +14,7 @@
 //    Gateway. An alarm every WATCHDOG_S restarts the reader after an eviction and enforces the clock.
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
-import { produce } from './studio';
+import { makePoster, produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
@@ -573,7 +573,8 @@ export class MatchRoom extends DurableObject<Env> {
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
           c?.error ?? null, c?.notesKey ?? null, c?.shotsKey ?? null, c?.tagline ?? null, m.id)
         .run();
-      // The cut's spoken lines, if it has any, go to be voiced.
+      // A finished match gets its poster; the cut's spoken lines, if it has any, go to be voiced.
+      if (outcome === 'done' && m.replayKey) await makePoster(this.env, m.id);
       if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {

@@ -8,7 +8,11 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { RenderOptions } from '../src/commentary/render';
+import { gzipSync } from 'node:zlib';
 import { main, renderService } from '../src/server/render-service';
+import type { ShotsFile } from '../src/commentary/shots';
+import { replayDigest } from '../src/commentary/digest';
+import { signalMatch } from './fixtures/signal-match';
 
 const closers: (() => void)[] = [];
 afterAll(() => { for (const c of closers) c(); });
@@ -86,6 +90,29 @@ describe('the render service', () => {
     }
     expect(s.asked).not.toContain('/api/matches/evil/voice/../../etc.mp3');
     expect(existsSync('/etc.mp3')).toBe(false);
+  });
+
+  it('makes a poster there and then: a one-shot still of the replay, as a JPEG', async () => {
+    const raw = await signalMatch(), gz = gzipSync(raw);
+    const replays: Record<string, Uint8Array> = { '/api/matches/pic/replay': gz };
+    const url = await listen(http.createServer((req, res) => {
+      if (req.url === '/api/matches/pic') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: '/api/matches/pic/replay', commentary: null })); }
+      if (req.url === '/api/matches/none') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: null })); }
+      const body = replays[req.url!];
+      res.writeHead(body ? 200 : 404); res.end(body ?? '');
+    }));
+    let given: { replay: Uint8Array; file: ShotsFile; size: { width: number; height: number } } | null = null;
+    const svc = renderService({ site: url, log: () => {}, still: async (replay, file, size) => { given = { replay, file, size }; return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
+    const base = await listen(svc.server);
+    const res = await fetch(`${base}/poster`, { method: 'POST', body: JSON.stringify({ match: 'pic' }) });
+    expect([res.status, res.headers.get('content-type'), [...new Uint8Array(await res.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
+    expect(given!.size).toEqual({ width: 1200, height: 630 });
+    expect([...given!.replay]).toEqual([...gz]);
+    expect(given!.file).toMatchObject({ replay: await replayDigest(raw), shots: [{ speed: 0, narration: '', hud: false }] });
+    expect((await call(base, '/poster', { match: 'none' })).status).toBe(409);
+    expect((await call(base, '/poster', { match: '../x' })).status).toBe(400);
+    expect((await call(base, '/poster', 'nope')).status).toBe(400);
+    expect(JSON.parse((await call(base, '/poster', { match: 'gone' })).text)).toEqual({ error: '/api/matches/gone: the site answered 404' });
   });
 
   it('starts from its environment', async () => {

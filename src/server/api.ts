@@ -66,6 +66,8 @@ export interface MatchInfo {
   rated: boolean;
   /** Set while the match is live (the replay so far) and once a replay is saved. */
   replayUrl: string | null;
+  /** A still of the match's liveliest moment (1200x630 JPEG), once made; null before (and for older matches). */
+  posterUrl?: string | null;
   /** Why a failed match failed. */
   error: string | null;
   /** Set when the match is void: a side's model or harness could not be used, so it has no result (no places, not rated). */
@@ -136,6 +138,7 @@ export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
 export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** A cut's video, once made. */
 export const videoPath = (id: string): string => `/api/matches/${id}/video`;
+export const posterPath = (id: string): string => `/api/matches/${id}/poster`;
 /** The watch page playing the match's cut, with its notes when it has them. */
 export const cutPath = (id: string, notes: boolean, voice = false): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}${voice ? `&voice=${encodeURIComponent(voicePath(id))}` : ''}&play=1`;
 

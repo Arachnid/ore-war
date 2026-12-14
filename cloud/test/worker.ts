@@ -158,18 +158,21 @@ function frame(event: RunnerEvent): Uint8Array {
 /** A stand-in for the render service's Container: it answers /render, /health and /video as the service does, and
  *  a test says how its render goes (`finish`, `breakIt`) and reads what it was asked (`asked`). */
 export class FakeRenderer extends DurableObject {
-  private state: { booted: number; halted: number; asked: string[]; health: Record<string, unknown>; video: number[] | null } =
-    { booted: 0, halted: 0, asked: [], health: { state: 'idle' }, video: null };
+  private state: { booted: number; halted: number; asked: string[]; health: Record<string, unknown>; video: number[] | null; poster: number[] | null } =
+    { booted: 0, halted: 0, asked: [], health: { state: 'idle' }, video: null, poster: [0xff, 0xd8, 0xff, 0xd9] };
   async boot(): Promise<void> { this.state.booted++; }
   async halt(): Promise<void> { this.state.halted++; }
   async finish(bytes: number[]): Promise<void> { this.state.health = { state: 'done', bytes: bytes.length }; this.state.video = bytes; }
   async breakIt(error: string): Promise<void> { this.state.health = { state: 'failed', error }; }
+  /** The poster it hands over; null makes it refuse. */
+  async posterIs(bytes: number[] | null): Promise<void> { this.state.poster = bytes; }
   async look(): Promise<{ booted: number; halted: number; asked: string[] }> { return { booted: this.state.booted, halted: this.state.halted, asked: this.state.asked }; }
   async fetch(request: Request): Promise<Response> {
     const path = new URL(request.url).pathname;
     this.state.asked.push(`${request.method} ${path}${request.method === 'POST' ? ` ${await request.text()}` : ''}`);
     if (path === '/render') { this.state.health = { state: 'rendering', ms: 0, total: 0 }; return Response.json({ ok: true }, { status: 202 }); }
     if (path === '/health') return Response.json(this.state.health);
+    if (path === '/poster') return this.state.poster ? new Response(new Uint8Array(this.state.poster), { headers: { 'content-type': 'image/jpeg' } }) : Response.json({ error: 'no replay' }, { status: 409 });
     if (path === '/video' && this.state.video) return new Response(new Uint8Array(this.state.video), { headers: { 'content-type': 'video/mp4', 'content-length': String(this.state.video.length) } });
     return Response.json({ error: 'not found' }, { status: 404 });
   }
