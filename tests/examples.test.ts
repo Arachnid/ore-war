@@ -139,6 +139,25 @@ describe('example designs', () => {
   });
 });
 
+describe('radio channels', () => {
+  it('two stock foremen talk on channels of their own, so their words never garble each other', async () => {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
+    for (const f of [0, 1]) m.apply([{ t: 'baseProgram', faction: f, designId: await addDesign(m, f, ex('foreman').source, {}, 'base') }]);
+    const bases = [0, 1].map((f) => m.state.factions[f].baseId);
+    const txs = run(m, 120).flatMap((r) => r.tx);
+    const chans = bases.map((b) => new Set(txs.filter((t) => t[0] === b).map((t) => t[1])));
+    expect(chans).toEqual([new Set([1]), new Set([2])]);
+  });
+
+  it('bots listen on their own faction\'s channel', async () => {
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }] });
+    const miners = [];
+    for (const f of [0, 1]) miners.push(m.spawn(f, await addDesign(m, f, ex('miner').source, ex('miner').parts!), f ? 36 : 3, f ? 9 : 2));
+    run(m, 2);
+    expect(miners.map((u) => u.tuned)).toEqual([1, 2]);
+  });
+});
+
 describe('the relay\'s post', () => {
   it('comes from its own side by touch: a stranger next to it cannot move it', async () => {
     const m = world(open(24, 12), { sites: [{ x: 2, y: 2 }, { x: 21, y: 9 }] });

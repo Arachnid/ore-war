@@ -11,7 +11,9 @@ const SIGNING = `
 // working after WINDOW ticks. Change KEY: every faction starts with this one.
 const KEY: u32 = 0x5EED1234;
 const WINDOW: i32 = 128;
-const CH: i32 = 1;
+// Each faction talks on a channel of its own, picked from its number, so two sides running this code never send on
+// the same channel: words sent on one channel in the same tick garble for everyone. Anyone can still tune in to it.
+const CH: i32 = 1 + faction() % 7;    // channels 1 to 7: faction 0 on 1, faction 1 on 2, and so on
 function tag(payload: u32, epoch: i32): u32 {
   let h: u32 = (payload * 0x9E3779B1) ^ KEY ^ ((epoch as u32) * 0x85EBCA6B);
   h ^= h >> 15; h *= 0x2C1B3C6D; h ^= h >> 12; h *= 0x297A2D39; h ^= h >> 15;
@@ -354,7 +356,7 @@ export function tick(): void {
     }
   }
   // Later on, with no crystal for a heavy: miners near home that hear this fetch crystal instead of ore for a while.
-  // Each faction calls at its own time: words sent on a channel in the same tick garble, and two foremen would cancel.
+  // Each faction also calls at its own time, so even two foremen left on one channel would not cancel each other.
   if (t >= CRYSTAL_FROM && t % 300 == 20 + 40 * (faction() & 3) && blueprints() > HEAVY && crystal() < blueprintCrystal(HEAVY)) { say(NEED_CRYSTAL); return; }
   if (t % 100 == 50) say(BEACON);
   if (t % 50 == 35) point();
