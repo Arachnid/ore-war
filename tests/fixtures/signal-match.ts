@@ -35,7 +35,7 @@ export function tick(): void {
 export const ORDER_TICK = 90;
 
 export async function signalMatch(ticks = 140): Promise<Uint8Array> {
-  const m = new Match({ map: loadMap(SIGNAL_MAP, 2), seed: 11, factions: [{ name: 'red', site: 0 }, { name: 'blue', site: 1 }], rules: { tickCap: ticks, hashInterval: 20 } });
+  const m = new Match({ map: loadMap(SIGNAL_MAP, 2), seed: 11, factions: [{ name: 'red', site: 0 }, { name: 'blue', site: 1 }], rules: { tickCap: ticks, hashInterval: 20, turret: { range: 0, damage: 0, every: 1 } } }); // the listener walks up to blue's base: no gun there
   const w = new ReplayWriter(), rec = new MatchRecorder(w, m);
   rec.header(SIGNAL_MAP, 11, [{ name: 'red', site: 0, model: 'scripted' }, { name: 'blue', site: 1, model: 'scripted' }]);
   const listener = m.registerDesign({ faction: 0, name: 'listener', kind: 'bot', parts: PARTS, source: LISTENER, wasm: await wasmOf(LISTENER) });

@@ -21,6 +21,8 @@ export function checkHeader(line: HeaderLine): HeaderLine {
     throw new Error(`this replay is version ${line.version}; this program reads versions ${OLDEST_READABLE_VERSION} to ${REPLAY_VERSION}` + (line.version < OLDEST_READABLE_VERSION ? ' (the rules have changed since it was recorded, so it cannot be re-run)' : ''));
   // Recorded before radio was opened up (2026-12-14): played with the old radio rules.
   if (line.rules && (line.rules as { radio?: string }).radio === undefined) line.rules = { ...line.rules, radio: 'range' };
+  // Recorded before bases had a gun and new bots appeared away from enemies (2026-12-14): played without either.
+  if (line.rules && (line.rules as { turret?: unknown }).turret === undefined) line.rules = { ...line.rules, turret: { range: 0, damage: 0, every: 1 }, spawn: 'middle' };
   return line;
 }
 

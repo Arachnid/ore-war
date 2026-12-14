@@ -24,6 +24,18 @@ export const RULES = {
   // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
   // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
   base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 150 },
+  // The base's own gun (2026-12-14, after hosted matches where raiders parked beside a base decided the game while every
+  // new bot died at the factory door): every `every` ticks it shoots the nearest enemy bot within `range` that it has a
+  // clear line to, for `damage`. It needs no power and nobody aims it. Weak on purpose, an eighth of a hit point a tick:
+  // a 20 hp miner dies in 160 ticks and a lone 70 hp raider in 560, but a group still brings a base down. Range 3 so that
+  // a camper with a level 2 gun cannot outrange it. Scripted faultline games (docs/decisions.md): rush v rush and rush v
+  // foreman still all end in a base kill; foreman v foreman, whose raiders arrive one at a time, now ends in a base kill
+  // 6 times in 16 (was 16) and is otherwise decided on hit points at the cap. range 0 turns it off; replays recorded
+  // before it existed play without it (see checkHeader).
+  turret: { range: 3, damage: 5, every: 40 },
+  // Where a new bot appears. 'safe': on the free cell beside the base farthest from the enemy bots the base can see,
+  // falling back to 'middle' when it sees none. 'middle': the side facing the middle of the map first (older replays).
+  spawn: 'safe' as 'safe' | 'middle',
   mineRate: 8,
   scrapPct: 50,
   buildRate: 4, // ore of cost built per tick

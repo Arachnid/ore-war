@@ -485,6 +485,18 @@ export class Match {
       rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
+    // Base guns: each living base shoots the nearest enemy bot it has a line to, on every `every`th tick.
+    const gun = R.turret;
+    if (gun.range > 0 && t % gun.every === 0) {
+      for (const b of s.units) {
+        if (b.kind !== 'base' || !s.factions[b.faction].alive) continue;
+        const v = this.turretTarget(b, gun.range);
+        if (!v) continue;
+        damage.set(v.id, (damage.get(v.id) ?? 0) + gun.damage);
+        let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(b.faction);
+        rec.shots.push([b.id, v.id, gun.damage]);
+      }
+    }
     for (const [id, dmg] of damage) {
       const v = this.byId.get(id)!;
       v.hp -= dmg;
@@ -834,6 +846,9 @@ export class Match {
 
   private runFactories(rec: TickRecord): void {
     const s = this.state, R = this.rules;
+    // The enemy bots as they stood before this tick's builds, so that a factory never dodges a bot another base built
+    // this same tick: every base places its bot by the same picture, whatever the faction order.
+    const bots = R.spawn === 'safe' ? s.units.filter((u) => u.kind === 'bot') : [];
     s.factions.forEach((f, fi) => {
       const base = this.byId.get(f.baseId);
       const item = f.queue[0];
@@ -844,7 +859,7 @@ export class Match {
       }
       item.progress += R.buildRate;
       if (item.progress < item.cost) return;
-      const spot = this.spawnCells(base).find(([x, y]) => this.free(x, y));
+      const spot = this.spawnSpot(base, bots);
       if (!spot) return;
       const u = this.spawn(fi, item.designId, spot[0], spot[1], undefined, item.firmware);
       if (item.message) this.handTouch(u.id, base.id, item.message);
@@ -1003,6 +1018,35 @@ export class Match {
     const rank = ([dx, dy]: readonly [number, number]) => [Math.abs(dx) + Math.abs(dy), -(dx * cx + dy * cy), -(dx * cy - dy * cx)];
     return [...SPAWN_CELLS].sort((a, b) => { const p = rank(a), q = rank(b); return p[0] - q[0] || p[1] - q[1] || p[2] - q[2]; })
       .map(([dx, dy]) => [base.x + dx, base.y + dy]);
+  }
+
+  /** What a base's gun shoots: the nearest enemy bot within range and in a clear line, the lowest id among equals. */
+  private turretTarget(b: Unit, range: number): Unit | undefined {
+    let best: Unit | undefined, bd = Infinity;
+    for (const v of this.state.units) {
+      if (v.kind !== 'bot' || v.faction === b.faction) continue;
+      const d = dist2(b.x, b.y, v.x, v.y);
+      if (d > range * range || d > bd || (d === bd && v.id > best!.id)) continue;
+      if (!lineOfSight(this.notWall, b.x, b.y, v.x, v.y)) continue;
+      best = v; bd = d;
+    }
+    return best;
+  }
+  /** The free cell beside a base where a new bot appears: with rules.spawn 'safe', the one farthest from the nearest enemy
+   *  bot the base sees among `bots` (ties in spawnCells order); otherwise, or when it sees none, the first of spawnCells. */
+  private spawnSpot(base: Unit, bots: readonly Unit[]): number[] | undefined {
+    const cells = this.spawnCells(base).filter(([x, y]) => this.free(x, y));
+    if (this.rules.spawn !== 'safe' || cells.length < 2) return cells[0];
+    const r = this.rules.base.sight;
+    const foes = bots.filter((v) => v.faction !== base.faction && dist2(base.x, base.y, v.x, v.y) <= r * r
+      && lineOfSight(this.notWall, base.x, base.y, v.x, v.y));
+    if (!foes.length) return cells[0];
+    let best = cells[0], bd = -1;
+    for (const c of cells) {
+      const d = Math.min(...foes.map((v) => dist2(c[0], c[1], v.x, v.y)));
+      if (d > bd) { best = c; bd = d; }
+    }
+    return best;
   }
 
   private free(x: number, y: number): boolean { return this.land(x, y) && !this.occ.has(this.cell(x, y)) && !this.hasDeposit(x, y); }
