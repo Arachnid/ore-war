@@ -35,6 +35,9 @@ export class CutVoice {
   /** The listener asked for silence; or the browser refused sound until the page is pressed. */
   private muted = false;
   private blocked = false;
+  /** Every clip has been played once from a press, which is what some browsers (Safari) ask of each one. */
+  private primed = false;
+  private onPress = (e: Event) => { if (e.target !== this.button) this.unlock(); };
 
   constructor(private file: ShotsFile, private base: string, private make: () => Clip = () => new Audio()) {
     this.starts = file.shots.map((s) => lineStarts(s));
@@ -47,6 +50,10 @@ export class CutVoice {
       this.label();
     });
     this.label();
+    // Any press on the page lets the browser make sound: take it to unlock the clips, so that they play when their
+    // lines come (a press on the page around a framed viewer comes in through unlock()).
+    document.addEventListener('pointerdown', this.onPress, true);
+    document.addEventListener('keydown', this.onPress, true);
     // Fetch every clip ahead (a cut's are a few megabytes in all), so that no line waits on the network when it comes.
     for (const [i, s] of file.shots.entries()) for (const [j] of (s.lines ?? []).entries()) this.clip(i, j);
   }
@@ -76,6 +83,24 @@ export class CutVoice {
       this.clips.set(name, c);
     }
     return c;
+  }
+
+  /**
+   * Call while handling a press (here, or on a page of this origin around the viewer's frame): a browser lets a
+   * page make sound only from one. Plays each clip once, silently, so that the browser lets it play later (Safari
+   * asks this of each audio element), and tries the line in hand again.
+   */
+  unlock(): void {
+    if (!this.primed) {
+      this.primed = true;
+      for (const c of this.clips.values()) {
+        if (c === this.current?.clip || !c.paused) continue;
+        c.muted = true;
+        c.play().then(() => { if (c !== this.current?.clip) c.pause(); c.muted = this.muted; }, () => { c.muted = this.muted; });
+      }
+    }
+    if (this.blocked) { this.blocked = false; this.label(); }
+    this.resume();
   }
 
   /** A press may have lifted the browser's refusal: try the clip in hand again. */
@@ -119,6 +144,8 @@ export class CutVoice {
   }
 
   destroy(): void {
+    document.removeEventListener('pointerdown', this.onPress, true);
+    document.removeEventListener('keydown', this.onPress, true);
     for (const c of this.clips.values()) { c.pause(); c.src = ''; }
     this.clips.clear();
     this.current = null;
