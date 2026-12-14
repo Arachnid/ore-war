@@ -168,7 +168,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0, unranked: [] }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
     expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
-    await page.goto(`${hosted.url}/matches`);
+    await page.goto(`${hosted.url}/matches?tests`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
     expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red Scripted \\d\\w\\w=? blue Scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));

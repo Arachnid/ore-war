@@ -312,8 +312,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     json(res, 201, { id, watchUrl: watchPath(id), stopToken } satisfies CreateMatchResponse);
   }
 
-  function gallery(res: http.ServerResponse): void {
-    const all = [...matches.values()].filter((m) => m.info.public).map((m) => m.info);
+  /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it. */
+  function gallery(res: http.ServerResponse, modelsOnly = false): void {
+    const all = [...matches.values()].filter((m) => m.info.public && (!modelsOnly || m.info.factions.every((f) => f.adapter !== 'scripted'))).map((m) => m.info);
     const page: GalleryPage = {
       matches: all.filter((i) => i.status === 'done').sort((a, b) => b.finished! - a.finished!), cursor: null, // one page: the index is small
       running: all.filter((i) => i.status !== 'done' && i.status !== 'failed').sort((a, b) => b.created - a.created),
@@ -410,7 +411,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res, false);
-      if (method === 'GET') return gallery(res);
+      if (method === 'GET') return gallery(res, query.get('scripted') === 'no');
       return fail(res, 405, 'method not allowed');
     }
     const found = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
