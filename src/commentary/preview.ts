@@ -69,8 +69,8 @@ export class Previewer {
     return new Previewer(holder, server, browser, page, `http://127.0.0.1:${(server.address() as AddressInfo).port}/`, tmp);
   }
 
-  /** A PNG of a shot of `file` (from 0) at a moment, as a recording of the cut would show it. */
-  async still(file: ShotsFile, shot: number, moment: Moment): Promise<Uint8Array> {
+  /** A PNG (or JPEG) of a shot of `file` (from 0) at a moment, as a recording of the cut would show it. */
+  async still(file: ShotsFile, shot: number, moment: Moment, type: 'png' | 'jpeg' = 'png'): Promise<Uint8Array> {
     const json = JSON.stringify(file);
     if (json !== this.loaded) {
       this.served.shots = json;
@@ -90,7 +90,7 @@ export class Previewer {
     // Drawn, with any faction's view of that moment worked out (or five seconds, whichever is first).
     await this.page.waitForFunction('(() => { const a = window.__arena; return !a.scene.sight.now().waiting; })()', undefined, { timeout: 5_000, polling: 50 }).catch(() => {});
     await this.page.evaluate(() => new Promise<void>((ok) => requestAnimationFrame(() => requestAnimationFrame(() => ok()))));
-    return new Uint8Array(await this.page.screenshot({ type: 'png' }));
+    return new Uint8Array(await this.page.screenshot(type === 'jpeg' ? { type, quality: 82 } : { type }));
   }
 
   async close(): Promise<void> {

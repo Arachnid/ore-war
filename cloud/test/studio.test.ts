@@ -4,7 +4,7 @@ import { runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShotsFile } from '../../src/commentary/shots';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
-import { BASE, E, app, get, info } from './helpers';
+import { BASE, E, app, get, info, post } from './helpers';
 import { rendererName } from '../src/studio';
 
 /** `frames` MPEG-1 layer III frames, 128 kbit/s at 44.1 kHz: 26.1 ms each. */
@@ -154,5 +154,32 @@ describe('the studio', () => {
     await runDurableObjectAlarm(studio(id));
     expect(await info(id)).toMatchObject({ commentary: { shotsUrl: `/api/matches/${id}/shots`, video: 'failed', videoError: 'the video failed: Chromium crashed', videoUrl: null } });
     expect(await renderer(id).look()).toMatchObject({ halted: 1 });
+  });
+
+  it('makes a finished match\'s poster, keeps it and serves it, then stops the renderer; the admin can ask again', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const id = 'studio0000000007';
+    ids.push(id);
+    await E.DB.prepare(`INSERT INTO matches (id, created, finished, status, map, seed, factions, stop_token_hash, replay_key) VALUES (?, 1, 2, 'done', 'faultline', 1, '[]', 'x', 'r')`).bind(id).run();
+    expect((await info(id)).posterUrl).toBeNull();
+    expect((await get(`/api/matches/${id}/poster`)).status).toBe(404);
+    await studio(id).poster(id);
+    await runDurableObjectAlarm(studio(id));
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 1, asked: [`POST /poster {"match":"${id}"}`] });
+    const url = (await info(id)).posterUrl as string;
+    expect(url).toMatch(new RegExp(`^/api/matches/${id}/poster\\?v=\\d+$`));
+    const pic = await get(url);
+    expect([pic.status, pic.headers.get('content-type'), [...new Uint8Array(await pic.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
+    // A render service that will not make one leaves the match as it was.
+    await renderer(id).posterIs(null);
+    expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(202);
+    await runDurableObjectAlarm(studio(id));
+    expect(await renderer(id).look()).toMatchObject({ booted: 2, halted: 2 });
+    expect((await info(id)).posterUrl).toBe(url);
+    // Only a finished match with a replay; and only the admin.
+    await E.DB.prepare(`UPDATE matches SET status = 'failed' WHERE id = ?`).bind(id).run();
+    expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(409);
+    expect((await post(`/api/admin/matches/nosuchmatch00000/poster`, {})).status).toBe(404);
+    expect((await post(`/api/admin/matches/${id}/poster`, {}, { 'cf-access-jwt-assertion': 'forged' })).status).toBe(401);
   });
 });

@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_MATCHES_PATH, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
@@ -11,7 +11,7 @@ import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
-import { CLIP } from './studio';
+import { CLIP, makePoster, posterStamp } from './studio';
 import { MATCH_ID as ID, MOVED, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -23,6 +23,7 @@ interface Row {
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
+  poster_key?: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -56,7 +57,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error, void: row.void_reason ?? null,
+    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
@@ -244,6 +245,15 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   }
   headers['content-length'] = String(object.size);
   return new Response(object.body, { headers });
+}
+
+/** The match's poster (studio.ts). Its address carries the poster's stamp, so it can be kept a long while. */
+async function poster(env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
+  const object = await env.REPLAYS.get(row.poster_key);
+  if (!object) return fail(404, 'the poster is gone');
+  return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
 
 async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
@@ -446,6 +456,18 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
   }
+  const remake = /^\/api\/admin\/matches\/([^/]+)\/poster$/.exec(path);
+  if (remake) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(remake[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, async () => {
+      const row = await rowOf(env, remake[1]);
+      if (!row) return fail(404, 'no such match');
+      if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a poster');
+      await makePoster(env, row.id);
+      return json({ ok: true }, 202);
+    });
+  }
   if (path === '/api/ratings' || path.startsWith('/api/ratings/')) return ratingsApi(request, env, path);
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
@@ -462,8 +484,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   if (action === '/video' && method === 'GET') return video(request, env, id);
+  if (action === '/poster' && method === 'GET') return poster(env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 
