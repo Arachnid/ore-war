@@ -36,18 +36,22 @@ describe('armour levels', () => {
     expect(Math.min(...wins), `armour 1 v 2: small ${r.small}, massed ${r.massed}`).toBeGreaterThanOrEqual(8);
   }, 600_000);
 
-  it('the crystal level, priced at 2 ore a crystal, wins massed fights against level 2 and holds its own in small ones', async () => {
-    const r = await bothSizes({ ...REAL, armour: 2 }, { ...REAL, armour: 3 }, 2, 10);
-    expect(r.massed[1], `massed ${r.massed}`).toBeGreaterThanOrEqual(9);
-    expect(r.small[1], `small ${r.small}`).toBeGreaterThanOrEqual(3);
+  // Better bot for bot, not out of proportion (Nick, 2026-12-14): worth buying when a crystal costs about an ore to
+  // fetch, a loss when it costs three.
+  it('the crystal level wins massed fights against level 2 at 1 ore a crystal, and loses them at 3', async () => {
+    const cheap = await bothSizes({ ...REAL, armour: 2 }, { ...REAL, armour: 3 }, 1, 10);
+    expect(cheap.massed[1], `massed ${cheap.massed}`).toBeGreaterThanOrEqual(7);
+    expect(cheap.small[1], `small ${cheap.small}`).toBeGreaterThanOrEqual(3);
+    const dear = (await partDuels({ ...REAL, armour: 2 }, { ...REAL, armour: 3 }, 1500, 10, 3)).wins;
+    expect(dear[1], `massed at 3 ore a crystal ${dear}`).toBeLessThanOrEqual(2);
   }, 600_000);
 
-  it('each level adds hit points; only the top one takes crystal, and more than doubles level 2', () => {
+  it('each level adds hit points; only the top one takes crystal, and adds less than level 2 again', () => {
     const { hp, crystal } = PARTS.armour;
     expect(hp[0]).toBe(20);
     for (let l = 1; l < hp.length; l++) expect(hp[l]).toBeGreaterThan(hp[l - 1]);
     expect(crystal.map((c) => c > 0)).toEqual([false, false, false, true]);
-    expect(hp[3]).toBeGreaterThan(2 * hp[2]);
+    expect(hp[3]).toBeLessThan(2 * hp[2]);
   });
 });
 
@@ -67,16 +71,18 @@ describe('weapon levels', () => {
     expect(crystal.map((c) => c > 0)).toEqual([false, false, false, true]);
   });
 
-  it('the crystal gun more than doubles damage per watt-tick, at level 2 reach (no more than the base gun)', () => {
+  it('the crystal gun does more damage per watt-tick than level 2, but less than double, at level 2 reach (no more than the base gun)', () => {
     const { damage, range, energy } = PARTS.weapon;
-    expect(damage[3] / energy[3]).toBeGreaterThan(2 * damage[2] / energy[2]);
+    expect(damage[3] / energy[3]).toBeGreaterThan(damage[2] / energy[2]);
+    expect(damage[3] / energy[3]).toBeLessThan(2 * damage[2] / energy[2]);
     expect(range[3]).toBe(range[2]);
   });
 
-  it('the crystal gun, priced at 2 ore a crystal, wins massed fights against level 2 and holds its own in small ones', async () => {
-    const r = await bothSizes(w(2), w(3), 2, 10);
-    expect(r.massed[1], `massed ${r.massed}`).toBeGreaterThanOrEqual(9);
-    expect(r.small[1], `small ${r.small}`).toBeGreaterThanOrEqual(3);
+  it('the crystal gun holds its own against level 2 at 1 ore a crystal, and loses massed fights at 3', async () => {
+    const cheap = await bothSizes(w(2), w(3), 1, 10);
+    expect(cheap.small[1] + cheap.massed[1], `small ${cheap.small}, massed ${cheap.massed}`).toBeGreaterThanOrEqual(8);
+    const dear = (await partDuels(w(2), w(3), 1500, 10, 3)).wins;
+    expect(dear[1], `massed at 3 ore a crystal ${dear}`).toBeLessThanOrEqual(2);
   }, 600_000);
 });
 

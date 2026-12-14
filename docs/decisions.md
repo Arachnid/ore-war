@@ -888,3 +888,28 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **[Nick]** From the match review (P3): the examples should target the last-known enemy base, not the point opposite their own base (random maps hide bases among outposts).
 - **[call]** A base-only bot call `enemies()` (with `enemyId/Faction/Kind/X/Y/Hp/Tick`) lists what the side remembers of other factions, bases first, then the nearest, the same rows as the report's tables. The base, foreman and rusher examples radio the nearest known enemy base every 50 ticks (a signed word, payload x * 128 + y, below 0x4000 so it is never an op). Raiders, heavies and fighters head there; one that sees a base says so the same way. With nothing known yet they try the opposite point once (still right on mirror maps), strike off any place reached with no base, then search unseen ground far from home.
 - **[call]** The fighter gets an antenna (10 ore) so that it can hear where to go. With faster-found bases, bases fall 500 to 700 ticks sooner in rush vs foreman (faultline median 1291 vs 1996; random-2p-17 1236 vs 1739), and the rush wins less often against the foreman (16 games: faultline 2 vs 5, random-2p-17 0 vs 2), since the foreman's raiders now find the rusher's base too.
+
+## Crystal levels toned down; power made visible (2026-12-14)
+
+After the sample match (Claude Opus 5.5 v Gemini 4 Hydrogen), where three crystal heavies broke a ring of guards, Nick
+asked for tests of four ways to rein crystal in, and for energy costs to be looked at and made plain to agents.
+
+- **Per-unit strength (part-duel, plant 2 / battery 2 fighters, 16 fights per cell).** With armour 3 at 120 hp and the
+  crystal gun at 12 damage, one heavy beat 2 raiders alone and 4 heavies beat 12 raiders (about 3.5 raiders each),
+  for 10% more ore and 90 crystal. Tried 70-100 hp and 6-8 damage. Chosen: **armour 3 80 hp, weapon 3 7 damage at
+  300 Wt**: 8 heavies beat 14 raiders and lose to 16 to 20 (nearly two raiders each). Each crystal part alone now
+  breaks even at about 1 to 1.5 ore a crystal, both together at about 1.5 (they lose massed fights at 3).
+- **Slower mining, dearer, scarcer (scripted games, random 2-site maps, 32 seeds).** A crystal-first foreman against
+  an ore-only foreman won 20-12 today; mining crystal at 2 a tick instead of 8, doubling the crystal price, or
+  quartering the contested crystal each moved it towards even (16-15, 18-14, 17-15), and an all-heavy foreman lost
+  every way (it starves: the example miners do not fetch crystal fast enough). The scripted players build one or two
+  heavies a game, so these games cannot show what an agent that goes for crystal early gets; the duels can. Price and
+  scarcity stack on the stat cut and would make crystal not worth the trip, and scarcity runs against Nick's 06:36 ask
+  that the middle of the map last longer. Not changed; they remain levers if crystal still dominates.
+- **Energy.** Plant 2 (60 W) against drive 2 (50 W) leaves 10 W while moving, one weapon 2 shot per 38 ticks against
+  one per 7 standing; the program's own draw (up to 13 W on cpu 1) can take the rest. That is why most raider shots
+  failed for charge. Tried plant 2 at 80 W and moveEnergy 70 (24 seeds each, rush and foreman): games ended 0-200
+  ticks sooner, no clear change in who wins. Not changed: stopping to fight versus chasing is a fair trade once it is
+  visible. Made visible instead: save_design / edit_design / set_parts now say, for each bot design, what the drive
+  leaves of the plant and how often it fires standing and moving (config.ts `powerBudget`, tools.ts `powerLine`), and
+  the rulebook works it through for a drive 2 / plant 2 / weapon 2 fighter and gives the crystal levels' real worth.
