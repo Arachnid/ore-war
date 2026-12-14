@@ -333,6 +333,10 @@ body.viewer-full { overflow: hidden; }
   #expand { padding: 8px 12px; }
 }
 
+/* a row of buttons that wrap to equal widths on a phone */
+.actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.actions .button { flex: 1 1 200px; max-width: 260px; }
+
 /* What this is: the home page's pitch strip and the How it works page */
 .pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; max-width: 30ch; }
 .pitch-strip { margin: 0 0 40px; }

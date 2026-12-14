@@ -59,7 +59,10 @@ function plot(box: Box, key: StatKey): void {
   );
 }
 
-/** Fetches the replay and shows the box score; throws if the replay cannot be had or read. */
-export async function showBox(replayUrl: string): Promise<void> {
-  draw(boxScore(new ReplayModel(await loadReplay(replayUrl))));
+/** Fetches the replay and shows the box score, its sides called by `names` when there is one for each; throws if the
+ *  replay cannot be had or read. */
+export async function showBox(replayUrl: string, names: readonly string[] = []): Promise<void> {
+  const box = boxScore(new ReplayModel(await loadReplay(replayUrl)));
+  if (names.length === box.rows.length) box.rows.forEach((r, i) => { r.name = names[i]; });
+  draw(box);
 }

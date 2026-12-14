@@ -260,7 +260,7 @@ describe('a model', () => {
     expect(await page.title()).toBe('Ore Wars: Kimi K3.1 Pro');
     expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
-    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('provisional #1');
     expect(await page.locator('#rating').innerText()).toBe('1031');
     expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('±262 · tentative');
     expect(await page.locator('#graph-title').innerText()).toBe('Tentative rating');
@@ -353,7 +353,7 @@ describe('a match report', () => {
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/match?id=${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
-    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st red claude opus 5 5 1000 to 1024 (+24)', '2nd blue claude sonnet 5 5 1000 to 982 (-18)']);
+    expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st claude opus 5 5 1000 to 1024 (+24)', '2nd claude sonnet 5 5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models?name=claude-opus-5-5');
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);

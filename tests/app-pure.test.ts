@@ -21,7 +21,7 @@ import { partRows } from '../viewer/src/app/parts';
 import { blocks } from '../viewer/src/app/rulebook';
 import { gameRules } from '../src/harness/prompt';
 import { PART_NAMES, RULES } from '../src/config';
-import { learnModelNames, modelLabel, tidyModelId } from '../viewer/src/app/names';
+import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -357,6 +357,16 @@ describe('the rating graph', () => {
     expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
     expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
   });
+  it('keeps the line in view when the uncertainty is wide: the axis reaches 250 past it, the band is cut there', () => {
+    const c = ratingChart([{ rating: 1189, spread: 932 }, { rating: 1281, spread: 932 }]);
+    expect(c.rules[0].rating).toBeGreaterThanOrEqual(800);
+    expect(c.rules[c.rules.length - 1].rating).toBeLessThanOrEqual(1600);
+    expect(c.clipped).toBe(true);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBe(12);
+    expect(Math.max(...ys)).toBe(230 - 12);
+    expect(ratingChart([{ rating: 1000, spread: 100 }]).clipped).toBe(false);
+  });
 });
 
 describe('the box score', () => {
@@ -614,6 +624,22 @@ describe('when the next match starts', () => {
 describe('the match clock', () => {
   it('says a moment in minutes and seconds of play, never ticks', () => {
     expect([0, 9, 10, 600, 7250, -5].map(matchClock)).toEqual(['0:00', '0:00', '0:01', '1:00', '12:05', '0:00']);
+  });
+});
+
+describe('what a side is called', () => {
+  it('uses the model\'s label when the side\'s name is a colour, a letter or a shortening of it', () => {
+    learnModelNames([{ model: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' }, { model: 'google/gemini-3.5-flash', label: 'Gemini 3.5 Flash' }]);
+    expect(plainSideName('Kimi', 'Kimi K3.1 Pro')).toBe(true);
+    expect(plainSideName('Gemini Flash', 'Gemini 3.5 Flash')).toBe(true);
+    expect(plainSideName('Red', 'Claude Haiku 5.5')).toBe(true);
+    expect(plainSideName('B', 'Scripted')).toBe(true);
+    expect(plainSideName('Haiku 4-5', 'Claude Haiku 4.5')).toBe(true);
+    expect(plainSideName('The Swarm', 'Kimi K3.1 Pro')).toBe(false);
+    expect(sideNames([{ name: 'red', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'blue', model: 'scripted' }])).toEqual(['Kimi K3.1 Pro', 'Scripted']);
+    expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
+    // Two sides that would share a name keep their own.
+    expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
   });
 });
 
