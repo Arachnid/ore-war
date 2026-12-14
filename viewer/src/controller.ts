@@ -41,6 +41,9 @@ export interface LiveState {
   spend: (number | null)[];
   /** Playback keeps to the newest tick, playing through each batch as it arrives. */
   following: boolean;
+  /** What has arrived is history the runner is well past (a match joined late): following waits at the newest tick
+   *  arrived rather than playing through it, and the page says so in place of LIVE. See LiveSession. */
+  catchingUp?: boolean;
   /** Why the match failed, or the last thing the connection reported; null when there is nothing. */
   error: string | null;
   /** The connection to the source is up (false while it is being re-made). */
@@ -130,7 +133,10 @@ export class Controller {
   }
   /** Say that this is a match in progress, or change what is known of it (phase, spend and so on). */
   setLive(live: Partial<LiveState>): void {
+    const was = this.live?.catchingUp;
     this.live = { phase: 'connecting', tick: 0, tickCap: 0, spend: [], following: false, error: null, connected: false, ...this.live, ...live };
+    // The history has all come: following goes straight to the live edge, rather than playing through what is left.
+    if (was && !this.live.catchingUp && this.live.following) { this.time = this.last(); this.state.tick = this.last(); }
     this.changed();
   }
   /** More ticks may still come. */
@@ -234,7 +240,8 @@ export class Controller {
       // Play towards the newest tick: at least at normal speed, faster the further behind, and wait there.
       const behind = last - this.time;
       const rate = Math.max(TICKS_PER_SECOND * Math.max(FOLLOW_MIN_SPEED, this.state.speed), behind / FOLLOW_CATCH_UP_SECONDS);
-      this.time = Math.min(last, this.time + (ms / 1000) * rate);
+      // History still arriving is not played through: it waits at the newest tick so far.
+      this.time = live.catchingUp ? last : Math.min(last, this.time + (ms / 1000) * rate);
       this.state.tick = Math.floor(this.time + 1e-9);
       if (this.time >= last && !this.liveOpen()) { // the match ended and playback has reached its end
         this.live = { ...live, following: false };

@@ -395,6 +395,29 @@ describe('the recorded-replay source', () => {
     session.close();
   });
 
+  it('joined late: catching up while the history arrives, at the live edge once its lines reach the runner\'s tick', () => {
+    vi.useFakeTimers();
+    const source = new DevSource(agents, { rate: 100, batch: 20, byHand: true, join: 200 });
+    const session = new LiveSession(source);
+    vi.advanceTimersByTime(0);
+    expect(session.model!.length).toBe(20); // the first of the history, sent at once; no prep
+    expect(session.state).toMatchObject({ phase: 'connecting', catchingUp: true });
+    const c = new Controller(session.model!.length, { x: 0, y: 0, zoom: 1 }, 2);
+    c.handClock = true;
+    session.attach(c);
+    c.follow(true);
+    expect(source.send(4)).toBe(4);
+    c.pass(16);
+    expect([c.state.tick, c.live!.catchingUp]).toEqual([99, true]); // waits at the newest tick, not playing through
+    expect(source.send(5)).toBe(5); // the rest of the history and the status after it
+    expect(c.live).toMatchObject({ phase: 'running', tick: 200, catchingUp: false, following: true });
+    expect(c.state.tick).toBe(199);
+    expect(liveText(c.live!).detail).toMatch(/^running · tick 200/);
+    // A status that leaves the lines well behind (a reconnection that has yet to fill a gap) is catching up again.
+    expect(liveText({ ...c.live!, catchingUp: true })).toEqual({ head: 'LIVE', detail: 'catching up…' });
+    session.close();
+  });
+
   it('stops when closed', () => {
     vi.useFakeTimers();
     const source = new DevSource(agents, { prepMs: 0 });
