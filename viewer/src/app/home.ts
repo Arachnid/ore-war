@@ -3,7 +3,7 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
-import { matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
+import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -77,11 +77,78 @@ function onAir(m: MatchInfo | undefined): void {
   $('onair-where').textContent = `${ticks}${String(m.map)}`;
 }
 
-/** The match of the day: its result as the headline, a picture of its map when the maps can be had. */
+const fit = (box: HTMLElement): void => box.style.setProperty('--fit', String(box.clientWidth / 1280));
+let fitting = false;
+/** The watch kept on a playing cut; cleared when the match of the day changes. */
+let watching: ReturnType<typeof setInterval> | undefined;
+/** How long a cut may take to get under way before the map is left in its place. */
+const CUT_START_MS = 30_000;
+/** A cut that has ended starts again after this long. */
+const CUT_AGAIN_MS = 4_000;
+
+interface CutProgress { done: boolean; ms: number; error?: string }
+
+/** Watches the cut's own progress (the viewer's `__cut`, same origin): shows it once it is under way, starts it again
+ *  when it ends, and takes it away, leaving the map, if it cannot play or does not start. */
+function watchCut(box: HTMLElement, frame: HTMLIFrameElement, src: string): void {
+  let since = Date.now(), ended = 0;
+  watching = setInterval(() => {
+    let cut: CutProgress | undefined;
+    try { cut = (frame.contentWindow as unknown as { __cut?: CutProgress } | null)?.__cut; } catch { cut = undefined; }
+    if (cut?.error || (!cut?.ms && Date.now() - since > CUT_START_MS)) { stopPlaying(); return; }
+    if (cut && cut.ms > 0) box.classList.remove('waiting');
+    if (cut?.done) {
+      ended ||= Date.now();
+      if (Date.now() - ended > CUT_AGAIN_MS) { ended = 0; since = Date.now(); frame.src = src; }
+    }
+  }, 500);
+}
+
+function stopPlaying(): void {
+  clearInterval(watching);
+  watching = undefined;
+  const box = $('motd-play');
+  box.hidden = true;
+  box.replaceChildren();
+  if ($('motd-pic').hidden) $('motd-stage').hidden = true;
+}
+
+/** The match of the day plays by itself, muted, over its map: its video, or its cut in the viewer. Not for someone
+ *  who asked for less motion, and not without a cut: then its map stands still. Returns whether it plays. */
+function autoplay(m: MatchInfo): boolean {
+  stopPlaying();
+  const box = $('motd-play');
+  const play = autoplayOf(m, (id, notes) => ROUTES.cut(id, notes, false));
+  const still = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  if (!play || still) return false;
+  const label = `${resultWords(m.factions).text || 'The match of the day'}: playing, muted`;
+  // The picture is not to be used in place (a voxel viewer in a small box); a press opens the report.
+  const open = h('a', { class: 'cover', href: ROUTES.report(String(m.id)), 'aria-label': label });
+  box.hidden = false;
+  if (play.kind === 'video') {
+    const video = h('video', { src: play.src, autoplay: '', muted: '', loop: '', playsinline: '', 'aria-hidden': 'true' });
+    video.muted = true; // the attribute alone is not always honoured
+    video.addEventListener('playing', () => box.classList.remove('waiting'), { once: true });
+    video.addEventListener('error', stopPlaying, { once: true });
+    box.classList.add('waiting');
+    box.replaceChildren(video, open);
+    return true;
+  }
+  // The viewer is laid out for a whole screen: it runs at 1280 wide and is shrunk to fit the box.
+  const frame = h('iframe', { src: play.src, title: label, tabindex: '-1', 'aria-hidden': 'true' });
+  box.classList.add('waiting');
+  box.replaceChildren(frame, open);
+  fit(box);
+  if (!fitting && typeof ResizeObserver === 'function') { fitting = true; new ResizeObserver(() => fit(box)).observe(box); }
+  watchCut(box, frame, play.src);
+  return true;
+}
+
+/** The match of the day: its result as the headline, beside it its map with the match playing over it when it can. */
 function feature(m: MatchInfo | null): void {
-  const box = $('motd');
+  const box = $('motd'), stage = $('motd-stage');
   box.hidden = !m;
-  if (!m) return;
+  if (!m) { stopPlaying(); return; }
   const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl, !!m.commentary.voiceUrl) : null;
   const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
   $<HTMLAnchorElement>('motd-watch').href = href;
@@ -90,13 +157,14 @@ function feature(m: MatchInfo | null): void {
   $('motd-detail').textContent = resultDetail(m);
   cutLink.hidden = !cut;
   if (cut) cutLink.href = cut;
+  if (autoplay(m)) stage.hidden = false;
   void fetch(new URL('maps/index.json', document.baseURI)).then((res) => (res.ok ? res.json() as Promise<MapIndex> : null)).then((index) => {
     const map = index?.maps.find((x) => x.name === m.map);
     if (!map) return;
     const canvas = $<HTMLCanvasElement>('motd-map');
     canvas.setAttribute('aria-label', describeMap(map));
     drawPreview(canvas, mapPreview(map), 420);
-    pic.hidden = false;
+    pic.hidden = stage.hidden = false;
   }).catch(() => { /* no picture: the words stand alone */ });
 }
 
