@@ -938,3 +938,11 @@ asked for tests of four ways to rein crystal in, and for energy costs to be look
   visible. Made visible instead: save_design / edit_design / set_parts now say, for each bot design, what the drive
   leaves of the plant and how often it fires standing and moving (config.ts `powerBudget`, tools.ts `powerLine`), and
   the rulebook works it through for a drive 2 / plant 2 / weapon 2 fighter and gives the crystal levels' real worth.
+
+## Example radio on a channel per faction (2026-12-14)
+
+In the cheap-model sample matches both sides ran the stock foreman, which sent every word on channel 1 at the same
+ticks, so on open radio their beacons and calls XOR-garbled each other all match. The examples' shared radio code now
+picks `CH = 1 + faction() % 7` (faction 0 on channel 1, faction 1 on 2, up to 7 players before two share one), and
+every example bot and base program uses it. The foreman's NEED_CRYSTAL call keeps its per-faction tick as well, in
+case an agent moves both sides back onto one channel. Only new repositories get the new starter code.
