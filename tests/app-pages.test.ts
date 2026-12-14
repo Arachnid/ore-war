@@ -1137,7 +1137,7 @@ describe('new match form', () => {
     await page.locator('#add-faction').click();
     await page.locator('#add-faction').click();
     expect(await page.locator('fieldset.faction').count()).toBe(4);
-    expect(await page.locator('fieldset.faction [data-f="name"]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['red', 'blue', 'amber', 'green']);
+    expect(await page.locator('fieldset.faction [data-f="name"]').evaluateAll((els) => els.map((e) => (e as HTMLInputElement).value))).toEqual(['Claude Sonnet 5 5', 'blue', 'amber', 'green']); // a model's side is named after it
     expect(await page.locator('#add-faction').isDisabled()).toBe(true);
     expect(await page.locator('#factions-note').innerText()).toBe('4 of up to 4 factions on ridge-four.');
     await faction(3).locator('button.remove').click();
@@ -1145,6 +1145,22 @@ describe('new match form', () => {
     await page.locator('#maps input[value="faultline"]').check();
     expect(await page.locator('fieldset.faction').count()).toBe(2);
     expect(await page.locator('#factions-note').innerText()).toMatch(/2 of up to 2 factions on faultline\. Removed 1 that did not fit this map\./);
+  });
+
+  it("names a model's side after the model until the admin names it, and tells the two seeds apart", async () => {
+    await openForm();
+    const name = faction(1).locator('[data-f="name"]');
+    await expect.poll(() => name.inputValue()).toBe('Claude Sonnet 5 5');
+    await setModel(1, 'openai/gpt-5.5');
+    expect(await name.inputValue()).toBe('GPT-5 5');
+    await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
+    expect(await name.inputValue()).toBe('red');
+    await faction(1).locator('[data-f="adapter"]').selectOption('devbox');
+    await name.fill('Ours');
+    await setModel(1, 'anthropic/claude-opus-5.5');
+    expect(await name.inputValue()).toBe('Ours');
+    expect(await page.locator('label[for="seed"]').innerText()).toBe('Match seed');
+    expect(await page.locator('#seed-hint').innerText()).toMatch(/^Random play in the match; the map has its own seed above\./);
   });
 
   it('shows only the inputs that apply to each kind of player', async () => {
@@ -1207,8 +1223,11 @@ describe('new match form', () => {
     await openForm();
     const note = () => page.locator('#estimate').innerText();
     expect(await note()).toMatch(/^anthropic\/claude-sonnet-5\.5: likely \$0\.81 to \$2\.70, at most about \$8\.61\./);
-    expect(await note()).toMatch(/The match: likely \$0\.81 to \$2\.70, at most about \$5\.00, where the spend cap stops it/);
+    expect(await note()).not.toMatch(/spend cap stops it/); // the cap starts where the side's whole budget fits
+    expect(await page.locator('#spend-cap').inputValue()).toBe('9');
     expect(await note()).toMatch(/first match also has its setup turn: likely/);
+    await page.locator('#spend-cap').fill('5');
+    expect(await note()).toMatch(/The match: likely \$0\.81 to \$2\.70, at most about \$5\.00, where the spend cap stops it/);
     await page.locator('#spend-cap').fill('20');
     expect(await note()).not.toMatch(/spend cap stops it/);
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
@@ -1216,12 +1235,26 @@ describe('new match form', () => {
     expect(await page.locator('#spend-cap').isDisabled()).toBe(true);
   });
 
-  it("holds the spend cap to the gateway's own cap per match, and starts at it", async () => {
+  it('starts the spend cap where every side can spend its whole token budget, until one is typed', async () => {
+    await openForm();
+    expect(await page.locator('#spend-cap').inputValue()).toBe('9'); // a lone Sonnet side: $8.61 at most
+    await faction(2).locator('[data-f="adapter"]').selectOption('devbox');
+    await setModel(2, 'anthropic/claude-opus-5.5');
+    expect(Number(await page.locator('#spend-cap').inputValue())).toBeGreaterThan(20); // with Opus: well past the old $5
+    expect(await page.locator('#estimate').innerText()).not.toMatch(/spend cap stops it/);
+    expect(await page.locator('#spend-cap-hint').innerText()).toMatch(/every side can spend its whole token budget/);
+    await page.locator('#spend-cap').fill('6');
+    await setModel(2, 'anthropic/claude-sonnet-5.5');
+    expect(await page.locator('#spend-cap').inputValue()).toBe('6'); // typed: kept
+  });
+
+  it("holds the spend cap to the gateway's own cap per match", async () => {
     api.gatewayCap = 12;
     await openForm();
+    await faction(2).locator('[data-f="adapter"]').selectOption('devbox');
+    await setModel(2, 'anthropic/claude-opus-5.5');
     await expect.poll(() => page.locator('#spend-cap').inputValue()).toBe('12');
     expect(await page.locator('#spend-cap-hint').innerText()).toMatch(/At most 12: the AI Gateway refuses/);
-    expect(await page.locator('#estimate').innerText()).not.toMatch(/spend cap stops it/); // a lone Sonnet side fits under $12
     await page.locator('#spend-cap').fill('20');
     await page.locator('#start').click();
     expect(await page.locator('#spend-cap-error').innerText()).toMatch(/no more than 12, the AI Gateway's own cap per match/);
@@ -1243,9 +1276,9 @@ describe('new match form', () => {
     expect(api.posts).toEqual([{
       map: 'ridge-four', seed: 42, rules: { tickCap: 6000 },
       factions: [
-        { name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' },
+        { name: 'Claude Opus 5 5', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' },
         { name: 'blue', adapter: 'scripted' },
-        { name: 'amber', adapter: 'devbox', model: 'openai/gpt-x' },
+        { name: 'amber', adapter: 'devbox', model: 'openai/gpt-x' }, // a model not on the Models page keeps its colour
       ],
       spendCapUsd: 7.5,
     }]);
@@ -1328,7 +1361,9 @@ describe('new match form', () => {
     for (const id of ['c-pick', 'c-max-usd']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
     expect(await page.locator('#c-model').isHidden()).toBe(true);
     // Any catalogue model can write it: the listed ones first, then the rest.
-    expect(await page.locator('#c-pick optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Frontier', 'Mid', 'Other catalogue models']);
+    expect(await page.locator('#c-pick optgroup').evaluateAll((gs) => gs.map((g) => (g as HTMLOptGroupElement).label))).toEqual(['Cheap (test rotation)', 'Frontier', 'Mid', 'Other catalogue models']);
+    expect(await page.locator('#c-pick optgroup').first().locator('option').evaluateAll((os) => os.map((o) => (o as HTMLOptionElement).value))).toEqual(['anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'deepseek-ai/deepseek-v4.1-flash-1017', 'minimax/m4']);
+    expect(await page.locator('#c-pick option[value="anthropic/claude-opus-5.5"]').innerText()).toBe('Claude Opus 5.5 (anthropic/claude-opus-5.5) · $4.00 in, $20.00 out per million tokens');
     expect(await page.locator('#commentary-field input[type="password"], #commentary-field input[type="url"]').count()).toBe(0); // no key and no endpoint to give
     expect([await page.locator('#c-model').inputValue(), await page.locator('#c-max-usd').inputValue()]).toEqual(['anthropic/claude-opus-5.5', '5']);
     expect(await page.locator('#estimate').innerText()).toMatch(/The commentary by anthropic\/claude-opus-5\.5: likely \$\d+\.\d\d to \$\d+\.\d\d, at most \$5\.00 \(its spending limit\)/);
@@ -1403,7 +1438,7 @@ describe('new match form', () => {
     expect(await faction(2).locator('[data-f="pick"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.posts[0]).toMatchObject({ map: 'ridge-four', factions: [{ name: 'red', adapter: 'devbox', model: 'openai/gpt-5.5' }, { name: 'blue', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }] });
+    expect(api.posts[0]).toMatchObject({ map: 'ridge-four', factions: [{ name: 'GPT-5 5', adapter: 'devbox', model: 'openai/gpt-5.5' }, { name: 'Claude Sonnet 5 5', adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }] });
     // None to give: the section stays away.
     api.suggestions = [];
     await openForm();
@@ -1454,7 +1489,7 @@ describe('new match form', () => {
     expect(api.posts).toEqual([]);
     expect(api.fixturePosts).toHaveLength(1);
     expect(api.fixturePosts[0].runAt).toBe(when.getTime());
-    expect(api.fixturePosts[0].match).toMatchObject({ map: expect.stringMatching(/^random-2p-\d+$/), factions: [{ name: 'red', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
+    expect(api.fixturePosts[0].match).toMatchObject({ map: expect.stringMatching(/^random-2p-\d+$/), factions: [{ name: 'Claude Sonnet 5 5', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
     await page.locator('#scheduled a.primary').click();
     await page.waitForSelector('#desk:not([hidden])');
     expect(await page.locator('.day .fx').count()).toBe(1);
