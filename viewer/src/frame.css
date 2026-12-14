@@ -17,7 +17,7 @@ body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-heigh
 #shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #6e655c; }
 /* The bar has the site's name: the old one in the faction row goes. */
 body.has-bar #brand { display: none; }
-#below { display: none; }
+#below, #above { display: none; }
 
 /* Commentary: the cut alone over the map, like television. The explorer's controls and panels go. */
 body.mode-commentary #top, body.mode-commentary #transport, body.mode-commentary #hud, body.mode-commentary #notes,
@@ -38,13 +38,23 @@ body.stacked #cut-caption { font-size: 16px; text-align: left; border: 0; paddin
 body.stacked #cut-notes { border: 0; padding: 0; background: none; }
 body.stacked #cut-bar { padding: 0 !important; background: none !important; flex-wrap: wrap; }
 body.stacked #cut-bar span { min-width: 0; }
-body.stacked #cut-score { top: 8px; width: calc(100% - 16px); }
-body.stacked #cut-score .side { min-width: 0; flex: 1; }
-body.stacked #cut-score .stats { flex-wrap: wrap; gap: 0 8px; font-size: 11px; }
+/* The map keeps its shape (a little wider than tall) and the room left over goes to the words under it. */
+body.stacked #stage { flex: none; aspect-ratio: 4 / 3; max-height: 62vh; }
+body.stacked #below { flex: 1 1 auto; overflow-y: auto; }
+body.stacked #above:has(#cut-score:not([hidden])) { display: block; padding: 6px 8px; background: #1a1410; }
+body.stacked #above > #cut-score { position: static !important; transform: none !important; display: flex; gap: 8px; width: 100%; }
+body.stacked #cut-score[hidden] { display: none !important; }
+body.stacked #cut-score .side { min-width: 0; flex: 1 1 0; padding: 4px 8px 5px; border-top-width: 3px; }
+body.stacked #cut-score .name { font-size: 14px; max-width: none; }
+body.stacked #cut-score .hp { height: 5px; margin: 3px 0; }
+/* One line of stats: base and bots. The rest is in the full-width view. */
+body.stacked #cut-score .stats { flex-wrap: nowrap; gap: 0 8px; font-size: 12px; overflow: hidden; }
+body.stacked #cut-score .stats > :not(:nth-child(1)):not(:nth-child(4)) { display: none; }
 body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
 body.stacked #cut-lower .name { font-size: 22px; }
-body.stacked #cut-quote { width: calc(100% - 24px); top: 120px; }
-body.stacked #cut-quote blockquote { font-size: 17px; }
+body.stacked #cut-quote { padding: 10px 12px; border-left-width: 5px; }
+body.stacked #cut-quote blockquote { font-size: 16px; }
+body.stacked #cut-quote .from { font-size: 13px; margin-top: 6px; }
 body.stacked #cut-title h1 { font-size: 24px; }
 @media (max-width: 700px) {
   body.layout-full #bar { gap: 8px; padding: 6px 8px; }

@@ -139,18 +139,20 @@ describe('viewer, frame', () => {
     await page.close();
   }, 120_000);
 
-  it('on a phone, puts the caption and the cut\'s controls under the map, with nothing wider than the screen', async () => {
+  it('on a phone, puts the score above the map and the quotes, caption and controls under it, with nothing wider than the screen', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
     await ready(page);
     await page.waitForFunction(() => !document.getElementById('cut-caption')!.hidden, undefined, { timeout: 30_000 });
-    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-bar')!.parentElement!.id])).toEqual([true, 'below', 'below']);
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), ...['cut-caption', 'cut-bar', 'cut-quote', 'cut-score'].map((id) => document.getElementById(id)!.parentElement!.id)])).toEqual([true, 'below', 'below', 'below', 'above']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     const stage = await page.locator('#stage').boundingBox(), caption = await page.locator('#cut-caption').boundingBox();
     expect(caption!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height - 1);
+    // The map keeps its own shape rather than taking the whole height with a dark band under it.
+    expect(stage!.height).toBeLessThan(stage!.width);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone.png') });
     // On the timeline they go back over the map (hidden there).
     await page.locator('#modes [data-mode="timeline"]').click();
-    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id])).toEqual([false, 'stage']);
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-score')!.parentElement!.id])).toEqual([false, 'stage', 'stage']);
     await page.close();
   }, 120_000);
 
