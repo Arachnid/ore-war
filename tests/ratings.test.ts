@@ -97,10 +97,11 @@ describe('the number shown', () => {
 });
 
 describe('which matches count', () => {
-  it('no single match counts: only series do', () => {
-    expect(RATE_SINGLE_MATCHES).toBe(false);
-    expect(rateable([{}, {}], true)).toBe(false);
+  it('single matches count, as series do, when they are eligible', () => {
+    expect(RATE_SINGLE_MATCHES).toBe(true);
+    expect(rateable([{}, {}], true)).toBe(true);
     expect(rateable([{}, {}], false)).toBe(false);
+    expect(rateable([{}, { model: 'custom-lab/some-model' }], true)).toBe(false);
   });
 
   it('a match would be fit to count unless it is private or a faction uses a custom endpoint', () => {

@@ -75,7 +75,7 @@ async function standings(): Promise<void> {
     table.hidden = note.hidden = !rated;
     // While nothing is rated, the tentative table is the standings: no empty box above it.
     box.hidden = rated || tentative;
-    if (!rated && !tentative) box.replaceChildren(h('p', {}, 'No rated series yet.'));
+    if (!rated && !tentative) box.replaceChildren(h('p', {}, 'No rated matches yet.'));
     $('unranked-title').textContent = rated ? 'Unranked' : 'Provisional standings';
     const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
     const idle = players.filter((p) => !listed.has(p.model)).map((p) => p.model);
