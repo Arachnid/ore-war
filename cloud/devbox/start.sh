@@ -51,8 +51,17 @@ if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   tsx "$GAME_SRC/src/devbox/init.ts" "$WORK"
   git fetch -q origin
 fi
-git checkout -q -B "${OREWAR_BRANCH:-match/local}" refs/remotes/origin/main
-git push -q -u origin HEAD
+BRANCH=${OREWAR_BRANCH:-match/local}
+if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
+  # Started again in the middle of its match (a deploy stopped the box): carry on from the match's branch as pushed,
+  # with whatever the agent had not pushed yet when the box stopped.
+  if [ "$(git branch --show-current)" = "$BRANCH" ]; then git pull -q --no-rebase --no-edit origin "$BRANCH" || true
+  else git checkout -q -B "$BRANCH" "refs/remotes/origin/$BRANCH"; fi
+  git push -q -u origin HEAD || true
+else
+  git checkout -q -B "$BRANCH" refs/remotes/origin/main
+  git push -q -u origin HEAD
+fi
 cp "$GAME_SRC/AGENTS.md" AGENTS.md
 grep -qx AGENTS.md .git/info/exclude 2>/dev/null || echo AGENTS.md >> .git/info/exclude
 

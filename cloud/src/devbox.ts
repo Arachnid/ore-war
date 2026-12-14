@@ -88,6 +88,9 @@ export const matchBranch = (matchId: string): string => `match/${matchId}`;
 /** Where a player's saved disk is kept in R2. */
 export const diskKey = (repo: string): string => `devbox/${repo}/home.tgz`;
 
+/** What start.sh is told about the match it starts for. */
+export const boxEnv = (cfg: Pick<BoxConfig, 'token' | 'branch' | 'model'>): Record<string, string> => ({ OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model });
+
 export class DevBox extends Container<Env> {
   defaultPort = BOX_PORT;
   enableInternet = false;
@@ -95,6 +98,13 @@ export class DevBox extends Container<Env> {
   constructor(ctx: DurableObjectState<{}>, env: Env) {
     // Idle for this long, it is stopped. Requests in flight hold this off, which is why there is a deadline as well.
     super(ctx, env, { sleepAfter: '30m' });
+    // A box stopped in the middle of a match (a deploy rolls the image out) is started again by the next request to
+    // it, with this object's envVars: without them start.sh refuses to run (match x7r27b5y4t9iwedi lost 9 wake-ups
+    // so). The object itself may be new after a deploy, so they are read back from the match's config.
+    void ctx.blockConcurrencyWhile(async () => {
+      const cfg = await this.config();
+      if (cfg && Date.now() < cfg.deadline) this.envVars = boxEnv(cfg);
+    });
   }
 
   private get running(): boolean { return !!this.ctx.container?.running; }
@@ -114,9 +124,10 @@ export class DevBox extends Container<Env> {
     // Before anything that can hang: however this goes, the box is stopped at the deadline.
     await this.schedule(new Date(cfg.deadline), 'deadline', cfg.matchId);
     if (this.running) await this.stopAndWait();
+    this.envVars = boxEnv(cfg);
     await this.startAndWaitForPorts({
       ports: BOX_PORT,
-      startOptions: { envVars: { OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model } },
+      startOptions: { envVars: this.envVars },
       cancellationOptions: { instanceGetTimeoutMS: 90_000, portReadyTimeoutMS: 120_000 },
     });
     return state;

@@ -91,8 +91,26 @@ describe('a dev box starting', () => {
       expect(git('-C', work, 'branch', '--show-current')).toBe('match/2');
       expect(existsSync(join(work, 'idea.ts'))).toBe(false);
       expect(git('-C', work, 'rev-parse', 'HEAD')).toBe(git('-C', remote, 'rev-parse', 'main'));
+
+      // Stopped in the middle of match 2 (a deploy) with work pushed and work not, then started again for the same
+      // match on a fresh machine: it carries on from the match's branch, losing neither.
+      writeFileSync(join(work, 'pushed.ts'), 'pushed\n');
+      git('-C', work, 'add', 'pushed.ts');
+      git('-C', work, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'pushed');
+      git('-C', work, 'push', '-q', 'origin', 'match/2');
+      writeFileSync(join(work, 'later.ts'), 'not pushed\n');
       second.box.kill('SIGTERM');
       expect(await second.exited).toBe(0);
+      rmSync(work, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+      const again = boot('match/2');
+      await ready(again, 'match/2');
+      expect(git('-C', work, 'branch', '--show-current')).toBe('match/2');
+      expect(readFileSync(join(work, 'pushed.ts'), 'utf8')).toBe('pushed\n');
+      expect(readFileSync(join(work, 'later.ts'), 'utf8')).toBe('not pushed\n');
+      expect(git('-C', remote, 'show', 'match/2:later.ts')).toBe('not pushed');
+      again.box.kill('SIGTERM');
+      expect(await again.exited).toBe(0);
     } finally {
       store.close();
     }
