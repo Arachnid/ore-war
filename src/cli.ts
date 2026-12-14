@@ -35,7 +35,7 @@ import { ScriptedAgent, oneShotPolicy } from './harness/scripted';
 import { standingsText } from './replay/format';
 import { parseReplay } from './replay/reader';
 import { verifyReplay } from './replay/verify';
-import { loadMap } from './sim/map';
+import { loadMap, spreadSites } from './sim/map';
 import { generateMap, parseRandomMapName } from './sim/mapgen';
 import type { MapFile } from './sim/types';
 
@@ -278,7 +278,7 @@ async function run(args: string[], flags: Record<string, string>, log: Log): Pro
     log(`series: ${standings.map((x) => `${x.name} ${x.points}`).join(', ')}  ->  ${join(out, 'summary.json')}`);
     writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches, standings, spend: spend() }, null, 1));
   } else {
-    const sites = factions.map((_f, i) => i);
+    const sites = spreadSites(map, factions.length);
     const one = save(0, await runMatch({ ...common, sites, onProgress: progress }), sites);
     writeFileSync(join(out, 'summary.json'), JSON.stringify({ map: map.name, seed, ...(oneShot ? { oneShot } : {}), matches: [one], spend: spend() }, null, 1));
   }

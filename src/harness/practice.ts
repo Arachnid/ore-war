@@ -7,10 +7,10 @@ import type { MapFile } from '../sim/types';
 const made = new Map<number, MapFile>();
 /** What simulate_match plays on by default: a random two-faction map from the game's seed, like the maps matches
  *  are played on, so that practice on several seeds tries a setup on different ground and different distances to
- *  the enemy. The seed of the match is the seed of the map. */
-export function practiceMapFor(seed: number): MapFile {
+ *  the enemy. The seed of the match is the seed of the map. The last `keep` maps made are kept. */
+export function practiceMapFor(seed: number, keep = 32): MapFile {
   let m = made.get(seed);
-  if (!m) { m = generateMap({ seed, factions: 2 }); if (made.size > 32) made.clear(); made.set(seed, m); }
+  if (!m) { m = generateMap({ seed, factions: 2 }); if (made.size >= keep) made.clear(); made.set(seed, m); }
   return m;
 }
 

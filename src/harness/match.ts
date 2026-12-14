@@ -1,5 +1,5 @@
 import { HARNESS, RULES, oneShotRules, type Budgets, type Rules } from '../config';
-import { loadMap } from '../sim/map';
+import { loadMap, spreadSites } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { Command, MapFile } from '../sim/types';
 import { b64encode, type FactionRepo, type ReplayLine, type WakeLine } from '../replay/format';
@@ -198,8 +198,9 @@ export const seriesPoints = (places: number[]): number[] => places.map((p) => pl
 export async function runSeries(setup: SeriesSetup): Promise<SeriesResult> {
   const n = setup.factions.length;
   const out: SeriesResult = { matches: [], points: new Array(n).fill(0) };
+  const used = spreadSites(setup.map, n);
   for (let k = 0; k < (setup.matches ?? n); k++) {
-    const sites = rotation(n, k);
+    const sites = rotation(n, k).map((i) => used[i]);
     const r = await runMatch({ ...setup, sites, seed: setup.seed + k });
     seriesPoints(r.places).forEach((pts, faction) => (out.points[faction] += pts));
     out.matches.push({ ...r, sites });
