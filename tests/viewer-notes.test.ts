@@ -247,7 +247,8 @@ describe('viewer: notes', () => {
     await arena('a.controller.chooseNotes([3, 2, 2, 50])');
     expect(await arena('a.controller.notes.chosen')).toEqual([3, 2]);
     await arena('a.controller.goTo(300)');
-    await page.waitForFunction(() => (window as any).__arena.notes.highlighted().notes.length === 2);
+    // Both notes are chosen at once, but what they mark follows the tick shown, which the next frame brings.
+    await page.waitForFunction((id) => { const h = (window as any).__arena.notes.highlighted(); return h.notes.length === 2 && h.units.includes(id); }, bot.id);
     expect(await arena<{ units: number[] }>('a.notes.highlighted()').then((h) => h.units)).toContain(bot.id);
     expect(await page.locator('#notes .note.chosen').count()).toBe(2);
     await page.locator('#notes .clear').click();
