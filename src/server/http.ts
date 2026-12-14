@@ -109,7 +109,7 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
   }
 
   const door = runner.door.handler();
-  const server = http.createServer((req, res) => {
+  const server = http.createServer({ maxHeaderSize: 64 * 1024 }, (req, res) => { // room for x-commentary, which carries the form guide
     const url = new URL(req.url ?? '/', 'http://runner');
     const route = `${req.method} ${url.pathname}`;
     const known: Record<string, string> = { '/match': 'POST', '/commentary': 'POST', '/stop': 'POST', '/events': 'GET', '/replay': 'GET', '/notes': 'GET', '/shots': 'GET', '/health': 'GET' };

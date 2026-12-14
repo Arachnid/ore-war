@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
+import { writeLines } from '../commentary/writers';
 import type { NotesFile } from '../commentary/notes';
 import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, RULES } from '../config';
@@ -372,11 +373,28 @@ export class Runner {
         : { finished: '', 'tool-calls': 'the tool-call budget ran out', 'output-tokens': 'the output-token budget ran out', spend: 'the spending limit was reached', idle: 'the commentator stopped working' }[r.stoppedBecause];
       if (r.error) return failed(`${why}, before a note or a shot was written`);
       this.notesFile = r.notes; this.shotsFile = r.shots;
+      if (r.notes && r.shots && !this.stopRequested) await this.script(c, replay, status, price);
       Object.assign(status, { state: 'done', hasNotes: !!r.notes, hasShots: !!r.shots, finished: r.finished, notes: r.notes?.notes.length ?? 0, shots: r.shots?.shots.length ?? 0, ...(r.finished ? {} : { message: `${why}; what was written is kept` }) });
       this.log(`match ${this.id}: commentary ${r.finished ? 'finished' : `cut short (${why})`}: ${status.notes} note(s), ${status.shots} shot(s), ${r.usage.calls} model call(s)`);
     } catch (e) {
       this.log(`match ${this.id}: commentary: internal error: ${this.scrub(String((e as Error)?.stack ?? e))}`);
       failed('the commentary could not be run (an internal error)');
+    }
+  }
+
+  /** The writers' room: the cast's spoken lines over the finished cut. The cut stands without them if it fails. */
+  private async script(c: NonNullable<ValidMatch['commentary']>, replay: Uint8Array, status: CommentaryStatus, price: Price | undefined): Promise<void> {
+    status.lines = 0;
+    try {
+      const w = await writeLines({ replay: parseReplay(replay), notes: this.notesFile!, shots: this.shotsFile!, adapter: this.commentator!, model: c.model, price, form: c.form });
+      if (w.usd !== null && status.usd !== null) status.usd += w.usd;
+      if (!w.file) { status.scriptMessage = `the writers' room wrote no lines: ${this.scrub(w.error ?? 'no script').slice(0, 200)}`; return; }
+      this.shotsFile = w.file;
+      status.lines = w.file.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0);
+      this.log(`match ${this.id}: writers' room: ${status.lines} line(s)${w.dropped.length ? `, ${w.dropped.length} dropped` : ''}`);
+    } catch (e) {
+      this.log(`match ${this.id}: writers' room: internal error: ${this.scrub(String((e as Error)?.stack ?? e))}`);
+      status.scriptMessage = "the writers' room could not be run (an internal error)";
     }
   }
 

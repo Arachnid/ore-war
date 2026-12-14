@@ -136,11 +136,13 @@ describe('a match request with a commentary', () => {
 describe('runner service: a match with a commentary', () => {
   it('runs the commentary after the match, says how it goes, and serves the notes and shots when it is over', async () => {
     // The model does its worst with the key: it writes it into a note.
-    const model = new Gated(shortCommentary(`The commentator's key is ${KEY}.`), 1);
+    // Then the writers' room writes one line, with the form guide the site sent.
+    const model = new Gated([...shortCommentary(`The commentator's key is ${KEY}.`), [use('write_script', { lines: [{ shot: 1, speaker: 0, text: 'Here we go.', notes: [1] }] })]], 1);
+    const FORM = [{ faction: 'Red', model: 'scripted', played: 2, won: 1, recent: [], meetings: [] }];
     const seen: object[] = [];
     const s = await service({ commentatorFor: (c) => { seen.push({ ...c }); return model; } });
     expect((await call(`${s.url}/notes`)).json).toEqual({ error: 'there is no match' });
-    const made = await call(`${s.url}/match`, 'POST', match({ ...COMMENTARY, budgets: { toolCalls: 40 } }));
+    const made = await call(`${s.url}/match`, 'POST', match({ ...COMMENTARY, budgets: { toolCalls: 40 }, form: FORM }));
     expect(made.status).toBe(202);
     const whole = stream(s.url);
 
@@ -166,14 +168,15 @@ describe('runner service: a match with a commentary', () => {
     expect(rounds.map((c) => [c.notes, c.shots, c.toolCalls])).toEqual([[0, 0, 0], [2, 3, 9]]);
     expect(rounds.every((c) => c.state === 'running')).toBe(true);
     const last = st[st.length - 1];
-    expect(last).toMatchObject({ phase: 'done', result: { ticks: 200 }, commentary: { state: 'done', finished: true, hasNotes: true, hasShots: true, notes: 2, shots: 3, toolCalls: 9, round: 1, outputTokens: 400 } });
+    expect(last).toMatchObject({ phase: 'done', result: { ticks: 200 }, commentary: { state: 'done', finished: true, hasNotes: true, hasShots: true, notes: 2, shots: 3, toolCalls: 9, round: 1, outputTokens: 400, lines: 1 } });
     expect(last.commentary!.message).toBeUndefined();
     expect(last.commentary!.usd).toBeGreaterThan(0);
     // The commentary's spend is its own: the factions' is as it was.
     expect(last.spendUsd).toBe(0);
     // The budgets asked for reached the session: it was told what it had.
     expect(model.requests[0].system).toContain('40 tool calls');
-    expect(seen).toEqual([{ ...COMMENTARY, budgets: { ...LIMITS.commentary.defaults, toolCalls: 40 } }]);
+    expect(seen).toEqual([{ ...COMMENTARY, budgets: { ...LIMITS.commentary.defaults, toolCalls: 40 }, form: FORM }]);
+    expect(model.requests[4].system).toContain('Red (scripted): 2 matches before this one, 1 won.');
 
     // The replay is the one from before the commentary, and verifies; the files belong to it and are sound.
     const replayBytes = (await call(`${s.url}/replay`)).bytes;
@@ -186,6 +189,8 @@ describe('runner service: a match with a commentary', () => {
     expect(vn.ok && vs.ok).toBe(true);
     expect(notes.json).toMatchObject({ author: 'anthropic/claude-opus-5.5', replay: shots.json.replay });
     expect(shots.json).toMatchObject({ title: CUT_TITLE });
+    expect(shots.json.cast.length).toBe(2);
+    expect(shots.json.shots[0].lines).toEqual([{ speaker: 0, text: 'Here we go.', notes: [1] }]);
     expect(notes.json.notes[0].text).toBe('The commentator\'s key is [key].');
 
     // The key is in nothing the service lets out, and nothing holds it any longer.
@@ -285,8 +290,9 @@ describe('runner service: a match with a commentary', () => {
     const s = await service({ gateway: { ...GATEWAY, url: api.url } });
     await call(`${s.url}/match`, 'POST', match({ model: 'lab/stand-in-commentator', effort: 'low' }));
     const { events, raw } = await stream(s.url);
-    expect(statuses(events).pop()!.commentary).toMatchObject({ state: 'done', finished: true, notes: 2, shots: 3, usd: null });
-    expect(api.calls.length).toBe(4);
+    expect(statuses(events).pop()!.commentary).toMatchObject({ state: 'done', finished: true, notes: 2, shots: 3, usd: null, lines: 0, scriptMessage: "the writers' room wrote no lines: the model did not hand in a script" });
+    // Four calls of commentary, then two of the writers' room, which this stand-in never answers with a script.
+    expect(api.calls.length).toBe(6);
     expect(api.calls.every((c) => c.key === KEY)).toBe(true);
     expect(api.calls[0].body).toMatchObject({ model: 'lab/stand-in-commentator', reasoning_effort: 'low' });
     expect((await call(`${s.url}/notes`)).json.notes[0].text).toBe('Key: [key]');

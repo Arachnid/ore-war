@@ -35,7 +35,7 @@ describe('a match with a commentary', () => {
       expect(text, when).toContain(made.id);
     };
     // The runner got the commentator's model, with the server's spending limit for it. There is no key to pass on.
-    expect((await fake(made.id).look()).request!.commentary).toEqual({ ...COMMENTARY, budgets: { maxUsd: 5 } });
+    expect((await fake(made.id).look()).request!.commentary).toEqual({ ...COMMENTARY, budgets: { maxUsd: 5 }, form: [{ faction: 'Red', model: 'anthropic/claude-test', played: 0, won: 0, recent: [], meetings: [] }] }); // and the form guide for the writers' room
     expect(await info(made.id)).toMatchObject({ status: 'prep', commentary: { state: 'running', model: 'claude-commentator', usd: null, error: null, notesUrl: null, shotsUrl: null } });
     expect(await row(made.id)).toMatchObject({ status: 'running', commentary: 'running', notes_key: null, shots_key: null });
     await check('after creation');
@@ -239,7 +239,7 @@ describe('checking a commentary', () => {
 
     // What is asked for goes on to the runner, which has the last word; the spending limit is never above 15.
     const made = await create({ commentary: { model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 500 } } });
-    expect((await fake(made.id).look()).request!.commentary).toEqual({ model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 15 } });
+    expect((await fake(made.id).look()).request!.commentary).toEqual({ model: 'openai/gpt-x', effort: 'high', budgets: { toolCalls: 30, outputTokens: 9e9, maxUsd: 15 }, form: [{ faction: 'Red', model: 'anthropic/claude-test', played: 0, won: 0, recent: [], meetings: [] }] });
     const less = await create({ commentary: { ...COMMENTARY, budgets: { maxUsd: 0.25 } } });
     expect((await fake(less.id).look()).request!.commentary!.budgets).toEqual({ maxUsd: 0.25 });
   });

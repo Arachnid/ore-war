@@ -9,6 +9,7 @@ import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type Endpoint
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
+import { buildForm } from './form';
 import { MATCH_ID as ID, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -123,6 +124,8 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
 
   let started;
   try {
+    // The writers' room is told what each contestant did before this match.
+    if (match.commentary) match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
     started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
@@ -397,6 +400,7 @@ async function afterword(request: Request, env: Env, id: string): Promise<Respon
   if (!row) return fail(404, 'no such match');
   if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a commentary afterwards');
   if (row.commentary === 'running') return fail(409, 'a commentary on this match is already being written');
+  c.form = await buildForm(env, JSON.parse(row.factions) as MatchFaction[], row.created, id).catch(() => []);
   const started = await job.start(id, row.replay_key, c);
   if (!started.ok) return fail(started.status, started.error);
   return json({ ok: true, model: c.model }, 202);

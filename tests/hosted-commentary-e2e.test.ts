@@ -187,7 +187,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     // The token: at the gateway, and in nothing the browser sent or got back, nothing stored and nothing logged.
     // (The gateway's stand-in repeats it in every reply, and "the model" wrote it into a note.)
     expect(posted).not.toContain(MARKER);
-    expect(model.calls.length).toBe(4);
+    expect(model.calls.length).toBe(6); // four of commentary, two of the writers' room (which gets no script from this stand-in)
     expect(model.calls.every((c) => c.key === KEY)).toBe(true);
     const seen = await w.everything();
     expect(seen.length).toBeGreaterThan(100_000);
