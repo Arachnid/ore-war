@@ -986,3 +986,28 @@ shooters keeping a high reserve beat boarders, free-firing shooters beat the hig
 boarders 0.86 and 0.93; an absolute Wt gate made big batteries armour. `flash()` returns -2 while the target is too
 charged, which is how a bot learns of it (scan shows no charge). Replays recorded before play with the gate at 100
 (checkHeader). Open: two unarmed boarders cannot board each other (both stay full).
+## Forest that matters on random maps (2026-12-14)
+
+Nick: random maps made forests seldom a blocker; make them matter, but never so that felling is the only way
+anywhere. Moves are four-way, so trees in open ground are walked round at no cost; they only lengthen a way where they
+close a gap between rock, water and the edge, and gates only closed natural passes (most random maps have none). On 60
+two-player maps the way between bases was a median 0% shorter with every tree felled; 12 maps had a 15%+ shortcut.
+
+- **Belts** (two-player maps; `addBelts`): hedges two trees deep, with ragged edges, across the ways between the bases
+  and their ways to the rich middle deposits, alone or paired at equal distances from each base so both ways grow
+  alike. They may end in open ground. Same limits as gates: no way grows past 60% of its treeless length, no base's
+  way to its own deposits changes, everything stays reachable with every tree standing. Three- and four-player maps
+  keep gates (a belt between two of three bases always unevens the spacing).
+- **Groves** (every map; `addGroves`): a ragged ring of trees round each rich middle deposit, open where each base's
+  shortest way comes in. Ways in are unchanged; miners inside are hidden, and felling opens a flank.
+- **Contested-deposit slack**: PR 282's check (trees may not make a contested deposit more than 2 steps more uneven)
+  turned down 94% of belts, mostly over outpost and neutral deposits. Agreed with the balance thread: the slack is now
+  2 steps or 10% of the nearer base's walk (`CONTEST_SHARE`), like CONTESTED's 20%. Rich deposits' standing gap p90
+  3 -> 6 steps; felled, p90 3 as before. Keeping the rich pair on the flat rule halved the belts, so it is not.
+- Measured (scripts/forest-survey.ts, 60 two-player maps, against master with PR 282): 15%+ shortcut between bases
+  on 14 maps (5); 6+ step shortcut to a rich deposit on 26 (0); share of the way between bases within 2 cells of
+  trees 29% (22%).
+  Scripted games (scripts/forest-games.ts, 40 maps x 10 games): which site wins is unchanged (mean |site win rate -
+  0.5| 0.067 v 0.055, no one-sided map), game length unchanged, examples fell a median 6 trees (4).
+- Tried and dropped: a solid wood with one winding trail across the way between bases; on open ground the way just
+  goes round it. A walkable thicket that hides units would need a rule change; not built.
