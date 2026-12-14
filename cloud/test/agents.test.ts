@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { AgentsPage, CodeTree } from '../../src/server/api';
 import type { HeaderLine } from '../../src/replay/format';
-import { CodeError, MAX_FILE_BYTES, agentsOf, codeAt, commitsSince, fleetOf, replayHeader, type CommitMeta, type ReadableRepo } from '../src/agents';
+import { CodeError, MAX_DIFF_FILES, MAX_DIFF_LINES, MAX_FILE_BYTES, agentsOf, codeAt, commitsSince, diffAt, fleetOf, replayHeader, type CommitMeta, type ReadableRepo } from '../src/agents';
 import type { ArtifactsNamespace } from '../src/devbox';
 import { E, get } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
@@ -94,6 +94,76 @@ describe("a side's code at a commit", () => {
   });
 });
 
+describe('what a commit changed', () => {
+  /** A repository whose commits each have their own tree, given as path -> text. */
+  function treesRepo(at: Record<string, Record<string, string>>): ReadableRepo {
+    const blobs = new Map<string, string>(), trees = new Map<string, { name: string; hash: string; type: string }[]>();
+    const build = (files: [string, string][]): string => {
+      const here = new Map<string, [string, string][]>(), entries: { name: string; hash: string; type: string }[] = [];
+      for (const [path, text] of files) {
+        const [head, ...rest] = path.split('/');
+        if (rest.length) here.set(head, [...(here.get(head) ?? []), [rest.join('/'), text]]);
+        else { const hash = `blob:${text}`; blobs.set(hash, text); entries.push({ name: head, hash, type: 'blob' }); }
+      }
+      for (const [name, inner] of here) entries.push({ name, hash: build(inner), type: 'tree' });
+      const hash = `tree:${JSON.stringify(entries)}`;
+      trees.set(hash, entries);
+      return hash;
+    };
+    const roots = new Map(Object.entries(at).map(([c, files]) => [c, build(Object.entries(files))]));
+    return {
+      log: async () => LOG,
+      readCommit: async (hash) => (roots.has(hash) ? { hash, treeHash: roots.get(hash) } : null),
+      readTree: async (hash) => trees.get(hash) ?? null,
+      readBlob: async (hash) => (blobs.has(hash) ? new Blob([blobs.get(hash)!]) : null),
+    };
+  }
+  const STEPS: Record<string, Record<string, string>> = {
+    [START]: { 'orewar.json': '{"version":1}\n', 'bots/miner.ts': 'a\nb\nc\n', 'bots/old.ts': 'gone\n', 'same/x.ts': 'x\n', 'shape': 'file\n' },
+    [A]: { 'orewar.json': '{"version":1}\n', 'bots/miner.ts': 'a\nB\nc\n', 'bots/new.ts': 'hi\n', 'same/x.ts': 'x\n', 'shape/inner.ts': 'now a folder\n', 'bin': 'x\0y' },
+    [B]: { 'orewar.json': '{"version":2}\n', 'bots/miner.ts': 'a\nB\nc\n', 'bots/new.ts': 'hi\n', 'same/x.ts': 'x\n', 'shape/inner.ts': 'now a folder\n', 'bin': 'x\0z', 'big.ts': 'z'.repeat(MAX_FILE_BYTES + 1) },
+  };
+  const refused = async (p: Promise<unknown>): Promise<number> => { try { await p; return 0; } catch (e) { expect(e).toBeInstanceOf(CodeError); return (e as CodeError).status; } };
+
+  it("diffs a side's first commit against the start, and later ones against the commit before", async () => {
+    const repo = ns(treesRepo(STEPS));
+    const first = await diffAt(repo, HEADER, 0, A);
+    expect(first.parent).toBe(START);
+    expect(first.more).toBe(0);
+    expect(first.files.map((f) => `${f.change} ${f.path} +${f.adds} -${f.dels}${f.note ? ` (${f.note})` : ''}`)).toEqual([
+      'added bin +0 -0 (not text)', 'changed bots/miner.ts +1 -1', 'added bots/new.ts +1 -0', 'removed bots/old.ts +0 -1', 'added shape/inner.ts +1 -0', 'removed shape +0 -1',
+    ]);
+    expect(first.files.find((f) => f.path === 'bots/miner.ts')?.hunks).toEqual([{ lines: [
+      { k: 'same', text: 'a', a: 1, b: 1 }, { k: 'del', text: 'b', a: 2 }, { k: 'add', text: 'B', b: 2 }, { k: 'same', text: 'c', a: 3, b: 3 },
+    ] }]);
+    const second = await diffAt(repo, HEADER, 0, B);
+    expect(second.parent).toBe(A);
+    expect(second.files.map((f) => [f.path, f.change, f.note])).toEqual([['big.ts', 'added', 'too big to show'], ['bin', 'changed', 'not text'], ['orewar.json', 'changed', undefined]]);
+  });
+  it('leaves out files past the most shown, and lines past the most counted', async () => {
+    const many = Object.fromEntries(Array.from({ length: MAX_DIFF_FILES + 5 }, (_, i) => [`f${String(i).padStart(3, '0')}.ts`, `${i}\n`]));
+    const wide = await diffAt(ns(treesRepo({ [START]: {}, [A]: many })), HEADER, 0, A);
+    expect(wide.files).toHaveLength(MAX_DIFF_FILES);
+    expect(wide.more).toBe(5);
+    const long = 'x\n'.repeat(MAX_DIFF_LINES / 2 + 1);
+    const tall = await diffAt(ns(treesRepo({ [START]: {}, [A]: { 'a.ts': long, 'b.ts': long } })), HEADER, 0, A);
+    expect(tall.files.map((f) => f.note)).toEqual([undefined, 'too many changed lines to show']);
+    expect(tall.files[1]).toMatchObject({ adds: MAX_DIFF_LINES / 2 + 1, hunks: [] });
+  });
+  it('refuses the start commit, commits outside the match, and sides without a repository', async () => {
+    const repo = ns(treesRepo(STEPS));
+    expect(await refused(diffAt(repo, HEADER, 0, START))).toBe(404);
+    expect(await refused(diffAt(repo, HEADER, 0, c(9)))).toBe(404);
+    expect(await refused(diffAt(repo, HEADER, 0, 'abc'))).toBe(400);
+    expect(await refused(diffAt(repo, HEADER, 1, A))).toBe(404);
+    expect(await refused(diffAt(undefined, HEADER, 0, A))).toBe(503);
+    expect(await refused(diffAt(ns({}), HEADER, 0, A))).toBe(503);
+    expect(await refused(diffAt(ns(treesRepo({ [A]: {} })), HEADER, 0, A))).toBe(404); // the start cannot be read
+    const noBlob = { ...treesRepo(STEPS), readBlob: async () => null };
+    expect((await diffAt(ns(noBlob), HEADER, 0, A)).files[0].note).toBe('cannot be read');
+  });
+});
+
 const gz = async (text: string): Promise<ReadableStream<Uint8Array>> => new Blob([text]).stream().pipeThrough(new CompressionStream('gzip'));
 
 describe('the replay header', () => {
@@ -126,10 +196,14 @@ describe('the agents and code calls', () => {
     expect((await get(`/api/matches/${ID}/code/0?commit=${A}`)).status).toBe(503);
     expect((await get(`/api/matches/${ID}/code/1?commit=${A}`)).status).toBe(404);
     expect((await get(`/api/matches/nope/code/0`)).status).toBe(404);
+    expect((await get(`/api/matches/${ID}/diff/0?commit=${A}`)).status).toBe(503);
+    expect((await get(`/api/matches/${ID}/diff/1?commit=${A}`)).status).toBe(404);
+    expect((await get(`/api/matches/nope/diff/0`)).status).toBe(404);
     expect((await get(`/api/matches/nope/agents`)).status).toBe(404);
     expect((await E.REPLAYS.put('replays/agents.replay.gz', 'broken'))).toBeTruthy();
     expect((await get(`/api/matches/${ID}/agents`)).status).toBe(500);
     expect((await get(`/api/matches/${ID}/code/0?commit=${A}`)).status).toBe(500);
+    expect((await get(`/api/matches/${ID}/diff/0?commit=${A}`)).status).toBe(500);
     const post = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${ID}/code/0`, { method: 'POST' }));
     expect(post.status).toBe(405);
   });

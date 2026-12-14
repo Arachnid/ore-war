@@ -147,6 +147,10 @@ export const codePath = (id: string, faction: number): string => `/api/matches/$
 /** The page that shows a side's code at a commit. */
 export const codePagePath = (id: string, faction: number, commit: string, path = ''): string =>
   `/code?match=${id}&side=${faction}&commit=${commit}${path ? `&path=${encodeURIComponent(path)}` : ''}`;
+/** `GET ?commit=`: a CodeDiff, what a commit made since the match began changed from the one before it. */
+export const diffPath = (id: string, faction: number): string => `/api/matches/${id}/diff/${faction}`;
+/** The page that shows what a side's commit changed; it links on to the code at that commit. */
+export const diffPagePath = (id: string, faction: number, commit: string): string => `/code?match=${id}&side=${faction}&commit=${commit}&diff=1`;
 
 /** A commit on a side's match branch. `at`: when it was committed (ms since 1970). */
 export interface RepoCommit { hash: string; message: string; at: number }
@@ -155,6 +159,15 @@ export interface RepoCommit { hash: string; message: string; at: number }
 export interface AgentRepo { faction: number; branch: string; start: string; commits: RepoCommit[] }
 export interface AgentsPage { agents: AgentRepo[] }
 /** A folder at a commit: its files and folders, by path from the top of the repository. */
+/** A line of a diff: unchanged, added or removed, with its line number in the old text (`a`) and the new (`b`). */
+export interface DiffLine { k: 'same' | 'add' | 'del'; text: string; a?: number; b?: number }
+/** A run of changed lines with a little unchanged context around them. */
+export interface Hunk { lines: DiffLine[] }
+/** One file a commit changed. `note` says why its lines are not shown (not text, too big), and then there are no hunks. */
+export interface FileDiff { path: string; change: 'added' | 'removed' | 'changed'; adds: number; dels: number; hunks: Hunk[]; note?: string }
+/** What a commit changed from `parent`, the commit before it on the match branch. `more`: files left out past the
+ *  most shown. */
+export interface CodeDiff { commit: string; parent: string; files: FileDiff[]; more: number }
 export interface CodeTree { commit: string; path: string; entries: { name: string; path: string; type: 'file' | 'folder'; size?: number }[] }
 /** The watch page playing the match's cut, with its notes when it has them. */
 export const cutPath = (id: string, notes: boolean, voice = false): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}${voice ? `&voice=${encodeURIComponent(voicePath(id))}` : ''}&play=1`;
