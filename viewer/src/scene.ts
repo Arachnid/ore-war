@@ -912,11 +912,11 @@ export class Scene {
       if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
       if (u.charge === 0) badge(-4, -5, '#ef4444', true);
-      if (showLabels) text(String(u.id), foot.x, below + 1, '#fff');
+      if (showLabels) text(this.model.botName(u.id), foot.x, below + 1, '#fff');
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
       const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
-      if (inside(foot)) text(`${id}?`, foot.x, foot.y + 1, css(GHOST));
+      if (inside(foot)) text(`${this.model.botName(id)}?`, foot.x, foot.y + 1, css(GHOST));
     }
   }
 }

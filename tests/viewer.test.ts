@@ -122,6 +122,7 @@ describe('viewer', () => {
     await page.waitForSelector('#inspector .hex .row');
     const text = await page.locator('#inspector').innerText();
     expect(text).toContain(`#${id}`);
+    expect(text).toContain(await page.evaluate((u) => (window as any).__arena.model.botName(u), id)); // and its spectator name
     expect(text).toMatch(/Program source/);
     expect(text).toMatch(/byte(s)? changed since the tick before/);
     expect(await page.locator('#inspector .pages button').count()).toBe(64);

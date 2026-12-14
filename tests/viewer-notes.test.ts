@@ -122,7 +122,9 @@ describe('viewer: notes', () => {
     expect(await second.locator('.title').innerText()).toBe('One to watch');
     expect(await second.locator('.text').innerText()).toBe('This bot is where the note says it is.');
     expect(await second.locator('.evidence li').allInnerTexts()).toEqual(good.notes[1].evidence);
-    expect(await second.locator('.about').innerText()).toContain(`#${bot.id}`);
+    // The unit by its spectator name, its id in the tooltip.
+    expect(await second.locator(`[data-unit="${bot.id}"]`).innerText()).toMatch(/^(Miner|Fighter|Tug|Scout) [A-Z]/);
+    expect(await second.locator(`[data-unit="${bot.id}"]`).getAttribute('title')).toContain(`#${bot.id}`);
     expect(await second.locator('.about').innerText()).toContain(`at ${bot.x + 1},${bot.y} · ${bot.x + 2},${bot.y}`);
     const first = panel.locator('.note[data-note="1"]');
     expect(await first.locator('.t').innerText()).toBe('100–200');
