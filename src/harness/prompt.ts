@@ -19,6 +19,8 @@ export interface PromptOptions {
   oneShot?: boolean;
   /** simulate_match is offered in the match too (a dev box), within one session's runs for the whole match. */
   simulate?: boolean;
+  /** Designs, looks and livery come from the faction's repository (a dev box): orewar.json is the record. */
+  repo?: boolean;
 }
 
 // The levels a new design may have. The antenna's levels above `top`, and its ranges, are only for older replays.
@@ -60,7 +62,7 @@ export function tick(): void {
 }`;
 
 /** How an agent gives its units and base a look. Kept close to the brief of the model trial (docs/graphics-trial), which models followed at the first attempt. */
-export const LOOKS = `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
+export const looks = (repo = false): string => `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
 
 A look is a small block model seen from above, written as two grids of the LEFT half only (the game mirrors it):
 - colour: ${LOOK.hull.rows} strings of exactly ${LOOK.hull.half} characters. Row 0 is the front (the way the bot faces), the last row the rear. Character 0 is the far left edge; the last character is the column next to the centre line.
@@ -81,12 +83,16 @@ You model everything yourself (a cargo bin is a lowered area of D and O inside h
   turret: { colour: [...], height: [...], pivot_row: n, mount_row: m }
 Its rows are exactly ${LOOK.turret.half} characters (${LOOK.turret.half * 2} cells wide after mirroring), ${LOOK.turret.minRows} to ${LOOK.turret.maxRows} of them, heights 0 to ${LOOK.turret.maxH}. Row 0 is the muzzle; the barrel points to the front. pivot_row is the turret row it turns about; mount_row is the hull row (0..${LOOK.hull.rows - 1}) it sits above. A barrel away from the centre line becomes two barrels.
 
-Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
+${repo
+  ? `Your looks live in orewar.json, like the rest of your designs. A design's look is its entry's "look": { "colour": [...], "height": [...], "turret": { "colour": [...], "height": [...], "pivot_row": n, "mount_row": m } } (turret only with a weapon). save_design reads it from the commit with the rest of the design, and its answer includes a picture of the look. A design saved with no "look" gets the plain default, whatever look it had before. Your faction's colours are orewar.json's "livery": { "primary": "#rrggbb", "accent": "#rrggbb" }, and your base's look is its "baseLook": the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. Commit them and run set_livery to apply them (it shows a picture of the base); a new match starts with what is on main. set_look and edit_design change nothing that lasts in a repository, so edit orewar.json instead.`
+  : `Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret.`} A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
 
 Syntax only (a deliberately dull crate; do not imitate it):
   colour: ["........","........","........","........","....DPPP","....DPPP","....DPTT","....DPTT","....DPPP","....DPPP","....DPGG","........","........","........","........","........"]
   height: ["00000000","00000000","00000000","00000000","00001222","00001222","00001233","00001233","00001222","00001222","00001211","00000000","00000000","00000000","00000000","00000000"]
 Count each row before you write it: ${LOOK.hull.half} characters in a hull, ${LOOK.turret.half} in a turret, ${LOOK.base.half} in a base.`;
+
+export const LOOKS = looks();
 
 const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint, setStore (a rich base, a poor one) and a long step(), finding the bots it built with builtCount() and builtBot(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
@@ -145,7 +151,7 @@ ${oneShot
   ? `- The game runs in ticks. This is one-shot play: each agent gets a single wake-up, at tick 0, with a report of what its side knows and one turn to use tools. Then the whole match, up to tick ${R.tickCap}, runs with no agent involved. Nobody is woken again, whatever happens.`
   : `- The game runs in ticks. Every ${R.wakeInterval} ticks it pauses and each agent gets a wake-up: a report of what its side knows, and a turn to use tools. Then the next ${R.wakeInterval} ticks run with no agent involved.`}
 - Ore and crystal build things, and both are mined from deposits. Every design costs ore. Crystal is the scarce one: only the top levels of parts take it (the parts table shows which), so it buys better bots, not more of them. Both kinds of deposit run out and are gone, and neither comes back. Nothing has to be mined to keep a bot running: every bot powers itself (see Energy).
-- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startCrystal} crystal. It needs no power. It sees ${R.base.sight} cells, has a radio that reaches the whole map, cannot move and has no weapon. It can run a program of its own (${R.base.steps} steps a tick): to answer bots by radio, and to run the factory and the dock itself between your wake-ups (see "The base on its own" below).
+- Your base starts with ${R.base.hp} hit points, ${R.base.startOre} ore and ${R.base.startCrystal} crystal. It needs no power. It sees ${R.base.sight} cells, has a radio that reaches the whole map and cannot move. ${R.turret.range > 0 ? `It has a small gun of its own, which only its base program can fire: fire(id) at a unit within range ${R.turret.range} (weaponRange()) and in a clear line, for ${R.turret.damage} damage, needing no power, and then ${R.turret.every} ticks to reload, during which fire() returns 0. It is no match for several attackers at once. The example base programs shoot the nearest enemy bot in range.` : 'It has no weapon.'} It can run a program of its own (${R.base.steps} steps a tick): to answer bots by radio, and to run the factory and the dock itself between your wake-ups (see "The base on its own" below).
 
 # Bots
 
@@ -153,7 +159,7 @@ A design is a parts list plus a program. Parts, by level:
 ${partsTable()}
 armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks per step. A plant's watts and a battery's capacity (in watt-ticks) are explained under Energy; weapon energy is watt-ticks per shot. crystal is what a level takes from your crystal store, on top of its ore.
 
-- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the design's ore and crystal when the build starts, and waiting while the store is short of either. A new bot appears next to the base, on the side facing the middle of the map when that cell is free, with its battery full. The factory waits, with the bot finished inside, while all 8 cells around the base are taken: keep your own bots from parking there.
+- The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the design's ore and crystal when the build starts, and waiting while the store is short of either. A new bot appears next to the base, with its battery full: ${R.spawn === 'safe' ? 'on the free cell farthest from the enemy bots your base can see, or, when it sees none, on the side facing away from the middle of the map' : 'on the side facing the middle of the map when that cell is free'}. The factory waits, with the bot finished inside, while all 8 cells around the base are taken: keep your own bots from parking there.
 - Energy. Every bot has a power plant and a battery, and nothing else powers it: there is no fuel, and energy cannot be mined, carried or handed over. The plant makes a fixed number of watts (W) every tick, by its level, into the battery; the battery holds a number of watt-ticks (Wt), by its level, and no more (charge() reads it). One watt for one tick is one watt-tick. What each thing takes from the battery: a step moved ${R.moveEnergy} Wt, so a drive moving at its full speed draws ${W.drive.slice(1).join('/')} W by level; thinking 1 Wt per ${R.stepsPerWt} program steps, so a cpu using every step draws ${W.cpu.slice(1).join('/')} W by level, and a program that ends its tick early draws less; a shot ${W.weapon.slice(1).join('/')} Wt by weapon level; a transmission ${R.txFlat} Wt; flashing ${R.flashPower} W. Sitting still, seeing, listening, mining and being linked take nothing.
 - A plant does not cover everything a bot can do at once: compare its watts with what the drive, cpu and weapon draw. The battery pays the difference for a while (a full level 1 battery is ${Math.floor(PARTS.battery.capacity[1] / PARTS.weapon.energy[1])} level 1 shots), and after that the bot does only what the plant makes: it moves or shoots when the battery again holds enough for that one act. Each tick the program is paid for first, so steps it burns are watts its drive and weapon do not get. With nothing in the battery a bot does not think at all: its program gets only the steps the tick's charge pays for, up to its cpu's budget. Nothing is ever stranded for good, because the plant keeps running; a drained bot left alone recharges.
 - Mining takes ${R.mineRate} per tick from a deposit in the next cell N/E/S/W into cargo. Ore and crystal share the cargo hold. A bot next to its base (the 8 surrounding cells) can transfer cargo to it.
@@ -232,7 +238,7 @@ ${o.examples === false
 
 # Looks
 
-${LOOKS}
+${looks(!!o.repo)}
 
 # Your turn
 

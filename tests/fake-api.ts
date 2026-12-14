@@ -9,6 +9,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MOVED, pagePath } from '../cloud/src/routes';
 import type { CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
+import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
 import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
@@ -116,6 +117,13 @@ export function cannedNotes(): NotesFile {
     ],
   };
 }
+export function cannedSuggestions(): Suggestion[] {
+  return [
+    { a: 'openai/gpt-5.5', b: 'anthropic/claude-sonnet-5.5', score: 1.1, quality: 0.8, shown: [1000, 1000], rated: [false, false], met: 0, record: [0, 0, 0], lastMet: null, reasons: ['Never met', 'Close on form'] },
+    { a: 'anthropic/claude-opus-5.5', b: 'openai/gpt-5.5', score: 0.6, quality: 0.5, shown: [1080, 1010], rated: [true, false], met: 2, record: [1, 1, 0], lastMet: 1_797_000_000_000, reasons: ['Close on form', 'Met 2 times: 1-1'] },
+  ];
+}
+
 /** A few players: two catalogue models, one held back, and one on a custom endpoint. */
 export function cannedPlayers(): Player[] {
   const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, created: 1_797_000_000_000 });
@@ -151,6 +159,10 @@ export interface FakeApi {
   createError: string | null;
   /** Every match request received, parsed, in order. */
   posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
+  /** What GET /api/admin/suggestions answers. */
+  suggestions: Suggestion[];
+  /** Commentaries asked for afterwards, in order. */
+  commentaryPosts: { id: string; model: string }[];
   /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
   paths: string[];
   /** When true, /api/admin/matches answers as Cloudflare Access does to someone it has not signed in: a redirect to its sign-in page. */
@@ -167,7 +179,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -273,6 +285,18 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         return send(res, 200, view(found));
       }
       return send(res, 200, view(found));
+    }
+    const late = /^\/api\/admin\/matches\/([^/]+)\/commentary$/.exec(path);
+    if (late && method === 'POST') {
+      const body = JSON.parse(await read(req)) as { model: string };
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      api.commentaryPosts.push({ id: late[1], model: body.model });
+      if (api.createError) return send(res, 409, { error: api.createError });
+      return send(res, 202, { ok: true, model: body.model });
+    }
+    if (path === '/api/admin/suggestions' && method === 'GET') {
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      return send(res, 200, { suggestions: api.suggestions } satisfies SuggestionsPage);
     }
     if (path === '/api/admin/players' || path.startsWith('/api/admin/players/')) {
       const body = method === 'POST' || method === 'PATCH' ? JSON.parse(await read(req)) : null;

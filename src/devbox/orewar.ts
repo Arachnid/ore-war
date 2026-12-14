@@ -9,11 +9,14 @@
 // OREWAR_GAME_URL (default http://game.internal) and OREWAR_TOKEN say where the game is and which faction this is.
 // Exit status: 0 done, 1 the game refused the command (the text says why), 2 no command was run.
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ToolDef } from '../harness/adapters/types';
 
 type Out = (text: string) => void;
-interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string }
+interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface Schema { properties?: Record<string, { type?: string | string[]; description?: string; enum?: unknown[] }>; required?: string[] }
 
 const USAGE = 'usage: orewar help [command] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
@@ -21,7 +24,7 @@ const USAGE = 'usage: orewar help [command] | orewar <command> [--arg value ...]
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
   const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
   const headers = { authorization: `Bearer ${env.OREWAR_TOKEN ?? ''}`, 'content-type': 'application/json' };
-  const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[] } }> => {
+  const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string } }> => {
     const res = await fetch(base + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json().catch(() => ({ text: `the game answered ${res.status}`, isError: true }))) as never };
   };
@@ -66,6 +69,16 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   let r;
   try { r = await request('/call', { name: cmd, input }); } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
   out(r.json.text ?? '');
+  // A picture (a look's preview) is written to a file for the agent to open: it cannot be printed.
+  if (typeof r.json.png === 'string' && r.json.png) {
+    try {
+      const dir = env.OREWAR_PICTURES || join(tmpdir(), 'orewar');
+      mkdirSync(dir, { recursive: true });
+      const file = join(dir, `${cmd}-${typeof input.name === 'string' ? input.name.replace(/[^\w-]/g, '_') + '-' : ''}${Date.now()}.png`);
+      writeFileSync(file, Buffer.from(r.json.png, 'base64'));
+      out(`Picture: ${file} (open it to see the look)`);
+    } catch (e) { out(`(a picture came back but could not be saved: ${(e as Error).message})`); }
+  }
   if (r.status !== 200) return 2;
   return r.json.isError ? 1 : 0;
 }

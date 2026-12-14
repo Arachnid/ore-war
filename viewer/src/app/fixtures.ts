@@ -1,5 +1,5 @@
 // The admin's fixtures: how they are grouped and named, and when a scheduled one starts.
-import type { Fixture } from '../../../src/server/api';
+import type { Fixture, MatchCommentary, MatchInfo } from '../../../src/server/api';
 
 /** Who plays, briefly: "a v b" for two sides, a count for more. Model names lose their provider. */
 export function fixtureTitle(f: Pick<Fixture, 'factions'>): string {
@@ -32,4 +32,14 @@ export function runAtOf(when: string, now: number): { runAt: number } | { error:
   if (runAt < now - 60_000) return { error: 'That time has passed.' };
   if (runAt > now + MAX_AHEAD_DAYS * 86_400_000) return { error: `At most ${MAX_AHEAD_DAYS} days ahead.` };
   return { runAt };
+}
+
+/** A finished match, briefly, by who played: "a v b", or a count for more. */
+export const matchTitle = (m: Pick<MatchInfo, 'factions'>): string =>
+  fixtureTitle({ factions: m.factions.map((f) => ({ name: f.name, adapter: f.model && f.model !== 'scripted' ? 'devbox' as const : 'scripted' as const, model: f.model === 'scripted' ? null : f.model })) });
+
+/** How a match's commentary stands, in a few words. */
+export function commentaryState(c: Pick<MatchCommentary, 'state' | 'model'>): string {
+  const who = String(c.model).split('/').pop();
+  return c.state === 'running' ? `Commentary by ${who} being written` : c.state === 'failed' ? `Commentary by ${who} failed` : `Commentary by ${who}`;
 }

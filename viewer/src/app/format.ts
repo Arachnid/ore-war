@@ -16,7 +16,7 @@ export const placeLabels = (places: readonly (number | null | undefined)[]): str
 
 /** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
 export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
-  const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0); // below nothing is a miscount, not a refund
   if (!known.length) return { usd: null, partial: false };
   return { usd: known.reduce((a, b) => a + b, 0), partial: known.length < spend!.length };
 }
@@ -67,16 +67,15 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
 
 /** The match to lead the front page with: the newest finished one whose commentary left a cut, or else the newest finished one. */
 export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
-  const done = matches.filter((m) => m.status === 'done');
+  const done = matches.filter((m) => m.status === 'done' && !m.void);
   return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
 }
 
-/** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else its cut
- *  in the viewer (record mode: the picture and captions alone, and no voice asked for, so silent); null without a cut. */
-export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary'>, cut: (id: string, notes: boolean) => string): { kind: 'video' | 'cut'; src: string } | null {
-  const c = m.commentary;
-  if (c?.videoUrl) return { kind: 'video', src: c.videoUrl };
-  if (c?.shotsUrl) return { kind: 'cut', src: `${cut(String(m.id), !!c.notesUrl)}&record=1` };
+/** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else the
+ *  viewer's small frame (the cut, muted, or the match at speed when it has none); null without a replay. */
+export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary' | 'replayUrl'>, frame: (id: string) => string): { kind: 'video' | 'frame'; src: string } | null {
+  if (m.commentary?.videoUrl) return { kind: 'video', src: m.commentary.videoUrl };
+  if (m.replayUrl) return { kind: 'frame', src: frame(String(m.id)) };
   return null;
 }
 

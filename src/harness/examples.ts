@@ -144,7 +144,9 @@ export function tick(): void {
     } else go(bx, by);
     return;
   }
-  if (tx >= 0) {
+  // The base calls for crystal and none is known yet (a miner sees only what passes its own sensor): look for it.
+  const seekCry = loaded == 0 && cryX < 0 && want == CRYSTAL;
+  if (tx >= 0 && !seekCry) {
     const d = nextTo(tx, ty);
     if (d >= 0) mine(d); else go(tx, ty);
     return;
@@ -222,14 +224,29 @@ export function tick(): void {
   go(tx, ty);
 }`;
 
-const BASE = `// Base program: a signed beacon every 100 ticks, and a signed ALERT while an enemy bot is in sight.
+const BASE = `// Base program: a signed beacon every 100 ticks, a signed ALERT while an enemy bot is in sight, and the base's gun.
 ${SIGNING}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1;
 let seq: u32 = 0;
 function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
 
+// The base's gun: shoot the nearest enemy bot in range (scan() lists the nearest first). It reloads between shots,
+// and fire() is refused (0) while it does, so trying every few ticks costs only the scan.
+function guard(): void {
+  const r = weaponRange();
+  if (r == 0) return;
+  const n = scan();
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) != BOT || seenFaction(i) == faction()) continue;
+    const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+    if (dx * dx + dy * dy <= r * r) fire(seenId(i));
+    return;                                                    // the nearest enemy bot is out of range, so are the rest
+  }
+}
+
 export function tick(): void {
   const t = now();
+  if (t % 5 == 1) guard();
   if (t % 10 == 3) {
     const n = scan();
     for (let i = 0; i < n; i++) {
@@ -242,7 +259,7 @@ export function tick(): void {
 const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
 // It expects the blueprints miner, relay, raider in that order (slots 0, 1, 2): two miners to start, two more
 // as ore comes in, then raiders while ore and crystal allow, and another miner now and then to make up losses.
-// It also does everything the plain base program does on the radio.
+// It also does everything the plain base program does on the radio, and fires the base's gun.
 ${SIGNING}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const RAIDER: i32 = 2;
@@ -260,8 +277,23 @@ function factory(): void {
   if (ore >= blueprintCost(RAIDER) && crystal() >= blueprintCrystal(RAIDER) && buildBot(RAIDER) == 1) raiders++;
 }
 
+// The base's gun: shoot the nearest enemy bot in range (scan() lists the nearest first). It reloads between shots,
+// and fire() is refused (0) while it does, so trying every few ticks costs only the scan.
+function guard(): void {
+  const r = weaponRange();
+  if (r == 0) return;
+  const n = scan();
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) != BOT || seenFaction(i) == faction()) continue;
+    const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+    if (dx * dx + dy * dy <= r * r) fire(seenId(i));
+    return;                                                    // the nearest enemy bot is out of range, so are the rest
+  }
+}
+
 export function tick(): void {
   const t = now();
+  if (t % 5 == 1) guard();
   if (t % 5 == 0) factory();
   if (t % 10 == 3) {
     const n = scan();
@@ -331,8 +363,23 @@ function factory(): void {
   if (spare >= 0 && (spare >= blueprintCost(MINER) || now() - lastGain < STALL / 2) && crystal() >= blueprintCrystal(FIGHTER) && buildBot(FIGHTER) == 1) fighters++;
 }
 
+// The base's gun: shoot the nearest enemy bot in range (scan() lists the nearest first). It reloads between shots,
+// and fire() is refused (0) while it does, so trying every few ticks costs only the scan.
+function guard(): void {
+  const r = weaponRange();
+  if (r == 0) return;
+  const n = scan();
+  for (let i = 0; i < n; i++) {
+    if (seenKind(i) != BOT || seenFaction(i) == faction()) continue;
+    const dx = seenX(i) - posX(), dy = seenY(i) - posY();
+    if (dx * dx + dy * dy <= r * r) fire(seenId(i));
+    return;                                                    // the nearest enemy bot is out of range, so are the rest
+  }
+}
+
 export function tick(): void {
   const t = now();
+  if (t % 5 == 1) guard();
   if (t % 5 == 0) factory();
   if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL); return; }
   if (t % 100 == 50) say(BEACON);
@@ -347,7 +394,7 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
-  { name: 'base', kind: 'base', about: 'Base program: signed beacon and enemy alert.', parts: null, source: BASE },
+  { name: 'base', kind: 'base', about: 'Base program: signed beacon, enemy alert, and the base gun fired at the nearest enemy bot in range.', parts: null, source: BASE },
   { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider): the faction keeps building with nobody awake.', parts: null, source: FOREMAN },
   { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as ore and crystal last.', parts: null, source: RUSHER },
 ];

@@ -7,7 +7,7 @@ import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
 import { Library } from './library';
-import { COMMIT, RepoError, designFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
+import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
 export type RepoReader = (commit: string) => RepoSnapshot;
@@ -22,6 +22,13 @@ const SAVE_FROM_REPO: ToolDef = {
   schema: { type: 'object', properties: { name: { type: 'string', description: 'the design\'s name in orewar.json' }, commit: { type: 'string', description: 'the full commit id to read it at (filled in by orewar)' } }, required: ['name', 'commit'] },
 };
 
+/** set_livery for a faction whose livery comes from its repository. */
+const LIVERY_FROM_REPO: ToolDef = {
+  name: 'set_livery',
+  description: 'Apply your faction\'s colours and base look from your repository: "livery" ({ "primary": "#rrggbb", "accent": "#rrggbb" }) and "baseLook" (a look, 24 rows of 12, see Looks) in orewar.json at commit `commit` on your match branch. With no "livery" your colours stay as they are; with no "baseLook" your base gets the default look. `orewar set_livery` fills in commit with your branch head, after checking orewar.json is committed, and pushes the branch first. Returns what was set, any repairs, and a picture of the base.',
+  schema: { type: 'object', properties: { commit: { type: 'string', description: 'the full commit id to read orewar.json at (filled in by orewar)' } }, required: ['commit'] },
+};
+
 /** simulate_match for a faction that plays from its repository: the setup it plays as yours is orewar.json at a commit. */
 const simulateFromRepo = (d: ToolDef): ToolDef => {
   const schema = d.schema as { properties: Record<string, unknown>; required?: string[] };
@@ -32,7 +39,8 @@ const simulateFromRepo = (d: ToolDef): ToolDef => {
   };
 };
 
-export interface DoorReply { status: number; text: string; isError?: boolean }
+/** `png`: a picture that goes with the text (a look's preview), base64. */
+export interface DoorReply { status: number; text: string; isError?: boolean; png?: string }
 
 /** One faction's way in. `token` is what its box sends to be let in. */
 export class DoorSlot {
@@ -58,7 +66,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'simulate_match' ? simulateFromRepo(d) : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d.name === 'simulate_match' ? simulateFromRepo(d) : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -70,13 +78,14 @@ export class DoorSlot {
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : ''), ...(r.isError ? { isError: true } : {}) };
+    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : ''), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
-  private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<{ text: string; isError?: boolean }> {
+  private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
     if (name === 'simulate_match') return this.simulate(tools, repo, input);
+    if (name === 'set_livery') return this.livery(tools, repo, input);
     if (name !== 'save_design') return tools.call(name, input);
     const a = (input ?? {}) as Record<string, unknown>;
     const extra = Object.keys(a).filter((k) => k !== 'name' && k !== 'commit');
@@ -87,8 +96,24 @@ export class DoorSlot {
     try { d = await designFromRepo(repo(a.commit), a.name); } catch (e) {
       return { isError: true, text: `not saved: ${e instanceof RepoError ? e.message : `the repository could not be read: ${(e as Error).message}`}` };
     }
+    // A design saved with no look in orewar.json gets the default look, whatever it had before: the file is the record.
     const r = await tools.call('save_design', { name: d.name, kind: d.kind, source: d.source, ...(d.kind === 'bot' ? { parts: d.parts, look: d.look ?? null } : { slots: d.slots ?? [] }) }, { origin: d.origin });
-    return r.isError ? r : { text: `${d.origin.path} at ${d.origin.commit.slice(0, 12)}: ${r.text}` };
+    return r.isError ? r : { text: `${d.origin.path} at ${d.origin.commit.slice(0, 12)}: ${r.text}`, ...(r.png ? { png: r.png } : {}) };
+  }
+
+  /** set_livery with the livery and base look in orewar.json at a commit. */
+  private async livery(tools: Toolbox, repo: RepoReader, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }> {
+    const a = (input ?? {}) as Record<string, unknown>;
+    const extra = Object.keys(a).filter((k) => k !== 'commit');
+    if (extra.length) return { isError: true, text: `not set: set_livery takes only commit here (got ${extra.join(', ')}); the colours and base look come from "livery" and "baseLook" in orewar.json at that commit` };
+    if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not set: commit must be a full commit id (40 hex digits); `orewar set_livery` fills it in' };
+    let l;
+    try { l = await liveryFromRepo(repo(a.commit)); } catch (e) {
+      return { isError: true, text: `not set: ${e instanceof RepoError ? e.message : `the repository could not be read: ${(e as Error).message}`}` };
+    }
+    // The file is the record: with no "baseLook" the base goes back to the default look.
+    const r = await tools.call('set_livery', { ...(l.livery ? { primary: l.livery.primary, accent: l.livery.accent } : {}), base: l.baseLook ?? null });
+    return r.isError ? r : { text: `orewar.json at ${a.commit.slice(0, 12)}: ${r.text}`, ...(r.png ? { png: r.png } : {}) };
   }
 
   /** simulate_match with the repository's setup at a commit as yours. */
@@ -133,7 +158,7 @@ export class TurnDoor {
         let body: { name?: unknown; input?: unknown };
         try { body = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}'); } catch { send(400, { text: 'the request was not JSON', isError: true }); return; }
         slot.call(body.name, body.input).then(
-          (r) => send(r.status, { text: r.text, ...(r.isError ? { isError: true } : {}) }),
+          (r) => send(r.status, { text: r.text, ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: r.png } : {}) }),
           (e) => send(500, { text: `game error: ${(e as Error).message}`, isError: true }),
         );
       });

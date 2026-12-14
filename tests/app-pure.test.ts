@@ -7,6 +7,8 @@ import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatin
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
+import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
+import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
@@ -14,7 +16,7 @@ import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetai
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
-import { mapsIndex } from '../viewer/vite.config';
+import { mapsIndex, rootLinks } from '../viewer/vite.config';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -44,6 +46,7 @@ describe('gallery figures', () => {
     expect(spendTotal(spend(1, 2.5))).toEqual({ usd: 3.5, partial: false });
     expect(spendTotal(spend(1, null))).toEqual({ usd: 1, partial: true });
     expect(spendTotal(spend(0, 0))).toEqual({ usd: 0, partial: false });
+    expect(spendTotal(spend(0.72, -0.09))).toEqual({ usd: 0.72, partial: true }); // a miscount below nothing is not taken off
     expect(spendTotal(undefined).usd).toBeNull();
     expect(spendTotal(null).usd).toBeNull();
     expect(spendTotal(spend(null)).usd).toBeNull();
@@ -313,6 +316,11 @@ describe('the match of the day', () => {
     expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
     expect(matchOfTheDay([])).toBeNull();
   });
+  it('is never a void match', () => {
+    const v = { ...m('v', 'done', '/s'), void: 'Void: x.' } as MatchInfo;
+    expect(matchOfTheDay([v, m('b', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([v])).toBeNull();
+  });
 });
 
 describe('the rating graph', () => {
@@ -527,5 +535,38 @@ describe('the models page', () => {
     expect(playable(lab, [])).toEqual({ ok: false, why: 'No endpoint lab' });
     expect(playable(lab, [{ slug: 'lab', enabled: false }])).toEqual({ ok: false, why: 'Endpoint lab off' });
     expect(playable(lab, [{ slug: 'lab', enabled: true }])).toEqual({ ok: true, why: 'On' });
+  });
+});
+
+describe('the not-found page', () => {
+  it('links its own files from the root, since it answers addresses at any depth', () => {
+    expect(rootLinks('<link href="./favicon.svg"><script src="./assets/a.js"></script><a href="/matches">x</a><a href="#main">')).toBe('<link href="/favicon.svg"><script src="/assets/a.js"></script><a href="/matches">x</a><a href="#main">');
+  });
+});
+
+describe('a random map on the New match page', () => {
+  const pick = (over: Partial<RandomPick> = {}): RandomPick => ({ sides: 2, style: '', biome: '', seed: '17', ...over });
+  it('names the map as the server reads it, and makes the same map', () => {
+    expect(randomOptions(pick())).toEqual({ seed: 17, factions: 2 });
+    expect(randomOptions(pick({ sides: 4, style: 'mirror', biome: 'frost', seed: ' 9 ' }))).toEqual({ seed: 9, factions: 4, biome: 'frost', style: 'mirror' });
+    const map = makeRandomMap(pick({ sides: 3, style: 'caves' }));
+    if (typeof map === 'string') throw new Error(map);
+    expect(map.name).toBe('random-3p-17-caves');
+    expect(parseRandomMapName(map.name)).toEqual({ factions: 3, seed: 17, style: 'caves' });
+    expect(map.sites).toHaveLength(3);
+    expect(map).toEqual(makeRandomMap(pick({ sides: 3, style: 'caves' })));
+  });
+  it('says what will not do', () => {
+    expect(randomOptions(pick({ sides: 5 }))).toMatch(/2, 3 or 4/);
+    expect(randomOptions(pick({ seed: 'x' }))).toMatch(/whole number/);
+    expect(randomOptions(pick({ seed: '' }))).toMatch(/whole number/);
+    expect(randomOptions(pick({ style: 'spiral' }))).toBe('Choose a style.');
+    expect(randomOptions(pick({ biome: 'lava' }))).toBe('Choose a biome.');
+    expect(randomOptions(pick({ sides: 3, style: 'mirror' }))).toBe('A mirror map has 2 or 4 sites.');
+    expect(makeRandomMap(pick({ sides: 3, style: 'mirror' }))).toBe('A mirror map has 2 or 4 sites.');
+  });
+  it('makes new seeds in range', () => {
+    expect(newSeed(() => 0)).toBe('1');
+    expect(newSeed(() => 0.999999999999)).toBe(String(MAX_SEED));
   });
 });

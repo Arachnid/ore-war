@@ -73,7 +73,7 @@ export interface MatchRequest {
  *  `commentary`: the match is over and its replay final; the commentator is at work. `done` follows whatever comes of it. */
 export type Phase = 'idle' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
 /** Why a match ended at a wake-up before the rules ended it. Also written to the replay's end line. */
-export type StopReason = 'stop-requested' | 'spend-cap';
+export type StopReason = 'stop-requested' | 'spend-cap' | 'harness-failed';
 
 export interface FactionSpend {
   name: string; model: string;
@@ -91,6 +91,8 @@ export interface MatchSummary {
   /** Wake-ups lost to failed model calls. */
   skippedWakeUps: number;
   stopped?: StopReason;
+  /** Set when the match has no result because a side's harness failed (ratings.ts voidReason). Safe to show. */
+  void?: string;
 }
 
 /** How a match's commentary stands. In every status from the end of the match on, when one was asked for. */

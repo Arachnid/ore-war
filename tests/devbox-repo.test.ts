@@ -10,6 +10,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { orewar } from '../src/devbox/orewar';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
 import { runMatch } from '../src/harness/match';
+import { systemPrompt } from '../src/harness/prompt';
 import { OutsideAgent } from '../src/harness/outside';
 import { blobHash, prepFromRepo, repoFiles, starterSetup } from '../src/harness/repo';
 import { gitSnapshot } from '../src/harness/repo-git';
@@ -136,5 +137,79 @@ describe('designs from the repository', () => {
     expect(await snap.read('none.ts')).toBeNull();
     answers['x.ts'] = new Response('commit cccc is not on your branch', { status: 409 });
     await expect(snap.read('x.ts')).rejects.toThrow(/not on your branch/);
+  });
+});
+
+describe('looks from the repository', () => {
+  it('save_design sends the look\'s picture back, and set_livery applies the livery and base look in orewar.json', async () => {
+    const branch = 'match/m2';
+    const { remote, work } = playerRepo(branch);
+    const start = git(remote, 'rev-parse', 'main');
+    const setup = await prepFromRepo(gitSnapshot(remote, start), 'boxed');
+    const slot = door.slot();
+    slot.repo = (commit) => gitSnapshot(remote, commit);
+    const pictures = mkdtempSync(join(tmpdir(), 'ore-pictures-'));
+    const run = async (...argv: string[]) => {
+      const lines: string[] = [];
+      const code = await orewar(argv, { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token, OREWAR_BRANCH: branch, OREWAR_PICTURES: pictures }, (t) => lines.push(t), work);
+      return { code, out: lines.join('\n') };
+    };
+    const picture = (out: string) => {
+      const file = /Picture: (\S+\.png)/.exec(out)?.[1];
+      expect(file, out).toBeDefined();
+      expect(file!.startsWith(pictures)).toBe(true);
+      expect([...readFileSync(file!).subarray(1, 4)].map((c) => String.fromCharCode(c)).join('')).toBe('PNG');
+    };
+    const edit = (f: (m: Record<string, any>) => void, msg: string) => {
+      const m = JSON.parse(readFileSync(join(work, 'orewar.json'), 'utf8'));
+      f(m);
+      writeFileSync(join(work, 'orewar.json'), JSON.stringify(m, null, 2) + '\n');
+      git(work, 'add', '-A'); git(work, 'commit', '-qm', msg);
+    };
+    const outs: Record<string, { code: number; out: string }> = {};
+    let failure: unknown = null, done = false;
+    const agent = new OutsideAgent({
+      model: 'boxed', slot, budgets: { toolCallsPerWake: 12 }, turnMs: 60_000,
+      harness: { turn: async () => { try {
+        if (done || failure) return {};
+        outs.design = await run('save_design', '--name', 'miner');
+        edit((m) => { m.livery = { primary: '#3a9b5c', accent: '#abcdef' }; delete m.baseLook; }, 'livery');
+        outs.plain = await run('set_livery');
+        edit((m) => { m.baseLook = { colour: Array(24).fill('PPPPPPTTTTTT'), height: Array(24).fill('222222333333') }; }, 'base');
+        outs.based = await run('set_livery');
+        outs.extra = await run('set_livery', '--primary', '#000000');
+        await run('end_turn');
+        done = true;
+        return {};
+      } catch (e) { failure = e; return {}; } } },
+    });
+    await runMatch({
+      map, seed: 2, sites: [0, 1], rules: { tickCap: 50 },
+      factions: [
+        { name: 'box', model: 'boxed', prep: setup, repo: { branch, commit: start }, makeAgent: () => agent },
+        { name: 'scripted', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(async () => {}) },
+      ],
+    });
+    if (failure) throw failure;
+    expect(outs.design.code, outs.design.out).toBe(0);
+    picture(outs.design.out);
+    expect(outs.plain.code, outs.plain.out).toBe(0);
+    expect(outs.plain.out).toMatch(/orewar\.json at [0-9a-f]{12}: livery: primary #3a9b5c, accent #abcdef; base look: the default/);
+    expect(outs.based.code, outs.based.out).toBe(0);
+    expect(outs.based.out).toContain('base look: your own');
+    picture(outs.based.out);
+    expect(outs.extra.code).toBe(1);
+    expect(outs.extra.out).toMatch(/takes only commit here/);
+  });
+
+  it('the rules tell a repository player to keep looks in orewar.json', () => {
+    const budgets = { toolCallsPerWake: 10, outputTokensPerWake: 1000, maxTokensPerCall: 1000, contextTokens: 10_000 };
+    const repo = systemPrompt({ mode: 'match', budgets, repo: true }), plain = systemPrompt({ mode: 'match', budgets });
+    expect(repo).toMatch(/Your looks live in orewar\.json/);
+    expect(repo).toContain('"baseLook"');
+    expect(repo).toMatch(/saved with no "look" gets the plain default/);
+    expect(repo).not.toContain('change it alone with set_look');
+    expect(plain).toContain('change it alone with set_look');
+    expect(plain).not.toContain('orewar.json');
   });
 });

@@ -24,6 +24,7 @@ import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harne
 import type { ReplayLine, SetupLine } from '../replay/format';
 import { parseReplay } from '../replay/reader';
 import { packLines } from '../replay/writer';
+import { voidReason } from './ratings';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
 
@@ -236,6 +237,8 @@ export class Runner {
     });
     const r = await runMatch({
       map: match.map, seed: match.seed, factions, sites: factions.map((_f, i) => i), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
+      // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
+      stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
       // Setup turns come just after the header: they happened before the match, and the header names what they made.
       onLine: (line) => { this.onLine(line); if (line.k === 'header') for (const s of this.setupLines.splice(0)) this.onLine(s); },
       shouldStop: () => (why = this.stopRequested ? 'stop-requested' : this.overCap() ? 'spend-cap' : undefined),
@@ -251,10 +254,13 @@ export class Runner {
     this.flush();
     this.tick = r.ticks;
     this.finalReplay = r.replay;
-    const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(why && r.stopped ? { stopped: why } : {}) };
-    await this.debrief(match, result);
+    const stopped: StopReason | undefined = r.stopped === 'harness-failed' ? 'harness-failed' : why && r.stopped ? why : undefined;
+    const voided = voidReason(match.factions.map((f) => f.name), r.wakes, r.skippedBy, r.firstFailed);
+    const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(stopped ? { stopped } : {}), ...(voided ? { void: voided } : {}) };
+    // A void match has no result to learn from or to talk about: no debrief, no commentary.
+    if (!voided) await this.debrief(match, result);
     this.forget();
-    if (match.commentary) await this.commentate(match.commentary, r.replay, result);
+    if (match.commentary && !voided) await this.commentate(match.commentary, r.replay, result);
     this.forgetCommentator();
     this.setPhase('done', { result });
   }
@@ -282,7 +288,7 @@ export class Runner {
     const box = f.box!, { slot, harness } = this.boxOf(f, i);
     const ms = this.o.setupMs ?? HARNESS.devbox.setupMs;
     const P = HARNESS.prep;
-    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules });
+    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
     const prompt = setupPrompt({ rules, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
     const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls });

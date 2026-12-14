@@ -35,6 +35,10 @@ describe('spending', () => {
     expect(usd(u, undefined)).toBeNull();
     expect(addUsage(noUsage(), u)).toEqual(u);
   });
+  it('never prices a usage below nothing, even one counted without its cached tokens', () => {
+    const u: Usage = { calls: 22, input: 76, cacheRead: 1_062_146, cacheWrite: 62_450, output: 6_154 };
+    expect(usd(u, PRICES['claude-opus-5-5'])).toBeCloseTo((1_062_146 * 0.2 + 62_450 * 5 + 6_154 * 20) / 1e6, 6);
+  });
 
   it('a wake-up reports the tokens of every model call it made', async () => {
     const rec = await metered().wake({ tick: 0, text: 'go', data: { ore: 0, crystal: 0, hp: 0, queue: 0, own: [], enemies: [] } }, new ToolExecutor(await Library.withExamples()));
