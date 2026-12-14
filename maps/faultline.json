@@ -62,10 +62,10 @@
     {"x": 58, "y": 4, "kind": "ore", "amount": 1200},
     {"x": 44, "y": 2, "kind": "ore", "amount": 1000},
     {"x": 19, "y": 41, "kind": "ore", "amount": 1000},
-    {"x": 34, "y": 14, "kind": "crystal", "amount": 1200},
-    {"x": 29, "y": 29, "kind": "crystal", "amount": 1200},
-    {"x": 31, "y": 21, "kind": "ore", "amount": 2000},
-    {"x": 32, "y": 22, "kind": "ore", "amount": 2000}
+    {"x": 34, "y": 14, "kind": "crystal", "amount": 3600},
+    {"x": 29, "y": 29, "kind": "crystal", "amount": 3600},
+    {"x": 31, "y": 21, "kind": "ore", "amount": 6000},
+    {"x": 32, "y": 22, "kind": "ore", "amount": 6000}
   ],
   "sites": [{"x": 12, "y": 15}, {"x": 51, "y": 28}]
 }

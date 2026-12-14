@@ -6,6 +6,9 @@ export const LAND = 0, ROCK = 1, WATER = 2, TREE = 3;
 export const CHARS = ['.', '#', '~', '^'];
 export const SMALL_POCKET = 16; // cut-off open ground smaller than this is filled in; larger is joined to the rest
 export const MAX_BEHIND_TREES = 12; // open cells that forest may close off in all (a glade reached by felling)
+/** Deposits between the sites (contested and neutral) hold this much: three times the old 2,000 ore and 1,200 crystal
+ *  (Nick, 2026-12-14: the middle should last longer, the deposits near each base should not). */
+export const MIDDLE = { ore: 6000, crystal: 3600, neutralScale: 3 } as const;
 
 // ---------------------------------------------------------------- noise
 

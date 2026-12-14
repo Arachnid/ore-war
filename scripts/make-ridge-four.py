@@ -21,8 +21,8 @@ DEPOSITS = [
     (9, 8, 'ore', 1200),     # home ore
     (12, 5, 'crystal', 500),   # home crystal
     (15, 16, 'ore', 1000),   # second ore, a walk away
-    (23, 7, 'crystal', 400),   # shared with the next site round
-    (23, 23, 'ore', 750),    # the middle: four cells, 3000 in all
+    (23, 7, 'crystal', 1200),   # shared with the next site round
+    (23, 23, 'ore', 2250),    # the middle: four cells, 9000 in all
 ]
 SITE = (5, 5)
 

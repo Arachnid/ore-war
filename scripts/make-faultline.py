@@ -85,8 +85,8 @@ DEPOSITS = [
     (16, 19, 'crystal', 300, None, None), # home crystal, by the south-east gate
     (5, 39, 'ore', 1200, None, None),     # outside the south gate, on this side of the rift
     (44, 2, 'ore', 1000, None, None),     # by the north ford: on this side of the river, but nearer the other base
-    (34, 14, 'crystal', 1200, None, None),       # in the north pass, as far on foot from one base as the other
-    (31, 21, 'ore', 2000, None, None),    # the centre chamber: two cells, 4000 in all
+    (34, 14, 'crystal', 3600, None, None),       # in the north pass, as far on foot from one base as the other
+    (31, 21, 'ore', 6000, None, None),    # the centre chamber: two cells, 12000 in all
 ]
 protect(disc(SITE[0], SITE[1], 3.5))
 for x, y, *_ in DEPOSITS: protect(disc(x, y, 1.8))
