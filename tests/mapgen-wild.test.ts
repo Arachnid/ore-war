@@ -58,7 +58,9 @@ describe('asymmetric random maps', () => {
         for (let dy = -1; dy <= 1; dy++) expect(map.rows[o.y + dy].slice(o.x - 1, o.x + 2), where).toBe('...');
         expect(map.sites.some((p) => p.x === o.x && p.y === o.y), where).toBe(false);
       }
-      expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount === 600).length, where).toBeGreaterThanOrEqual(1);
+      expect(map.deposits.filter((d) => d.kind === 'ore' && d.amount === 900).length, where).toBeGreaterThanOrEqual(1);
+      // Crystal is all away from the bases, and there is some: a rich deposit between each pair of rivals.
+      expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount >= 3000).length, where).toBeGreaterThanOrEqual(1);
       // The sites are about equally far apart on foot with every tree standing.
       const g = grid(map), walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0, a.x, a.y));
       expect(spacingSpread(map.sites.map((_a, i) => map.sites.map((b) => walked[i][b.y * g.W + b.x]))), where).toBeLessThanOrEqual(0.15);

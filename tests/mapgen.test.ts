@@ -28,7 +28,7 @@ describe('generateMap, mirror style', () => {
       expect(s.cutOffByTrees, where).toBeLessThanOrEqual(12); // at most a small glade behind trees
       expect(s.nearestKept, where).toBe(true); // a base's three nearest deposits are never behind trees
       expect(s.siteProfiles[0].nearestOre, where).toBeLessThanOrEqual(7);
-      expect(s.siteProfiles[0].nearestCrystal, where).toBeLessThanOrEqual(13);
+      expect(s.siteProfiles[0].nearestCrystal, where).toBeGreaterThan(13); // no crystal at home: it is between the bases
       // Every base sits in a clearing.
       for (const site of map.sites) for (let dy = -1; dy <= 1; dy++) expect(map.rows[site.y + dy].slice(site.x - 1, site.x + 2), where).toBe('...');
     }

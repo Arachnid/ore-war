@@ -46,8 +46,11 @@ const SITE_CLEAR = 4.5;
 const MAX_SPACING = 0.15;
 /** Home package for every site: kind, amount, and the walking distance it is placed nearest to. */
 const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6]];
-/** What an outpost (a candidate site no base took) holds, as HOME: crystal lies mostly away from the bases. */
+/** What an outpost (a candidate site no base took) holds, as HOME. Its second deposit is crystal only if the outpost
+ *  is contested (CONTESTED); one nearer a base holds ore there instead, so crystal is always fought over. */
 const OUTPOST: [PlacedDeposit['kind'], number, number][] = [['ore', 900, 4], ['crystal', 600, 6]];
+/** A spot is contested when its farthest base is at most this share further on foot than its nearest. */
+const CONTESTED = 0.2;
 /** Candidate sites beyond one per faction: at least the first, up to the first plus the second. */
 const EXTRA_SITES: Record<number, [number, number]> = { 2: [2, 2], 3: [1, 1], 4: [1, 1] };
 /** Real sites must be at least this share of the map's diagonal apart, in a straight line. */
@@ -377,7 +380,10 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
   // Outposts: a stash each, at the cell nearest its target distance that no base is nearer to (by 3 or more).
   for (const [ox, oy] of outposts) {
     const d0 = walk(W, H, (j) => grid[j] === LAND, ox, oy);
-    for (const [kind, amount, target] of OUTPOST) {
+    const toBases = dist.map((o) => o[oy * W + ox]).filter((v) => v >= 0);
+    const contested = toBases.length === sites.length && Math.max(...toBases) <= (1 + CONTESTED) * Math.min(...toBases);
+    for (const [deposit, amount, target] of OUTPOST) {
+      const kind = deposit === 'crystal' && !contested ? 'ore' : deposit;
       let bestI = -1, bestErr = Infinity;
       for (let i = 0; i < W * H; i++) {
         const d = d0[i];
@@ -410,14 +416,18 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
   for (const key of pairs) {
     const [a, b] = key.split(',').map(Number);
     for (const [kind, amount] of [['ore', MIDDLE.ore], ['crystal', MIDDLE.crystal]] as const) {
-      const cand: number[] = [];
+      // Within a step of halfway if the ground allows, else as near halfway as it does: every pair of rivals gets
+      // its rich ore and crystal, and there is no crystal at home.
+      let near: number[] = [], gap = Infinity;
       for (let i = 0; i < W * H; i++) {
         const da = dist[a][i], db = dist[b][i];
-        if (da < 8 || db < 8 || Math.abs(da - db) > 1 || !roomy(i)) continue;
+        if (da < 8 || db < 8 || !roomy(i)) continue;
         if (!dist.every((o, j) => j === a || j === b || o[i] < 0 || o[i] > Math.max(da, db))) continue;
-        cand.push(i);
+        const g = Math.max(1, Math.abs(da - db));
+        if (g < gap) { gap = g; near = []; }
+        if (g === gap) near.push(i);
       }
-      if (cand.length) put(cand[Math.floor(r() * cand.length)], kind, amount);
+      if (near.length) put(near[Math.floor(r() * near.length)], kind, amount);
     }
   }
   // Neutral: a few more deposits 10+ steps from every site and about equally far from all of them (within 3 steps).
