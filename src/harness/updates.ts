@@ -5,7 +5,7 @@
 // and map rows are listed only when they change. Nothing a woken agent would have been told is dropped.
 import type { Match } from '../sim/sim';
 import { Library } from './library';
-import { FactionView, MAP_KEY, knownBox, knownRows, observe, type ReportPart } from './observe';
+import { FactionView, MAP_KEY, emptyCounts, knownBox, knownRows, observe, type ReportPart } from './observe';
 
 /** Said once, above the updates. */
 export const UPDATES_KEY =
@@ -20,6 +20,7 @@ export class UpdateLog {
   private lastTick = -1;
   private lastWake = 0;
   private knownAtWake = 0;
+  private read = emptyCounts();
   private said = new Map<ReportPart['key'], string>();
   private deposits = new Map<number, { x: number; y: number; kind: string; amount: number }>();
   private rows: string[] = [];
@@ -32,11 +33,11 @@ export class UpdateLog {
     const t = m.state.tick;
     if (t === this.lastTick || !(over || t % this.every === 0)) return;
     // The view's own marks belong to whoever else reads it; this log's are put in for the length of the report.
-    const v = this.view, mine = { lastWake: v.lastWake, knownAtWake: v.knownAtWake, undeliver: v.undeliver };
-    v.lastWake = this.lastWake; v.knownAtWake = this.knownAtWake;
+    const v = this.view, mine = { lastWake: v.lastWake, knownAtWake: v.knownAtWake, read: v.read, undeliver: v.undeliver };
+    v.lastWake = this.lastWake; v.knownAtWake = this.knownAtWake; v.read = this.read;
     const obs = observe(m, v, this.lib, { image: false });
-    this.lastWake = v.lastWake; this.knownAtWake = v.knownAtWake;
-    v.lastWake = mine.lastWake; v.knownAtWake = mine.knownAtWake; v.undeliver = mine.undeliver;
+    this.lastWake = v.lastWake; this.knownAtWake = v.knownAtWake; this.read = v.read;
+    v.lastWake = mine.lastWake; v.knownAtWake = mine.knownAtWake; v.read = mine.read; v.undeliver = mine.undeliver;
 
     const first = this.lastTick < 0;
     const out = [`=== Tick ${t}${over ? ', the end of the match' : ''} ===`];

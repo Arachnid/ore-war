@@ -279,6 +279,17 @@ describe('viewer: notes', () => {
     expect(await page.locator('#notes .note[data-note="2"] .now').isHidden()).toBe(true);
   });
 
+  it('in the small viewer, marks no rings on the map for a chosen note', async () => {
+    await open('good.json', '&frame=small');
+    await arena('a.notes.choose(2)');
+    await frame();
+    expect(await arena('a.notes.highlighted()')).toEqual({ notes: [], units: [], cells: [] });
+    await open('good.json'); // full screen: as before
+    await arena('a.notes.choose(2)');
+    await frame();
+    expect(await arena('a.notes.highlighted().notes')).toEqual([2]);
+  });
+
   it('refuses notes written for another replay, and says so', async () => {
     await open('wrong.json');
     expect(await arena('a.notes.status')).toBe('refused');

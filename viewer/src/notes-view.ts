@@ -195,7 +195,8 @@ export class NotesView {
    *  since the units move and the line widths go with the zoom. */
   private draw(): void {
     const g = this.scene.over, chosen = this.ctl.notes.chosen; // the scene clears it before each frame
-    if (!chosen.length) { if (this.marked.notes.length) this.marked = { notes: [], units: [], cells: [] }; return; }
+    // The small viewer (frame.ts) has too little room for them: its caption says what the shot is about.
+    if (!chosen.length || document.body.classList.contains('layout-small')) { if (this.marked.notes.length) this.marked = { notes: [], units: [], cells: [] }; return; }
     const px = 1 / (CELL * this.ctl.state.camera.zoom), map = this.model.map; // one screen pixel, in cells
     const units = new Set<number>(), cells = new Map<string, { x: number; y: number }>();
     for (const id of chosen) {
