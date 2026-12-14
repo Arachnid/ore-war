@@ -72,8 +72,6 @@ const rnd = {
 let remakeTimer = 0;
 function remakeRandom(): void {
   const sides = Number(rnd.sides.value);
-  // A mirror map is a half or quarter turn: no three-site one.
-  for (const o of rnd.style.options) o.disabled = o.value === 'mirror' && sides === 3;
   const made = makeRandomMap({ sides, style: rnd.style.value, biome: rnd.biome.value, seed: rnd.seed.value });
   randomMap = typeof made === 'string' ? null : made;
   rnd.name.textContent = randomMap ? randomMap.name : 'Random';
@@ -87,6 +85,8 @@ function randomCard(): HTMLElement {
     h('div', { class: 'rnd' }, rnd.sides, rnd.style, rnd.biome, h('div', { class: 'seed' }, rnd.seed, rnd.reroll)), rnd.facts);
   const changed = () => { radio.checked = true; clearTimeout(remakeTimer); remakeTimer = window.setTimeout(remakeRandom, 150); };
   for (const el of [rnd.sides, rnd.style, rnd.biome]) el.addEventListener('change', changed);
+  // A mirror map is a half or quarter turn: no three-site one.
+  rnd.sides.addEventListener('change', () => { for (const o of rnd.style.options) o.disabled = o.value === 'mirror' && rnd.sides.value === '3'; });
   rnd.seed.addEventListener('input', changed);
   // The button sits in the card's label: its click must not land on the radio as well.
   rnd.reroll.addEventListener('click', (e) => { e.preventDefault(); rnd.seed.value = newSeed(); clearTimeout(remakeTimer); radio.checked = true; remakeRandom(); });
