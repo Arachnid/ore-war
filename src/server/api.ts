@@ -24,6 +24,9 @@ export interface MatchCommentary {
   error: string | null;
   /** Set once the file is saved. A match "has a cut" when it has a `shotsUrl`. */
   notesUrl: string | null; shotsUrl: string | null;
+  /** The match in a few words, from the notes, for lists ("Lone raider topples an idle base"). Null when the
+   *  commentary has none (older ones, or one that ran out before writing it). */
+  tagline?: string | null;
   /** The voicing of the cut's spoken lines: `none` when it has none. While `voicing`, the cut is the unvoiced one. */
   production?: 'none' | 'voicing' | 'done' | 'failed';
   productionError?: string | null;

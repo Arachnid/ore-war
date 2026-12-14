@@ -51,6 +51,7 @@ button.small { min-height: 44px; padding: 4px 12px; }
 .matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .match { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2.2fr) auto auto; gap: 6px 16px; align-items: center; border-bottom: 1px solid var(--edge); padding: 14px 0; }
 .match .what b { font: 700 20px/1.2 var(--display); overflow-wrap: anywhere; }
+.match .what .tagline { display: block; font-size: 15px; margin-top: 2px; }
 .match .what time, .match .what .status { display: block; color: var(--dim); font-size: 14px; }
 .match .status.live { color: var(--text); font-weight: 600; }
 .match .status.failed { color: var(--bad); }

@@ -17,6 +17,8 @@ function card(m: MatchInfo): HTMLElement {
   const factions = Array.isArray(m.factions) ? m.factions : [];
   const places = placeLabels(factions.map((f) => f.place));
   const what = h('div', { class: 'what' }, h('b', {}, String(m.map)));
+  // The commentary's few words on the match, when it wrote some.
+  if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   if (date) what.append(h('time', { datetime: date.toISOString() }, whenText.format(date)));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;

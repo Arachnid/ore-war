@@ -489,7 +489,7 @@ describe('gallery', () => {
 
   it('marks a match that has a cut, links to it, and shows the commentator\'s name as text', async () => {
     const id = fakeId(107), evil = '<img src=x onerror="window.__xss=1">';
-    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`, tagline: `Lone raider ${evil}` };
     api.matches[1].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 0.4, error: 'the tool-call budget ran out; what was written is kept', notesUrl: `/api/matches/${fakeId(106)}/notes`, shotsUrl: null };
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
@@ -499,6 +499,9 @@ describe('gallery', () => {
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
     expect(await first.locator('.status.cut').innerText()).toBe('Has a cut');
+    // The commentary's tagline, as text.
+    expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
+    expect(await page.locator('#matches .tagline').count()).toBe(1);
     expect(await first.locator('.status.cut').getAttribute('title')).toBe(`A commentary by ${evil}`);
     expect(await first.locator('a.cut').innerText()).toBe('Watch the cut');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);

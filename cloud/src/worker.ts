@@ -19,7 +19,7 @@ interface Row {
   map: string; seed: number; ticks: number; tick_cap: number | null; factions: string; spend: string | null;
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
-  notes_key: string | null; shots_key: string | null;
+  notes_key: string | null; shots_key: string | null; tagline?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
 }
@@ -57,7 +57,7 @@ function infoOf(row: Row): MatchInfo {
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, error: row.error,
     commentary: row.commentary === 'none' ? null
-      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key,
+      : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
         video: row.video ?? 'none', videoError: row.video_error ?? null, videoKey: row.video_key ?? null }),
   };

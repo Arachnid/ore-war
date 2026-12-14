@@ -99,6 +99,8 @@ add_note takes: tick (and endTick for a stretch), kind (${NOTE_KINDS.join(', ')}
 
 set_summary is the match in a paragraph (at most ${NOTES_LIMITS.summary} characters): who won, how, and the one or two things worth remembering. Write it last.
 
+set_tagline is the match in a few words (at most ${NOTES_LIMITS.taglineWords} words, ${NOTES_LIMITS.tagline} characters), shown beside it in lists of matches, where it is all a reader sees: what made this match this match, not who won (the list says that). Plain words, no quotes, no ending full stop. For example: "Lone raider topples an idle base", "Stalemate at the river crossing", "Late comeback on one crystal".
+
 # The cut
 
 The cut is for someone who will watch for a few minutes and never open the explorer. Aim for ${cut.shotsMin} to ${cut.shotsMax} shots and ${cut.minutesMin} to ${cut.minutesMax} minutes in all; a short or uneventful match needs less. set_title names it (at most ${SHOT_LIMITS.title} characters) and is shown as a card before the first shot.

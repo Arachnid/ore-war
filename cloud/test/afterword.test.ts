@@ -6,7 +6,7 @@ import { afterwordRunnerName } from '../src/afterword';
 
 afterEach(cleanUp);
 
-const NOTES = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-late', summary: 'Seen afterwards.', notes: [] });
+const NOTES = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-late', summary: 'Seen afterwards.', tagline: 'Seen afterwards', notes: [] });
 const SHOTS = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-late', title: 'Late cut', shots: [] });
 const row = (id: string) => E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first<Record<string, unknown>>();
 const job = (id: string) => E.JOBS.get(E.JOBS.idFromName(id));
@@ -45,7 +45,7 @@ describe('a commentary on a finished match', () => {
     const r = (await row(made.id))!;
     expect(r).toMatchObject({ status: 'done', commentary: 'done', commentary_error: null, notes_key: expect.stringMatching(new RegExp(`^replays/${made.id}\\.notes\\.\\d+\\.json$`)), shots_key: expect.stringMatching(/\.shots\.\d+\.json$/) });
     expect(JSON.parse(r.commentary_spend as string)).toEqual({ model: 'claude-late', usd: 0.05, toolCalls: 9, outputTokens: 300 });
-    expect(await info(made.id)).toMatchObject({ commentary: { state: 'done', model: 'claude-late', usd: 0.05, notesUrl: `/api/matches/${made.id}/notes` } });
+    expect(await info(made.id)).toMatchObject({ commentary: { state: 'done', model: 'claude-late', usd: 0.05, notesUrl: `/api/matches/${made.id}/notes`, tagline: 'Seen afterwards' } });
     expect(await (await get(`/api/matches/${made.id}/notes`)).text()).toBe(NOTES);
     expect((await runnerOf(made.id).look()).halted).toBe(true);
     expect(await job(made.id).status()).toMatchObject({ state: 'done', model: 'claude-late', error: null });

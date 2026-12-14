@@ -7,6 +7,7 @@ import type { CommentaryRequest, CommentaryStatus } from '../../src/server/proto
 import { LIMITS } from '../../src/server/protocol';
 import type { Env } from './env';
 import { produce } from './studio';
+import { taglineOf } from '../../src/commentary/tagline';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
 
 /** How often the runner is asked how the commentary stands. */
@@ -111,6 +112,7 @@ export class CommentaryJob extends DurableObject<Env> {
   /** Saves what the runner has, writes the row, and stops the runner. */
   private async end(outcome: 'done' | 'failed', error: string | null): Promise<void> {
     const j = this.job!, runner = this.client(), keys: { notes: string | null; shots: string | null } = { notes: null, shots: null };
+    let tagline: string | null = null;
     if (outcome === 'done') {
       try {
         for (const what of ['notes', 'shots'] as const) {
@@ -120,6 +122,7 @@ export class CommentaryJob extends DurableObject<Env> {
           const text = await response.text();
           if (text.length > FILE_MAX_CHARS) throw new Error(`the ${what} file is too large`);
           JSON.parse(text);
+          if (what === 'notes') tagline = taglineOf(text);
           const key = afterwordKeyOf(j.id, what, j.started);
           await this.env.REPLAYS.put(key, text, { httpMetadata: { contentType: 'application/json' }, customMetadata: { match: j.id } });
           keys[what] = key;
@@ -135,8 +138,8 @@ export class CommentaryJob extends DurableObject<Env> {
     const spend = JSON.stringify({ model: j.model, usd: j.last?.usd ?? null, toolCalls: j.last?.toolCalls ?? 0, outputTokens: j.last?.outputTokens ?? 0 });
     // A failed afterword leaves the files of an earlier commentary, if there were any, where they were.
     if (outcome === 'done') {
-      await this.env.DB.prepare('UPDATE matches SET commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ? WHERE id = ?')
-        .bind('done', spend, error, keys.notes, keys.shots, j.id).run();
+      await this.env.DB.prepare('UPDATE matches SET commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ?, tagline = ? WHERE id = ?')
+        .bind('done', spend, error, keys.notes, keys.shots, tagline, j.id).run();
       if (keys.shots) await produce(this.env, j.id, keys.shots);
     } else {
       const b = j.before;
