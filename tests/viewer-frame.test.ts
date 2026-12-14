@@ -70,7 +70,7 @@ describe('viewer, frame', () => {
     await ready(page);
     expect(await page.locator('#home').getAttribute('href')).toBe('/');
     expect(await page.locator('#brand').getAttribute('href')).toBe('/');
-    expect(await page.locator('#home').innerText()).toContain('ORE WARS');
+    expect(await page.locator('#home img').getAttribute('alt')).toBe('Ore Wars');
     expect(await page.locator('#shrink').isHidden()).toBe(true); // no page to shrink to
     expect(await state(page)).toMatchObject({ mode: 'commentary', layout: 'full', playing: true });
     expect(await page.locator('#transport').isHidden()).toBe(true);

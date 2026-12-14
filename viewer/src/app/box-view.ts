@@ -43,7 +43,7 @@ function plot(box: Box, key: StatKey): void {
     ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, count(r.value))]),
     ...chart.marks.map((m, i) => svg('text', { x: m.x, y: chart.height - 4, 'text-anchor': i === 0 ? 'start' : i === chart.marks.length - 1 ? 'end' : 'middle' }, count(m.tick))),
     ...chart.lines.map((points, i) => svg('polyline', { points, fill: 'none', stroke: cssColour(box.rows[i].colour), 'stroke-width': 3, 'stroke-linejoin': 'round' })),
-    ...chart.ends.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: 5, fill: cssColour(box.rows[i].colour), stroke: '#14161a', 'stroke-width': 2 })),
+    ...chart.ends.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: 5, fill: cssColour(box.rows[i].colour), stroke: '#1a1410', 'stroke-width': 2 })),
   );
 }
 

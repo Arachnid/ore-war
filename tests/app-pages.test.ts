@@ -83,8 +83,9 @@ describe('home', () => {
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
-    expect(await page.locator('#brand svg').count()).toBe(1);
-    expect(await page.locator('link[rel="icon"]').getAttribute('href')).toMatch(/favicon\.svg$/);
+    expect(await page.locator('#brand img').getAttribute('alt')).toBe('Ore Wars');
+    expect(await page.locator('#brand img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0); // the logo file is served
+    expect(await page.locator('link[rel="icon"][type="image/svg+xml"]').getAttribute('href')).toMatch(/favicon\.svg$/);
     expect(await page.locator('#results a').count()).toBeGreaterThan(0);
     expect(await page.locator('#results a').count()).toBeLessThanOrEqual(5);
     expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('Standings');

@@ -31,8 +31,6 @@ const SMALL_SPEED = 4;
 /** Narrow or upright screens put the caption and the cut's controls under the map instead of over it. */
 const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
 
-const LOGO = '<svg viewBox="0 0 48 48" aria-hidden="true"><path d="M24 3 43 14v20L24 45 5 34V14z" fill="#fff"/><path d="M24 7.6 38.5 16 24 24.4 9.5 16z" fill="#ffd23f"/><path d="M26 27.9 39 20.4v11.3L26 39.2z" fill="#14161a"/></svg>';
-
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -81,8 +79,7 @@ export class Frame {
     // The bar: the site's name links home; the match; the view switch; Shrink when there is a page to shrink to.
     const brand = document.getElementById('brand');
     const home = el('a', { id: 'home', href: '/', title: 'Ore Wars: the standings', target: this.embedded ? '_top' : '_self' });
-    home.innerHTML = LOGO; // a fixed drawing of ours
-    home.append(el('b', {}, 'ORE WARS'));
+    home.append(el('img', { src: '/brand/logo-inverse.svg', alt: 'Ore Wars', width: '96', height: '35' })); // the brand kit's white logo, for dark grounds
     this.title.textContent = `${model.factions.map((f) => f.name).join(' v ')} · ${model.map.name}`;
     for (const b of [this.commentary, this.timeline]) {
       b.addEventListener('click', () => this.setMode(b.dataset.mode as Mode, true));
