@@ -6,6 +6,7 @@ import { receive, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered,
+  Combat,
 } from './types';
 
 const ORE = 4, CRYSTAL = 5;
@@ -59,6 +60,9 @@ const cloneFaction = (f: FactionState): FactionState => ({
   ...f, blueprints: [...f.blueprints], queue: f.queue.map((q) => ({ ...q, message: q.message && [...q.message] })),
   captures: [...f.captures], heard: [...f.heard], events: [...f.events], logs: [...f.logs],
 });
+
+/** fireMiss() answers: why the last shot asked for did not land. 0 when it landed or none was asked for. */
+export const MISS_RANGE = 1, MISS_SIGHT = 2, MISS_CHARGE = 3, MISS_GONE = 4;
 
 export interface MatchOptions {
   map: GameMap; seed: number;
@@ -154,6 +158,17 @@ export class Match {
   /** Told of every shot a bot ordered that did not go off for want of range or line of sight (the order is quietly
    *  dropped in play). Set only by practice runs, to tell the agent; not part of a snapshot or of the state hash. */
   missed: ((unit: number, why: 'range' | 'sight') => void) | null = null;
+  /** Each faction's linked bots' shots at units, by design, since the agent's report last read them (observe resets it).
+   *  Shots by bots out of contact are not counted: their owner could not know of them. Not part of a snapshot or of the
+   *  state hash. */
+  combat: Map<string, Combat>[] = [];
+  private tally(u: Unit, f: (c: Combat) => void): void {
+    if (!u.linked) return;
+    const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
+    let c = by.get(name);
+    if (!c) by.set(name, (c = { ordered: 0, landed: 0, damage: 0, range: 0, sight: 0, charge: 0, gone: 0 }));
+    f(c);
+  }
   /** A transmission from no unit, heard next tick. Only the test bench uses this. */
   injectTx(tx: Tx): void { this.injected.push(tx); }
   /** Hand a unit a touch packet as if unit `from` had sent it, wherever that stands: read the next time the
@@ -380,7 +395,7 @@ export class Match {
     const acting = s.units.filter((u) => this.acts.has(u.id));
     const act = (u: Unit) => this.acts.get(u.id)!;
 
-    for (const u of acting) u.did = 0;
+    for (const u of acting) { u.did = 0; u.miss = undefined; }
     this.resolveMoves(acting.filter((u) => act(u).move !== undefined));
     // Mining.
     for (const u of acting) {
@@ -453,15 +468,20 @@ export class Match {
       if (id === undefined || u.kind !== 'bot' || !this.here(u)) continue;
       const st = this.statsOf(u);
       const v = this.byId.get(id);
-      if (!v || v === u || st.weaponRange === 0 || !this.canPay(u, st.weaponEnergy)) continue;
-      if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) { this.missed?.(u.id, 'range'); continue; }
-      if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { this.missed?.(u.id, 'sight'); continue; }
+      if (st.weaponRange === 0) continue;
+      this.tally(u, (c) => c.ordered++);
+      const miss = (why: number, k: 'range' | 'sight' | 'charge' | 'gone') => { u.miss = why; this.tally(u, (c) => c[k]++); if (k === 'range' || k === 'sight') this.missed?.(u.id, k); };
+      if (!v || v === u) { miss(MISS_GONE, 'gone'); continue; }
+      if (dist2(u.x, u.y, v.x, v.y) > st.weaponRange * st.weaponRange) { miss(MISS_RANGE, 'range'); continue; }
+      if (!lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { miss(MISS_SIGHT, 'sight'); continue; }
+      if (!this.canPay(u, st.weaponEnergy)) { miss(MISS_CHARGE, 'charge'); continue; }
       this.draw(u, this.perWt(st.weaponEnergy));
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
       if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += dmg;
       else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
+      this.tally(u, (c) => { c.landed++; c.damage += dmg; });
       rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
@@ -724,7 +744,7 @@ export class Match {
   fingerprintParts(): unknown[] {
     const s = this.state;
     return [
-      s.tick, this.rng.state, s.units, s.deposits,
+      s.tick, this.rng.state, s.units.map(({ miss: _miss, ...u }) => u), s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
       s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined, botValueDestroyed: undefined })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
@@ -1070,7 +1090,7 @@ export class Match {
       touchFrom: (i) => touch(i)?.from ?? 0, touchFaction: (i) => touch(i)?.faction ?? -1,
       touchLen: (i) => touch(i)?.bytes.length ?? 0, touchByte: (i, j) => touch(i)?.bytes[j] ?? 0,
       touchSend: (target, ptr, len) => (len < 0 || len > R.touchBytes ? 0 : once('touch', [target, inst.readBytes(ptr, len)])),
-      moved: () => u.did & 1, fired: () => (u.did >> 1) & 1,
+      moved: () => u.did & 1, fired: () => (u.did >> 1) & 1, fireMiss: () => u.miss ?? 0,
       move: (d) => (isBot && dir(d) ? once('move', d) : 0),
       fire: (id) => shoot('fire', id),
       fireAt: (x, y) => shoot('fireAt', [x | 0, y | 0]),

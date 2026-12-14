@@ -2,6 +2,11 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: shots that do not land are reported, live and to the bot
+Nick asked how to make mistakes like Gemini's out-of-range defenders obvious. Two changes (a third, showing enemy parts, is Nick's call):
+- **[call]** Each wake-up report has a table of the shots at units its linked bots ordered since the last wake-up, by design: ordered, landed, damage, and why the rest did not land (out of range, no clear line, too little charge, target gone). Bots out of radio contact are not counted, as their owner could not know of them. The counts (`Match.combat`) are not part of a snapshot or of the state hash; the report reads and resets them.
+- **[call]** `fireMiss()` tells a bot why its last fire() did not land: OUT_OF_RANGE 1, NO_LINE 2, LOW_CHARGE 3, TARGET_GONE 4, else 0. The reason sits on the unit (`Unit.miss`), left out of the state hash so earlier replays still verify. The order of checks changed from charge first to range, line, then charge; it changes nothing that happens, only which reason is given.
+
 ## 2026-12-14: the middle deposits hold three times as much
 **[Nick]** "Resources should last longer too, specifically the ones in the middle, not the ones close to each base." In test matches 1 and 2 both economies ran dry around ticks 1,100 to 1,700 of 3,000 and the matches drew. Deposits between the sites now hold three times as much; those by each base are unchanged:
 - faultline: centre chamber ore 2 x 6,000 (was 2 x 2,000) and the pass crystal 3,600 each (was 1,200).
