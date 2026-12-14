@@ -2,6 +2,7 @@
 // (`opencode serve`). One OpenCode session lasts the whole match: each wake-up is one message in it, so the harness
 // keeps its own context and compacts it as it sees fit. Model calls go wherever OpenCode's provider sends them; in a
 // dev box that is our AI Gateway, through the box's outbound handler.
+import { Agent, fetch as undiciFetch } from 'undici';
 import type { HarnessTurn, OutsideHarness } from '../harness/outside';
 import { noUsage, type Usage } from '../harness/spend';
 
@@ -24,6 +25,15 @@ export interface OpenCodeOptions {
   fetch?: typeof fetch;
 }
 
+/**
+ * A turn is one synchronous request that answers when the agent is done. Node's own fetch gives up on an answer that
+ * has not begun within 300 s ("fetch failed"), which cut Opus 5.5's 10-minute setup turn off at 5 minutes, before it
+ * had pushed its work. Here no timeout applies but our own: the turn's signal, which the game aborts when time is up.
+ */
+const patient = new Agent({ headersTimeout: 0, bodyTimeout: 0 });
+export const patientFetch = ((input: string | URL | Request, init?: RequestInit) =>
+  undiciFetch(input as Parameters<typeof undiciFetch>[0], { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher: patient })) as unknown as typeof fetch;
+
 /** The parts of OpenCode's message format this reads. */
 interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
 /** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
@@ -41,7 +51,7 @@ export class OpenCodeHarness implements OutsideHarness {
   private session: string | null = null;
   private metered: Usage = noUsage();
   private readonly http: typeof fetch;
-  constructor(private o: OpenCodeOptions) { this.http = o.fetch ?? fetch; }
+  constructor(private o: OpenCodeOptions) { this.http = o.fetch ?? patientFetch; }
 
   private async call<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const url = `${this.o.url.replace(/\/$/, '')}${path}${path.includes('?') ? '&' : '?'}directory=${encodeURIComponent(this.o.directory)}`;

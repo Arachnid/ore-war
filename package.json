@@ -21,7 +21,8 @@
   "dependencies": {
     "assemblyscript": "^0.28.21",
     "fflate": "^0.8.4",
-    "pngjs": "^7.0.0"
+    "pngjs": "^7.0.0",
+    "undici": "^8.14.1"
   },
   "devDependencies": {
     "@cloudflare/containers": "^0.3.7",
