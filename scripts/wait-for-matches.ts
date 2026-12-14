@@ -9,12 +9,13 @@ import type { MatchInfo } from '../src/server/api';
 
 export interface WaitOptions { fetch?: typeof fetch; sleep?: (ms: number) => Promise<void>; log?: (line: string) => void; pollMs?: number; now?: () => number }
 
-/** The running matches with a model side, from the site's list (every public match, tests included). */
+/** The running matches with a model side, from the site's list (every public match, tests included). The list's first
+ *  page carries what is on now under `running`; `matches` holds only finished ones. */
 export async function runningModelMatches(site: string, f: typeof fetch = fetch): Promise<string[]> {
   const res = await f(`${site.replace(/\/$/, '')}/api/matches?tests`);
   if (!res.ok) throw new Error(`${site}/api/matches answered ${res.status}`);
-  const { matches } = (await res.json()) as { matches: MatchInfo[] };
-  return matches.filter((m) => m.status === 'running' && m.factions.some((x) => x.adapter !== 'scripted')).map((m) => m.id);
+  const { matches = [], running = [] } = (await res.json()) as { matches?: MatchInfo[]; running?: MatchInfo[] };
+  return [...running, ...matches].filter((m) => m.status === 'running' && m.factions.some((x) => x.adapter !== 'scripted')).map((m) => m.id);
 }
 
 export async function waitForMatches(site: string, maxMs: number, o: WaitOptions = {}): Promise<boolean> {
