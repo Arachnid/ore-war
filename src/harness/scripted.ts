@@ -32,7 +32,7 @@ export const oneShotPolicy: Policy = async (obs, tools, wake) => {
   }
 };
 
-/** One-shot play of the rush example: the rusher base program builds two miners and then fighters, which go for the point opposite their base. */
+/** One-shot play of the rush example: the rusher base program builds two miners and then fighters, which go for the enemy base as last known. */
 export const rushPolicy: Policy = async (_obs, tools, wake) => {
   if (wake === 0) await tools.call('set_base_program', { design: 'rusher', blueprints: ['miner', 'fighter'] });
 };

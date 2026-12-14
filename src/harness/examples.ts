@@ -27,6 +27,56 @@ function verify(word: i32): i32 {
   return -1;
 }`;
 
+/** Shared by the bots that attack: where the enemy base is, as last known. Needs SIGNING and MOVING. */
+const TARGET = `
+// The enemy base as last known. Your base program says where it is on the radio (a signed word whose payload is
+// x * 128 + y: below 0x4000, so it is never taken for ALERT or another call), and a bot that sees a base itself
+// says so the same way. A target reached with no base in sight is struck off, and not taken again when it is heard.
+// With nothing known yet, the first guess is the point opposite your own base (right on a mirror map, often wrong on
+// a random one, where bases hide among outposts); once that is struck off, search the map.
+let tgtX: i32 = -1; let tgtY: i32 = -1; let offX: i32 = -1; let offY: i32 = -1;
+let roamX: i32 = -1; let roamY: i32 = -1; let guessed = false;
+function heard(p: i32): void {
+  if ((p < 0) | (p >= 0x4000)) return;
+  const x = p >> 7, y = p & 127;
+  if ((x != offX) | (y != offY)) { tgtX = x; tgtY = y; }
+}
+function spotted(x: i32, y: i32): void {
+  if ((x == tgtX) & (y == tgtY)) return;
+  tgtX = x; tgtY = y;
+  transmit(CH, sign(((x << 7) | y) as u32));
+}
+// One step towards the target, or on the search.
+function hunt(): void {
+  if (!guessed && tgtX < 0 && baseX() >= 0) { guessed = true; tgtX = mapW() - 1 - baseX(); tgtY = mapH() - 1 - baseY(); }
+  if (tgtX >= 0 && within(tgtX, tgtY, 2)) { offX = tgtX; offY = tgtY; tgtX = -1; tgtY = -1; }   // no base here (scan would have said)
+  if (tgtX >= 0) { go(tgtX, tgtY); return; }
+  if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
+    // Ground not yet seen and far from home first, since bases do not start next door: the best of a few random
+    // picks, each made as the home view sees the map (a map on its side is mapH() wide).
+    const side = (quarter() & 1) == 1, w = side ? mapH() : mapW(), h = side ? mapW() : mapH();
+    const q = quarter() * 4, bx = baseX(), by = baseY();
+    let best = -1;
+    for (let k = 0; k < 4; k++) {
+      const dx = 2 * (random() % w) - (w - 1), dy = 2 * (random() % h) - (h - 1);
+      const x = (mapW() - 1 + TURN[q] * dx + TURN[q + 1] * dy) / 2, y = (mapH() - 1 + TURN[q + 2] * dx + TURN[q + 3] * dy) / 2;
+      const t = terrain(x, y);
+      if ((t != 0) & (t != UNKNOWN)) continue;
+      const score = max(abs(x - bx), abs(y - by)) + (t == UNKNOWN ? 256 : 0);
+      if (score > best) { best = score; roamX = x; roamY = y; }
+    }
+  }
+  go(roamX, roamY);
+}`;
+
+/** Shared by base programs: tell the attackers where the nearest known enemy base is. Needs SIGNING. */
+const POINT = `
+// Every 50 ticks, the nearest enemy base your side knows of (enemies() lists bases first), for the attackers (TARGET).
+function point(): void {
+  const n = enemies();
+  if (n > 0 && enemyKind(0) == BASE) transmit(CH, sign(((enemyX(0) << 7) | enemyY(0)) as u32));
+}`;
+
 const MOVING = `
 let lastX: i32 = -1; let lastY: i32 = -1; let stuck: i32 = 0;
 // Within r cells both ways. Written without && so that it costs the same steps however the map is turned.
@@ -183,16 +233,16 @@ export function tick(): void {
   if (postX >= 0 && (posX() != postX | posY() != postY)) go(postX, postY);
 }`;
 
-const RAIDER = `// Raider: heads for the far corner of the map, shoots any enemy it sees, and comes home when
-// the base calls for help with a signed ALERT while it is near enough to help. Its plant makes less
+const RAIDER = `// Raider: heads for the enemy base as last known (or searches for it), shoots any enemy it sees, and comes
+// home when the base calls for help with a signed ALERT while it is near enough to help. Its plant makes less
 // than moving and shooting together take, so after the first few shots it fires as fast as the
 // plant recharges it.
 ${SIGNING}
 ${MOVING}
+${TARGET}
 const ALERT: i32 = 0xA1;
 const HELP: i32 = 10; // radio reaches the whole map: only raiders this close to home answer an ALERT
 let alertUntil: i32 = 0;
-let roamX: i32 = -1; let roamY: i32 = -1;
 
 export function tick(): void {
   listen(CH);
@@ -200,12 +250,14 @@ export function tick(): void {
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
     if (p >= 0 && (p >> 8) == ALERT && bx >= 0 && within(bx, by, HELP)) alertUntil = now() + 150;
+    heard(p);
   }
   let enemy = 0; let ex = 0; let ey = 0;
   const n = scan();
   for (let i = 0; i < n; i++) {
     const k = seenKind(i);
-    if ((k == BOT || k == BASE) && seenFaction(i) != faction()) { enemy = seenId(i); ex = seenX(i); ey = seenY(i); break; }
+    if (k == BASE && seenFaction(i) != faction()) spotted(seenX(i), seenY(i));
+    if (enemy == 0 && (k == BOT || k == BASE) && seenFaction(i) != faction()) { enemy = seenId(i); ex = seenX(i); ey = seenY(i); }
   }
   if (enemy != 0) {
     const dx = ex - posX(), dy = ey - posY(), r = weaponRange();
@@ -213,22 +265,13 @@ export function tick(): void {
     return;
   }
   if (bx >= 0 && now() < alertUntil) { if (!near(bx, by)) go(bx, by); return; }
-  let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
-  if (bx < 0 || within(tx, ty, 3) || roamX >= 0) {
-    // Nothing at the far corner: wander.
-    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) {
-      // Anywhere on the map, picked as the home view sees it: a map on its side is mapH() wide.
-      const side = (quarter() & 1) == 1, w = side ? mapH() : mapW(), h = side ? mapW() : mapH();
-      const dx = 2 * (random() % w) - (w - 1), dy = 2 * (random() % h) - (h - 1);
-      roamX = (mapW() - 1 + turnX(dx, dy)) / 2; roamY = (mapH() - 1 + turnY(dx, dy)) / 2;
-    }
-    tx = roamX; ty = roamY;
-  }
-  go(tx, ty);
+  hunt();
 }`;
 
-const BASE = `// Base program: a signed beacon every 100 ticks, a signed ALERT while an enemy bot is in sight, and the base's gun.
+const BASE = `// Base program: a signed beacon every 100 ticks, a signed ALERT while an enemy bot is in sight, where the enemy
+// base is (for raiders and fighters), and the base's gun.
 ${SIGNING}
+${POINT}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1;
 let seq: u32 = 0;
 function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
@@ -257,6 +300,7 @@ export function tick(): void {
     }
   }
   if (t % 100 == 50) say(BEACON);
+  if (t % 50 == 35) point();
 }`;
 
 const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
@@ -267,6 +311,7 @@ const FOREMAN = `// Foreman: a base program that runs the factory itself, so the
 // to fetch some. Crystal lies away from home, so a call is a trip onto contested ground.
 // It also does everything the plain base program does on the radio, and fires the base's gun.
 ${SIGNING}
+${POINT}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const RAIDER: i32 = 2; const HEAVY: i32 = 3;
 const CRYSTAL_FROM: i32 = 800;        // the tick from which it sends miners for crystal: raiders first, upgrades later
@@ -314,16 +359,20 @@ export function tick(): void {
   // Each faction calls at its own time: words sent on a channel in the same tick garble, and two foremen would cancel.
   if (t >= CRYSTAL_FROM && t % 300 == 20 + 40 * (faction() & 3) && blueprints() > HEAVY && crystal() < blueprintCrystal(HEAVY)) { say(NEED_CRYSTAL); return; }
   if (t % 100 == 50) say(BEACON);
+  if (t % 50 == 35) point();
 }`;
 
-const FIGHTER = `// Fighter: the bot of a rush. It drives to the point opposite its own base (on a map with
-// half-turn symmetry that is the enemy base), and shoots what it meets: the base first, then the nearest bot.
-// It never comes home. Its plant covers the drive; shots come out of the battery, then as fast as the plant refills it.
+const FIGHTER = `// Fighter: the bot of a rush. It drives to the enemy base as last known (TARGET: your base program says where,
+// and fighters that see it say so too), searches the map while none is known, and shoots what it meets: the base
+// first, then the nearest bot. It never comes home. Its plant covers the drive; shots come out of the battery, then
+// as fast as the plant refills it.
+${SIGNING}
 ${MOVING}
-let roamX: i32 = -1; let roamY: i32 = -1;
+${TARGET}
 
 export function tick(): void {
-  const bx = baseX(), by = baseY();
+  listen(CH);
+  for (let i = 0; i < radioCount(); i++) heard(verify(radioWord(i)));
   let shoot = 0; let botShot = false; let baseSeen = false; let ex = 0; let ey = 0;
   const n = scan();
   for (let i = 0; i < n; i++) {                       // nearest first
@@ -334,22 +383,19 @@ export function tick(): void {
     if (k == BASE) { baseSeen = true; ex = seenX(i); ey = seenY(i); if (inRange && shoot == 0) shoot = seenId(i); }
     else if (inRange && !botShot) { botShot = true; shoot = seenId(i); }
   }
+  if (baseSeen) spotted(ex, ey);
   if (shoot != 0) { fire(shoot); return; }
   if (baseSeen) { go(ex, ey); return; }
-  let tx = mapW() - 1 - bx, ty = mapH() - 1 - by;
-  if (bx < 0 || within(tx, ty, 2) || roamX >= 0) {
-    // No base where the mirror says: look for it anywhere on the map.
-    if (roamX < 0 || near(roamX, roamY) || closed(roamX, roamY)) { roamX = random() % mapW(); roamY = random() % mapH(); }
-    tx = roamX; ty = roamY;
-  }
-  go(tx, ty);
+  hunt();
 }`;
 
 const RUSHER = `// Rusher: a base program that plays a rush with nobody awake. It expects the blueprints miner, fighter in that
 // order (slots 0, 1): two miners, then a fighter every time the stores can pay for one, and another miner
-// whenever ore stops coming in. The fighters go straight for the point opposite this base. Given a fighter that
-// takes crystal, it calls NEED_CRYSTAL while short of it, which the miners answer by fetching crystal.
+// whenever ore stops coming in. The fighters go for the enemy base as last known, which this program tells them on
+// the radio (POINT). Given a fighter that takes crystal, it calls NEED_CRYSTAL while short of it, which the miners
+// answer by fetching crystal.
 ${SIGNING}
+${POINT}
 const BEACON: u32 = 0xBE; const NEED_CRYSTAL: u32 = 0xC0;
 const MINER: i32 = 0; const FIGHTER: i32 = 1;
 const STALL: i32 = 240;               // ticks with no ore coming in before the miners are taken for lost
@@ -394,6 +440,7 @@ export function tick(): void {
   if (t % 5 == 0) factory();
   if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL); return; }
   if (t % 100 == 50) say(BEACON);
+  if (t % 50 == 35) point();
 }`;
 
 export const EXAMPLES: Example[] = [
@@ -401,13 +448,13 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
   { name: 'relay', kind: 'bot', about: 'A lookout: sits at a post and keeps it in your view. Give it the post as a message: [x, y].',
     parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RELAY },
-  { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns on a signed alert.',
+  { name: 'raider', kind: 'bot', about: 'Armed. Heads for the enemy base as last known, attacks what it sees; returns on a signed alert.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'heavy', kind: 'bot', about: 'The raider with crystal armour and the crystal gun: costs crystal, and is worth several raiders in a fight.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 3, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
-  { name: 'fighter', kind: 'bot', about: 'Armed and armoured, ore only. Drives to the point opposite its own base and shoots the base there; never comes home.',
-    parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 0, sensor: 2, cpu: 1 }, source: FIGHTER },
-  { name: 'base', kind: 'base', about: 'Base program: signed beacon, enemy alert, and the base gun fired at the nearest enemy bot in range.', parts: null, source: BASE },
+  { name: 'fighter', kind: 'bot', about: 'Armed and armoured, ore only. Drives to the enemy base as last known (searching the map until one is) and shoots it; never comes home.',
+    parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: FIGHTER },
+  { name: 'base', kind: 'base', about: 'Base program: signed beacon, enemy alert, where the enemy base is (for raiders and fighters), and the base gun fired at the nearest enemy bot in range.', parts: null, source: BASE },
   { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider', 'heavy'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider, heavy): the faction keeps building with nobody awake, and builds heavies when it has the crystal.', parts: null, source: FOREMAN },
   { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as the ore lasts.', parts: null, source: RUSHER },
 ];

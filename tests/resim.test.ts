@@ -114,8 +114,11 @@ describe('re-simulation', () => {
   it('gives the memory and variables the replay recorded, for units and for wrecks', () => {
     const r = new Resim(replay);
     let units = 0, wrecks = 0;
-    for (const line of replay.mems) {
-      const died = replay.ticks[line.t]?.ev.some((e) => e.type === 'died' && e.id === line.id);
+    // A bot that dies in the tick that starts at a keyframe has two lines with the same t: the keyframe's, written
+    // first (its memory alive, before the tick), and the wreck's (after it).
+    const last = new Map(replay.mems.map((l, i) => [`${l.t}:${l.id}`, i]));
+    for (const [i, line] of replay.mems.entries()) {
+      const died = last.get(`${line.t}:${line.id}`) === i && replay.ticks[line.t]?.ev.some((e) => e.type === 'died' && e.id === line.id);
       if (died) {
         const ins = r.inspect(line.t, line.id)!;
         expect(ins.state).toBe('wreck');
