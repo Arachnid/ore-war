@@ -1,6 +1,7 @@
 // Small pure helpers for what the gallery shows.
 import type { FactionSpend, MatchInfo } from './api';
 import { modelLabel } from './names';
+import { TICKS_PER_SECOND } from '../controller';
 
 export function ordinal(n: number): string {
   const t = n % 100, u = n % 10;
@@ -114,6 +115,12 @@ export function whenNext(at: number, now: number, zone?: string): string {
   if (day(at) === day(now)) return `today ${time}`;
   if (day(at) === day(now + 86_400_000)) return `tomorrow ${time}`;
   return `${new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(at)} ${time}`;
+}
+
+/** A moment of a match as its clock in the viewer at normal speed shows it: "1:00", "12:05". Never ticks. */
+export function matchClock(tick: number): string {
+  const s = Math.max(0, Math.floor(tick / TICKS_PER_SECOND));
+  return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
 }
 
 /**

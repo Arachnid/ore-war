@@ -75,6 +75,12 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   $('report').hidden = false;
 }
 
+async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> {
+  const [v, { loadReplay }] = await Promise.all([import('./agents-view'), import('./replay-file')]);
+  const [replay, page] = await Promise.all([loadReplay(url), v.getAgents(id)]).catch(() => [null, null] as const);
+  if (replay) v.drawAgents(id, v.sidesOf(replay, m, page), (tick) => viewer?.goTo(tick));
+}
+
 async function load(): Promise<void> {
   // At /m/<id>, or /match?id=<id>.
   const state = $('state'), id = /^\/m\/([a-z0-9]+)\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get('id');
@@ -89,6 +95,8 @@ async function load(): Promise<void> {
     show(m, changes);
     // The box score needs the whole replay: fetched and read only here, and the report stands without it.
     if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
+    // What each side's agent made: from the same replay, and the commits its repository lists.
+    if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
     if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such match.'), all); return; }

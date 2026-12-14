@@ -6,10 +6,16 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { RULES } from '../src/config';
+import { runMatch } from '../src/harness/match';
+import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
+import { parseReplay } from '../src/replay/reader';
+import type { MapFile } from '../src/sim/types';
+import { open } from './helpers';
 import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
+const SMALL_2P: MapFile = { name: 'small', width: 30, height: 12, rows: open(30, 12), deposits: [{ x: 6, y: 4, kind: 'ore', amount: 300 }, { x: 23, y: 7, kind: 'ore', amount: 300 }], sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] };
 const KEY = 'sk-ant-TESTKEY-0123456789-do-not-leak';
 let api: FakeApi, browser: Browser, context: BrowserContext, page: Page, replay: Uint8Array;
 const consoleText: string[] = [], errors: string[] = [];
@@ -28,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.agents = null; api.code = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -402,6 +408,75 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#hp').getAttribute('viewBox')).toMatch(/^0 0 3\d\d 220$/);
     expect(await page.locator('#chart').evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-box-mobile.png'), fullPage: true });
+  });
+
+  it("shows inside the agents: each side's bots, effort, own words and commits, with a short version beside the viewer", async () => {
+    // A match whose red side played from its repository, with times on its wake-ups, a message and notes.
+    let now = 1_000_000;
+    const talker: Policy = async (o, tools, wake) => {
+      if (wake === 0) {
+        await tools.call('write_notes', { text: 'Miners first; the raiders wait for the second wake-up before they go east.' });
+        await tools.call('send_dm', { to: 1, text: 'Truce until tick 300? You keep north, I keep south.' });
+      }
+      await defaultPolicy(o, tools, wake);
+    };
+    const start = 's'.repeat(40), a = 'a'.repeat(40), b = 'b'.repeat(40), after = 'f'.repeat(40);
+    const played = await runMatch({ map: SMALL_2P, seed: 2, sites: [0, 1], rules: { tickCap: 300 }, clock: () => (now += 1000),
+      factions: [{ name: 'red', model: 'claude-opus-5-5', prep: null, repo: { branch: 'match/x', commit: start }, makeAgent: () => new ScriptedAgent(talker) },
+        { name: 'blue', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(defaultPolicy) }] });
+    const wakes = parseReplay(played.replay).wakes.filter((w) => w.faction === 0);
+    api.replay = played.replay;
+    api.agents = { agents: [{ faction: 0, branch: 'match/x', start, commits: [
+      { hash: a, message: 'Miners first\n\nlonger body', at: wakes[0].at! - 10 },
+      { hash: b, message: '<b>Raiders</b> wait', at: wakes[1].at! - 10 },
+      { hash: after, message: 'Debrief: keep the raider', at: now + 60_000 },
+    ] }] };
+    const id = fakeId(107);
+    api.matches[0].factions[1].model = null;
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#agents-sides .agent');
+    const red = page.locator('#agents-sides .agent').first(), blue = page.locator('#agents-sides .agent').nth(1);
+    expect(await red.locator('h3').innerText()).toMatch(/^Claude Opus 5 5\s+RED$/i);
+    expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42`);
+    expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
+    expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
+    expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
+    expect(await red.locator('canvas.portrait').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(10);
+    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until tick 300? You keep north, I keep south.”');
+    expect(await red.locator('blockquote cite').innerText()).toBe('to blue, 0:00');
+    expect((await red.locator('h4').allInnerTexts()).map((t) => t.toLowerCase())).toEqual(['2 commits in the match', '1 commit after the match']);
+    const rows = red.locator('.commits li');
+    expect(await rows.nth(0).locator('.when').innerText()).toBe('0:00');
+    expect(await rows.nth(1).locator('.when').innerText()).toBe(`0:${String(wakes[1].tick / 10).padStart(2, '0')}`);
+    expect(await rows.nth(1).locator('.when').getAttribute('href')).toBe(`/m/${id}?t=${wakes[1].tick}`);
+    expect(await rows.nth(1).locator('.msg').innerText()).toBe('<b>Raiders</b> wait'); // a model's words stay text
+    expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
+    expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
+    expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${a}`);
+    expect(await red.locator('.code a').getAttribute('href')).toBe(`/code?match=${id}&side=0&commit=${b}`);
+    // The house bot: no model, no repository.
+    expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
+    expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
+    expect(await blue.locator('h4').count()).toBe(0);
+    expect(await blue.locator('.code').count()).toBe(0);
+    // Beside the viewer: the short version.
+    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 2 commits`, 'House bot Example programs']);
+    expect(await page.locator('#crew-list canvas').count()).toBeGreaterThan(1);
+    expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+    await page.locator('#agents').screenshot({ path: join(root, 'out/app-match-agents-desktop.png') });
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await page.screenshot({ path: join(root, 'out/app-match-crew-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.locator('#agents').screenshot({ path: join(root, 'out/app-match-agents-mobile.png') });
+    // With no answer about commits, the rest still shows.
+    api.agents = null;
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#agents-sides .agent');
+    expect(await page.locator('#agents-sides .agent').first().locator('h4').count()).toBe(0);
+    expect(await page.locator('#agents-sides .agent').first().locator('.fleet .bot').count()).toBeGreaterThan(0);
   });
 
   it('stands without ratings or commentary, and names a draw and a failure', async () => {

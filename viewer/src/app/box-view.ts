@@ -1,8 +1,8 @@
 // Draws a match's box score and base hit point chart from its replay. Loaded only when a match has a replay.
-import { parseReplay } from '../../../src/replay/reader';
 import { ReplayModel } from '../model';
 import { STATS, boxScore, statChart, type Box, type StatKey } from './box';
 import { $, cssColour, h } from './dom';
+import { loadReplay } from './replay-file';
 
 const SVG = 'http://www.w3.org/2000/svg';
 function svg(tag: string, attrs: Record<string, string | number>, text?: string): SVGElement {
@@ -62,9 +62,7 @@ function plot(box: Box, key: StatKey): void {
 /** Fetches the replay and shows the box score, its sides called by `names` when there is one for each; throws if the
  *  replay cannot be had or read. */
 export async function showBox(replayUrl: string, names: readonly string[] = []): Promise<void> {
-  const res = await fetch(replayUrl);
-  if (!res.ok) throw new Error(`replay: ${res.status}`);
-  const box = boxScore(new ReplayModel(parseReplay(new Uint8Array(await res.arrayBuffer()))));
+  const box = boxScore(new ReplayModel(await loadReplay(replayUrl)));
   if (names.length === box.rows.length) box.rows.forEach((r, i) => { r.name = names[i]; });
   draw(box);
 }
