@@ -1012,3 +1012,14 @@ two-player maps the way between bases was a median 0% shorter with every tree fe
   0.5| 0.067 v 0.055, no one-sided map), game length unchanged, examples fell a median 6 trees (4).
 - Tried and dropped: a solid wood with one winding trail across the way between bases; on open ground the way just
   goes round it. A walkable thicket that hides units would need a rule change; not built.
+
+## Armour 3 at 70 hp (2026-12-14)
+
+Third balance review, meta pass: in whole scripted games between competent strategies (fleet census, miners sent to
+the middle, rally and regroup), the ore-only strategies cycle (rush > greedy > turtle > rush) and crystal tech beat
+all of them at 80 hp (mean 0.73; no answer above 0.44). Nick wants crystal to stay the best thing to fight for, so
+the target was tech clearly ahead but beatable. Armour 3 at 70 hp: tech mean 0.59, tech beats the same strategy without
+crystal 0.62, and an early rush beats tech 0.59 (32 games). Weakening the crystal gun instead (7 -> 6 damage, or
+375 Wt a shot) made going for crystal a mistake (tech v no-crystal tech 0.28-0.31); dearer crystal (60/75) at 80 hp
+worked about as well as the hp cut. tests/part-levels.test.ts now checks the whole crystal fighter (armour 3 and
+weapon 3) holds its own against level 2 at 1 ore a crystal and loses at 2, instead of armour 3 alone winning at 1.
