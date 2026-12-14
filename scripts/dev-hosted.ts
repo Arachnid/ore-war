@@ -405,6 +405,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
+    // No gateway here, as on a Worker with no gateway token: no cap to read.
+    if (path === '/api/admin/gateway-cap' && method === 'GET') return json(res, 200, { matchUsd: null, error: 'no AI Gateway on the local stand-in' });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);
       return fail(res, 405, 'method not allowed');

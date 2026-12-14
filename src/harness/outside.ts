@@ -53,6 +53,22 @@ export interface OutsideAgentOptions {
   system?: string;
   /** Said once, between the rules and the first wake-up's report: what came before the match, such as a setup turn. */
   opening?: string;
+  /** Rules this harness session was already sent (a setup turn's). The first wake-up then sends only the lines of
+   *  `system` that are not among them, instead of the whole rulebook a second time in the same conversation. */
+  rulesSeen?: string;
+}
+
+/** The lines of `rules` that `seen` lacks, in order; blank lines and lines `seen` also has are left out. */
+export function newRuleLines(seen: string, rules: string): string[] {
+  const old = new Set(seen.split('\n').map((l) => l.trim()));
+  return rules.split('\n').filter((l) => l.trim() && !old.has(l.trim()));
+}
+
+/** What a harness is sent ahead of its first wake-up's report. */
+export function rulesPreface(system: string, seen?: string): string {
+  if (seen === undefined) return `${system}\n\n(These rules are also at \`orewar rules\`.)`;
+  const lines = newRuleLines(seen, system);
+  return `The match's rules are the ones you were given at your setup turn${lines.length ? ', except that these lines now replace or add to them' : ''}. The whole text is at \`orewar rules\`.${lines.length ? `\n\n${lines.join('\n')}` : ''}`;
 }
 
 export class OutsideAgent implements Agent {
@@ -75,7 +91,7 @@ export class OutsideAgent implements Agent {
     let r: HarnessTurn;
     // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
-    const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
+    const prompt = !this.woken && this.o.system ? `${rulesPreface(this.o.system, this.o.rulesSeen)}\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
     try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }

@@ -57,8 +57,18 @@ describe('viewer', () => {
     expect(await page.evaluate(() => (window as any).__arena.controller.state.selected)).toBe(target.id);
     await expect.poll(() => page.locator('#panel').innerText(), { timeout: 30_000 }).toContain(`#${target.id}`);
     expect(await page.locator('#panel').innerText()).toContain(target.design);
+    expect(await page.locator('#panel').innerText()).not.toMatch(/Contact|linked to its base/); // open radio reaches anywhere
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-smoke.png') });
+  });
+
+  it('shows the program source coloured', async () => {
+    await page.locator('#panel button.source').click();
+    await expect.poll(() => page.locator('#source-text .hl-keyword').count(), { timeout: 30_000 }).toBeGreaterThan(0);
+    expect(await page.locator('#source-text .hl-comment, #source-text .hl-call').count()).toBeGreaterThan(0);
+    await page.screenshot({ path: join(root, 'out/viewer-source.png') });
+    await page.locator('#source-close').click();
+    expect(await page.locator('dialog#source').evaluate((d: HTMLDialogElement) => d.open)).toBe(false);
   });
 
   it('clicking empty ground clears the selection', async () => {

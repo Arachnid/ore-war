@@ -47,8 +47,9 @@ export interface WakeLine {
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
   /** Why it was woken before its time, one line per trigger that fired; absent for a wake-up on schedule. */
   woken?: string[];
-  /** When it asked to be woken next, as it ended the turn (absent in a one-shot match and in replays from before). */
-  next?: { every: number; on: string[] };
+  /** When it asked to be woken next, as it ended the turn (absent in a one-shot match and in replays from before).
+   *  `on`: the wake_on triggers it had set, in replays from before base programs woke their agent with wake(). */
+  next?: { every: number; on?: string[] };
   /** When the wake-up was over (ms since 1970): absent in replays from before, and in matches run without a clock. */
   at?: number;
 }

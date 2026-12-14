@@ -10,7 +10,7 @@ import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
 import { runMatch } from '../src/harness/match';
-import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
+import { newRuleLines, OutsideAgent, rulesPreface, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
 import { ScriptedAgent } from '../src/harness/scripted';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
@@ -81,6 +81,33 @@ describe('agents outside the process', () => {
     expect(wakes[0].usage).toMatchObject({ output: 5 });
     expect(r.usage[0].calls).toBe(wakes.length);
     expect((await verifyReplay(replay)).ok).toBe(true);
+  });
+
+  it('sends only the rule lines a setup turn did not already give, not the whole rulebook again', async () => {
+    const seen = '# Rules\n\n- Per wake-up you have 40 game commands.\n- Bases have 1000 hp.\n';
+    const now = '# Rules\n\n- Per wake-up you have 12 game commands.\n- Bases have 1000 hp.\n- Match only line.\n';
+    expect(newRuleLines(seen, now)).toEqual(['- Per wake-up you have 12 game commands.', '- Match only line.']);
+    const preface = rulesPreface(now, seen);
+    expect(preface).toMatch(/given at your setup turn, except that these lines now replace or add to them/);
+    expect(preface).toMatch(/`orewar rules`/);
+    expect(preface).not.toContain('Bases have 1000 hp');
+    expect(rulesPreface(now, now)).not.toMatch(/except/);
+    expect(rulesPreface(now)).toMatch(/^# Rules[\s\S]*These rules are also at `orewar rules`/);
+    const slot = door.slot();
+    const prompts: string[] = [];
+    const agent = new OutsideAgent({ model: 'outside', slot, budgets: { toolCallsPerWake: 4 }, turnMs: 30_000, system: now, rulesSeen: seen, opening: 'Your setup turn is over.',
+      harness: harness(async (prompt) => { prompts.push(prompt); await sh(slot, 'end_turn'); }) });
+    await runMatch({
+      map, seed: 4, sites: [0, 1], rules: { tickCap: 100 },
+      factions: [
+        { name: 'box', model: 'outside', prep: null, makeAgent: () => agent },
+        { name: 'scripted', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(async () => {}) },
+      ],
+    });
+    expect(prompts[0]).toMatch(/^The match's rules are the ones you were given at your setup turn/);
+    expect(prompts[0]).toContain('- Match only line.');
+    expect(prompts[0]).not.toContain('Bases have 1000 hp');
+    expect(slot.rulebook).toBe(now);
   });
 
   it('opens its first wake-up only with the opening, such as word that the setup turn is over', async () => {

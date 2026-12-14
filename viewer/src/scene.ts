@@ -15,6 +15,7 @@ import {
 import { COLOURS } from '../../src/palette';
 import { ZOOM_MAX, ZOOM_MIN, type Camera, type Controller } from './controller';
 import { Ink } from './ink';
+import { Tracks, wear } from './tracks';
 import { AIM_HOLD, AIM_RETURN, BUILD_TICKS, DEBRIS_PIECES, DEBRIS_TICKS, bearing, buildIn, debris, glow, recoil, turretBearing } from './motion';
 import type { ReplayModel, UnitView } from './model';
 import type { FactionSight } from './resim-client';
@@ -108,7 +109,8 @@ export class Scene {
   private lands: { mesh: Mesh; colour: Float32Array; cellOf: Uint32Array }[] = [];
   private biome!: BiomePalette;
   /** The picture of open ground, and its colours with no fog on them. */
-  private flat!: { texture: DataTexture; base: Uint8Array; width: number };
+  private flat!: { texture: DataTexture; base: Uint8Array; worn: Uint8Array; width: number };
+  private tracks!: Tracks;
   /** A tree in each forest cell, leaning from a pivot at its foot, and the stump it leaves when felled. */
   private trees: { cell: number; x: number; y: number; tree: Mesh; stump: Mesh }[] = [];
   /** Trees and stumps a faction remembers but cannot see now: dimmed as the ground is. */
@@ -347,7 +349,8 @@ export class Scene {
     for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); // the picture's first row is the north edge
     const flat = new Mesh(plane, new MeshLambertMaterial({ map: texture, alphaTest: 0.5 }));
     flat.receiveShadow = true;
-    this.flat = { texture, base: ground.texture, width: tw };
+    this.flat = { texture, base: ground.texture, worn: ground.texture.slice(), width: tw };
+    this.tracks = new Tracks(this.model, m.width, m.height, !!this.biome.track.treads);
     this.land.add(flat);
     return this.land;
   }
@@ -592,7 +595,8 @@ export class Scene {
       }
       colour.needsUpdate = true;
     }
-    const pixels = this.flat.texture.image.data as Uint8Array, base = this.flat.base, mw = this.model.map.width;
+    this.wearGround(tick);
+    const pixels = this.flat.texture.image.data as Uint8Array, base = this.flat.worn, mw = this.model.map.width;
     for (let i = 0; i < pixels.length / 4; i++) {
       const px = i % this.flat.width, c = Math.floor(Math.floor(i / this.flat.width) / TSUB) * mw + Math.floor(px / TSUB);
       // the picture's colours are sRGB, where the mesh's are linear: the same dimming is a different factor
@@ -600,6 +604,21 @@ export class Scene {
       pixels[i * 4] = base[i * 4] * k; pixels[i * 4 + 1] = base[i * 4 + 1] * k; pixels[i * 4 + 2] = base[i * 4 + 2] * k;
     }
     this.flat.texture.needsUpdate = true;
+  }
+
+  /** Bring the marks bots have left on open ground (tracks.ts) to a frame, in the ground's picture before fog. */
+  private wearGround(tick: number): void {
+    const changed = this.tracks.to(tick), { base, worn, width } = this.flat, look = this.biome.track, passes = this.tracks.passes;
+    const tr = (look.colour >> 16) & 255, tg = (look.colour >> 8) & 255, tb = look.colour & 255;
+    const paint = (i: number) => {
+      if (!base[i * 4 + 3]) return; // not open ground
+      const n = passes[i], w = n ? Math.min(1, wear(n, look) * (0.8 + 0.4 * hash(i % width, Math.floor(i / width) + 101))) : 0;
+      worn[i * 4] = base[i * 4] + (tr - base[i * 4]) * w;
+      worn[i * 4 + 1] = base[i * 4 + 1] + (tg - base[i * 4 + 1]) * w;
+      worn[i * 4 + 2] = base[i * 4 + 2] + (tb - base[i * 4 + 2]) * w;
+    };
+    if (changed) for (const i of changed) paint(i);
+    else for (let i = 0; i < passes.length; i++) paint(i);
   }
 
   /** What is on the map now, as data. */

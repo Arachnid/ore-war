@@ -123,8 +123,10 @@ describe('dev-box factions', () => {
     expect(box.prompts[1]).toContain(`The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
     expect(box.prompts[0]).toContain('`match/m1`');
     expect(box.said[0]).toMatch(/^Practice match 1 against mirror/);
-    // Then the match, with its own rules first as ever.
-    expect(box.prompts[1]).toMatch(/also at `orewar rules`/);
+    // Then the match: in the same session as the setup turn, so only the rule lines that differ, not the whole rulebook again.
+    expect(box.prompts[1]).toMatch(/^The match's rules are the ones you were given at your setup turn, except/);
+    expect(box.prompts[1]).toContain('Per wake-up you have 12 game commands');
+    expect(box.prompts[1].length).toBeLessThan(box.prompts[0].length / 4);
     const replay = parseReplay(s.runner.replay()!);
     expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: made.commit });
     expect(replay.setups).toHaveLength(1);
