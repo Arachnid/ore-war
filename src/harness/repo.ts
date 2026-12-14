@@ -117,6 +117,12 @@ export async function designFromRepo(snap: RepoSnapshot, name: string): Promise<
   return readDesign(snap, d, `design "${name}"`);
 }
 
+/** The livery and base look a repository holds at a commit (either may be absent). Throws RepoError, saying what to fix. */
+export async function liveryFromRepo(snap: RepoSnapshot): Promise<{ livery?: Livery; baseLook?: Look }> {
+  const m = await manifestAt(snap);
+  return { ...(m.livery ? { livery: m.livery } : {}), ...(m.baseLook ? { baseLook: m.baseLook } : {}) };
+}
+
 async function manifestAt(snap: RepoSnapshot): Promise<RepoManifest> {
   const text = await snap.read(MANIFEST);
   if (text === null) throw new RepoError(`commit ${short(snap.commit)} has no ${MANIFEST} at the top of the repository`);
