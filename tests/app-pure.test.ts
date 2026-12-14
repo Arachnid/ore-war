@@ -17,7 +17,11 @@ import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type Ma
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
-import { partRows } from '../viewer/src/app/parts';
+import { partTiles } from '../viewer/src/app/parts';
+import { highlight } from '../viewer/src/app/highlight';
+import { ICONS, SAMPLE_BOTS } from '../viewer/src/app/icon-looks';
+import { iconFiles, trim } from '../viewer/vite.config';
+import { repairLook } from '../src/look/repair';
 import { blocks } from '../viewer/src/app/rulebook';
 import { gameRules } from '../src/harness/prompt';
 import { PART_NAMES, RULES } from '../src/config';
@@ -652,16 +656,56 @@ describe('how it works and the rulebook', () => {
     expect(file.example.source).toContain('export function tick(): void');
   });
 
-  it('lists every part with the levels a new design can have, ore by level and crystal for the top', () => {
-    const rows = partRows();
-    expect(rows.map((r) => r.name)).toEqual(PART_NAMES);
-    const by = Object.fromEntries(rows.map((r) => [r.name, r]));
-    expect(by.weapon).toMatchObject({ levels: 'range 2, 5 dmg · range 3, 5 dmg · range 3, 12 dmg', ore: '35 · 60 · 70', crystal: '50' });
-    expect(by.antenna).toMatchObject({ levels: 'the whole map', ore: '10', crystal: '–' });
-    expect(by.hitch.levels).toBe('one level');
-    expect(by.drive.levels).toBe('a step per 3 ticks · a step per 2 ticks · a step a tick');
-    expect(by.battery.levels).toBe('600 Wt · 1500 Wt · 3000 Wt');
-    expect(rows.every((r) => r.role)).toBe(true);
+  it('tiles every part with the levels a new design can have, what each gives, and its ore and crystal', () => {
+    const tiles = partTiles();
+    expect(tiles.map((t) => t.name)).toEqual(PART_NAMES);
+    const by = Object.fromEntries(tiles.map((t) => [t.name, t]));
+    expect(by.weapon.levels).toEqual([
+      { level: 1, stat: 'range 2, 5 dmg', ore: 35, crystal: 0 }, { level: 2, stat: 'range 3, 5 dmg', ore: 60, crystal: 0 }, { level: 3, stat: 'range 3, 12 dmg', ore: 70, crystal: 50 },
+    ]);
+    expect(by.antenna.levels).toEqual([{ level: 1, stat: 'the whole map', ore: 10, crystal: 0 }]);
+    expect(by.hitch.levels.map((l) => l.stat)).toEqual(['tows one wreck']);
+    expect(by.drive.levels.map((l) => l.stat)).toEqual(['a step per 3 ticks', 'a step per 2 ticks', 'a step a tick']);
+    expect(by.battery.levels.map((l) => l.stat)).toEqual(['600 Wt', '1500 Wt', '3000 Wt']);
+    expect(by.cpu.levels.map((l) => l.stat)).toEqual(['2,000 steps', '6,000 steps']);
+    expect(tiles.every((t) => t.role && t.levels.length > 0)).toBe(true);
+  });
+
+  it('draws a voxel icon for every part and the How it works entries, in the game\'s own look format', () => {
+    for (const name of [...PART_NAMES, 'prepare', 'play', 'wake', 'debrief', 'devbox', 'repo', 'parts', 'code', 'rules', 'practice', 'wakeups', 'radio', 'map', 'budget']) expect(ICONS[name], name).toBeDefined();
+    for (const [name, icon] of Object.entries({ ...ICONS, ...SAMPLE_BOTS })) {
+      const { colour, height } = icon.look;
+      expect(colour.length, name).toBe(height.length);
+      for (let r = 0; r < colour.length; r++) {
+        expect(colour[r], `${name} row ${r}`).toMatch(/^[.PSATDLWGOB]{8}$/);
+        expect(height[r], `${name} row ${r}`).toMatch(/^\d{8}$/);
+        for (let c = 0; c < 8; c++) expect(colour[r][c] === '.', `${name} ${r},${c}`).toBe(height[r][c] === '0');
+      }
+    }
+    // The sample robots are looks a player could save as they are.
+    for (const [name, icon] of Object.entries(SAMPLE_BOTS)) expect(repairLook(icon.look, 'bot', Boolean(icon.look.turret)).warnings, name).toEqual([]);
+    const files = iconFiles(24);
+    expect(Object.keys(files).sort()).toEqual([...Object.keys(ICONS), ...Object.keys(SAMPLE_BOTS)].map((n) => `${n}.png`).sort());
+    for (const png of Object.values(files)) expect([...png.subarray(1, 4)]).toEqual([0x50, 0x4e, 0x47]); // "PNG"
+    // Cut to what is drawn: one lit pixel in a 5 by 4 picture comes back as that pixel with its padding.
+    const dot = { width: 5, height: 4, rgba: new Uint8Array(80) }; dot.rgba.set([9, 8, 7, 255], (2 * 5 + 3) * 4);
+    expect(trim(dot, 1)).toEqual({ width: 3, height: 3, rgba: Uint8Array.from([...Array(16).fill(0), 9, 8, 7, 255, ...Array(16).fill(0)]) });
+    const empty = { width: 2, height: 2, rgba: new Uint8Array(16) };
+    expect(trim(empty)).toBe(empty);
+  });
+
+  it('colours code in pieces that join back to the source', () => {
+    const src = 'export function tick(): void {\n  // go home\n  const x: i32 = 0x1F + 2;\n  move("north", x);\n}';
+    const pieces = highlight(src);
+    expect(pieces.map((p) => p.text).join('')).toBe(src);
+    const kinds = (kind: string) => pieces.filter((p) => p.kind === kind).map((p) => p.text);
+    expect(kinds('keyword')).toEqual(['export', 'function', 'void', 'const']);
+    expect(kinds('comment')).toEqual(['// go home']);
+    expect(kinds('number')).toEqual(['0x1F', '2']);
+    expect(kinds('string')).toEqual(['"north"']);
+    expect(kinds('type')).toEqual(['i32']);
+    expect(kinds('call')).toEqual(['tick', 'move']);
+    expect(highlight('')).toEqual([]);
   });
 
   it('reads the rulebook into headings, lists, code and runs of API lines', () => {
