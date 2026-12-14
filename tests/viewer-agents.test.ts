@@ -141,5 +141,27 @@ describe('agent panel', () => {
     await page.locator('#agents').waitFor({ state: 'hidden' });
   });
 
+  it('shows each direct message as a bubble over its sender\'s base while it is new, as text', async () => {
+    const bubbles = () => page.evaluate(() => (window as any).__arena.bubbles.current() as { from: number; to: number; tick: number; text: string }[]);
+    await page.evaluate(() => { const a = (window as any).__arena; a.controller.pause(); a.controller.goTo(5); });
+    await expect.poll(async () => (await bubbles()).length, { timeout: 30_000 }).toBeGreaterThan(0);
+    const up = await bubbles();
+    expect(up.every((b) => b.tick <= 5)).toBe(true);
+    await expect.poll(() => page.locator('#bubbles .bubble').count()).toBe(up.length);
+    const first = page.locator('#bubbles .bubble', { hasText: /red to blue/i }).first();
+    expect(await first.innerText()).toContain('<img src=x');
+    expect(await page.locator('#bubbles img').count()).toBe(0);
+    expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+    // Over red's base: the bubble's tail is just above where the base is drawn.
+    const base = await page.evaluate(() => { const a = (window as any).__arena, b = a.model.units(a.controller.state.tick).find((u: any) => u.kind === 'base' && u.faction === 0); return a.scene.screenOf(b.x, b.y); });
+    const box = (await first.boundingBox())!;
+    expect(Math.abs(box.x + box.width / 2 - base.x)).toBeLessThan(2);
+    expect(box.y + box.height).toBeLessThan(base.y);
+    await page.screenshot({ path: process.env.BUBBLE_SHOT ?? '/dev/null' }).catch(() => {});
+    // Long after, it is gone.
+    await page.evaluate(() => (window as any).__arena.controller.goTo(90));
+    await expect.poll(() => page.locator('#bubbles .bubble').count()).toBe(0);
+  });
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 });
