@@ -7,6 +7,9 @@ export default defineConfig({
     testTimeout: 60000,
     hookTimeout: 120000, // set-up hooks play whole matches and build the viewer; CI machines are slow
     pool: 'forks',
+    // expect.poll gives up after one second by default. CI draws two or three frames a second and the viewer's
+    // panels change on the next frame, so a poll there often timed out on a page that was only slow, not wrong.
+    expect: { poll: { timeout: 20000 } },
     sequence: { sequencer: ShardSequencer }, // deals CI's shards by how long each file takes
     coverage: {
       provider: 'v8',
