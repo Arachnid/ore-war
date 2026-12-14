@@ -226,8 +226,8 @@ describe('the API client', () => {
   it('lists with the cursor in the query', async () => {
     const seen: string[] = [];
     const f = async (url: string) => { seen.push(url); return new Response(JSON.stringify({ matches: [], cursor: null })); };
-    await listMatches(null, f); await listMatches('a/b', f);
-    expect(seen).toEqual(['/api/matches', '/api/matches?cursor=a%2Fb']);
+    await listMatches(null, f); await listMatches('a/b', f); await listMatches(null, f, true);
+    expect(seen).toEqual(['/api/matches?scripted=no', '/api/matches?cursor=a%2Fb&scripted=no', '/api/matches?']);
     await expect(listMatches(null, answer(200, { nope: 1 }))).rejects.toThrow(/could not read/);
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });

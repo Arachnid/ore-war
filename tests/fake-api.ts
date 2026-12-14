@@ -195,8 +195,11 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path === '/api/matches' && method === 'GET') {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
-      const page: GalleryPage = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
-      if (from === 0) page.running = api.running;
+      // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      const listed = api.matches.filter(kept);
+      const page: GalleryPage = { matches: listed.slice(from, from + api.pageSize), cursor: from + api.pageSize < listed.length ? String(from + api.pageSize) : null };
+      if (from === 0) page.running = api.running.filter(kept);
       return send(res, 200, page);
     }
     if (path === '/api/ratings' && method === 'GET') {

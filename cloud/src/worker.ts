@@ -253,7 +253,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
     if (!match) return fail(400, 'cursor: not one this server gave out');
     before = [Number(match[1]), match[2]];
   }
-  const where = "public = 1 AND status = 'done'";
+  // `?scripted=no`: only matches every faction of which a model played; the public pages leave out tests that way.
+  const modelsOnly = params.get('scripted') === 'no';
+  const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '');
   const statement = before
     ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
     : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
@@ -264,7 +267,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   if (!before) {
     // The first page also says what is on now: few rows (the concurrency limit), each asked of its room.
     const limits = limitsOf(env);
-    const running = (await env.DB.prepare("SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ? ORDER BY created DESC LIMIT 20").bind(liveSince(limits, Date.now())).all<Row>()).results;
+    const running = (await env.DB.prepare(`SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ?${modelsOnly ? noScripted : ''} ORDER BY created DESC LIMIT 20`).bind(liveSince(limits, Date.now())).all<Row>()).results;
     body.running = (await Promise.all(running.map(async (row) => (await room(env, row.id).info().catch(() => null)) ?? infoOf(row))))
       .filter((m) => m.status !== 'done' && m.status !== 'failed');
   }
