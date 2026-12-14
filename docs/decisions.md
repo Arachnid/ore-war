@@ -818,3 +818,9 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 ## Spend on model pages (2026-12-14)
 
 - A model page shows what a match takes the model on average: model calls, prompt tokens (cached ones included) and output tokens, plus the cost per match over the matches whose price is known. It counts finished matches that are not void. Every model gets the same budget per wake-up, so this shows how each one uses it.
+## Agents choose when they are woken (2026-12-14)
+
+- Nick: "When ending its turn the agent should be able to specify when it next wants to be woken, and a set of triggers that should wake it early." end_turn now takes `next_wake` (ticks until the next wake-up, 10 to 2000) and `wake_on` (a list of triggers). Both stay as set until the agent changes them. Each faction keeps its own schedule (src/harness/wakes.ts), and the game pauses for whoever is woken.
+- Triggers: base_hit, enemy_near_base (an enemy bot within 10 cells of the base, in sight), enemy_seen (a first sighting by a bot), enemy_base_found, bot_lost, deposit_found, wreck_delivered, queue_empty, dm. A trigger wakes an agent no sooner than 10 ticks after its last wake-up, and the report then opens with "WOKEN EARLY:" and what happened.
+- The default is no triggers and a wake-up every 100 ticks, the same as before. An agent that never sets anything plays as it used to, and every early wake-up is one it asked for. The per-match token budget (next) is what makes waking often cost something.
+- Replays record `woken` (why a wake-up came early) and `next` (the plan it ended with) on each wake line. Progress and stop checks still happen every 100 ticks, whoever is woken.

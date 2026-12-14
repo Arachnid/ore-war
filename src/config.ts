@@ -205,6 +205,10 @@ export const HARNESS = {
   // updateEvery: the intervals its turn updates are kept at, in wake intervals, shortest first; recordChars: the room
   // the updates get in the tool's answer (the shortest interval that fits is shown).
   simulate: { runs: 12, defaultTicks: 6000, maxTicks: 9000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
+  // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead, and what
+  // wakes it sooner; a trigger wakes it no sooner than minGap ticks after its last wake-up. nearBase: how close an
+  // enemy bot is for enemy_near_base.
+  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, nearBase: 10 },
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },

@@ -45,6 +45,10 @@ export interface WakeLine {
   studied?: { id: number; from: number; design: string }[];
   /** Tokens this wake-up used, when a model was called. */
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
+  /** Why it was woken before its time, one line per trigger that fired; absent for a wake-up on schedule. */
+  woken?: string[];
+  /** When it asked to be woken next, as it ended the turn (absent in a one-shot match and in replays from before). */
+  next?: { every: number; on: string[] };
 }
 /** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
  *  and how it ended. Written after the end line; nothing in it changes the match. */
