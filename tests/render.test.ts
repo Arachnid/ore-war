@@ -152,6 +152,23 @@ describe('arena render', () => {
     // The cut moves between frames: the first shot plays 120 ticks in two seconds, so frames a second apart differ.
     const frame = (n: number) => execFileSync('ffmpeg', ['-v', 'error', '-i', mp4, '-vf', `select=eq(n\\,${n})`, '-frames:v', '1', '-f', 'image2pipe', '-c:v', 'png', '-'], { maxBuffer: 1 << 24 });
     expect(frame(25).equals(frame(35))).toBe(false);
+    // Drawn in parts by several browsers at once (four, unless the machine has fewer cores), or in one: the same frames.
+    const one = join(video, 'one.mp4');
+    const single = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', join(video, 'one.webm'), '--mp4', one, '--width', '320', '--height', '180', '--fps', '10', '--parts', '1');
+    expect(single.code, single.said).toBe(0);
+    expect(single.said).toMatch(/81 frames at 10 a second/);
+    expect(single.said).not.toContain('browsers, each drawing a part');
+    const three = join(video, 'three.mp4');
+    const parted = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', join(video, 'three.webm'), '--mp4', three, '--width', '320', '--height', '180', '--fps', '10', '--parts', '3');
+    expect(parted.code, parted.said).toBe(0);
+    expect(parted.said).toContain('render: 3 browsers, each drawing a part of the cut');
+    expect(parted.said).toMatch(/81 frames at 10 a second/);
+    // The same pictures: each part goes to the frame before it and steps on from there, as the one browser does. What
+    // a seek cannot carry over (marks left on the ground) is too faint to see: well over 40 dB on every frame.
+    const psnr = spawnSync('ffmpeg', ['-v', 'info', '-i', three, '-i', one, '-lavfi', 'psnr', '-f', 'null', '-'], { encoding: 'utf8' }).stderr;
+    expect(Number(/min:([\d.]+|inf)/.exec(psnr)![1].replace('inf', '99'))).toBeGreaterThan(40);
+    const loudness = (file: string) => Number(/mean_volume: (-?[\d.]+) dB/.exec(spawnSync('ffmpeg', ['-v', 'info', '-i', file, '-af', 'volumedetect', '-f', 'null', '-'], { encoding: 'utf8' }).stderr)![1]);
+    expect(Math.abs(loudness(three) - loudness(one))).toBeLessThan(0.5); // the game's sound from every part, not the first alone
   }, 300_000);
 
   it.runIf(ffmpeg && ffprobe)('lays the voiced lines on the video with --voice, as long as the cut', async () => {
@@ -265,6 +282,12 @@ describe('arena render', () => {
     await fails({ dist: fakeBuild('blank', ''), loadMs: 400 }, /the viewer did not load the replay and the cut within 0\.4 s/);
     await fails({ dist: fakeBuild('stuck', 'window.__cut = { done: false, shot: 0, ms: 0, total: 2000, ready: true }; window.__cutStart = () => {}'), marginMs: 300 },
       /the cut is 2\.0 s long and had not ended 0\.3 s after that/);
+    // Drawn in parts, frame by frame: ffmpeg gives up on what it is given.
+    const stepping = fakeBuild('stepping', 'const c = window.__cut = { done: false, shot: 0, ms: 0, total: 2000, ready: true }; window.__arena = { director: { director: { playing: false }, pass(ms) { c.ms += ms; c.done = c.ms >= c.total; } } }; window.__cutStart = () => { window.__arena.director.director.playing = true; }');
+    const bad = join(dir, 'bad-ffmpeg');
+    writeFileSync(bad, '#!/bin/sh\n[ "$1" = -version ] && exit 0\ncat > /dev/null\necho "no encoder for this" >&2\nexit 1\n', { mode: 0o755 });
+    await fails({ dist: stepping, fps: 10, parts: 2, ffmpeg: bad }, /ffmpeg could not make the video: no encoder for this/);
+    await expect(render({ replay, shots: one, out, fps: 10, parts: 0 })).rejects.toThrow(/--parts must be a whole number from 1 to 16/);
   }, 120_000);
 });
 

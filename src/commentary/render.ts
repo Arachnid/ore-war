@@ -5,11 +5,12 @@
 // says the cut is done. So the video has no loading in it and is as long as the cut, in real time.
 // Playwright is loaded only when a video is made: the rest of the command line works without it.
 import { execFileSync, spawn } from 'node:child_process';
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { copyFileSync, createReadStream, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { tmpdir } from 'node:os';
+import { availableParallelism, tmpdir } from 'node:os';
 import { dirname, extname, join, resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { parseReplay } from '../replay/reader';
 import { replayNames } from './digest';
@@ -115,6 +116,9 @@ export const RENDER = {
   marginMs: 30_000,
   /** Frames a second for a frame-by-frame recording (`fps`): at most this many. */
   fpsMax: 60,
+  /** Browsers drawing parts of a frame-by-frame recording at once: one for each core, up to four. Each draws in
+   *  software on a few threads, so one leaves most of a machine idle; past four, ffmpeg and memory get short. */
+  parts: () => Math.max(1, Math.min(4, availableParallelism())),
 };
 
 export interface RenderOptions {
@@ -132,6 +136,8 @@ export interface RenderOptions {
   /** The game's own sound (viewer/src/sound.ts): guns, blasts and the place, under the voices. On unless false,
    *  for a video recorded frame by frame (`fps`): one recorded in real time may drop frames, and stays as it was. */
   sound?: boolean;
+  /** For a frame-by-frame recording: how many browsers draw parts of the cut at once (RENDER.parts by default). */
+  parts?: number;
   /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
   dist?: string;
   loadMs?: number; marginMs?: number;
@@ -191,6 +197,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     if (!Number.isInteger(v) || v < RENDER.minSize || v > RENDER.maxSize || v % 2) throw new RenderError(`${name} must be an even whole number from ${RENDER.minSize} to ${RENDER.maxSize}`);
   if (extname(out).toLowerCase() !== '.webm') throw new RenderError(`--out must be a .webm file (the recording is WebM; add --mp4 <file.mp4> for an MP4 as well): ${o.out}`);
   if (o.mp4 !== undefined && extname(o.mp4).toLowerCase() !== '.mp4') throw new RenderError(`--mp4 must be a .mp4 file: ${o.mp4}`);
+  if (o.parts !== undefined && (!Number.isInteger(o.parts) || o.parts < 1 || o.parts > 16)) throw new RenderError('--parts must be a whole number from 1 to 16');
   if (o.fps !== undefined && (!Number.isInteger(o.fps) || o.fps < 1 || o.fps > RENDER.fpsMax)) throw new RenderError(`--fps must be a whole number from 1 to ${RENDER.fpsMax}`);
   const { file, files } = await checkCut(o, log);
   if (o.dist !== undefined && !existsSync(join(o.dist, 'index.html'))) throw new RenderError(`no viewer build in ${o.dist} (there is no index.html); leave --dist out to have one built`);
@@ -207,7 +214,8 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
   catch (e) { throw new RenderError(`arena render records the viewer in a browser, and needs Playwright for it: ${(e as Error).message.split('\n')[0]}\nInstall it with: npm install && npx playwright install chromium`); }
 
   const total = cutMs(file), tmp = mkdtempSync(join(tmpdir(), 'arena-render-')), video = join(tmp, 'cut.webm');
-  let server: http.Server | null = null, browser: Awaited<ReturnType<Playwright['chromium']['launch']>> | null = null;
+  let server: http.Server | null = null;
+  const browsers: Browser[] = [];
   try {
     let dist = o.dist;
     if (dist === undefined) {
@@ -217,24 +225,34 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     }
     server = await serveCut(dist, files);
     const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait&bloom=1${o.fps !== undefined ? '&clock=hand' : ''}`;
-    try { browser = await pw.chromium.launch(); }
-    catch (e) { throw new RenderError(`Chromium could not be started: ${(e as Error).message.split('\n')[0]}\nInstall it with: npx playwright install chromium`); }
-    const page = await (await browser.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
-    // A script that throws on the page ends the recording at once, whatever is being waited for.
-    let broke: (e: Error) => void = () => {};
-    const broken = new Promise<never>((_ok, no) => { broke = no; });
-    broken.catch(() => {});
-    page.on('pageerror', (e) => broke(new RenderError(`the viewer failed while the cut was being recorded: ${e.message}`)));
-    /** Wait until the page's `__cut` says so; a cut the page refuses is an error, with the page's reasons. */
-    const until = async (what: 'ready' | 'done', timeout: number, late: string) => {
-      const wait = page.waitForFunction(`window.__cut && (window.__cut.error || window.__cut.${what} === true)`, undefined, { timeout, polling: 50 })
-        .then(() => page.evaluate('window.__cut.error || ""') as Promise<string>, (e: Error) => { throw e.name === 'TimeoutError' ? new RenderError(late) : e; });
-      const error = await Promise.race([broken, wait]);
-      if (error) throw new RenderError(`the viewer would not play the cut: ${error}`);
+    /** A browser with the cut loaded, held on its first frame: the one the video is recorded from, or one of the
+     *  browsers that each draw a part of it. */
+    const open = async (): Promise<Viewer> => {
+      let b: Browser;
+      try { b = await pw.chromium.launch(); }
+      catch (e) { throw new RenderError(`Chromium could not be started: ${(e as Error).message.split('\n')[0]}\nInstall it with: npx playwright install chromium`); }
+      browsers.push(b);
+      const page = await (await b.newContext({ viewport: { width, height }, deviceScaleFactor: 1 })).newPage();
+      // A script that throws on the page ends the recording at once, whatever is being waited for.
+      let broke: (e: Error) => void = () => {};
+      const broken = new Promise<never>((_ok, no) => { broke = no; });
+      broken.catch(() => {});
+      page.on('pageerror', (e) => broke(new RenderError(`the viewer failed while the cut was being recorded: ${e.message}`)));
+      /** Wait until the page's `__cut` says so; a cut the page refuses is an error, with the page's reasons. */
+      const until = async (what: 'ready' | 'done', timeout: number, late: string) => {
+        const wait = page.waitForFunction(`window.__cut && (window.__cut.error || window.__cut.${what} === true)`, undefined, { timeout, polling: 50 })
+          .then(() => page.evaluate('window.__cut.error || ""') as Promise<string>, (e: Error) => { throw e.name === 'TimeoutError' ? new RenderError(late) : e; });
+        const error = await Promise.race([broken, wait]);
+        if (error) throw new RenderError(`the viewer would not play the cut: ${error}`);
+      };
+      await Promise.race([broken, page.goto(url)]);
+      await until('ready', o.loadMs ?? RENDER.loadMs, `the viewer did not load the replay and the cut within ${seconds(o.loadMs ?? RENDER.loadMs)}`);
+      return { page, broken, until };
     };
     log(`render: ${file.shots.length} shot(s), ${seconds(total)}, at ${width}x${height}`);
-    await Promise.race([broken, page.goto(url)]);
-    await until('ready', o.loadMs ?? RENDER.loadMs, `the viewer did not load the replay and the cut within ${seconds(o.loadMs ?? RENDER.loadMs)}`);
+    const parts = o.fps === undefined ? 1 : Math.max(1, Math.min(o.parts ?? RENDER.parts(), Math.ceil(total / 1000)));
+    const viewers = await Promise.all(Array.from({ length: parts }, open));
+    const { page, broken, until } = viewers[0];
     const margin = o.marginMs ?? RENDER.marginMs, mp4 = o.mp4 !== undefined ? resolve(o.mp4) : undefined;
     let recordMs: number, frames: number | undefined;
     if (o.fps === undefined) {
@@ -247,14 +265,19 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       recordMs = Date.now() - began;
     } else {
       const began = Date.now();
-      frames = await stepFrames(page, o.fps, total, margin, video, mp4, o.ffmpeg ?? 'ffmpeg', broken, log);
+      if (parts > 1) log(`render: ${parts} browsers, each drawing a part of the cut`);
+      frames = await stepFrames(viewers, o.fps, total, margin, video, mp4, o.ffmpeg ?? 'ffmpeg', tmp, log);
       recordMs = Date.now() - began;
     }
-    // The game's sound, as the page noted it frame by frame against the cut's clock (viewer/src/sound.ts).
+    // The game's sound, as each page noted it frame by frame against the cut's clock (viewer/src/sound.ts): every
+    // part's own stretch of it, played over the place's sound in the first page.
     const sfx = join(tmp, 'sound.wav'), sounded = o.sound !== false && frames !== undefined;
-    if (sounded) writeFileSync(sfx, Buffer.from(await Promise.race([broken, page.evaluate((ms) => (window as unknown as { __arena: { sound: { track(ms: number): Promise<string> } } }).__arena.sound.track(ms), (frames! * 1000) / o.fps!)]), 'base64')); // as long as the video, its last frame included
-    await browser.close();
-    browser = null;
+    if (sounded) {
+      const step = 1000 / o.fps!, bounds = partBounds(frameCount(total, o.fps!), parts);
+      const noted = (await Promise.all(viewers.map((v, i) => Promise.race([v.broken, v.page.evaluate(([from, to]) => (window as unknown as { __arena: { sound: { notes: { ms: number }[] } } }).__arena.sound.notes.filter((n) => n.ms >= from && n.ms < to), [bounds[i] * step - step / 2, i === parts - 1 ? Infinity : bounds[i + 1] * step - step / 2])])))).flat();
+      writeFileSync(sfx, Buffer.from(await Promise.race([broken, page.evaluate(([ms, notes]) => (window as unknown as { __arena: { sound: { track(ms: number, notes: unknown[]): Promise<string> } } }).__arena.sound.track(ms, notes), [(frames! * 1000) / o.fps!, noted] as const)]), 'base64')); // as long as the video, its last frame included
+    }
+    await Promise.all(browsers.splice(0).map((b) => b.close()));
     if (!existsSync(video) || !statSync(video).size) throw new RenderError('the browser recorded no video');
 
     const captions = `${out}.vtt`;
@@ -284,13 +307,16 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     if (mp4) log(`render: MP4  ->  ${mp4}`);
     return { out, vtt: captions, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height, ...(frames !== undefined ? { frames } : {}) };
   } finally {
-    await browser?.close().catch(() => {});
+    await Promise.all(browsers.map((b) => b.close().catch(() => {})));
     server?.close();
     rmSync(tmp, { recursive: true, force: true });
   }
 }
 
-type Page = Awaited<ReturnType<Awaited<ReturnType<Playwright['chromium']['launch']>>['newPage']>>;
+type Browser = Awaited<ReturnType<Playwright['chromium']['launch']>>;
+type Page = Awaited<ReturnType<Browser['newPage']>>;
+/** A page with the cut loaded: `broken` fails when a script on it throws; `until` waits for what `__cut` says. */
+interface Viewer { page: Page; broken: Promise<never>; until(what: 'ready' | 'done', timeout: number, late: string): Promise<void> }
 
 /** How loud the game's sound is under the commentators' voices. */
 export const SOUND_UNDER_VOICES = 0.6;
@@ -308,42 +334,79 @@ export function frameEncodeArgs(fps: number, webm: string, mp4?: string): string
     ...(mp4 ? ['-c:v', 'libx264', '-preset', 'medium', '-crf', '18', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', mp4] : [])];
 }
 
+/** How many frames a cut of `total` milliseconds makes at `fps`: one for each step, and its last moment. */
+export function frameCount(total: number, fps: number): number { return Math.ceil(total / (1000 / fps) - 1e-9) + 1; }
+
+/** Where each of `parts` parts of `frames` frames begins, as near equal as they can be. */
+export function partBounds(frames: number, parts: number): number[] {
+  return Array.from({ length: parts }, (_, i) => Math.round((i * frames) / parts));
+}
+
 /**
- * Record a cut frame by frame: the page's cut clock is in hand (`clock=hand`), so each frame is drawn, captured,
- * and only then is the cut moved on by one frame's time. The frames go to ffmpeg as they are taken. Gives the
- * number of frames: the cut's length at `fps`, and one more for its last moment.
+ * Record the cut frame by frame: each frame is drawn, taken as a JPEG straight from the browser and given to ffmpeg,
+ * and only then is the cut moved on by one frame's time. With more than one browser, each draws its own part of the
+ * cut at once (drawing in software leaves most of a machine's cores idle), going to the frame before its part first;
+ * the first part goes to ffmpeg as it is drawn, the others to files that follow it in order. Gives the frame count.
  */
-async function stepFrames(page: Page, fps: number, total: number, margin: number, webm: string, mp4: string | undefined, ffmpeg: string, broken: Promise<never>, log: (line: string) => void): Promise<number> {
+async function stepFrames(viewers: Viewer[], fps: number, total: number, margin: number, webm: string, mp4: string | undefined, ffmpeg: string, tmp: string, log: (line: string) => void): Promise<number> {
   if (mp4) mkdirSync(dirname(mp4), { recursive: true });
   const enc = spawn(ffmpeg, frameEncodeArgs(fps, webm, mp4), { stdio: ['pipe', 'ignore', 'pipe'] });
   let stderr = '';
   enc.stderr.on('data', (d: Buffer) => { stderr += d.toString(); });
+  enc.stdin.on('error', () => {}); // ffmpeg gone: said below, by its exit
   const ended = new Promise<number | null>((ok) => enc.on('close', ok));
   const write = (bytes: Buffer) => new Promise<void>((ok, no) => enc.stdin.write(bytes, (e) => (e ? no(e) : ok())));
-  const fail = (why: string) => { enc.kill('SIGKILL'); if (mp4) rmSync(mp4, { force: true }); return new RenderError(why); };
-  try {
+  const fail = (why: string) => new RenderError(why);
+  const step = 1000 / fps, most = Math.ceil(((total + margin) / 1000) * fps), bounds = partBounds(frameCount(total, fps), viewers.length);
+  let drawn = 0;
+  const counted = () => { drawn++; if (drawn % (fps * 2) === 0) log(`render: ${seconds((drawn / fps) * 1000)} of ${seconds(total)}`); };
+  /** Draw part `i`: frames from its bound to the next, or to the cut's end for the last part. */
+  const part = async (i: number, emit: (jpeg: Buffer) => Promise<void>): Promise<number> => {
+    const { page, broken } = viewers[i], from = bounds[i], last = i === viewers.length - 1;
     await Promise.race([broken, page.evaluate('window.__cutStart()')]);
     // The cut starts on the first drawn frame after the faction views it needs are ready.
     await Promise.race([broken, page.waitForFunction('window.__arena.director.director.playing || window.__cut.done', undefined, { timeout: 30_000, polling: 50 })]);
-    const step = 1000 / fps, most = Math.ceil(((total + margin) / 1000) * fps);
+    const pass = (ms: number) => Promise.race([broken, page.evaluate((ms) => new Promise<boolean>((ok) => {
+      const w = window as unknown as { __cut: { done: boolean }; __arena: { director: { pass(ms: number): void } } };
+      if (w.__cut.done) return ok(true);
+      w.__arena.director.pass(ms);
+      // The next drawn frame shows it: the director applies its state before the scene draws.
+      requestAnimationFrame(() => ok(false));
+    }), ms)]);
+    // To the frame before this part, then on by one frame as the video does: what is heard is noted between the two.
+    if (from > 1) await pass((from - 1) * step);
+    if (from > 0) await pass(step);
     // Straight from the browser: Playwright's own screenshot waits for fonts and stability on every frame, and
     // costs three times as much.
     const cdp = await page.context().newCDPSession(page);
     const shoot = async () => Buffer.from((await cdp.send('Page.captureScreenshot', { format: 'jpeg', quality: 92, optimizeForSpeed: true })).data, 'base64');
     let n = 0;
     for (;;) {
-      await write(await Promise.race([broken, shoot()]));
+      await emit(await Promise.race([broken, shoot()]));
       n++;
-      const done = await Promise.race([broken, page.evaluate((ms) => new Promise<boolean>((ok) => {
-        const w = window as unknown as { __cut: { done: boolean }; __arena: { director: { pass(ms: number): void } } };
-        if (w.__cut.done) return ok(true);
-        w.__arena.director.pass(ms);
-        // The next drawn frame shows it: the director applies its state before the scene draws.
-        requestAnimationFrame(() => ok(false));
-      }), step)]);
-      if (done) break;
-      if (n >= most) throw fail(`the cut is ${seconds(total)} long and had not ended after ${n} frames; the recording was given up`);
-      if (n % (fps * 2) === 0) log(`render: ${seconds((n / fps) * 1000)} of ${seconds(total)}`);
+      counted();
+      if (!last && from + n >= bounds[i + 1]) return n;
+      if (await pass(step)) return n;
+      if (from + n >= most) throw fail(`the cut is ${seconds(total)} long and had not ended after ${from + n} frames; the recording was given up`);
+    }
+  };
+  try {
+    // The other parts to files, at once; then each after the first, in order, once it is done.
+    const later = viewers.slice(1).map((_, k) => {
+      const path = join(tmp, `part-${k + 1}.mjpeg`), file = createWriteStream(path);
+      const done = part(k + 1, (jpeg) => new Promise<void>((ok, no) => file.write(jpeg, (e) => (e ? no(e) : ok()))))
+        .finally(() => new Promise<void>((ok) => file.end(ok)));
+      done.catch(() => {});
+      return { path, done };
+    });
+    // A later part that fails ends the recording at once, not when the first part is done.
+    const failed = Promise.race(later.map((l) => l.done.then(() => new Promise<never>(() => {}))));
+    failed.catch(() => {});
+    let n = await Promise.race([part(0, write), failed]);
+    for (const l of later) {
+      n += await l.done;
+      await pipeline(createReadStream(l.path), enc.stdin, { end: false });
+      rmSync(l.path, { force: true });
     }
     enc.stdin.end();
     const code = await ended;
