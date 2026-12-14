@@ -137,6 +137,7 @@ export class GameSound {
   private ctx: AudioContext | null = null;
   private out: AudioNode | null = null;
   private clips: Map<string, AudioBuffer> | null = null;
+  private loading = false;
   private bed: AudioBufferSourceNode | null = null;
   private last: number | null = null;
   private on: boolean;
@@ -158,11 +159,7 @@ export class GameSound {
   private label(): void { this.button.textContent = this.on ? 'Sound on' : 'Sound off'; this.button.setAttribute('aria-pressed', String(this.on)); }
   private wake(): void {
     if (this.log || !this.on) { if (!this.on) this.quiet(); return; }
-    if (!this.ctx) {
-      this.ctx = new AudioContext();
-      this.out = master(this.ctx);
-      load(this.ctx).then((c) => { this.clips = c; }, () => { this.clips = new Map(); });
-    }
+    if (!this.ctx) { this.ctx = new AudioContext(); this.out = master(this.ctx); }
     void this.ctx.resume();
   }
   private quiet(): void { this.bed?.stop(); this.bed = null; }
@@ -179,6 +176,11 @@ export class GameSound {
     this.last = time;
     const live = !this.log;
     if (live) {
+      // The clips are fetched the first time there is something to hear: not for a page only looked at, or left at once.
+      if (this.on && playing && this.ctx?.state === 'running' && !this.loading) {
+        this.loading = true;
+        load(this.ctx).then((c) => { this.clips = c; }, () => { this.clips = new Map(); });
+      }
       const ready = this.on && this.ctx?.state === 'running' && this.clips;
       if (ready && playing && !this.bed) this.bed = start(this.ctx!, this.out!, this.clips!.get(ambienceOf(this.model.map.biome)), this.ctx!.currentTime, AMBIENCE_LEVEL, 0, 1, true);
       if (this.bed && !playing) this.quiet();

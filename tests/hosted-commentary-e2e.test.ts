@@ -49,10 +49,9 @@ async function watchedPage(context: BrowserContext) {
   const page = await context.newPage();
   const received: Promise<string>[] = [], frames: string[] = [], said: string[] = [], broken: string[] = [], addresses: string[] = [];
   page.on('request', (r) => addresses.push(r.url()));
-  page.on('response', (r) => {
-    if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) broken.push(`${r.status()} ${r.url()}`);
-    received.push(r.body().then((b) => (b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b).toString('utf8') : b.toString('utf8')), () => ''));
-  });
+  page.on('response', (r) => { if (r.status() >= 400 && !r.url().endsWith('/favicon.ico')) broken.push(`${r.status()} ${r.url()}`); });
+  // Bodies of loads that finished: one cut off by the page going elsewhere never gives its body, and would hang.
+  page.on('requestfinished', (q) => received.push(q.response().then((r) => r?.body() ?? Buffer.alloc(0)).then((b) => (b[0] === 0x1f && b[1] === 0x8b ? gunzipSync(b).toString('utf8') : b.toString('utf8')), () => '')));
   page.on('websocket', (ws) => ws.on('framereceived', (f) => frames.push(String(f.payload))));
   page.on('console', (m) => said.push(m.text()));
   page.on('pageerror', (e) => broken.push(String(e)));
