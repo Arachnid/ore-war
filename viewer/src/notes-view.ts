@@ -8,6 +8,7 @@ import { replayNames } from '../../src/commentary/digest';
 import { parseNotes, type Note, type NotesFile } from '../../src/commentary/notes';
 import { ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel } from './model';
+import { matchClock } from './app/format';
 import './notes.css';
 import { CELL, type Scene } from './scene';
 import { frameOfTick, frameToX } from './timeline';
@@ -29,7 +30,8 @@ function h(tag: string, attrs: Record<string, string> = {}, ...kids: Kid[]): HTM
 }
 const css = (colour: number) => '#' + colour.toString(16).padStart(6, '0');
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-const span = (n: Note) => (n.endTick !== undefined && n.endTick > n.tick ? `${n.tick}–${n.endTick}` : String(n.tick));
+// In match time, as the story and the clock say it: "0:30–1:10".
+const span = (n: Note) => (n.endTick !== undefined && n.endTick > n.tick ? `${matchClock(n.tick)}–${matchClock(n.endTick)}` : matchClock(n.tick));
 
 /** What the map marks for the chosen notes, as data: for tests and scripts. */
 export interface Highlighted { notes: number[]; units: number[]; cells: { x: number; y: number }[] }
@@ -273,7 +275,7 @@ export class NotesView {
       h('h3', {}, `${file.notes.length} note${file.notes.length === 1 ? '' : 's'}`),
       file.notes.length ? h('ol', {}, ...file.notes.map((n) => this.entry(n))) : h('div', { class: 'hint' }, 'The file has no notes in it.'));
     this.row.replaceChildren(...file.notes.map((n) => {
-      const b = h('button', { 'data-note': String(n.id), 'data-kind': n.kind, title: `${span(n)} · ${n.kind} · ${n.title}`, 'aria-label': `Note at tick ${span(n)}: ${n.title}` });
+      const b = h('button', { 'data-note': String(n.id), 'data-kind': n.kind, title: `${span(n)} · ${n.kind} · ${n.title}`, 'aria-label': `Note at ${span(n)}: ${n.title}` });
       b.addEventListener('click', () => this.choose(n.id));
       return b;
     }));

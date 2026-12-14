@@ -3,7 +3,7 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
-import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
+import { autoplayOf, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -91,8 +91,7 @@ function onAir(m: MatchInfo | undefined): void {
   if (!m) return;
   bar.href = ROUTES.watch(String(m.id));
   $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v ');
-  const ticks = typeof m.ticks === 'number' ? `tick ${m.ticks.toLocaleString('en-US')}${typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : ''} · ` : '';
-  $('onair-where').textContent = `${ticks}${String(m.map)}`;
+  $('onair-where').textContent = [typeof m.ticks === 'number' ? lengthLabel(m) : '', mapLabel(String(m.map))].filter(Boolean).join(' · ');
 }
 
 /** With nothing on air, the bar says what is next: the soonest public scheduled match. */

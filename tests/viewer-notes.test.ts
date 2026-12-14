@@ -116,7 +116,7 @@ describe('viewer: notes', () => {
     expect(await panel.locator('.summary').innerText()).toBe(good.summary);
     expect(await panel.locator('.note').count()).toBe(4);
     const second = panel.locator('.note[data-note="2"]');
-    expect(await second.locator('.t').innerText()).toBe('300');
+    expect(await second.locator('.t').innerText()).toBe('0:30');
     expect(await second.locator('.kind').innerText()).toBe('tactic');
     expect(await second.locator('.confidence').innerText()).toBe('seen');
     expect(await second.locator('.title').innerText()).toBe('One to watch');
@@ -127,7 +127,7 @@ describe('viewer: notes', () => {
     expect(await second.locator(`[data-unit="${bot.id}"]`).getAttribute('title')).toContain(`#${bot.id}`);
     expect(await second.locator('.about').innerText()).toContain(`at ${bot.x + 1},${bot.y} · ${bot.x + 2},${bot.y}`);
     const first = panel.locator('.note[data-note="1"]');
-    expect(await first.locator('.t').innerText()).toBe('100–200');
+    expect(await first.locator('.t').innerText()).toBe('0:10–0:20');
     expect(await first.locator('.about').innerText()).toMatch(/red\s*blue/);
     // the panel opens and closes by its button, its cross and the n key, through the controller
     await page.locator('#notes .close').click();
@@ -157,7 +157,7 @@ describe('viewer: notes', () => {
     expect(Math.abs(where[0].left + where[0].width - x(200))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(Math.abs(where[1].left + 2 - x(300))).toBeLessThanOrEqual(1); // offsets are whole pixels
     expect(where[1].width).toBe(4);
-    expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('100–200 · economy · The opening');
+    expect(await row.locator('button[data-note="1"]').getAttribute('title')).toBe('0:10–0:20 · economy · The opening');
     // the events' own rows are as they were
     const marks = () => page.locator('#marks').evaluate((c) => Number((c as HTMLCanvasElement).dataset.marks));
     const all = await marks();
@@ -365,7 +365,7 @@ describe('viewer: notes', () => {
     expect(await note.locator('.evidence li').innerText()).toBe(HOSTILE_TITLE);
     expect(await page.locator('#notes .summary').innerText()).toBe(HOSTILE_TEXT);
     expect(await page.locator('#notes .by').innerText()).toBe(`by ${HOSTILE_TITLE}`);
-    expect(await page.locator('#note-marks button[data-note="4"]').getAttribute('title')).toBe(`500 · other · ${HOSTILE_TITLE}`);
+    expect(await page.locator('#note-marks button[data-note="4"]').getAttribute('title')).toBe(`0:50 · other · ${HOSTILE_TITLE}`);
     // choosing it, hovering it and its mark: still nothing made of it
     await note.locator('.head').click();
     await frame();

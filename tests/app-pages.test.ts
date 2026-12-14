@@ -86,7 +86,7 @@ describe('home', () => {
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
     expect(await onair.getAttribute('href')).toBe(`/m/${fakeId(108)}`);
-    expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 tick 1,200 / 6,000 · highlands Watch live');
+    expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 2:00 of 10:00 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
@@ -384,7 +384,7 @@ describe('a match report', () => {
     await page.waitForSelector('#notes li', { state: 'attached' });
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/m/${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
-    expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 4,312 / 6,000 ticks · rated');
+    expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 7:11 of 10:00 · rated');
     expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st claude opus 5 5 1000 to 1024 (+24)', '2nd claude sonnet 5 5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models/claude-opus-5-5');
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
@@ -399,7 +399,8 @@ describe('a match report', () => {
     expect(await page.locator('#notes').isVisible()).toBe(false);
     expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
     await page.locator('#analysis-title').click();
-    expect(await page.locator('#notes .tick').allInnerTexts()).toEqual(['500', '1,600', '4,250']);
+    expect(await page.locator('#notes .tick').allInnerTexts()).toEqual(['0:50', '2:40', '7:05–7:11']); // match time, as the story tells it
+    expect(await page.locator('#notes .tick').nth(1).getAttribute('aria-label')).toBe('Show the match at 2:40');
     expect(await page.locator('#notes .tick').nth(1).getAttribute('href')).toBe(`/m/${id}?t=1600`);
     expect(await page.locator('#notes li').nth(1).innerText()).toContain('Blue runs out of <b>ore</b>.'); // a model's words stay text
     expect(await page.locator('#notes b').count()).toBe(3);
@@ -428,12 +429,12 @@ describe('a match report', () => {
     expect(await page.locator('#stat-picks button').allTextContents()).toEqual(['Base hit points', 'Base ore', 'Base crystal', 'Bots', 'Bot value', 'Bot value destroyed']);
     expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Base hit points');
     await page.getByRole('button', { name: 'Bots', exact: true }).click();
-    expect(await page.locator('#chart-title').textContent()).toBe('Bots by tick');
+    expect(await page.locator('#chart-title').textContent()).toBe('Bots over the match');
     expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Bots');
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Bots over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
     expect(await page.locator('#hp polyline').count()).toBe(4);
     await page.getByRole('button', { name: 'Bot value destroyed' }).click();
-    expect(await page.locator('#chart-title').textContent()).toBe('Bot value destroyed by tick');
+    expect(await page.locator('#chart-title').textContent()).toBe('Bot value destroyed over the match');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
@@ -968,7 +969,7 @@ describe('gallery', () => {
     expect(await rowsOf('#matches').count()).toBe(3);
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual([fakeId(107), fakeId(106), fakeId(105)]);
     const first = (await rowsOf('#matches').first().innerText()).replace(/\s+/g, ' ');
-    expect(first).toMatch(/^Claude Opus 5 5 beat Claude Sonnet 5 5 faultline · 4,312 ticks · /);
+    expect(first).toMatch(/^Claude Opus 5 5 beat Claude Sonnet 5 5 faultline · 7:11 · /);
     expect(await rowsOf('#matches').first().locator('.result b').innerText()).toBe('Claude Opus 5 5');
     expect(await rowsOf('#matches').first().locator('.result').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(first).toMatch(/red Claude Opus 5 5 1st blue Claude Sonnet 5 5 2nd/);
