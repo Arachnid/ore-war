@@ -1,7 +1,7 @@
 import { runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { GalleryPage as GalleryResponse, MatchInfo } from '../../src/server/api';
-import { BASE, app, CLOSING, E, END, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, tick, until, watch } from './helpers';
+import { BASE, app, CLOSING, E, END, HEADER, MIDDLE, OPENING, SPEND, cleanUp, create, fake, get, info, matchBody, play, playedBy, post, push, roomOf, tick, until, watch } from './helpers';
 import { TEST_COMMIT } from './worker';
 
 afterEach(cleanUp);
@@ -222,8 +222,8 @@ describe('stopping', () => {
 describe('limits', () => {
   it('runs only as many matches at once as allowed', async () => {
     const first = await create();
-    const second = await create();
-    const third = await post('/api/admin/matches', matchBody());
+    const second = await create(playedBy('anthropic/claude-two'));
+    const third = await post('/api/admin/matches', matchBody(playedBy('anthropic/claude-three')));
     expect(third.status).toBe(503);
     expect(third.headers.get('retry-after')).toBe('60');
     await play(first.id);
