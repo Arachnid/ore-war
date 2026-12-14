@@ -340,7 +340,7 @@ describe('observation', () => {
   const ANT = { ...BASIC, antenna: 1, sensor: 1, drive: 3 };
 
   async function scene() {
-    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }], deposits: [{ x: 10, y: 2, kind: 'ore', amount: 50 }] });
+    const m = world(open(40, 12), { sites: [{ x: 2, y: 2 }, { x: 37, y: 9 }], deposits: [{ x: 10, y: 2, kind: 'ore', amount: 50 }], rules: { spawn: 'middle' } });
     const lib = await Library.withExamples();
     const view = new FactionView(0);
     const step = (n: number) => { for (let i = 0; i < n; i++) { m.tick(); view.track(m); } };
