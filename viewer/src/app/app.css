@@ -52,7 +52,7 @@ button.small { min-height: 44px; padding: 4px 12px; }
 
 /* gallery */
 .matches { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
-.match { display: grid; grid-template-columns: 176px minmax(0, 2fr) minmax(0, 1.2fr) auto; gap: 8px 20px; align-items: center; border-bottom: 1px solid var(--edge); padding: 14px 0; }
+.match { display: grid; grid-template-columns: 176px minmax(0, 1fr) auto; gap: 8px 20px; align-items: center; border-bottom: 1px solid var(--edge); padding: 14px 0; }
 .match .thumb { display: block; aspect-ratio: 1200 / 630; background: var(--bar); }
 .match .thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
 .match .thumb { display: grid; place-items: center; overflow: hidden; }
@@ -66,12 +66,9 @@ button.small { min-height: 44px; padding: 4px 12px; }
 .match .status.cut { color: var(--text); font-weight: 600; }
 .match .links { display: flex; flex-direction: column; gap: 6px; align-items: stretch; }
 .match .links .button { text-align: center; white-space: nowrap; min-width: 128px; }
-.sides { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; min-width: 0; }
-.sides li { display: flex; align-items: baseline; gap: 6px; min-width: 0; }
-.sides i { flex: none; width: 9px; height: 9px; background: var(--c); border: 1px solid #000; align-self: center; }
-.sides .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.sides .model { color: var(--dim); font: 13px var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.sides .place { color: var(--text); font: 600 14px var(--mono); margin-left: auto; padding-left: 8px; }
+/* Each side once, in the result: its colour chip beside its name. */
+/* Drawn as the name's background (an outlined square), so that a line never breaks between chip and name. */
+.match .result .team { margin-left: 0.1em; padding-left: 0.7em; background: linear-gradient(var(--c), var(--c)) 1px 55% / calc(0.45em - 2px) calc(0.45em - 2px) no-repeat, linear-gradient(#000, #000) 0 55% / 0.45em 0.45em no-repeat; }
 .figures { display: grid; grid-template-columns: auto auto; gap: 0 8px; margin: 0; font-size: 14px; }
 .figures dt { color: var(--dim); }
 .figures dd { margin: 0; text-align: right; }
@@ -262,7 +259,6 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
   .standings .who { font-size: 18px; }
   .standings .rating { font-size: 18px; }
   .match { grid-template-columns: 112px minmax(0, 1fr); align-items: start; }
-  .match .sides { grid-column: 1 / -1; }
   .match .links { grid-column: 1 / -1; flex-direction: row; }
   .match .links .button { flex: 1; }
   #done dl { grid-template-columns: 1fr; gap: 2px; }

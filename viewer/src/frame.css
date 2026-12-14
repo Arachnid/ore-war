@@ -129,9 +129,8 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
 @media (max-width: 700px) {
   body.drawers #transport { gap: 6px; padding: 6px 8px; }
   body.drawers #timeline { height: 52px; }
-  body.drawers #tick { min-width: 0; flex: 1; text-align: center; }
-  body.drawers #speeds button:not(.on):not([data-speed="1"]):not([data-speed="4"]):not([data-speed="16"]) { display: none; }
-  body.drawers #views { border-left: 0; padding-left: 0; }
+  body.drawers #tick { min-width: 0; text-align: center; }
+  body.drawers #view { max-width: 140px; }
   body.drawers #fit { display: none; }
   body.drawers #minimap { display: none; }
   body.drawers #top { top: 4px; }

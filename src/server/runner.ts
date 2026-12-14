@@ -11,11 +11,12 @@ import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, RULES } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { ModelAdapter } from '../harness/adapters/types';
-import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, unstyled } from '../devbox/debrief';
+import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, unstyled, updateLastCall, updatePrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
 import { RepoError } from '../harness/repo';
-import { OutsideAgent, type OutsideHarness } from '../harness/outside';
+import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../harness/outside';
+import { AGENT_VERSION, releaseNotesText, releasesSince, type Release } from '../harness/releases';
 import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup, type FallenBase } from '../harness/match';
 import { systemPrompt } from '../harness/prompt';
@@ -47,6 +48,8 @@ export interface RunnerOptions {
   debriefMs?: number;
   /** How long a new dev-box player's setup turn may take. Default: HARNESS.devbox.setupMs. */
   setupMs?: number;
+  /** How long a returning dev-box player's update turn may take. Default: HARNESS.devbox.updateMs. */
+  updateMs?: number;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -59,6 +62,11 @@ function sizeOf(l: ReplayLine): number {
   if (l.k === 'wake' || l.k === 'header') return JSON.stringify(l).length;
   return 1500;
 }
+
+/** The releases a returning dev-box player has not seen, for its update turn: none for a new player (its setup turn
+ *  shows it the game as it is) or one that is up to date. */
+const unseen = (f: ValidMatch['factions'][number]): Release[] =>
+  !f.box || f.box.firstMatch || f.box.seenVersion === undefined ? [] : releasesSince(f.box.seenVersion);
 
 export class Runner {
   phase: Phase = 'idle';
@@ -117,7 +125,7 @@ export class Runner {
     if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.boxUsage = match.factions.map((f) => (f.adapter === 'devbox' ? noUsage() : null));
     // Factions have no prep here, a dev box's repository is its preparation, except for a new player's setup turn.
-    const model = match.factions.some((f) => f.box?.firstMatch);
+    const model = match.factions.some((f) => f.box?.firstMatch || unseen(f).length);
     this.setPhase(model ? 'prep' : 'running');
     this.done = this.run(match, model).catch((e) => this.fail(e));
     return this.id;
@@ -226,9 +234,12 @@ export class Runner {
       void warmCompiler().then((ok) => this.log(ok ? `match ${this.id}: compiler ready after ${Date.now() - began} ms` : `match ${this.id}: the compiler could not be started`));
     }
     if (setup) {
-      await Promise.all(match.factions.map(async (f, i) => { if (f.box?.firstMatch) await this.setupTurn(f, i); }));
+      await Promise.all(match.factions.map(async (f, i) => {
+        if (f.box?.firstMatch) await this.setupTurn(f, i);
+        else if (unseen(f).length) await this.updateTurn(f, i);
+      }));
       if (this.stopRequested) throw new Failure('the match was stopped before it began');
-      if (this.overCap()) throw new Failure('the spend cap was reached during a setup turn, before the match began');
+      if (this.overCap()) throw new Failure('the spend cap was reached during a setup or update turn, before the match began');
       this.setPhase('running');
     }
 
@@ -304,23 +315,47 @@ export class Runner {
       catch { return null; }
     };
     const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
-    this.log(`match ${this.id}: ${f.name}: setup turn ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
     // The match's first wake-up then sends only what differs, as long as the session got the rules at all.
     if (r.transcript?.length) this.setupRules[i] = rules;
+    await this.afterTurn(f, i, r, prompt, 'setup turn');
+  }
+
+  /**
+   * A returning player's update turn, before a match, when the game has changed since it last played: the release
+   * notes it has not seen (src/harness/releases.ts), and a short turn with prep's tools to adapt its setup and notes.
+   * Then, as after a setup turn, the setup is read again at the head of its match branch, and that is what it plays.
+   */
+  private async updateTurn(f: ValidMatch['factions'][number], i: number): Promise<void> {
+    const box = f.box!, { slot, harness } = this.boxOf(f, i);
+    const ms = this.o.updateMs ?? HARNESS.devbox.updateMs;
+    const P = HARNESS.prep;
+    // Served to `orewar rules` during the turn. Not counted as seen: the match's first wake-up brings the whole rulebook.
+    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
+    const tokens = HARNESS.devbox.updateTokens;
+    const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens });
+    const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
+    await this.afterTurn(f, i, r, prompt, 'update turn', AGENT_VERSION);
+  }
+
+  /** After a setup or update turn: read the setup it left, tell the first wake-up the match is on, keep the turn for the replay. */
+  private async afterTurn(f: ValidMatch['factions'][number], i: number, r: HarnessTurn & { late: boolean }, prompt: string, label: 'setup turn' | 'update turn', version?: number): Promise<void> {
+    const box = f.box!;
+    this.log(`match ${this.id}: ${f.name}: ${label} ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
     let error = r.error ? this.scrub(r.error).slice(0, 300) : undefined;
     try {
       const made = await readHead(box.head!);
       this.boxStart[i] = made;
     } catch (e) {
-      const why = `its setup could not be read after its setup turn, so it plays the one it started with: ${this.scrub((e as Error).message).slice(0, 200)}`;
+      const why = `its setup could not be read after its ${label}, so it plays the one it started with: ${this.scrub((e as Error).message).slice(0, 200)}`;
       error = error ? `${error}; ${why}` : why;
       if (!this.stopRequested) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": ${why}` });
     }
     // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
     const at = this.boxStart[i]?.commit ?? box.commit;
-    this.setupOver[i] = `Your setup turn is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
+    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
-    this.setupLines.push({ k: 'setup', faction: i, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
+    this.setupLines.push({ k: 'setup', faction: i, transcript, ...(version !== undefined ? { update: version } : {}), ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
 
   /** A faction played by an agent in its dev box: OpenCode there, `orewar` commands back here through the door. */

@@ -98,3 +98,32 @@ export function setupPrompt(o: { rules: string; branch?: string; minutes: number
     `You have about ${o.minutes} minutes${budget(o.tokens)}. Stop when you are ready: the match begins as soon as you finish.`,
   ].join('\n');
 }
+
+/**
+ * What a returning player is told before a match when the game has changed since it last played: the release notes
+ * it has not seen (src/harness/releases.ts), and a short turn to adapt its setup and notes. Lighter than a setup turn:
+ * no rulebook (it has `orewar rules`, and its first wake-up brings the rules), no looks to design.
+ */
+export function updatePrompt(o: { notes: string; version: number; branch?: string; minutes: number; practice: number; tokens?: number }): string {
+  const where = o.branch ? `\`${o.branch}\`` : 'the branch you have checked out';
+  return [
+    `The game has changed since your last match (it is now at version ${o.version}). Before your next match begins, this is your update turn: read what changed, and adapt your setup and your notes if they need it. Nothing is in play yet.`,
+    STANDING_PERMISSION,
+    '',
+    '# What changed',
+    '',
+    o.notes,
+    '',
+    '---',
+    '',
+    `- You are on ${where}, the branch of this match, made from \`main\`. The match plays \`orewar.json\` as it is at the head of ${where} when this turn ends: commit and push what you change (\`git push origin HEAD\`).`,
+    `- Also merge what you change into \`main\` and \`git push origin main\`, so later matches start from it even if this one is called off.`,
+    `- Check what the changes touch: your base program, your bot designs, and \`${NOTES}\`. Correct anything in \`${NOTES}\` that is no longer true, so you do not act on it later.`,
+    `- \`orewar rules\` prints the rules as they are now; \`orewar help\` lists the commands. Up to ${o.practice} \`orewar\` commands, with \`orewar save_design\`, \`orewar run_test\` and \`orewar simulate_match\` to try a change.`,
+    `- If nothing needs changing, say so and finish: the match begins as soon as you do.`,
+    `You have about ${o.minutes} minutes${budget(o.tokens)}.`,
+  ].join('\n');
+}
+
+/** Said once when an update turn is nearly spent. */
+export const updateLastCall = (left: string): string => `Your update turn is nearly over: ${left} left. Stop what you are doing: commit and push what you want to play (\`git push origin HEAD\`), merge it into \`main\` and push that too. The match plays the head of your match branch as it is when this turn ends.`;

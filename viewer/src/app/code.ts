@@ -37,6 +37,33 @@ function showFile(text: string, path: string): void {
   file.hidden = false;
 }
 
+/** Which file the top of a repository opens below its list, so the page does not stop at three names: the agent's
+ *  notes, else a readme, else the base program its orewar.json names, else orewar.json itself. Null for none. */
+export async function defaultFile(tree: CodeTree, read: (path: string) => Promise<string | null>): Promise<string | null> {
+  const files = new Set(tree.entries.filter((e) => e.type === 'file').map((e) => e.path));
+  for (const p of ['NOTES.md', 'README.md']) if (files.has(p)) return p;
+  if (!files.has('orewar.json')) return null;
+  try {
+    const m = JSON.parse((await read('orewar.json')) ?? '') as { base?: unknown; designs?: { name?: unknown; kind?: unknown; source?: unknown }[] };
+    const d = Array.isArray(m.designs) ? m.designs.find((x) => x && x.kind === 'base' && x.name === m.base) : undefined;
+    if (d && typeof d.source === 'string' && d.source) return d.source.replace(/^\.?\//, '');
+  } catch { /* not a manifest we can read: show it as it is */ }
+  return 'orewar.json';
+}
+
+/** Opens the default file under the top folder's list, saying which it is and linking to its own page. */
+async function openDefault(a: CodeAddress, tree: CodeTree): Promise<void> {
+  const got = new Map<string, Promise<string | null>>(); // orewar.json may be read to choose and then shown
+  const read = (path: string) => got.get(path) ?? got.set(path, fetch(`${codePath(a.match, a.side)}?commit=${a.commit}&path=${encodeURIComponent(path)}`)
+    .then((r) => (r.ok && !(r.headers.get('content-type') ?? '').includes('json') ? r.text() : null))).get(path)!;
+  const path = await defaultFile(tree, read);
+  const text = path && await read(path);
+  if (!path || text == null) return;
+  $('opened').replaceChildren('Showing ', h('a', { href: codePagePath(a.match, a.side, a.commit, path) }, path));
+  $('opened').hidden = false;
+  showFile(text, path);
+}
+
 const CHANGE = { added: 'Added', removed: 'Removed', changed: 'Changed' } as const;
 
 /** One changed file: its path (to the file as the commit left it, or as it was before, if removed) and its hunks. */
@@ -95,7 +122,11 @@ async function load(): Promise<void> {
     const isFile = !a.diff && !(res.headers.get('content-type') ?? '').includes('json');
     show(a, m, isFile);
     if (a.diff) showDiff(a, (await res.json()) as CodeDiff);
-    else if (isFile) showFile(await res.text(), a.path); else showTree(a, (await res.json()) as CodeTree);
+    else if (isFile) showFile(await res.text(), a.path); else {
+      const tree = (await res.json()) as CodeTree;
+      showTree(a, tree);
+      if (!a.path) void openDefault(a, tree).catch(() => {});
+    }
     // The commit's message, when the server can say, and for code at a commit made in the match, what it changed.
     void fetch(agentsPath(a.match)).then((r) => (r.ok ? (r.json() as Promise<AgentsPage>) : null)).then((p) => {
       const c = p?.agents.find((x) => x.faction === a.side)?.commits.find((x) => x.hash === a.commit);

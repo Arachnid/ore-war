@@ -6,7 +6,9 @@ import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import { paint } from './app/highlight';
 import { TILT_DEFAULT, type Controller } from './controller';
+import { biomeOf, type BiomePalette } from './biomes';
 import { Inspector } from './inspector';
+import { TSUB, groundTone } from './terrain';
 import type { ReplayEvent, ReplayModel, UnitView } from './model';
 import { type Scene } from './scene';
 import type { SightNow } from './sight';
@@ -33,6 +35,7 @@ export class Ui {
   private terrain: HTMLCanvasElement;
   private scale: number;
   private inspector: Inspector;
+  private look: BiomePalette;
 
   constructor(private model: ReplayModel, private ctl: Controller, private scene: Scene) {
     ctl.onChange(() => { this.dirty = true; });
@@ -51,26 +54,21 @@ export class Ui {
     $('back').addEventListener('click', () => ctl.step(-1));
     $('fwd').addEventListener('click', () => ctl.step(1));
     $('fit').addEventListener('click', () => this.fit());
-    for (const s of SPEEDS) {
-      const b = h('button', { 'data-speed': String(s), title: `${s * 10} ticks a second` }, `${s}×`);
-      b.addEventListener('click', () => ctl.setSpeed(s));
-      $('speeds').append(b);
-    }
-    const views = $('views');
-    const truth = h('button', { 'data-view': 'truth', title: 'Everything, whoever could see it (v steps through the views)' }, 'Truth');
-    truth.addEventListener('click', () => ctl.setView('truth'));
-    views.append(truth);
-    model.factions.forEach((f, i) => {
-      const b = h('button', { 'data-view': String(i), style: `--c:${css(f.colour)}`, title: `The match as ${f.name} knew it: fog over what was off its map, and only what its base and linked bots could see` }, h('i'), f.name);
-      b.addEventListener('click', () => ctl.setView(i));
-      views.append(b);
-    });
+    const speed = $<HTMLSelectElement>('speed');
+    for (const s of SPEEDS) speed.append(h('option', { value: String(s), title: `${s * 10} ticks a second` }, `${s}×`));
+    speed.addEventListener('change', () => { ctl.setSpeed(Number(speed.value)); speed.blur(); });
+    const view = $<HTMLSelectElement>('view');
+    view.append(h('option', { value: 'truth', title: 'Everything, whoever could see it' }, 'Truth'));
+    model.factions.forEach((f, i) => view.append(h('option', { value: String(i), title: `The match as ${f.name} knew it: fog over what was off its map, and only what its base and linked bots could see` }, f.name)));
+    // Blurred once chosen, so that the keys (v, the arrows) go on driving the viewer rather than the list.
+    view.addEventListener('change', () => { ctl.setView(view.value === 'truth' ? 'truth' : Number(view.value)); view.blur(); });
     scene.sight.onUpdate(() => { this.dirty = true; });
     $('source-close').addEventListener('click', () => $<HTMLDialogElement>('source').close());
     window.addEventListener('keydown', (e) => this.key(e));
     window.addEventListener('resize', () => { this.dirty = true; });
 
     this.scale = Math.min(176 / model.map.width, 178 / model.map.height);
+    this.look = biomeOf(model.map);
     this.terrain = this.miniTerrain();
     const mini = $<HTMLCanvasElement>('minimap');
     const jump = (e: PointerEvent) => {
@@ -87,7 +85,7 @@ export class Ui {
   private key(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const on = (e.target as HTMLElement | null)?.tagName;
-    if (on === 'INPUT' || on === 'TEXTAREA') return;
+    if (on === 'INPUT' || on === 'TEXTAREA' || on === 'SELECT') return;
     const big = e.shiftKey ? 50 : 1;
     if (e.key === ' ') { if (on === 'BUTTON') return; this.ctl.toggle(); }
     else if (e.key === 'ArrowLeft') this.ctl.step(-big);
@@ -112,7 +110,12 @@ export class Ui {
     const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom},${s.camera.yaw},${s.camera.tilt}`;
     const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected || s.deposit !== this.last.deposit;
     $('play').textContent = s.playing ? 'Pause' : 'Play';
-    for (const b of $('speeds').children) b.classList.toggle('on', Number((b as HTMLElement).dataset.speed) === s.speed);
+    const speed = $<HTMLSelectElement>('speed');
+    if (speed.value !== String(s.speed)) {
+      // A speed set from elsewhere (a cut, a live match catching up) that the list does not have is added to it.
+      if (![...speed.options].some((o) => o.value === String(s.speed))) speed.append(h('option', { value: String(s.speed) }, `${s.speed}×`));
+      speed.value = String(s.speed);
+    }
     // A match in progress: the model has grown since the last draw.
     const grown = this.model.version !== this.last.version;
     if (grown) $<HTMLInputElement>('scrub').max = String(this.model.length - 1);
@@ -125,7 +128,9 @@ export class Ui {
     }
     const seen = this.scene.sight.now(), sightKey = seen.faction === null ? null : seen.sight ?? seen.faction;
     if (tickChanged || selChanged || s.inspector !== this.last.inspector || (s.deposit !== null && sightKey !== this.last.sight)) this.panel();
-    for (const b of $('views').children) b.classList.toggle('on', (b as HTMLElement).dataset.view === String(s.view));
+    const view = $<HTMLSelectElement>('view');
+    if (view.value !== String(s.view)) view.value = String(s.view);
+    view.style.setProperty('--c', s.view === 'truth' ? 'var(--accent)' : css(this.model.factions[s.view]?.colour ?? 0xffffff));
     this.viewNote(seen);
     if (!tickChanged && selChanged) this.radio();
     if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);
@@ -353,18 +358,32 @@ export class Ui {
       items.length ? h('ul', {}, ...items) : h('div', { class: 'hint' }, 'Nothing sent lately.'));
   }
 
+  /** The map's ground, rock, water and forest at the start, in its biome's colours (biomes.ts), as the 3D map has them.
+   *  Drawn a pixel a cell, or two down a rock cell (its cap, then the cliff face where the ground drops, the side the
+   *  camera looks at), then scaled up unsmoothed: cells drawn one by one at a fractional scale leave seams. */
   private miniTerrain(): HTMLCanvasElement {
-    const m = this.model.map, c = document.createElement('canvas');
+    const m = this.model.map, look = biomeOf(m), at = (x: number, y: number) => m.rows[y]?.[x];
+    const near = (x: number, y: number, is: (t: string | undefined) => boolean) => [at(x - 1, y), at(x + 1, y), at(x, y - 1), at(x, y + 1)].some(is);
+    const cells = document.createElement('canvas');
+    cells.width = m.width; cells.height = m.height * 2;
+    const img = new ImageData(m.width, m.height * 2);
+    const put = (x: number, y: number, colour: number) => { const i = (y * m.width + x) * 4; img.data[i] = colour >> 16; img.data[i + 1] = (colour >> 8) & 255; img.data[i + 2] = colour & 255; img.data[i + 3] = 255; };
+    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) {
+      const t = at(x, y);
+      let top: number, bottom: number;
+      // Open ground in its patches of tone, as terrain.ts lays them, and the shore by water; trees as the start has them.
+      if (t !== '#' && t !== '~') top = bottom = t === '^' ? look.canopy : near(x, y, (n) => n === '~') ? look.shore : groundTone(look, x * TSUB + TSUB / 2, y * TSUB + TSUB / 2);
+      else if (t === '#') { top = look.cap; bottom = at(x, y + 1) === '#' ? look.cap : look.strata[0]; }
+      // Water: shallow at the edge, deep where only water is around.
+      else top = bottom = near(x, y, (n) => n !== '~' && n !== undefined) ? look.shallow : look.deep;
+      put(x, 2 * y, top); put(x, 2 * y + 1, bottom);
+    }
+    cells.getContext('2d')!.putImageData(img, 0, 0);
+    const c = document.createElement('canvas'), g = c.getContext('2d')!;
     c.width = 176; c.height = 178;
-    const g = c.getContext('2d')!, s = this.scale;
     g.fillStyle = '#0e1013'; g.fillRect(0, 0, c.width, c.height);
-    g.fillStyle = '#2b3038'; g.fillRect(0, 0, m.width * s, m.height * s);
-    g.fillStyle = '#28608f';
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '~') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
-    g.fillStyle = '#6b7480';
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '#') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
-    g.fillStyle = '#2e6b3a'; // forest, as it stands at the start
-    for (let y = 0; y < m.height; y++) for (let x = 0; x < m.width; x++) if (m.rows[y][x] === '^') g.fillRect(x * s, y * s, Math.ceil(s), Math.ceil(s));
+    g.imageSmoothingEnabled = false;
+    g.drawImage(cells, 0, 0, m.width * this.scale, m.height * this.scale);
     return c;
   }
 
@@ -383,7 +402,7 @@ export class Ui {
     const deposits = truth ? this.model.deposits(tick) : v?.deposits ?? [];
     for (const d of deposits) {
       if (truth && !d.amount) continue;
-      g.fillStyle = css(d.kind === 'ore' ? COLOURS.ore : COLOURS.crystal);
+      g.fillStyle = css(d.kind === 'ore' ? this.look.ore : this.look.crystal);
       g.fillRect(d.x * s, d.y * s, Math.ceil(s), Math.ceil(s));
     }
     const shown = v && new Set(v.units);
@@ -391,8 +410,10 @@ export class Ui {
     for (const gh of v?.ghosts ?? []) { g.strokeStyle = gh.faction === undefined ? '#9aa5b4' : css(this.model.factions[gh.faction]?.colour ?? 0x9aa5b4); g.lineWidth = 1; g.strokeRect((gh.x + 0.5) * s - 1.5, (gh.y + 0.5) * s - 1.5, 3, 3); }
     for (const u of this.model.units(tick)) {
       if (!truth && !shown?.has(u.id)) continue;
-      g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);
       const k = u.kind === 'base' ? 2.4 : 1.2, size = Math.max(3, s * k);
+      // A dark edge, so a unit reads on light ground (snow, sand) as on dark.
+      g.fillStyle = 'rgba(0,0,0,0.7)'; g.fillRect((u.x + 0.5) * s - size / 2 - 1, (u.y + 0.5) * s - size / 2 - 1, size + 2, size + 2);
+      g.fillStyle = css(this.model.factions[u.faction]?.colour ?? 0xffffff);
       g.fillRect((u.x + 0.5) * s - size / 2, (u.y + 0.5) * s - size / 2, size, size);
       if (u.id === selected) { g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect((u.x + 0.5) * s - size / 2 - 1.5, (u.y + 0.5) * s - size / 2 - 1.5, size + 3, size + 3); }
     }
