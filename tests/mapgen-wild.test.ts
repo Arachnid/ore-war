@@ -127,7 +127,9 @@ describe('trees and contested deposits', () => {
       const steps = stepsFromSites(map);
       map.deposits.forEach((d, k) => {
         if (d.amount < 3600) return;
-        expect(Math.abs(steps[0][k] - steps[1][k]), `${map.name} ${d.kind} ${d.amount}`).toBeLessThanOrEqual(4);
+        // Trees may add 2 steps, or a tenth of the nearer walk (CONTEST_SHARE), to the gap placement left.
+        const near = Math.min(steps[0][k], steps[1][k]);
+        expect(Math.abs(steps[0][k] - steps[1][k]), `${map.name} ${d.kind} ${d.amount}`).toBeLessThanOrEqual(4 + Math.floor(near / 10));
       });
     }
   });

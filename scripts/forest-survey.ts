@@ -53,7 +53,7 @@ for (let seed = first; seed < first + count; seed++) {
 }
 const pct = (xs: number[], p: number) => { const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
-console.log(`${count} ${factions}p maps (forests: ${process.env.MAPGEN_FORESTS ?? 'now'})   p10 / median / p90 / mean`);
+console.log(`${count} ${factions}p maps   p10 / median / p90 / mean`);
 for (const [k, v] of Object.entries(rows)) console.log(`  ${k.padEnd(18)} ${[0.1, 0.5, 0.9].map((p) => pct(v, p).toFixed(1)).join(' / ')} / ${mean(v).toFixed(2)}`);
 console.log(`  maps with base shortcut >= 15%: ${rows.baseGainPct.filter((v) => v >= 15).length}, rich shortcut >= 6: ${rows.richGainMax.filter((v) => v >= 6).length}`);
 

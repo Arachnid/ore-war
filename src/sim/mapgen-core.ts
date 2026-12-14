@@ -360,14 +360,29 @@ export function checkMap(c: Ctx, sites: [number, number][], deposits: PlacedDepo
 }
 
 
-// ---------------------------------------------------------------- PROTOTYPE: belts and groves (forest thread)
+// ---------------------------------------------------------------- belts and groves
+//
+// Movement is four-way, so a clump of trees in open ground costs nothing to walk round: trees only lengthen a way
+// where they close a gap between rock, water and the map's edge. Gates only close natural passes, and most random maps
+// have none, so forests there seldom mattered. Belts are hedges across the ways between rivals and to the rich
+// deposits between them, which may end in open ground; groves ring the rich deposits. Neither closes anything:
+// nothing ever needs felling, but felling a belt is a shortcut, and a grove hides whoever mines inside it.
 
-export interface BeltOptions { belts: number; maxLen: number; gain: number; detour: number; halves: number[] }
+export interface BeltOptions {
+  /** Most belts to plant. */ belts: number;
+  /** Most cells across, along the line, before the row behind is added. */ maxLen: number;
+  /** Least steps a belt must add to some way. */ gain: number;
+  /** Most share a way may grow by over its length with no trees (as GATE_DETOUR). */ detour: number;
+  /** Half-lengths to try at each cell of a way. */ halves: number[];
+}
+export const BELTS: BeltOptions = { belts: 5, maxLen: 11, gain: 6, detour: GATE_DETOUR, halves: [2, 3, 4, 5] };
 
 /** Like addGates, but a belt need not close a natural pass: it may be a hedge ending in open ground, so open maps
- *  get them too. Every route stays within `detour` of its length with no trees, home routes keep their length, and
- *  contested deposits stay as evenly far from the sites as they were (within 2 steps). */
-export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], keep: (() => boolean) | undefined, o: BeltOptions): number {
+ *  get them too. It goes across the way between two sites or a site's way to a rich deposit (`rich`, by cell), alone
+ *  or paired with one as far along the other site's way, so that both lengthen alike. Every way stays within
+ *  `detour` of its length with no trees, no site's way to its own deposits changes, and `keep` can turn a belt
+ *  down. Returns the cells planted. */
+export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], rich: Set<number>, keep: (() => boolean) | undefined, o: BeltOptions = BELTS): number {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
   const routes = gateRoutes(c, sites, deposits);
@@ -379,73 +394,100 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
       && deposits.every((d) => Math.max(Math.abs(d.x - x), Math.abs(d.y - y)) >= 2);
   };
   const openAt = (x: number, y: number) => x >= 0 && y >= 0 && x < W && y < H && grid[y * W + x] === LAND && !blocked.has(y * W + x);
-  const depDist = () => {
-    const d = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y));
-    return deposits.map((dep) => d.map((dd) => stepsTo(W, H, dd, dep.y * W + dep.x)));
-  };
-  const gap = (ds: number[]) => Math.max(...ds) - Math.min(...ds);
-  const gap0 = depDist().map(gap);
   let open = 0, planted = 0;
   for (let i = 0; i < W * H; i++) if (grid[i] === LAND && !blocked.has(i)) open++;
   for (let g = 0; g < o.belts; g++) {
     const parents: Int32Array[] = [];
     const now = routeLengths(c, sites, blocked, routes, parents);
-    const candidates = new Map<string, number[]>();
-    for (const r of routes) {
-      if (r.kind === 'home') continue;
+    const candidates = new Map<string, { cells: number[]; route: number }>();
+    // A belt across the way at `cell` (whose next cell toward the site is `p`), up to `half` cells each side, two
+    // deep (the row behind, toward the site) with ragged edges, so it reads as a belt of wood. Null if too long.
+    const beltAt = (cell: number, p: number, half: number): number[] | null => {
+      const x = cell % W, y = (cell - x) / W, px = p % W;
+      const [ax, ay] = px !== x ? [0, 1] : [1, 0];
+      const line = [cell];
+      for (const sign of [1, -1]) {
+        let lx = x, ly = y;
+        for (let k = 0; k < half; k++) {
+          lx += sign * ax; ly += sign * ay;
+          if (!openAt(lx, ly)) break;
+          line.push(ly * W + lx);
+        }
+      }
+      if (line.length > o.maxLen) return null;
+      const [bx, by] = [p % W - x, Math.floor(p / W) - y];
+      const cells = new Set(line);
+      for (const i of line) {
+        const lx = i % W, ly = (i - lx) / W;
+        if (openAt(lx + bx, ly + by)) cells.add((ly + by) * W + lx + bx);
+        const h = hash(lx, ly, c.seed + 91);
+        if (h < 0.3 && openAt(lx - bx, ly - by)) cells.add((ly - by) * W + lx - bx);
+        else if (h > 0.75 && openAt(lx + 2 * bx, ly + 2 * by)) cells.add((ly + 2 * by) * W + lx + 2 * bx);
+      }
+      return [...cells];
+    };
+    const add = (cells: number[], route: number) => { cells.sort((p, q) => p - q); const key = cells.join(','); if (!candidates.has(key)) candidates.set(key, { cells, route }); };
+    // Each way as its cells from the target end back to the site.
+    const ways = routes.map((r) => {
+      if (r.kind === 'home' || (r.deposit ? !rich.has(r.target) : sites.length > 2)) return null;
       const parent = parents[r.from];
       let cell = r.target;
       if (r.deposit) {
         const x = cell % W, y = (cell - x) / W;
-        const sides = STEPS.map(([dx, dy]) => [x + dx, y + dy]).filter(([nx, ny]) => openAt(nx, ny) && parent[ny * W + nx] >= 0);
-        if (!sides.length) continue;
+        const sides = STEPS.map(([dx, dy]) => [x + dx, y + dy]).filter(([nx, ny]) => openAt(nx, ny) && parent[ny * W + nx] >= 0)
+          .sort((u, v) => parent[u[1] * W + u[0]] - parent[v[1] * W + v[0]]);
+        if (!sides.length) return null;
         cell = sides[0][1] * W + sides[0][0];
       }
-      while (cell >= 0 && parent[cell] >= 0) {
-        const p = parent[cell], x = cell % W, y = (cell - x) / W, px = p % W;
-        const [ax, ay] = px !== x ? [0, 1] : [1, 0];
+      const out: number[] = [];
+      for (; cell >= 0; cell = parent[cell]) out.push(cell);
+      return out;
+    });
+    for (const [ri, way] of ways.entries()) {
+      if (!way) continue;
+      for (let k = 0; k + 1 < way.length; k += 2) for (const half of o.halves) {
+        const one = beltAt(way[k], way[k + 1], half);
+        if (one) add(one, ri);
+      }
+    }
+    // Pairs, so that a belt can lengthen both sites' ways alike and leave contested ground as evenly placed: on the
+    // way between two sites, belts as far from each end; on two sites' ways to one rich deposit, as far from it.
+    for (const [ri, way] of ways.entries()) {
+      if (!way) continue;
+      const r = routes[ri];
+      const partners: [number[], (k: number) => number][] = [];
+      if (!r.deposit) partners.push([way, (k) => way.length - 2 - k]);
+      else for (const [rj, w2] of ways.entries()) if (w2 && rj !== ri && routes[rj].target === r.target && routes[rj].from > r.from) partners.push([w2, (k) => k]);
+      for (const [w2, at] of partners) for (let k = 0; k + 1 < way.length; k += 2) {
+        const k2 = at(k);
+        if (k2 < 0 || k2 + 1 >= w2.length || (w2 === way && Math.abs(k2 - k) < 6)) continue;
         for (const half of o.halves) {
-          const line = [cell];
-          for (const sign of [1, -1]) {
-            let lx = x, ly = y;
-            for (let k = 0; k < half; k++) {
-              lx += sign * ax; ly += sign * ay;
-              if (!openAt(lx, ly)) break;
-              line.push(ly * W + lx);
-            }
-          }
-          if (line.length > o.maxLen) continue;
-          // Two deep (the row behind, toward the site), with ragged edges, so it reads as a belt of wood.
-          const [bx, by] = [p % W - x, Math.floor(p / W) - y];
-          const cells = new Set(line);
-          for (const i of line) {
-            const lx = i % W, ly = (i - lx) / W;
-            if (openAt(lx + bx, ly + by)) cells.add((ly + by) * W + lx + bx);
-            const h = hash(lx, ly, c.seed + 91);
-            if (h < 0.3 && openAt(lx - bx, ly - by)) cells.add((ly - by) * W + lx - bx);
-            else if (h > 0.75 && openAt(lx + 2 * bx, ly + 2 * by)) cells.add((ly + 2 * by) * W + lx + 2 * bx);
-          }
-          const all = [...cells].sort((a, b) => a - b);
-          candidates.set(all.join(','), all);
+          const one = beltAt(way[k], way[k + 1], half);
+          const two = w2 === way ? beltAt(way[k2 + 1], way[k2], half) : beltAt(w2[k2], w2[k2 + 1], half);
+          if (one && two) add([...new Set([...one, ...two])], ri);
         }
-        cell = p;
       }
     }
     let best: { score: number; cells: number[] } | null = null;
-    for (const cells of candidates.values()) {
+    for (const { cells, route } of candidates.values()) {
       if (!cells.every(allowed)) continue;
       for (const i of cells) grid[i] = TREE;
+      // First, cheaply: the belt must lengthen the way it was made for.
+      const rt = routes[route], one = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[rt.from][0], sites[rt.from][1]);
+      const len = rt.deposit ? stepsTo(W, H, one, rt.target) : one[rt.target];
+      if (len >= 0 && len - now[route] < o.gain) { for (const i of cells) grid[i] = LAND; continue; }
       const after = routeLengths(c, sites, blocked, routes);
-      let bad = after.some((a) => a < 0) || reachable(c, sites, deposits) < open - planted - cells.length - MAX_BEHIND_TREES;
+      let bad = after.some((a) => a < 0);
       if (!bad && routes.some((r, k) => r.kind === 'home' && after[k] !== now[k])) bad = true;
       if (!bad && after.some((a, k) => a > before[k] * (1 + o.detour))) bad = true;
       if (!bad && Math.max(...after.map((a, k) => a - now[k])) < o.gain) bad = true;
-      if (!bad && depDist().some((ds, k) => gap0[k] <= 6 && gap(ds) > gap0[k] + 2)) bad = true;
+      const score = bad ? 0 : after.reduce((sum, a, k) => sum + a - now[k], 0) / cells.length;
+      if (!bad && best && score <= best.score) bad = true;
+      if (!bad && reachable(c, sites, deposits) < open - planted - cells.length - MAX_BEHIND_TREES) bad = true;
       if (!bad && keep && !keep()) bad = true;
       for (const i of cells) grid[i] = LAND;
       if (bad) continue;
-      const score = after.reduce((sum, a, k) => sum + a - now[k], 0) / cells.length;
-      if (!best || score > best.score) best = { score, cells };
+      best = { score, cells };
     }
     if (!best) break;
     for (const i of best.cells) grid[i] = TREE;
@@ -454,16 +496,17 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
   return planted;
 }
 
-/** A grove round each contested deposit: a ring of trees, open where each site's shortest way comes in, so miners
- *  there are hidden and the ways in are few until someone fells a flank. */
-export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], keep: (() => boolean) | undefined, inner = 2.2, outer = 3.4): number {
+/** A grove round each rich deposit (`rich`, by index): a ragged ring of trees `inner` to `outer` cells out, open where
+ *  each site's shortest way comes in, so miners there are hidden and the ways in are few until someone fells a flank.
+ *  A grove that would lengthen a site's way to its own deposits, cut anything off, or that `keep` turns down is not
+ *  planted. Returns the cells planted. */
+export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], rich: number[], keep: (() => boolean) | undefined, inner = 2.2, outer = 3.4): number {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
   const routes = gateRoutes(c, sites, deposits);
   const homeLen = routeLengths(c, sites, blocked, routes);
   let planted = 0;
-  for (const dep of deposits) {
-    if (dep.amount < MIDDLE.ore / 2) continue; // only the rich deposits between rivals
+  for (const dep of rich.map((k) => deposits[k])) {
     const parents: Int32Array[] = sites.map(() => new Int32Array(W * H));
     const d = sites.map(([x, y], s) => walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, parents[s]));
     // Each site's way in: the cells of its shortest way within `outer` + 1 of the deposit, and their neighbours.
@@ -490,79 +533,6 @@ export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDep
     const after = routeLengths(c, sites, blocked, routes);
     const ok = reachable(c, sites, deposits) >= 0 && routes.every((r, k) => after[k] >= 0 && (r.kind !== 'home' || after[k] === homeLen[k])) && (!keep || keep());
     if (ok) planted += ring.length; else for (const i of ring) grid[i] = LAND;
-  }
-  return planted;
-}
-
-/** A wood between each pair of rival sites: a blob of trees across the way between them, with one winding trail
- *  through, two cells wide. The way round or along the trail stays open; felling straightens it, and anyone on the
- *  trail is hidden from outside. */
-export function addWoods(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[], keep: (() => boolean) | undefined, radius = 7): number {
-  const { W, H, grid, seed } = c;
-  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const routes = gateRoutes(c, sites, deposits);
-  const before = routeLengths(c, sites, blocked, routes);
-  const open = (j: number) => grid[j] === LAND && !blocked.has(j);
-  const depGap = () => { const d = sites.map(([x, y]) => walk(W, H, open, x, y)); return deposits.map((dep) => { const v = d.map((dd) => stepsTo(W, H, dd, dep.y * W + dep.x)); return Math.max(...v) - Math.min(...v); }); };
-  const gap0 = depGap();
-  let planted = 0;
-  for (let a = 0; a < sites.length; a++) for (let b = a + 1; b < sites.length; b++) {
-    const par = new Int32Array(W * H);
-    walkFrom(W, H, open, sites[a][0], sites[a][1], par);
-    const way: number[] = [];
-    for (let cell = sites[b][1] * W + sites[b][0]; cell >= 0; cell = par[cell]) way.push(cell);
-    let done = false;
-    for (const at of [0.5, 0.4, 0.6, 0.3, 0.7]) for (const r of [radius, radius - 2, radius - 3]) {
-      if (done) break;
-      const mid = way[Math.floor(way.length * at)], mx = mid % W, my = (mid - mx) / W;
-      const blob: number[] = [];
-      for (let y = my - r - 2; y <= my + r + 2; y++) for (let x = mx - r - 2; x <= mx + r + 2; x++) {
-        if (x < 0 || y < 0 || x >= W || y >= H) continue;
-        const i = y * W + x;
-        if (Math.hypot(x - mx, y - my) / r + (fbm(x, y, 4, seed + 201) - 0.5) * 0.8 > 1) continue;
-        if (grid[i] !== LAND || blocked.has(i)) continue;
-        if (sites.some(([sx, sy]) => Math.hypot(sx - x, sy - y) < GATE_CLEAR + 1)) continue;
-        if (deposits.some((d) => Math.max(Math.abs(d.x - x), Math.abs(d.y - y)) < 3)) continue;
-        blob.push(i);
-      }
-      if (blob.length < 12) continue;
-      const inBlob = new Set(blob);
-      // The trail: cheapest way from a to b where each cell in the wood costs 1 plus a slow noise, so it winds.
-      const cost = new Float64Array(W * H).fill(Infinity), from = new Int32Array(W * H).fill(-1);
-      const s0 = sites[a][1] * W + sites[a][0], goal = sites[b][1] * W + sites[b][0];
-      cost[s0] = 0;
-      const heap: [number, number][] = [[0, s0]];
-      const push = (v: [number, number]) => { heap.push(v); let k = heap.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (heap[p][0] <= heap[k][0]) break; [heap[p], heap[k]] = [heap[k], heap[p]]; k = p; } };
-      const pop = () => { const top = heap[0], last = heap.pop()!; if (heap.length) { heap[0] = last; let k = 0; for (;;) { const l = 2 * k + 1, rr = l + 1; let m = k; if (l < heap.length && heap[l][0] < heap[m][0]) m = l; if (rr < heap.length && heap[rr][0] < heap[m][0]) m = rr; if (m === k) break; [heap[m], heap[k]] = [heap[k], heap[m]]; k = m; } } return top; };
-      while (heap.length) {
-        const [cst, i] = pop();
-        if (cst > cost[i]) continue;
-        if (i === goal) break;
-        const x = i % W, y = (i - x) / W;
-        for (const [dx, dy] of STEPS) {
-          const nx = x + dx, ny = y + dy, j = ny * W + nx;
-          if (nx < 0 || ny < 0 || nx >= W || ny >= H || !open(j)) continue;
-          const step = inBlob.has(j) ? 1 + 5 * fbm(nx, ny, 3, seed + 303) : 1;
-          if (cst + step < cost[j]) { cost[j] = cst + step; from[j] = i; push([cost[j], j]); }
-        }
-      }
-      const trail = new Set<number>();
-      for (let i = goal; i >= 0; i = from[i]) if (inBlob.has(i)) {
-        trail.add(i);
-        const x = i % W, y = (i - x) / W, f = from[i] >= 0 ? from[i] : i;
-        // widen to two: the side cell across the way
-        const [ax, ay] = f % W !== x ? [0, 1] : [1, 0];
-        if (inBlob.has((y + ay) * W + x + ax)) trail.add((y + ay) * W + x + ax);
-      }
-      const cells = blob.filter((i) => !trail.has(i));
-      for (const i of cells) grid[i] = TREE;
-      const after = routeLengths(c, sites, blocked, routes);
-      const ok = reachable(c, sites, deposits) >= 0
-        && routes.every((rt, k) => after[k] >= 0 && after[k] <= before[k] * 1.6 && (rt.kind !== 'home' || after[k] === before[k]))
-        && depGap().every((g, k) => gap0[k] > 6 || g <= gap0[k] + 2)
-        && (!keep || keep());
-      if (ok) { planted += cells.length; done = true; } else for (const i of cells) grid[i] = LAND;
-    }
   }
   return planted;
 }

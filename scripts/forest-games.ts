@@ -1,5 +1,5 @@
 // Scripted 2-faction games on random maps, each map from both seats, recording who won, how long it took, and how
-// many trees were felled (examples fell belts at most two deep). For comparing forest layouts (MAPGEN_FORESTS).
+// many trees were felled (examples fell belts at most two deep). For comparing forest layouts between versions of the generator.
 // usage: npx tsx scripts/forest-games.ts <firstMap> <maps> [games=5] [ticks=4000] [out.jsonl]
 import { appendFileSync } from 'node:fs';
 import { runMatch, rotation } from '../src/harness/match';
@@ -37,7 +37,7 @@ for (let seed = Number(firstArg); seed < Number(firstArg) + Number(mapsArg); see
     const firsts = r.places.map((p, f) => (p === 0 ? f : -1)).filter((f) => f >= 0);
     games.push({ mix: mix.join(':'), seat0: sites[0], winnerSite: firsts.length > 1 ? -1 : sites[firsts[0]], ticks: r.ticks, felled, chops });
   }
-  const line = JSON.stringify({ name: map.name, forests: process.env.MAPGEN_FORESTS ?? 'now', games });
+  const line = JSON.stringify({ name: map.name, games });
   console.log(line);
   if (out) appendFileSync(out, line + '\n');
 }
