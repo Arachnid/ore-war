@@ -18,6 +18,9 @@ import { TimelineView } from './timeline-view';
 import { Ui } from './ui';
 
 const params = new URLSearchParams(location.search);
+// The page's size from the start (frame.ts keeps it once the viewer is up), so a small viewer that has nothing to
+// show yet, or never will, shows only its message.
+if (params.get('record') !== '1' && params.get('record') !== 'wait') document.body.classList.add(params.get('frame') === 'small' ? 'layout-small' : 'layout-full');
 const message = document.getElementById('message')!;
 /** A dropped file larger than this is no shots file (the director refuses one over 2 MB as it is). */
 const MAX_DROPPED = 4_000_000;

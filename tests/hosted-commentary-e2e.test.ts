@@ -103,6 +103,9 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     await page.locator('#watch-go').click();
     await page.waitForURL(/\/m\/[a-z0-9]{16}$/);
     const id = /\/m\/([a-z0-9]{16})$/.exec(page.url())![1];
+    // That is the match's page, with the viewer small on it; the viewer on its own is where this test follows it.
+    await page.waitForSelector(`#viewer-frame[src="/m/${id}?frame=small"]`, { state: 'attached', timeout: 60_000 });
+    await page.goto(`${hosted.url}/m/${id}?frame=full`);
 
     // The match plays out and the page says its commentary is being written; its creator may still stop it.
     await page.waitForSelector('#live[data-phase="commentary"]', { timeout: 90_000 });
@@ -155,13 +158,13 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     expect(await page.evaluate(() => (window as any).__cut.error)).toBeUndefined();
     expect(await page.locator('#message').isHidden()).toBe(true); // nothing was refused
 
-    // The finished match's own page opens on its cut, playing, in the Commentary view; its notes come with it.
-    await page.goto(`${hosted.url}/m/${id}`);
+    // The finished match's viewer opens on its cut, playing, in the Commentary view; its notes come with it.
+    await page.goto(`${hosted.url}/m/${id}?frame=full`);
     await page.waitForFunction(() => (window as any).__arena?.controller.notes.file?.notes.length === 2, undefined, { timeout: 90_000 });
     await page.waitForFunction(() => (window as any).__arena?.director?.director.playing, undefined, { timeout: 30_000 });
     expect(await arena(page, '[a.live, a.frame.mode]')).toEqual([null, 'commentary']);
     // A link to a moment opens there, on the timeline, with the cut a switch away.
-    await page.goto(`${hosted.url}/m/${id}?t=120`);
+    await page.goto(`${hosted.url}/m/${id}?frame=full&t=120`);
     await page.waitForFunction(() => (window as any).__arena?.director, undefined, { timeout: 90_000 });
     expect(await arena(page, '[a.frame.mode, a.controller.state.tick, a.director.director.playing]')).toEqual(['timeline', 120, false]);
     // With ?cut=0 it is the explorer alone, and the cut is offered.

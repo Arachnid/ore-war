@@ -16,7 +16,7 @@ body.layout-full #bar { display: flex; align-items: center; gap: 14px; min-heigh
 #shrink[hidden] { display: none; }
 #shrink kbd { font: 12px "IBM Plex Mono", ui-monospace, monospace; color: #5b6068; }
 /* The bar has the site's name: the old one in the faction row goes. */
-body.layout-full #brand { display: none; }
+body.has-bar #brand { display: none; }
 #below { display: none; }
 
 /* Commentary: the cut alone over the map, like television. The explorer's controls and panels go. */
@@ -58,7 +58,7 @@ body.stacked #cut-title h1 { font-size: 24px; }
 #small-hit { display: none; }
 body.layout-small #bar, body.layout-small #top, body.layout-small #transport, body.layout-small #hud, body.layout-small #notes,
 body.layout-small #notes-toggle, body.layout-small #agents, body.layout-small #inspector, body.layout-small #viewnote,
-body.layout-small #resim, body.layout-small #banner, body.layout-small #cut-bar, body.layout-small #cut-lower,
+body.layout-small #resim, body.layout-small #banner, body.layout-small #notes-msg, body.layout-small #cut-bar, body.layout-small #cut-lower,
 body.layout-small #cut-quote, body.layout-small #cut-notes, body.layout-small #watch-cut, body.layout-small #live, body.layout-small #message button { display: none !important; }
 body.layout-small #small-hit { display: block; position: absolute; inset: 0; z-index: 20; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: transparent; cursor: zoom-in; }
 body.layout-small #small-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }

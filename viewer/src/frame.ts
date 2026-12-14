@@ -90,6 +90,7 @@ export class Frame {
     this.bar.append(home, this.title, this.modes, this.shrink);
     const app = document.getElementById('app')!;
     app.prepend(this.bar);
+    document.body.classList.add('has-bar');
     // The old top bar's name links home too; out of a frame, to the whole page.
     if (this.embedded) brand?.setAttribute('target', '_top');
 

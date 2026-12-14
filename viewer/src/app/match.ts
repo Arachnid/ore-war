@@ -1,10 +1,14 @@
-// One match's report: who won, what it did to the ratings, and the commentator's account of it with links into the viewer.
+// One match's page, at /m/<id> (or /match?id=): who won, the viewer small on the page (watchbox.ts), what it did to
+// the ratings, and the commentator's account of it with links that send the viewer to each moment.
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
 import { matchDate, placeLabels, resultWords, ticksLabel } from './format';
+import { openWatchBox, type WatchBox } from './watchbox';
+
+let viewer: WatchBox | null = null;
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
@@ -21,9 +25,12 @@ function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly Ra
 
 function showNotes(id: string, file: NotesFile): void {
   $('summary').textContent = String(file.summary ?? '');
-  $('notes').replaceChildren(...file.notes.map((n) => h('li', {},
-    h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Open the match at tick ${n.tick}` }, Number(n.tick).toLocaleString('en-US')),
-    h('p', {}, h('b', {}, String(n.title)), ' ', String(n.text)))));
+  $('notes').replaceChildren(...file.notes.map((n) => {
+    const tick = Number(n.tick), link = h('a', { class: 'tick', href: `${ROUTES.watch(id)}?t=${encodeURIComponent(String(n.tick))}`, 'aria-label': `Show the match at tick ${n.tick}` }, tick.toLocaleString('en-US'));
+    // The viewer on this page goes there; the address still works on its own, to share.
+    link.addEventListener('click', (e) => { if (!viewer || e.metaKey || e.ctrlKey || e.shiftKey) return; e.preventDefault(); viewer.goTo(tick); });
+    return h('li', {}, link, h('p', {}, h('b', {}, String(n.title)), ' ', String(n.text)));
+  }));
   $('author').textContent = file.author ? `By ${String(file.author)}.` : '';
   $('story').hidden = false;
 }
@@ -36,11 +43,14 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes)));
-  $<HTMLAnchorElement>('watch').href = ROUTES.watch(id);
-  $('watch').textContent = m.status === 'done' || m.status === 'failed' ? 'Play the match' : 'Watch live';
-  const cut = $<HTMLAnchorElement>('cut'), replay = $<HTMLAnchorElement>('replay');
-  cut.hidden = !m.commentary?.shotsUrl;
-  if (m.commentary?.shotsUrl) cut.href = ROUTES.cut(id, !!m.commentary.notesUrl, !!m.commentary.voiceUrl);
+  const replay = $<HTMLAnchorElement>('replay');
+  // The viewer, small at the top: a finished match from its replay, one being played as it runs. A failed match
+  // with no replay has nothing to show.
+  const live = m.status !== 'done' && m.status !== 'failed';
+  if (!viewer && (live || m.replayUrl)) {
+    const t = Number(new URLSearchParams(location.search).get('t'));
+    viewer = openWatchBox(id, new URLSearchParams(location.search).has('t') && Number.isFinite(t) ? t : null, live);
+  }
   // The cut as a video, made on the server for sharing: a link to pass on, and a press to save it.
   const video = $<HTMLAnchorElement>('video'), videoUrl = m.commentary?.videoUrl;
   video.hidden = !videoUrl;
@@ -52,7 +62,8 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
 }
 
 async function load(): Promise<void> {
-  const state = $('state'), id = new URLSearchParams(location.search).get('id');
+  // At /m/<id>, or /match?id=<id>.
+  const state = $('state'), id = /^\/m\/([a-z0-9]+)\/?$/.exec(location.pathname)?.[1] ?? new URLSearchParams(location.search).get('id');
   state.className = 'state'; state.hidden = false; $('report').hidden = true; $('story').hidden = true; $('box').hidden = true;
   const all = h('a', { class: 'button', href: ROUTES.gallery }, 'See all matches');
   if (!id) { state.replaceChildren(h('p', {}, 'No match named.'), all); return; }

@@ -335,9 +335,10 @@ describe('the gallery', () => {
 });
 
 describe('pages', () => {
-  it('serves the watch page for /m/:id, the viewer\'s files beside it, and other paths from the assets', async () => {
-    expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /');
-    expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /');
+  it('serves the match page for /m/:id, the viewer there with a query, their files beside them, and other paths from the assets', async () => {
+    expect(await (await get('/m/abcdefgh12345678')).text()).toBe('asset /match');
+    expect(await (await get('/m/abcdefgh12345678/')).text()).toBe('asset /match');
+    expect(await (await get('/m/abcdefgh12345678?frame=small')).text()).toBe('asset /');
     expect(await (await get('/m/assets/main-abc.js')).text()).toBe('asset /assets/main-abc.js');
     expect(await (await get('/')).text()).toBe('asset /home');
     expect(await (await get('/matches')).text()).toBe('asset /matches');

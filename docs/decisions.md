@@ -38,6 +38,9 @@ Nick asked how to make mistakes like Gemini's out-of-range defenders obvious. Tw
 - **[call]** Commentary hides the explorer's controls and panels, inspector included; Timeline pauses the cut and hides its graphics. Switching back to Commentary plays from the shot that shows the tick on screen (`shotAtTick`). A hosted match with a cut opens playing it; `?t=` opens on the timeline at that tick.
 - **[call]** On a narrow or upright screen the cut's caption, note and controls sit under the map instead of over it.
 
+## 2026-12-14: a match's page holds its viewer
+**[Nick]** One page for a match (approved mockup above). **[call]** `/m/<id>` is now the match page (match.html); the viewer itself is `/m/<id>` with any query other than a bare `?t=` (the page frames `/m/<id>?frame=small`). `/match?id=` stays. The viewer goes full screen with the browser's own full screen where it has one, else a box over the page; Shrink, Esc and the browser's back bring it back (a history entry is pushed on opening). A note's tick sends the viewer there instead of leaving the page. A live match's Stop button is in the viewer's full view.
+
 ## 2026-12-14: the middle deposits hold three times as much
 **[Nick]** "Resources should last longer too, specifically the ones in the middle, not the ones close to each base." In test matches 1 and 2 both economies ran dry around ticks 1,100 to 1,700 of 3,000 and the matches drew. Deposits between the sites now hold three times as much; those by each base are unchanged:
 - faultline: centre chamber ore 2 x 6,000 (was 2 x 2,000) and the pass crystal 3,600 each (was 1,200).
