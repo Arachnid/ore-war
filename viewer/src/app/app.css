@@ -17,6 +17,7 @@ a:hover { color: var(--dim); }
 #onair .tag { background: var(--accent); color: var(--text); font-weight: 600; padding: 2px 8px; }
 #onair .where { color: #c4c7cc; }
 #onair .go { margin-left: auto; text-decoration: underline; text-underline-offset: 3px; }
+#onair.next .go { display: none; }
 
 #top { max-width: 1216px; margin: 0 auto; padding: 22px 32px 0; display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 40px; }
 #top::after { content: ""; flex: 0 0 100%; border-bottom: 4px solid var(--text); margin-top: 2px; }
