@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Fixture, FixturesPage, MatchInfo } from '../../src/server/api';
 import type { Env } from '../src/env';
 import { accessGate } from '../src/admin';
+import { HARNESS } from '../../src/config';
 import { matchSpanMs } from '../src/busy';
 import { limitsOf } from '../src/env';
 import { MAX_AHEAD_MS } from '../src/fixtures';
@@ -210,7 +211,7 @@ describe('one match at a time per model', () => {
 
   it('holds a fixture for the match, the setup turn and the debrief', () => {
     const limits = limitsOf(ENV);
-    expect(span).toBe(limits.wallClockMs + limits.stopGraceMs + 600_000 + 600_000 + 300_000);
+    expect(span).toBe(limits.wallClockMs + limits.stopGraceMs + HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs + 300_000);
     expect(matchSpanMs(limits, scripted() as never)).toBe(limits.wallClockMs + limits.stopGraceMs + 300_000);
   });
 
