@@ -62,6 +62,14 @@ function cloudflare(opts: { failProvider?: boolean; failConfig?: boolean } = {})
 }
 
 describe('custom endpoints', () => {
+  it('calls its fetch on its own, as the Workers fetch insists (a method call is an "Illegal invocation")', async () => {
+    const cf = cloudflare();
+    const strict = function (this: unknown, input: RequestInfo | URL, init?: RequestInit) {
+      if (this !== undefined && this !== globalThis) throw new TypeError('Illegal invocation: function called with incorrect `this` reference.');
+      return cf.fetcher(input, init);
+    } as typeof fetch;
+    expect(await new Endpoints(ENV, strict, async () => {}).list()).toEqual([]);
+  });
   it('adds one with a key: the key is stored and active before the provider exists, and is never shown', async () => {
     const cf = cloudflare();
     const made = await cf.endpoints.create(parseCreate({ slug: 'my-llm', name: 'My LLM', baseUrl: 'https://llm.example/v1/', key: 'sk-secret-1' }));
