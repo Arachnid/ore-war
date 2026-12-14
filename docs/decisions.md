@@ -2,6 +2,15 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: the middle deposits hold three times as much
+**[Nick]** "Resources should last longer too, specifically the ones in the middle, not the ones close to each base." In test matches 1 and 2 both economies ran dry around ticks 1,100 to 1,700 of 3,000 and the matches drew. Deposits between the sites now hold three times as much; those by each base are unchanged:
+- faultline: centre chamber ore 2 x 6,000 (was 2 x 2,000) and the pass crystal 3,600 each (was 1,200).
+- highlands: crater ore 4 x 4,500 and the river-pocket ore 6,000 each.
+- ridge-four: middle ore 4 x 2,250 and the crystal between neighbours 1,200 each.
+- Random maps: contested ore 6,000 and crystal 3,600 (`MIDDLE` in src/sim/mapgen-core.ts), and neutral deposits 3x.
+
+**[call]** Scripted games barely notice: 32 faultline games of the example players (foreman and rusher, both sites, 4 seeds) gave the same winners and the same mean length (1,311 ticks) before and after, because they end before the home deposits run out. The change is for agents' long games.
+
 ## 2026-12-14: at the tick cap, level survivors are split by enemy bots destroyed
 **[Nick]** Test matches 1 and 2 both drew 1000 to 1000 at the cap. Nick chose (decision card) a further tiebreak after base hit points and damage dealt to bases: the ore build cost of other factions' bots a faction's shots destroyed (`FactionState.botValueDestroyed`). A bot that dies counts in full for every other faction whose shot hit it on that tick; bots taken by flashing, scrapped or killed by their own side count for nobody. It is derived from shots already in the state, so it is left out of the state hash and old replays still verify; their recorded places stand. The rulebook says so.
 

@@ -19,7 +19,7 @@
 import { Rng } from './rng';
 import { BIOMES, type Biome, type MapFile } from './types';
 import {
-  CHARS, LAND, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  CHARS, LAND, MIDDLE, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
   type Ctx, type PlacedDeposit,
 } from './mapgen-core';
 
@@ -344,7 +344,7 @@ function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): Plac
   }
   for (const key of pairs) {
     const [a, b] = key.split(',').map(Number);
-    for (const [kind, amount] of [['ore', 2000], ['crystal', 1200]] as const) {
+    for (const [kind, amount] of [['ore', MIDDLE.ore], ['crystal', MIDDLE.crystal]] as const) {
       const cand: number[] = [];
       for (let i = 0; i < W * H; i++) {
         const da = dist[a][i], db = dist[b][i];
@@ -365,7 +365,7 @@ function placeDeposits(c: Ctx, sites: [number, number][], r: () => number): Plac
       if (Math.max(...ds) - Math.min(...ds) <= 3) cand.push(i);
     }
     if (!cand.length) break;
-    put(cand[Math.floor(r() * cand.length)], r() < 0.7 ? 'ore' : 'crystal', 600 + Math.floor(r() * 5) * 200);
+    put(cand[Math.floor(r() * cand.length)], r() < 0.7 ? 'ore' : 'crystal', (600 + Math.floor(r() * 5) * 200) * MIDDLE.neutralScale);
   }
   return out;
 }

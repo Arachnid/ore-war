@@ -7,7 +7,7 @@
 // wasted and no one is walled in. Forests grow last, by rock and water, and never stand between a site and another
 // site or a deposit: felling trees may open a shorter way, but there is always a way round.
 import { Rng } from './rng';
-import { CHARS, LAND, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk, STEPS, type Ctx, type PlacedDeposit } from './mapgen-core';
+import { CHARS, LAND, MIDDLE, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk, STEPS, type Ctx, type PlacedDeposit } from './mapgen-core';
 export { walk } from './mapgen-core';
 export type { PlacedDeposit } from './mapgen-core';
 import { BIOMES, type Biome, type MapFile } from './types';
@@ -248,8 +248,8 @@ function placeDeposits(c: Ctx, sites: [number, number][], pick: (lo: number, hi:
     place('crystal', 300, (d0, o) => d0 >= 6 && d0 <= 12 && mine(4)(d0, o)),
     place('ore', 1100, (d0, o) => d0 >= apart * 0.25 && d0 <= apart * 0.45 && mine(6)(d0, o)),
     // Contested: as near site 0 as its neighbour (site 1), and nearer those two than any other site.
-    place('ore', 2000, (d0, o) => d0 >= apart * 0.35 && Math.abs(o[0] - d0) <= 1 && o.slice(1).every((d) => d < 0 || d > d0)),
-    place('crystal', 1200, (d0, o) => d0 >= apart * 0.3 && Math.abs(o[0] - d0) <= 2 && o.slice(1).every((d) => d < 0 || d > d0)),
+    place('ore', MIDDLE.ore, (d0, o) => d0 >= apart * 0.35 && Math.abs(o[0] - d0) <= 1 && o.slice(1).every((d) => d < 0 || d > d0)),
+    place('crystal', MIDDLE.crystal, (d0, o) => d0 >= apart * 0.3 && Math.abs(o[0] - d0) <= 2 && o.slice(1).every((d) => d < 0 || d > d0)),
   ];
   // Home deposits are a must; the far ones are a bonus a cramped map may lack.
   if (!ok[0] || !ok[1] || !ok[2] || !ok[4] || !ok[5]) return null;
