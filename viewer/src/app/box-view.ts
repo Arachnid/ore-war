@@ -1,7 +1,7 @@
 // Draws a match's box score and base hit point chart from its replay. Loaded only when a match has a replay.
 import { parseReplay } from '../../../src/replay/reader';
 import { ReplayModel } from '../model';
-import { boxScore, hpChart, type Box } from './box';
+import { STATS, boxScore, statChart, type Box, type StatKey } from './box';
 import { $, cssColour, h } from './dom';
 
 const SVG = 'http://www.w3.org/2000/svg';
@@ -21,16 +21,30 @@ function draw(box: Box): void {
     h('td', { class: 'num hm' }, count(r.built)),
     h('td', { class: 'num hm' }, count(r.lost)),
     h('td', { class: 'num hm' }, count(r.ore)))));
-  const chart = hpChart(box), graph = $('hp') as unknown as SVGSVGElement;
+  const picks = $('stat-picks');
+  picks.replaceChildren(...STATS.map((s) => {
+    const b = h('button', { type: 'button', 'data-stat': s.key, 'aria-pressed': 'false' }, s.label);
+    b.addEventListener('click', () => plot(box, s.key));
+    return b;
+  }));
+  plot(box, 'hp');
+  $('box').hidden = false;
+}
+
+/** Draws one figure on the chart and marks its button as the one shown. */
+function plot(box: Box, key: StatKey): void {
+  const label = STATS.find((s) => s.key === key)!.label, chart = statChart(box, key), graph = $('hp') as unknown as SVGSVGElement;
+  for (const b of $('stat-picks').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.stat === key));
+  $('chart-title').textContent = `${label} by tick`;
+  const end = box.stats[key].map((s) => s[s.length - 1] ?? 0);
   graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
-  graph.setAttribute('aria-label', `Base hit points over the match. At the end: ${box.rows.map((r) => `${r.name} ${r.baseHp}`).join(', ')}.`);
+  graph.setAttribute('aria-label', `${label} over the match. At the end: ${box.rows.map((r, i) => `${r.name} ${end[i]}`).join(', ')}.`);
   graph.replaceChildren(
-    ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, count(r.hp))]),
+    ...chart.rules.flatMap((r) => [svg('line', { x1: 48, x2: chart.width, y1: r.y, y2: r.y, stroke: '#d5d7d2' }), svg('text', { x: 0, y: r.y + 4 }, count(r.value))]),
     ...chart.marks.map((m, i) => svg('text', { x: m.x, y: chart.height - 4, 'text-anchor': i === 0 ? 'start' : i === chart.marks.length - 1 ? 'end' : 'middle' }, count(m.tick))),
     ...chart.lines.map((points, i) => svg('polyline', { points, fill: 'none', stroke: cssColour(box.rows[i].colour), 'stroke-width': 3, 'stroke-linejoin': 'round' })),
     ...chart.ends.map((p, i) => svg('circle', { cx: p.x, cy: p.y, r: 5, fill: cssColour(box.rows[i].colour), stroke: '#14161a', 'stroke-width': 2 })),
   );
-  $('box').hidden = false;
 }
 
 /** Fetches the replay and shows the box score; throws if the replay cannot be had or read. */

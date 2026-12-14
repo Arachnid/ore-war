@@ -237,6 +237,15 @@ describe('a match report', () => {
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#stat-picks button').allTextContents()).toEqual(['Base hit points', 'Base ore', 'Base crystal', 'Bots', 'Bot value', 'Bot value destroyed']);
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Base hit points');
+    await page.getByRole('button', { name: 'Bots', exact: true }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bots by tick');
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Bots');
+    expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Bots over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#hp polyline').count()).toBe(4);
+    await page.getByRole('button', { name: 'Bot value destroyed' }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bot value destroyed by tick');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
