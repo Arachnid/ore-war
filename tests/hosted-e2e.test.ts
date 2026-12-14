@@ -170,8 +170,10 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.goto(`${hosted.url}/matches?tests`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline · ${listed.ticks.toLocaleString('en-US')} ticks .*red Scripted \\d\\w\\w=? blue Scripted \\d\\w\\w=?`));
-    expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
+    // Each side once, in the headline: winner first, or both when drawn; the places are on the match page.
+    const drawn = listed.factions[0].place === listed.factions[1].place;
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`Scripted ${drawn ? 'and Scripted drew' : 'beat Scripted'} .*faultline · ${listed.ticks.toLocaleString('en-US')} ticks`));
+    expect(await card.locator('.result .team').count()).toBe(2);
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
     await page.waitForURL(`${hosted.url}/m/${id}`);
