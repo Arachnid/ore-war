@@ -109,6 +109,9 @@ export interface FactionState {
   queue: QueueItem[]; captures: Capture[]; heard: Heard[]; events: FactionEvent[];
   /** Log lines that reached the faction's side, oldest first. */
   logs: FactionLog[];
+  /** How its base fell, once it has: the tick, the design of the base program it ran then (-1 for none), and the
+   *  other factions whose shots hit it on that tick (none for a base that conceded). Not part of the state hash. */
+  fell?: { tick: number; designId: number; by: number[] };
 }
 /** Something that truly happened. Goes in the replay, never to an agent. */
 export interface SimEvent { type: string; id?: number; faction?: number; /** for 'flashed' and 'consumed': the faction the bot belonged to before */ from?: number; designId?: number; x?: number; y?: number }

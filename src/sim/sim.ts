@@ -496,8 +496,10 @@ export class Match {
       // The siege: late in a match a shot at a base does more than the weapon's damage, and more as the cap nears.
       const dmg = v.kind === 'base' ? Math.floor(st.weaponDamage * siegePct(R, t) / 100) : st.weaponDamage;
       damage.set(v.id, (damage.get(v.id) ?? 0) + dmg);
-      if (v.kind === 'base' && v.faction !== u.faction) s.factions[u.faction].baseDamage += dmg;
-      else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
+      if (v.kind === 'base' && v.faction !== u.faction) {
+        s.factions[u.faction].baseDamage += dmg;
+        if (v.hp > 0) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
+      } else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
       this.tally(u, (c) => { c.landed++; c.damage += dmg; });
       if (u.linked) (this.landedAt[u.faction] ??= new Map()).set(this.designs[u.programDesign]?.name ?? '?', t);
       rec.shots.push([u.id, v.id, dmg]);
@@ -565,6 +567,7 @@ export class Match {
         if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
       } else {
         f.alive = false; f.eliminatedAt = t; f.queue = [];
+        f.fell = { tick: t, designId: u.programDesign, by: [...(hitBy.get(u.id) ?? [])].filter((x) => x !== u.faction).sort((a, b) => a - b) };
         rec.ev.push({ type: 'eliminated', faction: u.faction, id: u.id });
       }
       this.removeUnit(u);
@@ -781,7 +784,7 @@ export class Match {
     return [
       s.tick, this.rng.state, s.units.map(({ miss: _miss, ...u }) => u), s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
-      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined, botValueDestroyed: undefined })),
+      s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined, botValueDestroyed: undefined, fell: undefined })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
       [...this.maps].sort((a, b) => a[0] - b[0]).map(([id, m]) => [id, sum(m), this.fresh.get(id)!.length]), this.factionMaps.map((m) => sum(m)),
       // what each unit will hear and be handed next tick, or when its program next runs

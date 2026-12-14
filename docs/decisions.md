@@ -24,6 +24,12 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 ## 2026-12-14: at the tick cap, value destroyed before damage to bases
 **[Nick]** (match review comment) Rank survivors' ties first on remaining base hit points, then on value destroyed. The ore build cost of other factions' bots destroyed now comes before the damage done to other bases, which is kept as the last tiebreak (it only separates survivors when three or more factions play).
 
+## 2026-12-14: captured programs are written into the agent's repository
+**[Nick]** read_capture writes the wreck's source and design to files in the agent's own repository format, at a path for captured bots; in the debrief, an agent whose side destroyed an enemy base gets that base's program as it was when it fell, the same way, and is told so. Never for a tiebreak win.
+- **[call]** Files go under `captured/<faction name, made safe>/`: an `orewar.json` listing the designs and `bots/<name>.ts` / `base/<name>.ts`, with sources named from the repository top so an entry can be copied into the agent's own `orewar.json` as it is. `save_to` picks another folder. A later capture merges into that `orewar.json` (same name replaced). The firmware a wreck carried is written too. Nothing is committed; nothing there plays.
+- **[call]** The game sends the files with the tool's answer (`files`) and `orewar` writes them; the built-in loop ignores them. The fallen base comes from a debrief-only command, `read_fallen_base` (the runner cannot write into a box), named in the debrief prompt.
+- **[call]** "Destroyed by" = factions whose shots hit the base on the tick it fell (`FactionState.fell`, not hashed). A conceded base names nobody, even if hit that tick. Looks and base slots are not in the files: the simulator does not keep them.
+
 ## 2026-12-14: enemies are remembered where last seen
 **[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
 - **[call]** The simulator keeps, per faction, other factions' units as its base or linked bots last saw them (`FactionMemory.enemies`: place, hp, tick). A bot's row goes when the side sees its wreck (wrecks keep the bot's id) or sees it in its own colours (taken over); a base's when its site is in plain view and empty. A bot's last place being in view does not drop it: it is where it was last seen, which is usually at the edge of sight.

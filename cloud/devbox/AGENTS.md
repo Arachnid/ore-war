@@ -35,6 +35,11 @@ left them at your next match.
 - When the match is over you get a debrief: then merge into `main` what you want to keep, update `NOTES.md` with what
   you learned, and push. Prep's commands are open in it (save_design from your match branch, run_test,
   simulate_match and the rest), so you can try a change before you keep it. Only what is pushed to `main` is where your next match starts.
+- `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository
+  as designs, laid out like yours: `captured/<its faction>/orewar.json` listing them and a source file each
+  (`--save_to <folder>` for another place). They are not committed, and nothing there plays unless you copy it into
+  your own `orewar.json`. If your side destroys an enemy base, your debrief says so and `orewar read_fallen_base`
+  writes the base program it was running when it fell, the same way.
 - A base program builds by blueprint number. A base design's `slots` in `orewar.json` names the bot design it expects
   at each number; blueprints that do not match are refused by set_base_program and by practice.
 - `main` and match branches cannot be deleted; a match branch head that a forced push drops is kept under `refs/keep/`.

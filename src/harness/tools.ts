@@ -12,6 +12,7 @@ import type { MatchRecorder } from '../replay/record';
 import type { ToolDef } from './adapters/types';
 import { Library, slotProblem, type SavedDesign } from './library';
 import type { DesignOrigin } from './prep-file';
+import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './captured';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import { DEFAULT_TRIGGERS, TRIGGERS, TRIGGER_NAMES, parsePlan, planText, type WakePlan } from './wakes';
@@ -32,15 +33,19 @@ export interface Practice {
   /** Other agents' setups that simulate_match can play against by name (a revision session: src/harness/revise.ts).
    *  The agent never sees what is in them, only how a game against them went. */
   rivals?: { name: string; side: (map: MapFile, site: number) => Omit<SimSide, 'name'> }[];
+  /** In a debrief: the bases this faction's side destroyed, with the base program each ran as it fell, which
+   *  read_fallen_base shows and writes into its repository. */
+  fallen?: { name: string; tick: number; program: CapturedDesign }[];
 }
 /** `png`: a picture to show with the text, to a model that takes images. */
-export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array }
+/** `files`: for the agent's repository, where it has one (`orewar` writes them there). */
+export interface ToolResult { text: string; isError?: boolean; png?: Uint8Array; files?: RepoFile[] }
 type Args = Record<string, unknown>;
 /** What the game itself adds to a call, which no agent can send: where a design's source was read from. */
 /** What the game itself adds to a call. `origin`: where a design saved from a repository came from. `library`: the
  *  setup simulate_match plays as yours, in place of this session's library (a repository's, at a commit). */
 export interface Trusted { origin?: DesignOrigin; library?: Library; /** set_base_program at the start of a match: the setup plays as it was left, slots or not. */ unchecked?: boolean }
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offered only in a debrief after destroying a base (Practice.fallen). */ fallen?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** Tools with no use when no agent is ever woken again. */
@@ -144,7 +149,7 @@ export class ToolExecutor {
   }
 
   /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? this.inMatch(t) : !t.matchOnly) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? this.inMatch(t) : !t.matchOnly) && (!t.fallen || !!this.practice.fallen?.length) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
 
   /** Whether a tool is offered in the match this executor plays. */
   private inMatch(t: Tool): boolean { return !t.prepOnly || (!!t.simulation && !!this.link?.simulate); }
@@ -163,6 +168,7 @@ export class ToolExecutor {
     const tool = this.tools.find((t) => t.def.name === name);
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
+    if (tool.fallen && !this.practice.fallen?.length) return err(`"${name}" is only available in a debrief after your side destroyed an enemy base`);
     if (this.link && !this.inMatch(tool)) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
@@ -548,7 +554,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' } }, ['id']) },
+        def: { name: 'read_capture', description: `Study a wreck delivered to your base: its parts, its program's variables and memory at the moment it died or was taken in, and the program source it ran. At most ${HARNESS.memReadBytes} bytes of memory per call. A long source comes a page at a time: pass from_line for the next page. If it carried different firmware to write to other bots, firmware: true shows that program's source instead. In a dev box, \`orewar read_capture\` also writes the program (and any firmware it carried) into your repository as designs, laid out as your own are (an orewar.json listing them, a source file each), by default under captured/<its faction>/; save_to names another folder. They are not committed, and nothing there plays unless you copy it into your own orewar.json.`, schema: obj({ id: INT, ...dumpArgs, from_line: INT, firmware: { type: 'boolean' }, save_to: { type: 'string', description: 'folder in your repository for the files (default captured/<faction>)' } }, ['id']) },
         run: (a) => {
           const { match, faction } = this.link!;
           const c = match.state.factions[faction].captures.find((x) => x.id === a.id);
@@ -556,6 +562,8 @@ export class ToolExecutor {
           const d = match.designs[c.designId], built = match.designs[c.partsDesign] ?? d, fwd = match.designs[c.firmware];
           const mem = this.dump(c.memory, a);
           if (mem.isError) return mem;
+          let dir: string;
+          try { dir = saveDir(a.save_to, match.state.factions[c.fromFaction].name); } catch (e) { return err((e as Error).message); }
           const head = `wreck ${c.id}, built by faction ${c.fromFaction} (${match.state.factions[c.fromFaction].name}), delivered at tick ${c.tick}\n` +
             `running "${d.name}"${built !== d ? ` (built as "${built.name}", reflashed since)` : ''}, parts ${JSON.stringify(built.parts)}\n` +
             (fwd && fwd !== d ? `carried "${fwd.name}" as firmware to write to other bots. read_capture with firmware: true shows that source.\n` : '') +
@@ -563,7 +571,23 @@ export class ToolExecutor {
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
           if (typeof src !== 'string') return src;
           if (c.fromFaction !== faction && !this.studied.some((x) => x.id === c.id)) this.studied.push({ id: c.id, from: c.fromFaction, design: built.name });
-          return ok(head + src);
+          return { text: head + src, files: capturedFiles(dir, [d, ...(fwd && fwd !== d ? [fwd] : [])]) };
+        },
+      },
+      {
+        fallen: true,
+        def: { name: 'read_fallen_base', description: 'Read the base program an enemy base was running when your side destroyed it. A long source comes a page at a time: pass from_line for the next page. In a dev box, `orewar read_fallen_base` also writes it into your repository as a design, laid out as your own are (an orewar.json listing it, a source file), by default under captured/<its faction>/; save_to names another folder. Not committed: commit it if you want to keep it. faction: whose base, by name or number, when your side destroyed more than one.',
+          schema: obj({ faction: { type: ['integer', 'string'] }, from_line: INT, save_to: { type: 'string', description: 'folder in your repository for the files (default captured/<faction>)' } }) },
+        run: (a) => {
+          const all = this.practice.fallen!;
+          const f = a.faction === undefined ? all[0] : all.find((x, i) => x.name === a.faction || String(i) === String(a.faction));
+          if (!f) return err(`no base of "${String(a.faction)}" that your side destroyed. Destroyed: ${all.map((x, i) => `${i} ${x.name}`).join(', ')}`);
+          let dir: string;
+          try { dir = saveDir(a.save_to, f.name); } catch (e) { return err((e as Error).message); }
+          const head = `${f.name}'s base fell at tick ${f.tick}, running the base program "${f.program.name}".${all.length > 1 ? ` Your side also destroyed: ${all.filter((x) => x !== f).map((x) => x.name).join(', ')}.` : ''}\n--- source ---\n`;
+          const src = page(f.program.source, a.from_line, HARNESS.toolResultChars - head.length - 200);
+          if (typeof src !== 'string') return src;
+          return { text: head + src, files: capturedFiles(dir, [f.program]) };
         },
       },
       {

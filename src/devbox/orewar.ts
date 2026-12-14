@@ -9,11 +9,13 @@
 // OREWAR_GAME_URL (default http://game.internal) and OREWAR_TOKEN say where the game is and which faction this is.
 // Exit status: 0 done, 1 the game refused the command (the text says why), 2 no command was run.
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ToolDef } from '../harness/adapters/types';
+import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
+import { checkPath } from '../harness/repo';
 
 type Out = (text: string) => void;
 interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
@@ -24,7 +26,7 @@ const USAGE = 'usage: orewar help [command] | orewar <command> [--arg value ...]
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
   const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
   const headers = { authorization: `Bearer ${env.OREWAR_TOKEN ?? ''}`, 'content-type': 'application/json' };
-  const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string } }> => {
+  const request = async (path: string, body?: unknown): Promise<{ status: number; json: { text?: string; isError?: boolean; tools?: ToolDef[]; png?: string; files?: RepoFile[] } }> => {
     const res = await fetch(base + path, body === undefined ? { headers } : { method: 'POST', headers, body: JSON.stringify(body) });
     return { status: res.status, json: (await res.json().catch(() => ({ text: `the game answered ${res.status}`, isError: true }))) as never };
   };
@@ -79,8 +81,27 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
       out(`Picture: ${file} (open it to see the look)`);
     } catch (e) { out(`(a picture came back but could not be saved: ${(e as Error).message})`); }
   }
+  // Files for the repository (designs read off a wreck): written into the working tree, not committed.
+  if (Array.isArray(r.json.files) && r.json.files.length) {
+    try { out(savedLine(writeRepoFiles(cwd, r.json.files))); } catch (e) { out(`(files came back but could not be saved: ${(e as Error).message})`); }
+  }
   if (r.status !== 200) return 2;
   return r.json.isError ? 1 : 0;
+}
+
+/**
+ * Writes files into the repository around `cwd` (its top, or `cwd` itself outside one), each by its path from the top.
+ * A file with `designs` is an orewar.json: they are merged into the one there. Returns what was written.
+ */
+export function writeRepoFiles(cwd: string, files: RepoFile[]): RepoFile[] {
+  let top = cwd;
+  try { top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() || cwd; } catch { /* not in a repository: here */ }
+  for (const f of files) {
+    const path = join(top, checkPath(f.path, 'file'));
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, f.designs ? mergeManifest(existsSync(path) ? readFileSync(path, 'utf8') : null, f.designs) : f.text ?? '');
+  }
+  return files;
 }
 
 /**

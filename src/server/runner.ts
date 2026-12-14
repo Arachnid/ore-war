@@ -17,7 +17,7 @@ import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
 import { RepoError } from '../harness/repo';
 import { OutsideAgent, type OutsideHarness } from '../harness/outside';
 import { Library, type PrepFile } from '../harness/library';
-import { runMatch, type FactionSetup } from '../harness/match';
+import { runMatch, type FactionSetup, type FallenBase } from '../harness/match';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
 import { ToolExecutor } from '../harness/tools';
@@ -261,7 +261,7 @@ export class Runner {
     const voided = voidReason(match.factions.map((f) => f.name), r.wakes, r.skippedBy, r.firstFailed);
     const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(stopped ? { stopped } : {}), ...(voided ? { void: voided } : {}) };
     // A void match has no result to learn from or to talk about: no debrief, no commentary.
-    if (!voided) await this.debrief(match, result);
+    if (!voided) await this.debrief(match, result, r.fallen);
     this.forget();
     if (match.commentary && !voided) await this.commentate(match.commentary, r.replay, result);
     this.forgetCommentator();
@@ -335,18 +335,20 @@ export class Runner {
    * it wants (merging its match branch into main) and updates its notes for later matches. All at once, each with
    * its time limit; a stop request ends them. The match's result stands whatever happens here.
    */
-  private async debrief(match: ValidMatch, result: MatchSummary): Promise<void> {
+  private async debrief(match: ValidMatch, result: MatchSummary, fallen: FallenBase[] = []): Promise<void> {
     const agents = this.boxAgents;
     this.boxAgents = [];
     if (!agents.length || this.stopRequested) return;
     const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
     const names = match.factions.map((f) => f.name);
     await Promise.all(agents.map(async ({ agent, faction, branch, setup }) => {
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls });
+      // The bases its side blew up (never one that lost on the tiebreak): each one's program as it fell is its to read.
+      const won = fallen.filter((b) => b.by.includes(faction) && b.program).map((b) => ({ name: b.name, tick: b.tick, program: b.program! }));
       // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
       let practice: { tools: ToolExecutor; limit: number } | undefined;
-      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup)), limit: HARNESS.prep.toolCalls }; }
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, won.length ? { fallen: won } : {}), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}) });
       const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice);
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
