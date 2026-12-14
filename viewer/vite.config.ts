@@ -76,8 +76,8 @@ export default defineConfig({
   build: {
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
     // The pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),
-    // one match's report (served at /match?id=), one model (served at /models?name=), how it works (/how), the rulebook (/rules) and the admin pages.
-    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), 'admin-models': here('./admin-models.html'), series: here('./series.html'), models: here('./models.html'), how: here('./how.html'), rules: here('./rules.html'), 'admin-new': here('./admin-new.html'), '404': here('./404.html') } },
+    // one match's report (served at /match?id=), one model (served at /models?name=), how it works (/how), the rulebook (/rules), a side's code (/code) and the admin pages.
+    rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), 'admin-models': here('./admin-models.html'), series: here('./series.html'), models: here('./models.html'), how: here('./how.html'), rules: here('./rules.html'), 'admin-new': here('./admin-new.html'), '404': here('./404.html'), code: here('./code.html') } },
   },
   server: { fs: { allow: ['..'] } },
 });
