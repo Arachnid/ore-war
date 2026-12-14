@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_MATCHES_PATH, ADMIN_PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
 import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from '../../../src/server/series';
@@ -12,7 +12,7 @@ export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', endpoints: '/admin-endpoints', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -109,6 +109,20 @@ export const createEndpoint = (body: CreateEndpointBody, doFetch: Fetch = theFet
 export const updateEndpoint = (slug: string, body: UpdateEndpointBody, doFetch: Fetch = theFetch): Promise<Endpoint> => json<Endpoint>(doFetch, endpointPath(slug), sendJson('PATCH', body));
 export async function deleteEndpoint(slug: string, doFetch: Fetch = theFetch): Promise<void> {
   await json<unknown>(doFetch, endpointPath(slug), { method: 'DELETE', headers: { accept: 'application/json' } });
+}
+
+/** Every model that can play, on or off, strongest tier first. */
+export async function listPlayers(doFetch: Fetch = theFetch): Promise<Player[]> {
+  const page = await json<PlayersPage>(doFetch, ADMIN_PLAYERS_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.players)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page.players;
+}
+const playerPath = (repo: string): string => `${ADMIN_PLAYERS_PATH}/${encodeURIComponent(repo)}`;
+export const createPlayer = (body: CreatePlayerBody, doFetch: Fetch = theFetch): Promise<Player> => json<Player>(doFetch, ADMIN_PLAYERS_PATH, sendJson('POST', body));
+export const updatePlayer = (repo: string, body: UpdatePlayerBody, doFetch: Fetch = theFetch): Promise<Player> => json<Player>(doFetch, playerPath(repo), sendJson('PATCH', body));
+export async function deletePlayer(repo: string, doFetch: Fetch = theFetch): Promise<void> {
+  const res = await doFetch(playerPath(repo), { method: 'DELETE', headers: { accept: 'application/json' } }).catch(() => { throw new ApiError('Could not reach the server. Check your connection and try again.', 0); });
+  if (!res.ok) throw await failure(res);
 }
 
 /** One rated series: its setups, pairs and verdicts, without the games. A series that does not exist is a 404. */

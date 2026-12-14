@@ -59,9 +59,14 @@ describe('players', () => {
     expect((await call('PUT', '/api/admin/players', {})).status).toBe(405);
   });
 
+  it('takes a model on a custom endpoint as a player too: one list of every model that can play', async () => {
+    const made = await call('POST', '/api/admin/players', { ...NEW, model: 'custom-lab/llama-4', label: 'Llama 4 (lab)', vendor: 'Lab' });
+    expect(made.status).toBe(201);
+    expect(await made.json()).toMatchObject({ model: 'custom-lab/llama-4', repo: 'custom-lab-llama-4' });
+  });
+
   it('refuses a malformed player', async () => {
     for (const [body, error] of [
-      [{ ...NEW, model: 'custom-mine/llama' }, /catalogue id/],
       [{ ...NEW, model: 'no-slash' }, /catalogue id/],
       [{ ...NEW, tier: 'legendary' }, /tier/],
       [{ ...NEW, label: '' }, /label/],

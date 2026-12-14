@@ -11,7 +11,7 @@ import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
 import { buildForm } from './form';
 import { CLIP } from './studio';
-import { MATCH_ID as ID, pagePath } from './routes';
+import { MATCH_ID as ID, MOVED, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
 interface Row {
@@ -450,6 +450,7 @@ function page(request: Request, env: Env, path: string): Promise<Response> | Res
   if (!env.ASSETS) return fail(404, 'not found');
   if (request.method !== 'GET' && request.method !== 'HEAD') return env.ASSETS.fetch(request);
   const url = new URL(request.url);
+  if (MOVED[path]) return Response.redirect(new URL(MOVED[path], url).href, 301);
   // The assets serve index.html at `/` (and redirect `/index.html` there), home.html at `/home`, and the other
   // pages under their own names (`/matches`, `/new`).
   const to = pagePath(path, url.searchParams, env.WATCH_PAGE ?? '/', env.HOME_PAGE ?? '/home');

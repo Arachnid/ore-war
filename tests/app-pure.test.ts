@@ -7,6 +7,7 @@ import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatin
 import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
@@ -478,5 +479,47 @@ describe('a commentary on a finished match, from the admin page', () => {
     expect(answer).toEqual({ ok: true, model: 'anthropic/claude-opus-5.5' });
     expect(seen[0][0]).toBe('/api/admin/matches/86yu24nhpfchwrhc/commentary');
     expect(JSON.parse(String(seen[0][1]!.body))).toEqual({ model: 'anthropic/claude-opus-5.5' });
+  });
+});
+
+describe('the models page', () => {
+  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, created: 0 };
+  const form = { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', note: '', enabled: true };
+  it('names the endpoint a model plays through', () => {
+    expect(endpointOf('custom-lab/llama-4')).toBe('lab');
+    expect(endpointOf('anthropic/claude-opus-5.5')).toBeNull();
+  });
+  it('guesses a name and maker from an id', () => {
+    expect(guessPlayer('openai/gpt-5.5-mini')).toEqual({ label: 'Gpt 5.5 Mini', vendor: 'OpenAI' });
+    expect(guessPlayer('acme/rocket_1')).toEqual({ label: 'Rocket 1', vendor: 'Acme' });
+    expect(guessPlayer('custom-lab/llama-4', 'Lab box')).toEqual({ label: 'Llama 4', vendor: 'Lab box' });
+    expect(guessPlayer('custom-lab/llama-4')).toEqual({ label: 'Llama 4', vendor: 'lab' });
+    expect(guessPlayer('')).toEqual({ label: '', vendor: '' });
+  });
+  it('builds a new player, or only what changed', () => {
+    expect(buildPlayer(form, null, [opus])).toEqual({ create: { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', enabled: true, note: null } });
+    expect(buildPlayer({ ...form, model: 'custom-lab/x', note: ' n ' }, null)).toMatchObject({ create: { model: 'custom-lab/x', note: 'n' } });
+    const same = { model: opus.model, label: opus.label, vendor: opus.vendor, tier: opus.tier, note: '', enabled: true };
+    expect(buildPlayer(same, opus)).toEqual({ update: {} });
+    expect(buildPlayer({ ...same, label: 'Opus', vendor: 'A', tier: 'mid', note: 'x', enabled: false }, opus)).toEqual({ update: { label: 'Opus', vendor: 'A', tier: 'mid', note: 'x', enabled: false } });
+    expect(buildPlayer(same, { ...opus, note: 'old' })).toEqual({ update: { note: null } });
+  });
+  it('says what is wrong', () => {
+    const errors = (over: Partial<typeof form>, known: Player[] = []) => { const r = buildPlayer({ ...form, ...over }, null, known); return 'errors' in r ? r.errors : {}; };
+    expect(Object.keys(errors({ model: 'opus' }))).toEqual(['model']);
+    expect(errors({ model: opus.model }, [opus]).model).toBe('That model is already listed.');
+    expect(errors({ label: ' ' }).label).toBe('Give it a name.');
+    expect(errors({ vendor: 'x'.repeat(41) }).vendor).toBe('At most 40 characters.');
+    expect(errors({ tier: 'legendary' }).tier).toBe('Choose a tier.');
+    expect(Object.keys(errors({ note: 'x'.repeat(301) }))).toEqual(['note']);
+  });
+  it('says whether a model can play now', () => {
+    const lab = { ...opus, model: 'custom-lab/x' };
+    expect(playable(opus, null)).toEqual({ ok: true, why: 'On' });
+    expect(playable({ ...opus, enabled: false }, [])).toEqual({ ok: false, why: 'Off' });
+    expect(playable(lab, null)).toEqual({ ok: true, why: 'On' });
+    expect(playable(lab, [])).toEqual({ ok: false, why: 'No endpoint lab' });
+    expect(playable(lab, [{ slug: 'lab', enabled: false }])).toEqual({ ok: false, why: 'Endpoint lab off' });
+    expect(playable(lab, [{ slug: 'lab', enabled: true }])).toEqual({ ok: true, why: 'On' });
   });
 });
