@@ -168,10 +168,10 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0, unranked: [] }]);
     expect(await rated(`/api/matches/${id}/ratings`)).toEqual([200, { changes: [] }]);
     expect((await rated('/api/ratings/model?name=scripted'))[0]).toBe(404);
-    await page.goto(`${hosted.url}/matches`);
+    await page.goto(`${hosted.url}/matches?tests`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red scripted \\d\\w\\w=? blue scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline .*red Scripted \\d\\w\\w=? blue Scripted \\d\\w\\w=? .*${listed.ticks.toLocaleString('en-US')} / 1,500 .*\\$0\\.00`));
     expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
@@ -207,7 +207,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await model.parked();
     await page.waitForSelector('#live[data-phase="running"]', { timeout: 120_000 });
     expect(await arena(page, 'a.live !== null')).toBe(true);
-    expect(await page.locator('#brand b').innerText()).toBe('ORE WAR');
+    expect(await page.locator('#brand b').innerText()).toBe('ORE WARS');
     await expect.poll(() => length(page), { timeout: 60_000 }).toBe(100);
     expect(await arena(page, 'a.controller.live.following')).toBe(true);
 

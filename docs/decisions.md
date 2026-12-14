@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: a match plays by its own part table
+**[call]** (crystal rework, first step) `Match` takes `parts` (a replay header's) and keeps it as `match.parts`; build costs, crystal and stats come from it, and the recorder writes it to the header. Re-simulation, verification and the commentary analyst pass the header's table, so a match recorded before part prices or stats change still re-runs and verifies as it was played (the header has always recorded `parts`). What changes if this is wrong: nothing for new matches; old replays would stop verifying after any price change.
+
 ## 2026-12-14: looks in a dev box come from orewar.json
 **[Nick]** Fix the look issues in the dev box. A repository player's rulebook (`looks(true)`) says looks live in orewar.json: a design entry's `look`, and `livery` and `baseLook`. save_design's answer carries the look's picture, which `orewar` writes to a file (`OREWAR_PICTURES`, else a temp folder) and names. set_livery there takes only the commit and applies orewar.json's livery and base look. The file is the record, so a design saved with no `look`, or a livery applied with no `baseLook`, gets the default look; the rulebook says so. set_look and edit_design stay off the record. Change: if agents want to try a look without committing, offer set_look as a preview that says it will not last.
 
@@ -40,6 +43,9 @@ Nick asked how to make mistakes like Gemini's out-of-range defenders obvious. Tw
 
 ## 2026-12-14: a match's page holds its viewer
 **[Nick]** One page for a match (approved mockup above). **[call]** `/m/<id>` is now the match page (match.html); the viewer itself is `/m/<id>` with any query other than a bare `?t=` (the page frames `/m/<id>?frame=small`). `/match?id=` stays. The viewer goes full screen with the browser's own full screen where it has one, else a box over the page; Shrink, Esc and the browser's back bring it back (a history entry is pushed on opening). A note's tick sends the viewer there instead of leaving the page. A live match's Stop button is in the viewer's full view.
+
+## 2026-12-14: the explorer's panels are drawers over the map
+**[Nick]** Approved as drawn (mockup above). **[call]** In the Timeline view the faction cards sit over the top of the map, the minimap at its bottom left, the unit panel on the right only while a unit is chosen (or "?" asks for the help), and the event feed on the right when "Feed" is pressed; the bottom HUD is gone, so the map has the screen. On phones the transport wraps (timeline on its own row, fewer speeds), the minimap goes, and the unit panel and feed are bottom sheets. A note chosen in the notes panel is centred between that panel and the unit drawer.
 
 ## 2026-12-14: the middle deposits hold three times as much
 **[Nick]** "Resources should last longer too, specifically the ones in the middle, not the ones close to each base." In test matches 1 and 2 both economies ran dry around ticks 1,100 to 1,700 of 3,000 and the matches drew. Deposits between the sites now hold three times as much; those by each base are unchanged:
@@ -808,6 +814,16 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - **[Nick]** From the match review: a win on the tiebreak at the cap counts for less than a real win in what feeds the ratings, and a tiebreak inside a small margin is a draw. (The tiebreak order itself, base hit points then value of enemy bots destroyed, belongs to the dev-box thread.) In the first hosted draw (86yu24nhpfchwrhc) counting bots gives Sonnet 22-20 and counting value gives Gemini 2,570-2,365: at that margin the tiebreak is a coin toss.
 - **[call]** In a series, a game both bases survived with equal hit points scores `SERIES.tiebreakWin` 0.75 for the side the tiebreak favours (0.25 for the other), and 0.5 when the two values destroyed are within `SERIES.tiebreakDrawPct` 15% of the larger, or when the game recorded no values. A tally counts the close ones as draws. A win on hit points at the cap or by destroying a base still scores 1. Games record `destroyed: [a, b]` (simulate_match's new `valueDestroyed`), and an uploaded series may now hold a game whose result is not the sign of its hit points when both bases stood level.
 - **[call]** Single matches are not rated at all, so nothing changes there; spectators still see the tiebreak winner placed first.
+
+## Spend on model pages (2026-12-14)
+
+- A model page shows what a match takes the model on average: model calls, prompt tokens (cached ones included) and output tokens, plus the cost per match over the matches whose price is known. It counts finished matches that are not void. Every model gets the same budget per wake-up, so this shows how each one uses it.
+## Agents choose when they are woken (2026-12-14)
+
+- Nick: "When ending its turn the agent should be able to specify when it next wants to be woken, and a set of triggers that should wake it early." end_turn now takes `next_wake` (ticks until the next wake-up, 10 to 2000) and `wake_on` (a list of triggers). Both stay as set until the agent changes them. Each faction keeps its own schedule (src/harness/wakes.ts), and the game pauses for whoever is woken.
+- Triggers: base_hit, enemy_near_base (an enemy bot within 10 cells of the base, in sight), enemy_seen (a first sighting by a bot), enemy_base_found, bot_lost, deposit_found, wreck_delivered, queue_empty, dm. A trigger wakes an agent no sooner than 10 ticks after its last wake-up, and the report then opens with "WOKEN EARLY:" and what happened.
+- The default is no triggers and a wake-up every 100 ticks, the same as before. An agent that never sets anything plays as it used to, and every early wake-up is one it asked for. The per-match token budget (next) is what makes waking often cost something.
+- Replays record `woken` (why a wake-up came early) and `next` (the plan it ended with) on each wake line. Progress and stop checks still happen every 100 ticks, whoever is woken.
 ### Wake report warnings for idle guards and stuck loaded bots (2026-12-14)
 - **[Nick]** From the match review (P3): tell the agent when an armed design never fires and when a loaded bot stands still.
 - **[call]** A `Warnings` part after the events: an armed design (by program) whose linked bots have landed no shot for `HARNESS.idleTicks` 1,000 ticks, how far from the base they stayed, and how far out the side lost bots in that time; and each linked bot that has stood on one cell carrying cargo for as long (10 listed, the rest counted). Only linked bots count, so nothing the side could not know leaks in. Shots that are ordered but miss do not count as firing (the combat table already explains those).

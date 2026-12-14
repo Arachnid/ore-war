@@ -7,6 +7,7 @@ import { MatchRecorder } from '../replay/record';
 import { ReplayWriter } from '../replay/writer';
 import type { Agent, WakeRecord } from './agent';
 import { Library, type PrepFile } from './library';
+import { WakeSchedule } from './wakes';
 import { FactionView, observe } from './observe';
 import { systemPrompt } from './prompt';
 import { addUsage, noUsage, type Usage } from './spend';
@@ -115,48 +116,60 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   let skipped = 0, started = false, stopped: string | undefined;
   const usage = setup.factions.map(() => noUsage());
   const wakes = setup.factions.map(() => 0), skippedBy = setup.factions.map(() => 0), firstFailed = setup.factions.map(() => false);
+  // When each faction is next woken: its own rhythm, set at the end of each of its turns (src/harness/wakes.ts).
+  const schedules = sides.map((_s, i) => new WakeSchedule(i, match.rules.wakeInterval));
   while (!match.finished()) {
     const tick = match.state.tick;
-    const due = tick % match.rules.wakeInterval === 0;
+    // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
+    const beat = tick % match.rules.wakeInterval === 0;
     // Never at tick 0: a replay with no ticks has nothing to verify.
-    if (due) stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
+    if (beat) stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
     if (stopped) break;
-    // One-shot: nobody is woken after tick 0, but whoever is watching still hears of progress.
-    if (due && oneShot && tick > 0) setup.onProgress?.(tick, () => writer.bytes());
-    else if (due) {
+    // One-shot: nobody is woken after tick 0.
+    const due = sides.filter((_s, i) => match.state.factions[i].alive && (oneShot ? tick === 0 : schedules[i].due(tick)));
+    if (due.length) {
       applied.length = 0;
-      const awake = sides.filter((_s, i) => match.state.factions[i].alive);
-      const reports = await Promise.all(awake.map(async (side) => {
+      const reports = await Promise.all(due.map(async (side) => {
+        const fi = side.view.faction, sched = schedules[fi];
         side.tools.beginWake();
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot });
+        side.tools.wakePlan = sched.plan;
+        const woken = sched.reasons(tick);
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken } });
         // Each match starts with the base program chosen in prep.
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
         let record: WakeRecord;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
-        return { side, obs, record };
+        return { side, obs, record, woken };
       }));
       started = true;
-      for (const { side, obs, record } of reports) {
+      for (const { side, obs, record, woken } of reports) {
         const fi = side.view.faction;
         wakes[fi]++;
+        schedules[fi].woke(tick, side.tools.wakePlan);
         if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); } // what it was shown is shown again next time
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
           transcript: record.transcript, commands: side.tools.commands, dms: side.tools.dms, notes: side.lib.notes,
+          ...(side.tools.studied.length ? { studied: side.tools.studied } : {}),
           ...(record.skipped ? { skipped: record.skipped } : {}),
           ...(record.usage?.calls ? { usage: record.usage } : {}),
+          ...(woken.length ? { woken } : {}),
+          ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every, on: [...side.tools.wakePlan.on] } }),
         };
         addUsage(usage[fi], record.usage);
         writer.push(scrub(line));
       }
+      // After every schedule woken now is reset, so that a message sent to one woken at the same tick still wakes it.
+      for (const { side } of reports) for (const dm of side.tools.dms) schedules[dm.to].dm(names[side.view.faction], tick);
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });
-      setup.onProgress?.(tick, () => writer.bytes());
     }
+    if (beat || due.length) setup.onProgress?.(tick, () => writer.bytes());
     rec.tick(match.tick());
     for (const side of sides) side.view.track(match);
+    if (!oneShot) for (const sched of schedules) sched.afterTick(match);
     const wait = setup.onTick?.(match.state.tick);
     if (wait) await wait;
     // After the first tick, so that the replay has one to verify.

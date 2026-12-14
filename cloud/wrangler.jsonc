@@ -1,4 +1,4 @@
-// Ore War, hosted: the Worker (app + API), the MatchRoom Durable Object, the runner Container, D1 and R2.
+// Ore Wars, hosted: the Worker (app + API), the MatchRoom Durable Object, the runner Container, D1 and R2.
 // Deployment steps are in README.md next to this file. Paths are relative to this file.
 {
   "$schema": "../node_modules/wrangler/config-schema.json",

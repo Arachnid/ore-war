@@ -163,6 +163,8 @@ export class NotesView {
     ctl.goTo(frame);
     ctl.chooseNotes([id]);
     ctl.showNotes(true);
+    // The unit first: where the unit panel is a drawer over the right of the map (frame.ts), it opens with it.
+    if (note.units?.length === 1) ctl.select(note.units[0]);
     this.render(); // now, so that the panel has its width
     const at = [...(note.cells ?? []), ...(note.units ?? []).map((u) => this.where(u, frame)).filter((p) => !!p)];
     if (at.length) {
@@ -170,12 +172,14 @@ export class NotesView {
       const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
       // The panel lies over the left of the map: centre on the part that is left, close enough to see what
       // happens, but never so close that part of what the note points at is off the view.
+      // A unit panel open as a drawer over the right of the map is left out too, where that leaves room.
       const { width, height } = this.scene.screen, panel = width - this.root.offsetWidth >= 200 ? this.root.offsetWidth : 0;
-      const fit = Math.min((width - panel) / ((x1 - x0 + 1 + 2 * MARGIN) * CELL), height / ((y1 - y0 + 1 + 2 * MARGIN) * CELL));
+      const drawer = document.querySelector<HTMLElement>('#overlay #panel'), side = drawer && drawer.offsetWidth ? drawer.offsetWidth + 8 : 0;
+      const right = width - panel - side >= 200 ? side : 0;
+      const fit = Math.min((width - panel - right) / ((x1 - x0 + 1 + 2 * MARGIN) * CELL), height / ((y1 - y0 + 1 + 2 * MARGIN) * CELL));
       const zoom = Math.max(ZOOM_MIN, Math.min(Math.max(ctl.state.camera.zoom, 1.5), fit));
-      ctl.setCamera((x0 + x1 + 1) / 2 - panel / 2 / (CELL * zoom), (y0 + y1 + 1) / 2, zoom);
+      ctl.setCamera((x0 + x1 + 1) / 2 - (panel - right) / 2 / (CELL * zoom), (y0 + y1 + 1) / 2, zoom);
     }
-    if (note.units?.length === 1) ctl.select(note.units[0]);
   }
 
   /** What the map marks now for the chosen notes: units and wrecks that are on the map as shown, and cells. */

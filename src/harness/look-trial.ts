@@ -19,7 +19,7 @@ export const TRIAL_UNITS: { name: string; about: string; parts: Parts }[] = [
   { name: 'relay', about: 'radio relay with a dish antenna and a big power plant', parts: P({ antenna: 1, plant: 2 }) },
   { name: 'tug', about: 'tow truck with a hitch at the rear', parts: P({ hitch: 1, battery: 2 }) },
 ];
-const SYSTEM = `You command a faction in Ore War, a top-down robot strategy game watched by spectators. This session is only about how your faction looks.\n\n# Looks\n\n${LOOKS}`;
+const SYSTEM = `You command a faction in Ore Wars, a top-down robot strategy game watched by spectators. This session is only about how your faction looks.\n\n# Looks\n\n${LOOKS}`;
 export const TRIAL_BRIEF = `Your library holds six bot designs, already programmed:\n${TRIAL_UNITS.map((u) => `- ${u.name}: ${u.about}`).join('\n')}\n\n` +
   'Invent your faction: a visual theme and two livery colours. Then, in this one turn: set your colours and the look of your base with set_livery, give each of the six designs a look with set_look, and call end_turn. ' +
   'You get one attempt at each: nothing you write is shown back to you as a picture. Make the fleet one family, and each design clearly different from the others at a glance.';

@@ -37,8 +37,14 @@ export default defineConfig(async () => {
             ? new Response(accessCerts, { headers: { 'content-type': 'application/json' } })
             : new Response('no such host in tests', { status: 502 })),
           serviceBindings: {
-            // Stands in for the static assets: answers with the path it was asked for.
-            ASSETS: (request: { url: string }) => new Response(`asset ${new URL(request.url).pathname}`),
+            // Stands in for the static assets: answers with the path it was asked for (as an HTML page, when the
+            // address has `html` in its query, for the link-preview tags).
+            ASSETS: (request: { url: string }) => {
+              const url = new URL(request.url);
+              return url.searchParams.has('html')
+                ? new Response(`<!doctype html><html><head><title>asset ${url.pathname}</title></head><body></body></html>`, { headers: { 'content-type': 'text/html; charset=utf-8' } })
+                : new Response(`asset ${url.pathname}`);
+            },
           },
           bindings: {
             TEST_MIGRATIONS: migrations,

@@ -5,6 +5,7 @@ import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
+import { loadModelNames, modelLabel } from './names';
 import { matchDate, placeLabels, resultWords, ticksLabel } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 
@@ -18,7 +19,7 @@ function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly Ra
   const change = changes.find((c) => c.model === model && c.factions.includes(f.name)), delta = change ? change.after - change.before : 0;
   return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
     h('span', { class: 'place' }, places[i] || '–'),
-    h('span', { class: 'who' }, h('small', {}, String(f.name)), h('a', { href: ROUTES.model(model) }, model)),
+    h('span', { class: 'who' }, h('small', {}, String(f.name)), h('a', { href: ROUTES.model(model), title: model }, modelLabel(f.model))),
     change && h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${change.before} to ${change.after} (${delta > 0 ? '+' : ''}${delta})`),
   );
 }
@@ -38,7 +39,7 @@ function showNotes(id: string, file: NotesFile): void {
 function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const id = String(m.id), date = matchDate(m), words = resultWords(m.factions).text;
   const headline = m.void ? String(m.void) : words || (STATUS[m.status] ?? `A match on ${String(m.map)}`);
-  document.title = `Ore War: ${headline}`;
+  document.title = `Ore Wars: ${headline}`;
   $('kicker').textContent = [date ? dayText.format(date) : '', String(m.map), `${ticksLabel(m)} ticks`, m.rated ? 'rated' : 'not rated'].filter(Boolean).join(' · ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
@@ -69,7 +70,7 @@ async function load(): Promise<void> {
   if (!id) { state.replaceChildren(h('p', {}, 'No match named.'), all); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
   try {
-    const m = await getMatch(id);
+    const [m] = await Promise.all([getMatch(id), loadModelNames()]);
     // The ratings and the notes are extras: the report stands without either.
     const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
     show(m, changes);

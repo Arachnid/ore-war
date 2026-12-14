@@ -17,7 +17,13 @@ export interface UnitView {
 }
 export interface WreckView { id: number; x: number; y: number; faction: number; carriedBy: number }
 export interface DepositView { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; initial: number }
-export interface Standing { name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; crystal: number }
+export interface Standing {
+  name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; crystal: number;
+  /** Enemy bots this faction's shots destroyed so far, and the ore they had cost (the tiebreak at the tick cap). */
+  kills: number; destroyed: number;
+}
+/** A bot's death, credited to each other faction that shot it in the tick it died. */
+export interface Kill { frame: number; faction: number; cost: number; by: number[] }
 export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
 export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
@@ -45,6 +51,9 @@ export class ReplayModel {
   readonly treeCells: number[] = [];
   private treeSteps = new Map<number, { frame: number; hp: number }[]>();
   private lastRow = new Map<number, { row: number[]; frame: number }>();
+  /** Bots shot down, in frame order, and per faction the running totals after each (kills, then ore value). */
+  readonly kills: Kill[] = [];
+  private killTotals: { kills: number[]; destroyed: number[] }[] = [];
   /** How many of the replay's designs and ticks are indexed. */
   private designsDone = 0;
   private ticksDone = 0;
@@ -85,9 +94,38 @@ export class ReplayModel {
         const list = this.byFrame.get(frame);
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
+      for (const e of t.ev) if (e.type === 'died' && e.id !== undefined) this.credit(frame, e.id);
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
       for (const [x, y, hp] of t.trees ?? []) this.treeSteps.get(y * this.map.width + x)?.push({ frame, hp });
     }
+  }
+
+  /** Credit a bot that died at `frame` to each other faction that shot it in that tick, once per faction. Called
+   *  before the frame's rows are indexed, so the dead bot is known by the last frame it was on the map. */
+  private credit(frame: number, id: number): void {
+    const dead = this.known(id);
+    if (dead?.kind !== 'bot') return;
+    const sides = this.factions.length, by = new Set<number>();
+    for (const [from, to] of this.replay.ticks[frame].shots ?? []) {
+      const f = to === id ? (this.lastRow.get(from)?.row[2] ?? this.ownerAt(frame, from)) : undefined;
+      if (f !== undefined && f !== dead.faction && f < sides) by.add(f);
+    }
+    if (!by.size) return;
+    const cost = this.costOf(dead.partsDesign), prev = this.killTotals[this.killTotals.length - 1];
+    const kills = prev ? [...prev.kills] : new Array<number>(sides).fill(0), destroyed = prev ? [...prev.destroyed] : new Array<number>(sides).fill(0);
+    for (const f of by) { kills[f]++; destroyed[f] += cost; }
+    this.kills.push({ frame, faction: dead.faction, cost, by: [...by].sort((a, b) => a - b) });
+    this.killTotals.push({ kills, destroyed });
+  }
+  /** The faction of a unit on the map at `frame`, if it is there. */
+  private ownerAt(frame: number, id: number): number | undefined { return this.replay.ticks[frame].units.find((r) => r[0] === id)?.[2]; }
+
+  /** Per faction, the enemy bots its shots destroyed up to and including frame `i`, and the ore they had cost. */
+  tally(i: number): { kills: number[]; destroyed: number[] } {
+    let lo = 0, hi = this.kills.length; // first kill after frame i
+    while (lo < hi) { const mid = (lo + hi) >> 1; if (this.kills[mid].frame <= i) lo = mid + 1; else hi = mid; }
+    const t = lo ? this.killTotals[lo - 1] : undefined, zero = () => new Array<number>(this.factions.length).fill(0);
+    return { kills: t ? [...t.kills] : zero(), destroyed: t ? [...t.destroyed] : zero() };
   }
 
   /** A forest cell's tree at a frame: its hit points (0 once felled), the frame it was last hit (null if never), and the frame it fell (null if standing). */
@@ -134,7 +172,8 @@ export class ReplayModel {
   }
 
   standing(i: number): Standing[] {
-    const out: Standing[] = this.factions.map((f) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0 }));
+    const { kills, destroyed } = this.tally(this.clamp(i));
+    const out: Standing[] = this.factions.map((f, k) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0, kills: kills[k], destroyed: destroyed[k] }));
     for (const r of this.frame(i).units) {
       const s = out[r[2]];
       if (!s) continue;

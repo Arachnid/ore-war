@@ -12,7 +12,7 @@ import type { NotesFile } from '../src/commentary/notes';
 import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
 import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
-import type { MatchRatingsPage, ModelRating, ModelRatingPage, RatingChange, RatingsPage } from '../src/server/ratings';
+import type { MatchRatingsPage, ModelRating, ModelRatingPage, ModelSpend, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
@@ -148,6 +148,8 @@ export interface FakeApi {
   ratings: ModelRating[]; ratingsError: string | null;
   /** Models with no rated series yet (tentative lines), and the players (GET /api/players; `playersError` fails it). */
   unranked: ModelRating[]; publicPlayers: Player[]; playersError: string | null;
+  /** What /api/ratings/model says each model spent; none by default. */
+  modelSpend: Record<string, ModelSpend>;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
@@ -179,7 +181,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -195,8 +197,11 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path === '/api/matches' && method === 'GET') {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
-      const page: GalleryPage = { matches: api.matches.slice(from, from + api.pageSize), cursor: from + api.pageSize < api.matches.length ? String(from + api.pageSize) : null };
-      if (from === 0) page.running = api.running;
+      // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      const listed = api.matches.filter(kept);
+      const page: GalleryPage = { matches: listed.slice(from, from + api.pageSize), cursor: from + api.pageSize < listed.length ? String(from + api.pageSize) : null };
+      if (from === 0) page.running = api.running.filter(kept);
       return send(res, 200, page);
     }
     if (path === '/api/ratings' && method === 'GET') {
@@ -218,6 +223,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const page: ModelRatingPage = {
         model: ranked, position: ranked ? at + 1 : null, history: ranked ? cannedHistory(ranked) : [],
         tentative, tentativePosition: !ranked && tentative ? waiting + 1 : null, matches: tentative ? cannedSingles(tentative) : [], player,
+        spend: api.modelSpend[name ?? ''] ?? null,
       };
       return send(res, 200, page);
     }
@@ -356,5 +362,5 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const dist = join(fileURLToPath(new URL('..', import.meta.url)), 'viewer', 'dist');
   if (!existsSync(join(dist, 'home.html'))) { console.error('Build the pages first: npm run build:viewer'); process.exit(1); }
-  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore War pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
+  void startFakeApi(dist, Number(process.argv[2] ?? 8788)).then((api) => { console.log(`Ore Wars pages with a fake API: ${api.url}/   (Ctrl-C to stop)`); });
 }

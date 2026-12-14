@@ -13,7 +13,7 @@ const STYLE = `
   #cut-score .name { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
   #cut-score .hp { position: relative; height: 8px; margin: 5px 0 4px; background: #2a3038; border-radius: 2px; overflow: hidden; }
   #cut-score .hp i { position: absolute; inset: 0 auto 0 0; background: var(--c); }
-  #cut-score .stats { display: flex; gap: 12px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #cut-score .stats { display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 300px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
   #cut-score .stats b { color: var(--fg, #e8eaed); font-weight: 600; }
   #cut-score .side.out { opacity: 0.55; }
   #cut-lower { position: absolute; left: 40px; bottom: 150px; z-index: 5; display: grid; gap: 2px; background: rgba(14, 16, 19, 0.9); border-left: 8px solid var(--c); padding: 10px 22px 12px 16px; pointer-events: none; max-width: 46%; }
@@ -83,13 +83,13 @@ export class CutGraphics {
     if (!s.hud) return;
     const standing = this.model.standing(Math.max(0, Math.min(this.model.length - 1, s.tick)));
     standing.forEach((f, i) => {
-      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}`;
+      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}|${f.kills}|${f.destroyed}`;
       if (!side || side.key === key) return;
       side.key = key;
       side.root.classList.toggle('out', !f.alive);
       side.bar.style.width = `${Math.max(0, Math.min(100, (f.baseHp / this.maxHp) * 100))}%`;
       side.stats.replaceChildren();
-      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`]] as const) {
+      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`], ['kills', `${f.kills}`], ['destroyed', `${f.destroyed}`]] as const) {
         const item = el('span', undefined, `${label} `);
         item.append(el('b', undefined, value));
         side.stats.append(item);

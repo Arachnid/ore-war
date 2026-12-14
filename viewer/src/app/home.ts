@@ -4,6 +4,7 @@ import './app.css';
 import { ROUTES, listMatches, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
 import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
+import { loadModelNames, modelLabel } from './names';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
@@ -72,7 +73,7 @@ function onAir(m: MatchInfo | undefined): void {
   bar.hidden = !m;
   if (!m) return;
   bar.href = ROUTES.watch(String(m.id));
-  $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => f.model ?? 'scripted').join(' v ');
+  $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v ');
   const ticks = typeof m.ticks === 'number' ? `tick ${m.ticks.toLocaleString('en-US')}${typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : ''} · ` : '';
   $('onair-where').textContent = `${ticks}${String(m.map)}`;
 }
@@ -173,7 +174,7 @@ async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
-    const page = await listMatches();
+    const [page] = await Promise.all([listMatches(), loadModelNames()]);
     onAir((page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting'));
     feature(matchOfTheDay(page.matches));
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);

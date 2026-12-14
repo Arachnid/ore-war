@@ -12,11 +12,12 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
+import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks } from '../viewer/vite.config';
+import { learnModelNames, modelLabel, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -51,6 +52,15 @@ describe('gallery figures', () => {
     expect(spendTotal(null).usd).toBeNull();
     expect(spendTotal(spend(null)).usd).toBeNull();
     expect(spendTotal(spend(NaN)).usd).toBeNull();
+  });
+  it('prints what a model spends per match', () => {
+    expect([tokensText(950), tokensText(12_400), tokensText(1_430_000)]).toEqual(['950', '12k', '1.4M']);
+    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ work: '48 model calls · 2.1M in · 18k out', cost: '$1.23' });
+    // Only the matches whose cost is known count for the cost.
+    expect(spendPerMatch({ matches: 3, calls: 3, input: 3, output: 3, usd: 2, priced: 1 })!.cost).toBe('$2.00');
+    expect(spendPerMatch({ matches: 2, calls: 2, input: 2, output: 2, usd: 0, priced: 0 })!.cost).toBe('–');
+    expect(spendPerMatch(null)).toBeNull();
+    expect(spendPerMatch({ matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0 })).toBeNull();
   });
   it('prints spend, ticks and dates', () => {
     expect(spendLabel(spend(6.42, 2.18))).toBe('$8.60');
@@ -225,8 +235,8 @@ describe('the API client', () => {
   it('lists with the cursor in the query', async () => {
     const seen: string[] = [];
     const f = async (url: string) => { seen.push(url); return new Response(JSON.stringify({ matches: [], cursor: null })); };
-    await listMatches(null, f); await listMatches('a/b', f);
-    expect(seen).toEqual(['/api/matches', '/api/matches?cursor=a%2Fb']);
+    await listMatches(null, f); await listMatches('a/b', f); await listMatches(null, f, true);
+    expect(seen).toEqual(['/api/matches?scripted=no', '/api/matches?cursor=a%2Fb&scripted=no', '/api/matches?']);
     await expect(listMatches(null, answer(200, { nope: 1 }))).rejects.toThrow(/could not read/);
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });
@@ -283,10 +293,10 @@ describe('the stop token store', () => {
 describe('a result in words', () => {
   const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: model ? 'devbox' : 'scripted', model, place }) as MatchInfo['factions'][number];
   it('names models, or factions when the models are the same', () => {
-    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'b beat a', winners: ['b'] });
+    expect(resultWords([f('red', 'a', 1), f('blue', 'b', 0)])).toEqual({ text: 'B beat A', winners: ['B'] });
     expect(resultWords([f('red', 'a', 0), f('blue', 'a', 1)])).toEqual({ text: 'red beat blue', winners: ['red'] });
-    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'a and scripted drew', winners: [] });
-    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'a beat b, c and scripted', winners: ['a'] });
+    expect(resultWords([f('red', 'a', 0), f('blue', null, 0)])).toEqual({ text: 'A and Scripted drew', winners: [] });
+    expect(resultWords([f('r', 'a', 0), f('b', 'b', 1), f('g', 'c', 1), f('y', null, 3)])).toEqual({ text: 'A beat B, C and Scripted', winners: ['A'] });
   });
   it('is empty without a result', () => {
     expect(resultWords([f('red', 'a', null), f('blue', 'b', 0)])).toEqual({ text: '', winners: [] });
@@ -294,7 +304,7 @@ describe('a result in words', () => {
     expect(resultWords(undefined as unknown as MatchInfo['factions'])).toEqual({ text: '', winners: [] });
   });
   it('adds the map, the length and a shared model', () => {
-    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all a');
+    expect(resultDetail({ map: 'faultline', ticks: 4941, factions: [f('red', 'a', 0), f('blue', 'a', 1)] })).toBe('faultline · 4,941 ticks · all A');
     expect(resultDetail({ map: 'faultline', ticks: 10, factions: [f('red', 'a', 0), f('blue', null, 1)] })).toBe('faultline · 10 ticks');
     expect(resultDetail({ map: 'x', ticks: undefined as unknown as number, factions: undefined as unknown as MatchInfo['factions'] })).toBe('x');
   });
@@ -360,13 +370,14 @@ describe('the box score', () => {
       events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))),
       known: (id: number) => id === 77 ? undefined : ({ kind: id < 10 ? 'base' : 'bot', faction: id < 10 ? id - 1 : id === 12 || id === 13 ? 1 : 0, partsDesign: id === 12 ? 4 : 3 }),
       costOf: (d: number) => d * 10, // red's design 3 costs 30, blue's design 4 costs 40
+      tally: (i: number) => ({ kills: i >= 5 ? [1, 0] : [0, 0], destroyed: i >= 5 ? [40, 0] : [0, 0] }), // red shot down blue's 12 (model tests credit it)
 
     } as unknown as Parameters<typeof boxScore>[0];
   }
   const frames = Array.from({ length: 10 }, (_, i) => frame(i * 10, [400, Math.max(0, 400 - i * 50)], i < 5 ? [0, 0, 1] : [0, 0]));
   frames[1].ev.push({ type: 'built', faction: 0, id: 10 }, { type: 'built', faction: 0, id: 11 }, { type: 'built', faction: 1, id: 12 }, { type: 'sighted', faction: 0, id: 12 });
   frames[5].ev.push({ type: 'died', faction: 1, id: 12 });
-  frames[5].shots.push([10, 12, 5], [11, 12, 5], [13, 12, 5], [77, 12, 5], [10, 2, 5]); // two red bots, a blue one and an unknown one hit it
+  frames[5].shots.push([10, 12, 5], [11, 12, 5], [13, 12, 5], [77, 12, 5], [10, 2, 5]); // two red bots, a blue one and an unknown one hit it (as the model's tally above credits it)
   frames[3].ev.push({ type: 'died', id: 13, faction: 1 }, { type: 'died', faction: 1 }); // nobody shot 13: nobody is credited
   frames[8].ev.push({ type: 'died', faction: 1, id: 2 }, { type: 'eliminated', faction: 1 }, { type: 'built', faction: 7, id: 99 });
   let box: Box;
@@ -568,5 +579,21 @@ describe('a random map on the New match page', () => {
   it('makes new seeds in range', () => {
     expect(newSeed(() => 0)).toBe('1');
     expect(newSeed(() => 0.999999999999)).toBe(String(MAX_SEED));
+  });
+});
+
+describe('model names', () => {
+  it('tidies a catalogue id when the model is not a known player', () => {
+    expect(tidyModelId('z-ai/glm-5.3')).toBe('GLM 5.3');
+    expect(tidyModelId('google/gemini-3.5-flash')).toBe('Gemini 3.5 Flash');
+    expect(tidyModelId('moonshotai/kimi-k3.1-pro')).toBe('Kimi K3.1 Pro');
+    expect(tidyModelId('/')).toBe('/');
+  });
+  it('uses a player\'s label, and calls no model scripted', () => {
+    learnModelNames([{ model: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5' }, { model: 'x/blank', label: ' ' }]);
+    expect(modelLabel('anthropic/claude-opus-5.5')).toBe('Claude Opus 5.5');
+    expect(modelLabel('x/blank')).toBe('Blank');
+    expect(modelLabel(null)).toBe('Scripted');
+    expect(modelLabel('scripted')).toBe('Scripted');
   });
 });

@@ -1,4 +1,4 @@
-import { RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type Rules, type Stats } from '../config';
+import { PARTS, RULES, designCost, designCrystal, designStats, siegePct, siegeStart, txCost, type PartTable, type Rules, type Stats } from '../config';
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
@@ -68,12 +68,16 @@ export interface MatchOptions {
   map: GameMap; seed: number;
   factions: { name: string; site: number | null }[];
   rules?: Partial<Rules>;
+  /** The part levels to play by (a replay header's `parts`); left out, today's PARTS. */
+  parts?: unknown;
 }
 
 /** One match. Deterministic: the same options, designs and commands always give the same ticks. */
 export class Match {
   readonly state: State;
   readonly rules: Rules;
+  /** The part levels this match plays by: prices, crystal and stats. */
+  readonly parts: PartTable;
   readonly map: GameMap;
   readonly designs: Design[] = [];
   private rng: Rng;
@@ -115,6 +119,7 @@ export class Match {
 
   constructor(opts: MatchOptions) {
     this.rules = { ...RULES, ...opts.rules, base: { ...RULES.base, ...(opts.rules?.base ?? {}) } };
+    this.parts = (opts.parts as PartTable | undefined) ?? PARTS;
     // Trees take this match's hit points (a map file's carry the default rules'). The match shoots its own copy.
     const hp = Math.min(255, Math.max(1, this.rules.forestHp));
     this.map = { ...opts.map, forest: opts.map.forest.map((v) => (v ? hp : 0)), deposits: opts.map.deposits.map((d) => ({ ...d })) };
@@ -211,13 +216,13 @@ export class Match {
     const d = this.designs[designId];
     if (!d || d.kind !== 'bot' || !d.parts) throw new Error(`design ${designId} is not a bot design`);
     if (!this.free(x, y)) throw new Error(`cell (${x},${y}) is not free`);
-    if (!this.stats.has(designId)) this.stats.set(designId, designStats(d.parts));
+    if (!this.stats.has(designId)) this.stats.set(designId, designStats(d.parts, this.parts));
     const st = this.stats.get(designId)!;
     const u: Unit = {
       id: this.newId(), faction, kind: 'bot', x, y, hp: st.hp, crystal: 0, ore: 0, cargoCrystal: 0,
       facing: 0, cooldown: 0, tuned: 0, towing: 0, energy: this.perWt(charge ?? st.battery),
       partsDesign: designId, programDesign: designId, believed: designId, did: 0, flashTarget: 0, flashCount: 0,
-      firmware: firmware ?? designId, cost: designCost(d.parts), reflashUntil: 0, linked: false, lastLinked: null,
+      firmware: firmware ?? designId, cost: designCost(d.parts, this.parts), reflashUntil: 0, linked: false, lastLinked: null,
     };
     this.addUnit(u);
     this.maps.set(u.id, new Uint8Array(this.map.width * this.map.height)); this.fresh.set(u.id, []);
@@ -252,7 +257,7 @@ export class Match {
         if (typeof d === 'string') return { ok: false, error: d };
         const x = extras(c);
         if (typeof x === 'string') return { ok: false, error: x };
-        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!), crystal: designCrystal(d.parts!), started: false, ...x });
+        f.queue.push({ designId: c.designId, progress: 0, cost: designCost(d.parts!, this.parts), crystal: designCrystal(d.parts!, this.parts), started: false, ...x });
         return { ok: true };
       }
       if (c.t === 'cancel') {
@@ -348,7 +353,7 @@ export class Match {
       if (x.build && f.queue.length < R.baseQueueMax) {
         const [slot, fw, message] = x.build;
         const designId = f.blueprints[slot], fx = firmware(fw);
-        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!), crystal: designCrystal(this.designs[designId].parts!), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
+        if (designId !== undefined && fx) f.queue.push({ designId, progress: 0, cost: designCost(this.designs[designId].parts!, this.parts), crystal: designCrystal(this.designs[designId].parts!, this.parts), started: false, ...(message.length ? { message: [...message] } : {}), ...fx });
       }
     }
   }
@@ -817,7 +822,7 @@ export class Match {
     s.tick = d.tick; this.rng.state = d.rng;
     s.units = d.units.map(cloneUnit); s.wrecks = d.wrecks.map(cloneWreck); s.deposits = d.deposits.map((x) => ({ ...x })); s.factions = d.factions.map(cloneFaction);
     this.byId = new Map(s.units.map((u) => [u.id, u]));
-    for (const u of s.units) if (u.kind === 'bot' && !this.stats.has(u.partsDesign)) this.stats.set(u.partsDesign, designStats(this.designs[u.partsDesign].parts!));
+    for (const u of s.units) if (u.kind === 'bot' && !this.stats.has(u.partsDesign)) this.stats.set(u.partsDesign, designStats(this.designs[u.partsDesign].parts!, this.parts));
     this.occ = new Map(d.occ);
     this.radioIn = new Map(d.radioIn.map(([id, l]) => [id, l.map((r) => ({ ...r }))]));
     this.touchIn = new Map(d.touchIn.map(([id, l]) => [id, [...l]])); this.orders = new Map(d.orders.map(([id, l]) => [id, [...l]]));
@@ -1157,8 +1162,8 @@ export class Match {
       },
       // A base's own orders, from its blueprints.
       blueprints: () => (isBot ? 0 : s.factions[u.faction].blueprints.length),
-      blueprintCrystal: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCrystal(this.designs[id].parts!); },
-      blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!); },
+      blueprintCrystal: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCrystal(this.designs[id].parts!, this.parts); },
+      blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!, this.parts); },
       queueLen: () => (isBot ? 0 : s.factions[u.faction].queue.length),
       seenSlot: (i) => {
         const x = box.seen[i], v = x && x.kind === KIND.BOT && x.faction === u.faction ? this.byId.get(x.id) : undefined;

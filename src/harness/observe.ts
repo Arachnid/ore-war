@@ -6,6 +6,7 @@ import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
 import type { EnemyRow, OwnRow, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
+import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
 
 export type { EnemyRow, OwnRow };
@@ -21,7 +22,7 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
+export interface ReportPart { key: 'head' | 'alarm' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -119,7 +120,11 @@ const table = (rows: (string | number)[][]): string => {
 };
 
 /** Build the wake-up report for one faction. Consumes its inbox and advances its "since last wake-up" mark. */
-export function observe(m: Match, view: FactionView, lib: Library, opts: { image: boolean; oneShot?: boolean }): Observation {
+export function observe(m: Match, view: FactionView, lib: Library, opts: {
+  image: boolean; oneShot?: boolean;
+  /** In a match: when it asked to be woken, and why it was woken now if early (the triggers that fired). */
+  wake?: { plan: WakePlan; woken: string[] };
+}): Observation {
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
   const name = (i: number) => `${s.factions[i]?.name ?? '?'} (faction ${i})`;
@@ -130,7 +135,10 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   data.map = { width: m.map.width, height: m.map.height };
   data.others = s.factions.filter((o, i) => i !== fi && o.alive && o.baseId).map((o) => o.name);
 
-  put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up in ${m.rules.wakeInterval} ticks`}. ===`);
+  const plan = opts.wake?.plan ?? { every: m.rules.wakeInterval, on: [] };
+  put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up ${planText(plan)}`}. ===`);
+  // Woken early: what woke it comes first, so that it is read first.
+  if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
