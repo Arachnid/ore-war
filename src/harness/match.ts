@@ -54,6 +54,9 @@ export interface MatchSetup {
   /** End the match at tick 0, with `stopped` 'harness-failed', when any faction's first wake-up fails: a match one side
    *  never played is void, and going on would only spend the other side's money. */
   stopOnFailedStart?: boolean;
+  /** The wall clock (ms since 1970), to stamp each wake-up line and the end line with when it was written (`at`), so
+   *  that a commit an agent made can be placed in the match. Left out (as in tests and the arena), no stamps. */
+  clock?: () => number;
 }
 export interface MatchResult {
   replay: Uint8Array;
@@ -163,6 +166,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(record.usage?.calls ? { usage: record.usage } : {}),
           ...(woken.length ? { woken } : {}),
           ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every, on: [...side.tools.wakePlan.on] } }),
+          ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
         writer.push(scrub(line));
@@ -180,7 +184,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     // After the first tick, so that the replay has one to verify.
     if (match.state.tick === 1 && setup.stopOnFailedStart && skippedBy.some((n) => n > 0)) { stopped = 'harness-failed'; break; }
   }
-  rec.end(stopped);
+  rec.end(stopped, setup.clock?.());
   return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, ...(stopped ? { stopped } : {}) };
 }
 
