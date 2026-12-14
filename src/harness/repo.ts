@@ -145,16 +145,27 @@ function checkSlots(slots: unknown, what: string): string[] {
   return slots as string[];
 }
 
+/** Test match 4: GLM's first match played the example base program, which builds nothing, for 100 ticks. */
+const STARTER_BASE = 'foreman';
+const SHARED_KEY_LINE = /(\n)\/\/ working after WINDOW ticks\. Change KEY: every faction starts with this one\.\nconst KEY: u32 = 0x5EED1234;/;
+
 /**
- * The setup a new player's repository starts with: the example designs, their looks and livery, the example base
- * program holding every example bot. The same as Library.withExamples, without compiling anything, so a dev box can
- * write it with no compiler at hand.
+ * The setup a new player's repository starts with: the example designs, their looks and livery, and the example
+ * base program that runs the factory (foreman, with the blueprints its slots expect, then the other example bots).
+ * Written without compiling anything, so a dev box can write it with no compiler at hand. With `key`, the examples'
+ * radio signing key is that number instead of the one every example library shares (test match 4: a rival forged
+ * recalls with the shared key, which its owner had never changed).
  */
-export function starterSetup(): PrepFile {
+export function starterSetup(key?: number): PrepFile {
+  const bots = EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name);
+  const slots = EXAMPLES.find((e) => e.name === STARTER_BASE)!.slots!;
+  const own = (source: string) => (key === undefined ? source : source.replace(SHARED_KEY_LINE, `$1// working after WINDOW ticks. This key was made for your repository: no other faction starts with it.
+// A wreck of a bot that carries it gives it away: change it if you think it is known.
+const KEY: u32 = 0x${(key >>> 0).toString(16).toUpperCase().padStart(8, '0')};`));
   return {
-    version: 1, model: 'starter', notes: '', baseProgram: 'base',
-    blueprints: EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name),
-    designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: e.source, ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}), ...(e.slots ? { slots: [...e.slots] } : {}) })),
+    version: 1, model: 'starter', notes: '', baseProgram: STARTER_BASE,
+    blueprints: [...slots, ...bots.filter((b) => !slots.includes(b))],
+    designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: own(e.source), ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}), ...(e.slots ? { slots: [...e.slots] } : {}) })),
     livery: { ...EXAMPLE_LIVERY }, tests: [],
   };
 }

@@ -3,6 +3,7 @@
 // back from the repository); every later box finds the player's own work and leaves it alone.
 //   tsx src/devbox/init.ts <working copy>
 import { execFileSync } from 'node:child_process';
+import { randomInt } from 'node:crypto';
 import { existsSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -12,7 +13,7 @@ import { writeRepo } from '../harness/repo-git';
 /** True when it wrote the starter setup. */
 export function initWorkingCopy(dir: string, push = true): boolean {
   if (existsSync(join(dir, MANIFEST))) return false;
-  writeRepo(dir, starterSetup(), 'Starter setup: the example designs');
+  writeRepo(dir, starterSetup(randomInt(0x100000000)), 'Starter setup: the example designs, with a signing key of its own');
   if (push) execFileSync('git', ['-C', dir, 'push', '-q', 'origin', 'HEAD:main'], { stdio: 'inherit' });
   return true;
 }
