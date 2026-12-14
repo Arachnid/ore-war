@@ -237,7 +237,7 @@ describe('home', () => {
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
     api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = [];
     await page.goto(`${api.url}/`);
-    await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated series yet.');
+    await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated matches yet.');
     expect(await page.locator('#unranked-box').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#results-state').innerText()).toBe('No matches have finished yet.');
     expect(await page.locator('#standings').isHidden()).toBe(true);
