@@ -63,10 +63,16 @@ const openForm = async () => { await page.goto(`${api.url}/admin/new`); await pa
 const faction = (n: number) => page.locator('fieldset.faction').nth(n - 1);
 const summary = () => page.locator('#errors-list li').allInnerTexts();
 
+/** A finished commentary that left a cut, for the canned match with this id. */
+const withCut = (id: string, over: Partial<NonNullable<import('../src/server/api').MatchInfo['commentary']>> = {}): NonNullable<import('../src/server/api').MatchInfo['commentary']> =>
+  ({ state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`, ...over });
+
 describe('home', () => {
   it('shows the standings best first, what is on air, and the latest results with the winner in bold', async () => {
     api.pageSize = 24;
     api.matches[0].posterUrl = `/api/matches/${fakeId(107)}/poster?v=1`;
+    api.matches[0].commentary = withCut(fakeId(107));
+    api.running[0].commentary = { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null };
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
@@ -89,12 +95,13 @@ describe('home', () => {
     expect((await onair.innerText()).replace(/\s+/g, ' ')).toBe('ON AIR Claude Opus 5 5 v Claude Opus 5 5 2:00 of 10:00 · highlands Watch live');
     expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    // The match of the day leads the page, above the standings: the newest finished match, its voxel overview shown.
+    // The match of the day leads the page, above the standings: the newest commentated match, its voxel overview shown.
     expect(await page.locator('#motd-link').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect(await page.locator('#motd-watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    // With no commentary, one button: the full match.
-    expect(await page.locator('#motd-watch').innerText()).toBe('Full match');
-    expect(await page.locator('#motd-full').isHidden()).toBe(true);
+    expect(await page.locator('#motd-watch').innerText()).toBe('Highlights');
+    // A result with a commentary wears the badge; the others do not.
+    expect(await page.locator('#results li').first().locator('.badge.commentary').innerText()).toBe('COMMENTARY');
+    expect(await page.locator('#results .badge.commentary').count()).toBe(1);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
     // The question is the page's one h1, at the top above the match of the day, the pitch as its subline.
@@ -122,6 +129,31 @@ describe('home', () => {
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
   });
 
+  it('only ever features a match with a commentary: the match of the day, what is on air, and what is next', async () => {
+    api.pageSize = 24;
+    const soon = Date.now() + 3_600_000;
+    const fixture = (n: number, runAt: number, commentary: string | null): import('../src/server/api').Fixture => ({ id: fakeId(n), created: 1, runAt, status: 'scheduled', map: 'faultline', tickCap: null, public: true, matchId: null, error: null, commentary, factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'z-ai/glm-5.3' }] });
+    // No commentary anywhere: no match of the day, nothing on air, no next match, though the results are listed.
+    api.fixtures = [fixture(960, soon, null)];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#results a');
+    await expect.poll(() => api.requests.some((r) => r.includes('/api/fixtures'))).toBe(true);
+    await page.waitForTimeout(300);
+    expect(await page.locator('#motd').isHidden()).toBe(true);
+    expect(await page.locator('#onair').isHidden()).toBe(true);
+    expect(await page.locator('#results .badge').count()).toBe(0);
+    expect(api.requests).toContain('GET /api/matches?scripted=no&commentary=yes&limit=5');
+    // An older match with a commentary is featured over newer ones without; a scheduled match with one is next.
+    api.matches[1].commentary = withCut(fakeId(106));
+    api.fixtures.push(fixture(961, soon + 60_000, 'anthropic/claude-opus-5.5'));
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-link').getAttribute('href')).toBe(`/m/${fakeId(106)}`);
+    expect(await page.locator('#results a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    await page.waitForSelector('#onair:not([hidden])');
+    expect((await page.locator('#onair').innerText()).replace(/\s+/g, ' ')).toMatch(/^NEXT .* · faultline$/);
+    expect(await page.locator('#onair-tag').innerText()).toBe('NEXT');
+  });
+
   it('says what this is before the standings: a pitch, four steps and a link to How it works', async () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
@@ -137,7 +169,7 @@ describe('home', () => {
 
   it('names the ways to watch the match of the day as the rest of the site does: Highlights and Full match', async () => {
     const id = fakeId(107);
-    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[0].commentary = withCut(id);
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#motd-full').isVisible()).toBe(true);
     expect(await page.locator('#motd .links a').allInnerTexts()).toEqual(['Highlights', 'Full match']);
@@ -149,6 +181,7 @@ describe('home', () => {
   it('plays the match of the day, muted, over its voxel overview: its video, else the small viewer; the picture alone for less motion', async () => {
     const id = fakeId(107);
     api.matches[0].posterUrl = `/api/matches/${id}/poster?v=1`;
+    api.matches[0].commentary = withCut(id);
     // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
     let frames = 0;
     await page.route(/\/m\/[^/?]+\?frame=small$/, (r) => { frames++; return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>small</title>' }); });
@@ -171,7 +204,7 @@ describe('home', () => {
     await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
     await page.waitForURL(`${api.url}/m/${id}`);
 
-    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: null, shotsUrl: null, videoUrl: `/api/matches/${id}/video.mp4` };
+    api.matches[0].commentary = withCut(id, { videoUrl: `/api/matches/${id}/video.mp4` });
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -266,6 +299,7 @@ describe('a model', () => {
     expect(await page.locator('#fleet-box').isHidden()).toBe(true);
   });
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
+    api.matches[1].commentary = withCut(fakeId(106));
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
@@ -292,7 +326,10 @@ describe('a model', () => {
     expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
     // Its single matches too, which are not rated: each opens its report.
     const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted As red +20', 'Lost v Scripted As red +20']);
+    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted COMMENTARY As red +20', 'Lost v Scripted As red +20']);
+    // The one with a commentary says so.
+    expect(await page.locator('#matches li').nth(1).locator('.badge.commentary').count()).toBe(1);
+    expect(await page.locator('#matches .badge').count()).toBe(1);
     expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
@@ -430,6 +467,8 @@ describe('a match report', () => {
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe(`/m/${id}`);
     expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 beat Claude Sonnet 5 5');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('faultline · 7:11 of 10:00 · rated');
+    // It says first that it has a commentary.
+    expect(await page.locator('#kicker .badge.commentary').innerText()).toBe('COMMENTARY');
     expect((await page.locator('#sides li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').toLowerCase())).toEqual(['1st claude opus 5 5 1000 to 1024 (+24)', '2nd claude sonnet 5 5 1000 to 982 (-18)']);
     expect(await page.locator('#sides a').first().getAttribute('href')).toBe('/models/claude-opus-5-5');
     // The viewer is on the page, small, in a frame: the match and its cut are one page now.
@@ -766,12 +805,14 @@ describe("a side's code", () => {
 });
 
 describe('the next match', () => {
-  it('fills the bar with the soonest public scheduled match when nothing is on air', async () => {
+  it('fills the bar with the soonest public scheduled match with a commentary when nothing is on air', async () => {
     api.running = [];
     const soon = Date.now() + 3_600_000;
     api.fixtures = [
-      { id: fakeId(950), created: 1, runAt: soon + 60_000, status: 'scheduled', map: 'faultline', tickCap: null, public: false, matchId: null, error: null, commentary: null, factions: [{ name: 'a', adapter: 'devbox', model: 'x/hidden' }, { name: 'b', adapter: 'scripted', model: null }] },
-      { id: fakeId(951), created: 1, runAt: soon, status: 'scheduled', map: 'highlands', tickCap: null, public: true, matchId: null, error: null, commentary: null, factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'z-ai/glm-5.3' }] },
+      { id: fakeId(950), created: 1, runAt: soon + 60_000, status: 'scheduled', map: 'faultline', tickCap: null, public: false, matchId: null, error: null, commentary: 'anthropic/claude-opus-5.5', factions: [{ name: 'a', adapter: 'devbox', model: 'x/hidden' }, { name: 'b', adapter: 'scripted', model: null }] },
+      { id: fakeId(951), created: 1, runAt: soon, status: 'scheduled', map: 'highlands', tickCap: null, public: true, matchId: null, error: null, commentary: 'anthropic/claude-opus-5.5', factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'z-ai/glm-5.3' }] },
+      // Sooner, but with no commentary: not featured.
+      { id: fakeId(952), created: 1, runAt: soon - 60_000, status: 'scheduled', map: 'faultline', tickCap: null, public: true, matchId: null, error: null, commentary: null, factions: [{ name: 'red', adapter: 'devbox', model: 'x/plain' }, { name: 'blue', adapter: 'devbox', model: 'x/plainer' }] },
     ];
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#onair:not([hidden])');
@@ -1095,7 +1136,25 @@ describe('gallery', () => {
     expect(await page.locator('#matches img, #running a.cut').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
     expect(await rowsOf('#running').first().locator('.status.live').innerText()).toBe('Over; commentary being written');
+    // The commentated match wears the microphone on its poster and says "Commentary" by its details; so does a live
+    // match whose commentary is being written. The others wear nothing.
+    expect(await first.locator('.thumb .badge.commentary.short').count()).toBe(1);
+    expect(await first.locator('.meta .badge.commentary').innerText()).toBe('COMMENTARY');
+    expect(await page.locator('#matches .badge.commentary').count()).toBe(2);
+    expect(await page.locator('#running .meta .badge.commentary').count()).toBe(1);
     await page.screenshot({ path: join(root, 'out/app-gallery-cut.png'), fullPage: true });
+    // A link keeps the list to the matches with a commentary, the tests choice kept.
+    expect(await page.locator('#only-commentary').innerText()).toBe('Only with commentary');
+    await page.locator('#only-commentary').click();
+    await page.waitForURL(`${api.url}/matches?tests&commentary`);
+    await expect.poll(() => rowsOf('#matches').count()).toBe(1);
+    expect(await rowsOf('#matches').first().getAttribute('data-id')).toBe(id);
+    expect(await page.locator('#only-commentary').getAttribute('href')).toBe('/matches?tests');
+    expect(await page.locator('#tests').getAttribute('href')).toBe('/matches?commentary');
+    // None yet: it says so.
+    api.matches[0].commentary = null;
+    await page.goto(`${api.url}/matches?commentary`);
+    await expect.poll(() => page.locator('#state').innerText()).toBe('No finished match has a commentary yet.');
   });
 
   it('shows each match\'s poster beside it, and on the home page\'s results, once it has one', async () => {

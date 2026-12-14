@@ -43,7 +43,10 @@ describe('model ratings', () => {
 
     // They are listed as unranked, by a tentative line from the single matches; the scripted side is not a model.
     expect(table.unranked.map((m) => [m.model, m.wins, m.draws, m.losses])).toEqual([['claude-opus-5', 2, 0, 1], ['claude-sonnet-5', 1, 0, 2]]);
+    // One of its matches has a cut: the page names it, so the list can mark it.
+    await E.DB.prepare("UPDATE matches SET commentary = 'done', shots_key = 'replays/x.shots.json' WHERE id = ?").bind(four.id).run();
     const opus = await page<ModelRatingPage>('/api/ratings/model?name=claude-opus-5');
+    expect(opus.commentated).toEqual([four.id]);
     expect([opus.model, opus.position, opus.tentativePosition, opus.player]).toEqual([null, null, 1, null]);
     expect(opus.tentative!.rating).toBe(table.unranked[0].rating);
     expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);

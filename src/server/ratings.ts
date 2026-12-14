@@ -281,6 +281,8 @@ export interface ModelRatingPage {
   player: Player | null;
   /** What it spent over its finished matches (the Worker fills this in); null with none. */
   spend: ModelSpend | null;
+  /** Which of its single matches have a commentary to watch, by id (the Worker fills this in). */
+  commentated?: string[];
 }
 
 /**

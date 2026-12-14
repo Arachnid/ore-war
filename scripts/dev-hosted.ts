@@ -312,11 +312,12 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     json(res, 201, { id, watchUrl: watchPath(id), stopToken } satisfies CreateMatchResponse);
   }
 
-  /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it. */
-  function gallery(res: http.ServerResponse, modelsOnly = false): void {
+  /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it;
+   *  `withCommentary` (`?commentary=yes`): only finished matches whose commentary left a cut. */
+  function gallery(res: http.ServerResponse, modelsOnly = false, withCommentary = false): void {
     const all = [...matches.values()].filter((m) => m.info.public && (!modelsOnly || m.info.factions.every((f) => f.adapter !== 'scripted'))).map((m) => m.info);
     const page: GalleryPage = {
-      matches: all.filter((i) => i.status === 'done').sort((a, b) => b.finished! - a.finished!), cursor: null, // one page: the index is small
+      matches: all.filter((i) => i.status === 'done' && (!withCommentary || !!i.commentary?.shotsUrl)).sort((a, b) => b.finished! - a.finished!), cursor: null, // one page: the index is small
       running: all.filter((i) => i.status !== 'done' && i.status !== 'failed').sort((a, b) => b.created - a.created),
     };
     json(res, 200, page);
@@ -399,7 +400,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (path === '/api/ratings' && method === 'GET') return json(res, 200, ratingsPage(ratings()));
     if (path === '/api/ratings/model' && method === 'GET') {
       const found = modelRatingPage(ratings(), query.get('name') ?? '');
-      return found ? json(res, 200, found) : fail(res, 404, 'no matches for this model');
+      const cut = new Set([...matches.values()].filter((m) => m.info.status === 'done' && !!m.info.commentary?.shotsUrl).map((m) => m.info.id));
+      return found ? json(res, 200, { ...found, commentated: found.matches.map((c) => c.match).filter((id) => cut.has(id)) }) : fail(res, 404, 'no matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
@@ -413,7 +415,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res, false);
-      if (method === 'GET') return gallery(res, query.get('scripted') === 'no');
+      if (method === 'GET') return gallery(res, query.get('scripted') === 'no', query.get('commentary') === 'yes');
       return fail(res, 405, 'method not allowed');
     }
     const found = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
