@@ -95,14 +95,14 @@ export function rootLinks(html: string): string {
   return html.replace(/(src|href)="\.\//g, '$1="/');
 }
 
-/** 404.html answers any missing address, however deep, so its own files are linked from the root, not relative to it. */
-function rootedNotFoundPlugin(): Plugin {
+/** Pages are served at paths of any depth (404.html at any missing address, code.html at /m/<id>/code/<side>/...,
+ *  models.html at /models/<a>/<b>), so every page links its own files from the root, not relative to it. */
+function rootedPagesPlugin(): Plugin {
   return {
-    name: 'ore-war-rooted-404',
+    name: 'ore-war-rooted-pages',
     enforce: 'post',
     generateBundle(_options, bundle) {
-      const page = bundle['404.html'];
-      if (page?.type === 'asset' && typeof page.source === 'string') page.source = rootLinks(page.source);
+      for (const page of Object.values(bundle)) if (page.type === 'asset' && page.fileName.endsWith('.html') && typeof page.source === 'string') page.source = rootLinks(page.source);
     },
   };
 }
@@ -112,11 +112,11 @@ export default defineConfig({
   // pngjs is a Node library that src/harness/observe.ts imports for the agents' map images; the viewer uses that
   // file only for FactionView, so the bundle gets a stand-in.
   resolve: { alias: { pngjs: here('./src/no-pngjs.ts') } },
-  plugins: [mapsIndexPlugin(), rulesPlugin(), iconsPlugin(), rootedNotFoundPlugin()],
+  plugins: [mapsIndexPlugin(), rulesPlugin(), iconsPlugin(), rootedPagesPlugin()],
   build: {
     outDir: 'dist', emptyOutDir: true, chunkSizeWarningLimit: 2000,
     // The pages: the viewer (index.html), the standings (home.html, served at /), the matches (served at /matches),
-    // one match's report (served at /match?id=), one model (served at /models?name=), how it works (/how), the rulebook (/rules), a side's code (/code) and the admin pages.
+    // one match's page (served at /m/<id>), one model (/models/<name>), one series (/series/<id>), how it works (/how), the rulebook (/rules), a side's code (/m/<id>/code/...) and the admin pages: see src/pages.ts.
     rollupOptions: { input: { index: here('./index.html'), home: here('./home.html'), matches: here('./matches.html'), match: here('./match.html'), admin: here('./admin.html'), 'admin-models': here('./admin-models.html'), series: here('./series.html'), models: here('./models.html'), how: here('./how.html'), rules: here('./rules.html'), 'admin-new': here('./admin-new.html'), '404': here('./404.html'), code: here('./code.html') } },
   },
   server: { fs: { allow: ['..'] } },

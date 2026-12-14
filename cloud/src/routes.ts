@@ -1,4 +1,6 @@
 // Which built file answers which page address. Shared by the Worker and the local stand-in (scripts/dev-hosted.ts).
+//   `/m/<id>/code/...`, `/m/<id>/commit/...`  a side's code, or what a commit changed (code.html): src/pages.ts;
+//   `/models/<name>`, `/series/<id>`  one model (models.html), one series (series.html);
 //   `/m/<id>`      the match's page (match.html: its result and story, with the viewer small on it), which shows the
 //                  viewer at `/m/<id>?frame=small` in a frame; with any other query (`?frame=`, `?shots=`, `?cut=`...)
 //                  the viewer itself. A bare `?t=` is the match page, at that moment. Their own files are linked
@@ -7,11 +9,19 @@
 //   `/index.html`  the viewer, as its links without a match id expect;
 //   `/admin/<page>` the admin page built as `admin-<page>.html` (behind Cloudflare Access with /admin); its own files are
 //                  linked relative to it, so `/admin/<file>` is `/<file>`.
-// Everything else is a file's own path.
+// Everything else is a file's own path. The old query addresses of pages redirect to these: `movedTo`.
+import { movedPage } from '../../src/pages';
+
 export const MATCH_ID = /^[a-z0-9]{16}$/;
 const ADMIN_PAGE = /^[a-z]+\/?$/;
 /** Old page addresses, moved: answered with a redirect. */
 export const MOVED: Readonly<Record<string, string>> = { '/admin-endpoints': '/admin/models', '/new': '/admin/new' };
+
+/** Where an old page address now lives (a path, with any query left over), or null when it has not moved. */
+export function movedTo(path: string, query: URLSearchParams): string | null {
+  if (MOVED[path]) return MOVED[path] + (query.toString() ? `?${query}` : '');
+  return movedPage(path, query);
+}
 
 /** Where a request to another of the site's own addresses (its workers.dev one, or `www.`) goes instead: the same
  *  path and query at `canonical` (an origin, `https://orewars.ai`). Null when it is there already, when no canonical
@@ -29,6 +39,7 @@ export function canonicalUrl(url: URL, canonical: string | undefined): string | 
 export function pagePath(path: string, query: URLSearchParams, viewer: string, home: string, report = '/match'): string {
   if (path.startsWith('/m/')) {
     const rest = path.slice('/m/'.length);
+    if (/^[a-z0-9]{16}\/(code|commit)\//.test(rest)) return '/code';
     if (!MATCH_ID.test(rest.replace(/\/$/, ''))) return `/${rest}`;
     return [...query.keys()].every((k) => k === 't') ? report : viewer;
   }
@@ -36,6 +47,7 @@ export function pagePath(path: string, query: URLSearchParams, viewer: string, h
     const rest = path.slice('/admin/'.length);
     return ADMIN_PAGE.test(rest) ? `/admin-${rest.replace(/\/$/, '')}` : `/${rest}`;
   }
+  if (/^\/(models|series)\/./.test(path)) return path.startsWith('/models/') ? '/models' : '/series';
   if (path === '/index.html') return viewer;
   if (path === '/') return ['match', 'replay', 'live'].some((k) => query.has(k)) ? viewer : home;
   return path;

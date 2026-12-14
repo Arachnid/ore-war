@@ -101,7 +101,7 @@ async function loadMaps(): Promise<void> {
   mapsBox.replaceChildren(h('p', { class: 'note' }, 'Loading maps…'));
   start.disabled = true;
   try {
-    const res = await fetch(new URL('maps/index.json', document.baseURI));
+    const res = await fetch('/maps/index.json');
     if (!res.ok) throw new Error(String(res.status));
     const index = await res.json() as MapIndex;
     if (!Array.isArray(index.maps) || !index.maps.length) throw new Error('empty');
