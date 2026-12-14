@@ -691,8 +691,23 @@ describe('the admin models page', () => {
 });
 
 describe('gallery', () => {
-  it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
+  it('leaves out matches a scripted faction played, until asked for the tests', async () => {
+    api.pageSize = 24;
     await page.goto(`${api.url}/matches`);
+    await page.waitForSelector('#matches article.match');
+    const ids = () => rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id));
+    const allModels = api.matches.filter((m) => m.factions.every((f) => f.adapter !== 'scripted')).map((m) => m.id);
+    expect(await ids()).toEqual(allModels);
+    expect(await page.locator('#tests').innerText()).toBe('Show tests');
+    await page.locator('#tests').click();
+    await page.waitForURL(/\?tests$/);
+    await page.waitForSelector('#matches article.match');
+    expect(await ids()).toEqual(api.matches.map((m) => m.id));
+    expect(await page.locator('#tests').innerText()).toBe('Hide tests');
+    expect(allModels.length).toBeLessThan(api.matches.length);
+  });
+  it('lists finished matches newest first, with places, ticks, spend, date and a watch link', async () => {
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').count()).toBe(3);
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.id))).toEqual([fakeId(107), fakeId(106), fakeId(105)]);
@@ -721,7 +736,7 @@ describe('gallery', () => {
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
     api.running[0].commentary = { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null };
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
@@ -742,7 +757,7 @@ describe('gallery', () => {
   });
 
   it('lists running matches apart from the finished ones', async () => {
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#running article.match');
     expect(await rowsOf('#running').count()).toBe(1);
     expect(await rowsOf('#running').first().innerText()).toMatch(/highlands[\s\S]*Running now/);
@@ -754,7 +769,7 @@ describe('gallery', () => {
   });
 
   it('pages through older matches until there are no more', async () => {
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const more = page.locator('#more');
     expect(await more.isVisible()).toBe(true);
@@ -767,13 +782,13 @@ describe('gallery', () => {
     await expect.poll(() => rowsOf('#matches').count()).toBe(7);
     expect(await more.isHidden()).toBe(true);
     expect(await page.locator('#count').innerText()).toBe('7 matches shown.');
-    expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
+    expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches?', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
   });
 
   it('shows names from the server as text, never as HTML', async () => {
     api.pageSize = 10;
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const odd = page.locator(`article.match[data-id="${fakeId(103)}"]`);
     expect(await odd.locator('.name').first().innerText()).toBe('<img src=x onerror="window.__xss=1">');
@@ -784,7 +799,7 @@ describe('gallery', () => {
 
   it('has an empty state', async () => {
     api.matches = []; api.running = [];
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await expect.poll(() => page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
     expect(await rowsOf('#matches').count()).toBe(0);
     expect(await page.locator('#more').isHidden()).toBe(true);
@@ -793,7 +808,7 @@ describe('gallery', () => {
 
   it('has an error state that can be retried', async () => {
     api.listError = 'the index is <i>unavailable</i>';
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#state button');
     expect(await page.locator('#state [role="alert"]').innerText()).toBe('Could not load matches. the index is <i>unavailable</i>');
     expect(await page.locator('#state i').count()).toBe(0);
@@ -805,7 +820,7 @@ describe('gallery', () => {
 
   it('fits a phone', async () => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await page.goto(`${api.url}/matches`);
+    await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-gallery-mobile.png'), fullPage: true });

@@ -113,7 +113,7 @@ function finishedRow(m: MatchInfo): HTMLElement {
 async function loadFinished(more = false): Promise<void> {
   const state = $('finished-state');
   try {
-    const page = await listMatches(more ? cursor : null);
+    const page = await listMatches(more ? cursor : null, undefined, true);
     cursor = page.cursor;
     const rows = page.matches.filter((m) => m.status === 'done').map(finishedRow);
     if (more) $('finished').append(...rows); else $('finished').replaceChildren(...rows);

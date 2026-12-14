@@ -74,7 +74,8 @@ export interface MatchInfo {
   commentary: MatchCommentary | null;
 }
 
-/** `GET /api/matches?cursor=`: finished public matches, newest first; `cursor` is null on the last page.
+/** `GET /api/matches?cursor=`: finished public matches, newest first; `cursor` is null on the last page. With
+ *  `scripted=no`, only those every faction of which a model played (the public pages leave tests out so).
  *  `running`: on the first page only, the public matches in progress. */
 export interface GalleryPage { matches: MatchInfo[]; cursor: string | null; running?: MatchInfo[] }
 
