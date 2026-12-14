@@ -6,6 +6,7 @@
 // acting only through the controller. While the cut is paused the explorer is the viewer's own again.
 // A shots file is written by a model: its title and narration go on the page as text, never as HTML.
 // The elements and their styles are made here, so the page itself does not change.
+import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
 import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
@@ -238,7 +239,7 @@ export class DirectorView {
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
 
     // Text from the shots file: as text.
-    if (this.heading.textContent !== s.title) { this.heading.textContent = s.title; this.byline.textContent = s.title ? this.director.file.author : ''; }
+    if (this.heading.textContent !== s.title) { this.heading.textContent = s.title; this.byline.textContent = s.title ? commentaryByline(this.director.file.author) : ''; }
     this.card.hidden = !s.title;
     // A line goes up with its speaker's name, in their colour. Names and lines are a model's text: as text.
     const key = `${s.line ? `${s.line.name}|${s.line.colour}` : ''}|${s.caption}`;
