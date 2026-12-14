@@ -355,7 +355,7 @@ describe('observation', () => {
     const seen = m.spawn(1, foe, 9, 3), hidden = m.spawn(1, foe, 20, 6);
     step(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`^${scout.id} +\\S+ +7 +2 `, 'm'));
+    expect(o.text).toMatch(new RegExp(`^${scout.id} +\\S+ +\\S+ +7 +2 `, 'm'));
     expect(o.data.own).toEqual([expect.objectContaining({ id: scout.id, linked: true, x: 7, y: 2 })]);
     expect(o.data.enemies.map((e) => e.id)).toEqual([seen.id]);
     expect(o.text).not.toMatch(new RegExp(`^${hidden.id} `, 'm'));
@@ -412,7 +412,7 @@ describe('observation', () => {
     step(1);
     const o = see();
     expect(o.data.own).toEqual([]);
-    expect(o.text).toMatch(new RegExp(`unit ${u.id} lost at \\(4,2\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${u.id} \\(\\S+\\) lost at \\(4,2\\)`));
   });
 
   it('a bot flashed in the field by its own side is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
@@ -444,7 +444,7 @@ describe('observation', () => {
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`unit ${mine.id} lost at \\(3,3\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) lost at \\(3,3\\)`));
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });

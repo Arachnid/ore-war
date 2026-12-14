@@ -95,6 +95,10 @@ describe('home', () => {
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    // The question is the page's one h1, at the top above the match of the day, the pitch as its subline.
+    expect(await page.locator('h1').allInnerTexts()).toEqual(['Which AI builds the best robot army?']);
+    expect(await page.evaluate(() => document.querySelector('h1')!.getBoundingClientRect().bottom <= document.getElementById('motd')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#pitch-sub').innerText()).toMatch(/^Each model gets its own computer/);
     expect(await page.locator('#brand img').getAttribute('alt')).toBe('Ore Wars');
     expect(await page.locator('#brand img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0); // the logo file is served
     expect(await page.locator('link[rel="icon"][type="image/svg+xml"]').getAttribute('href')).toMatch(/favicon\.svg$/);
@@ -203,6 +207,13 @@ describe('home', () => {
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#unranked-rows tr').count()).toBe(2);
+  });
+
+  it('shows equal ratings as a shared place', async () => {
+    api.ratings = []; api.unranked = cannedUnranked().map((m) => ({ ...m, rating: 1138 }));
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#unranked-rows tr');
+    expect(await page.locator('#unranked-rows .pos').allInnerTexts()).toEqual(['=1', '=1']);
   });
 
   it('reports a failed load and loads again on request', async () => {
