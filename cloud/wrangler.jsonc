@@ -22,14 +22,16 @@
       { "name": "RUNNER", "class_name": "RunnerContainer" },
       { "name": "DEVBOX", "class_name": "DevBox" },
       { "name": "JOBS", "class_name": "CommentaryJob" },
-      { "name": "STUDIO", "class_name": "Studio" }
+      { "name": "STUDIO", "class_name": "Studio" },
+      { "name": "RENDERER", "class_name": "RendererContainer" }
     ]
   },
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["MatchRoom", "RunnerContainer"] },
     { "tag": "v2", "new_sqlite_classes": ["DevBox"] },
     { "tag": "v3", "new_sqlite_classes": ["CommentaryJob"] },
-    { "tag": "v4", "new_sqlite_classes": ["Studio"] }
+    { "tag": "v4", "new_sqlite_classes": ["Studio"] },
+    { "tag": "v5", "new_sqlite_classes": ["RendererContainer"] }
   ],
 
   // The runner image, built from the repository's Dockerfile with the repository as its build context.
@@ -54,6 +56,16 @@
       "image_build_context": "..",
       "instance_type": "standard-2",
       "max_instances": 8,
+      "rollout_active_grace_period": 5700
+    },
+    {
+      // The render service (src/server/render-service.ts): Chromium draws the viewer in software, frame by frame, so
+      // it gets the most CPU there is. A two-minute cut at 720p30 takes about twenty minutes.
+      "class_name": "RendererContainer",
+      "image": "../Dockerfile.render",
+      "image_build_context": "..",
+      "instance_type": "standard-4",
+      "max_instances": 2,
       "rollout_active_grace_period": 5700
     }
   ],

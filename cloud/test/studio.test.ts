@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { ShotsFile } from '../../src/commentary/shots';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
 import { E, get, info } from './helpers';
+import { rendererName } from '../src/studio';
 
 /** `frames` MPEG-1 layer III frames, 128 kbit/s at 44.1 kHz: 26.1 ms each. */
 function mp3(frames: number): Uint8Array {
@@ -43,6 +44,8 @@ describe('the studio', () => {
     expect(await audioOf(new Response(bytes).body)).toEqual(bytes);
     expect(await audioOf({ audio: 'https://r2.example/a.mp3' }, fetcher)).toEqual(bytes);
     expect(await audioOf({ result: { audio: btoa('\x01\x02\x03') } })).toEqual(bytes);
+    expect(await audioOf({ state: 'Completed', result: { audio: 'https://r2.example/a.mp3' } }, fetcher)).toEqual(bytes);
+    await expect(audioOf({ state: 'Queued', result: {} })).rejects.toThrow(/says Queued/);
     await expect(audioOf({ audio: 'https://r2.example/gone.mp3' }, fetcher)).rejects.toThrow(/HTTP 403/);
     await expect(audioOf({ nothing: 1 })).rejects.toThrow(/no audio/);
   });
@@ -98,9 +101,8 @@ describe('the studio', () => {
 
   it('is started on a cut with lines, not on one without; and without the AI binding it says why', async () => {
     const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id));
-    const quiet = 'studio0000000003', qkey = await matchWith(quiet, { ...FILE, shots: [FILE.shots[1]] });
-    expect(await studio(quiet).start(quiet, qkey)).toEqual({ lines: 0 });
-    expect(await studio(quiet).status()).toBeNull();
+    expect(await studio('studio0000000009').start('studio0000000009', 'replays/none.json')).toEqual({ lines: 0 });
+    expect(await studio('studio0000000009').status()).toBeNull();
 
     const id = 'studio0000000004', key = await matchWith(id);
     expect(await studio(id).start(id, key)).toEqual({ lines: 5 });
@@ -108,5 +110,40 @@ describe('the studio', () => {
     expect((await info(id)).commentary).toMatchObject({ production: 'voicing', voiceUrl: null });
     await runDurableObjectAlarm(studio(id));
     expect(await studio(id).status()).toMatchObject({ state: 'voicing', tries: 1, error: 'line 1 of 5: this Worker has no AI binding' });
+  });
+
+  it('makes the video of a cut with nothing to say, keeps it and serves it, then stops the renderer', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const id = 'studio0000000005', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
+    expect(await studio(id).start(id, key)).toEqual({ lines: 0 });
+    await runDurableObjectAlarm(studio(id));
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":1280,"height":720,"fps":30}`] });
+    expect(await info(id)).toMatchObject({ commentary: { production: 'none', video: 'rendering', videoUrl: null } });
+    expect((await get(`/api/matches/${id}/video`)).status).toBe(404);
+    // Still going: asked again later.
+    await runDurableObjectAlarm(studio(id));
+    expect((await renderer(id).look()).asked.at(-1)).toBe('GET /health');
+    const bytes = Array.from({ length: 1000 }, (_, i) => i % 256);
+    await renderer(id).finish(bytes);
+    await runDurableObjectAlarm(studio(id));
+    expect(await renderer(id).look()).toMatchObject({ halted: 1 });
+    expect(await studio(id).status()).toMatchObject({ state: 'done', video: 'done' });
+    expect(await info(id)).toMatchObject({ commentary: { video: 'done', videoError: null, videoUrl: `/api/matches/${id}/video` } });
+    const whole = await get(`/api/matches/${id}/video`);
+    expect([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), [...new Uint8Array(await whole.arrayBuffer())]]).toEqual([200, 'video/mp4', 'bytes', bytes]);
+    const part = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video?download=1`, { headers: { range: 'bytes=10-19' } }));
+    expect([part.status, part.headers.get('content-range'), part.headers.get('content-disposition'), [...new Uint8Array(await part.arrayBuffer())]])
+      .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-war-${id}.mp4"`, bytes.slice(10, 20)]);
+  });
+
+  it('says why a video failed, and the cut stands', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const id = 'studio0000000006', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
+    await studio(id).start(id, key);
+    await runDurableObjectAlarm(studio(id));
+    await renderer(id).breakIt('Chromium crashed');
+    await runDurableObjectAlarm(studio(id));
+    expect(await info(id)).toMatchObject({ commentary: { shotsUrl: `/api/matches/${id}/shots`, video: 'failed', videoError: 'the video failed: Chromium crashed', videoUrl: null } });
+    expect(await renderer(id).look()).toMatchObject({ halted: 1 });
   });
 });

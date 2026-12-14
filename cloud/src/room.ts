@@ -15,7 +15,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { produce } from './studio';
-import { notesPath, replayPath, shotsPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
+import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
 import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
@@ -77,9 +77,11 @@ export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `repla
 
 /** A commentary as the API gives it, from what is stored of it (the room's meta, or the D1 row). */
 export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null;
-  production?: MatchCommentary['production']; productionError?: string | null; voicePrefix?: string | null }): MatchCommentary {
+  production?: MatchCommentary['production']; productionError?: string | null; voicePrefix?: string | null;
+  video?: MatchCommentary['video']; videoError?: string | null; videoKey?: string | null }): MatchCommentary {
   return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null,
-    ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}) };
+    ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}),
+    ...(c.video !== undefined ? { video: c.video, videoError: c.videoError ?? null, videoUrl: c.videoKey ? videoPath(id) : null } : {}) };
 }
 
 function timeout<T>(promise: Promise<T>, ms: number, what: string): Promise<T> {

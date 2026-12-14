@@ -1,0 +1,47 @@
+// The render service as a Container-backed Durable Object: one per match, named `render:<id>`, booted by the
+// match's studio (studio.ts) once its cut is voiced, destroyed when the video is taken. Its image is
+// Dockerfile.render (Chromium, ffmpeg, a viewer build). It has no internet: it fetches the match's files from the
+// site at http://site.internal, which the handler below answers from the Worker's own API, for those files only.
+import { Container } from '@cloudflare/containers';
+import type { Env } from './env';
+import { RENDER_LIFE_S, type RenderTarget } from './studio';
+import worker from './worker';
+
+export const RENDER_PORT = 8080;
+export const SITE_HOST = 'site.internal';
+
+/** What the render service may fetch: a match, its replay, cut, notes and voiced clips. Nothing else, and only GET. */
+const ALLOWED = /^\/api\/matches\/[a-z0-9]{1,40}(?:\/(?:replay|shots|notes)|\/voice\/s\d{2}-l\d{2}\.mp3)?$/;
+
+export async function siteFetch(request: Request, env: Env): Promise<Response> {
+  const url = new URL(request.url);
+  if (request.method !== 'GET' || !ALLOWED.test(url.pathname)) return new Response('not here', { status: 403 });
+  return worker.fetch(new Request(`https://${SITE_HOST}${url.pathname}`), env);
+}
+
+export class RendererContainer extends Container<Env> implements RenderTarget {
+  defaultPort = RENDER_PORT;
+  enableInternet = false;
+  pingEndpoint = 'health';
+  envVars = { PORT: String(RENDER_PORT), HOST: '0.0.0.0', ORE_WAR_SITE: `http://${SITE_HOST}` };
+
+  constructor(ctx: DurableObjectState<{}>, env: Env) {
+    super(ctx, env, { sleepAfter: RENDER_LIFE_S });
+  }
+
+  async boot(): Promise<void> {
+    await this.schedule(RENDER_LIFE_S, 'deadline');
+    await this.startAndWaitForPorts({ ports: RENDER_PORT, cancellationOptions: { instanceGetTimeoutMS: 120_000, portReadyTimeoutMS: 120_000 } });
+  }
+
+  async halt(): Promise<void> { await this.destroy(); }
+
+  /** Scheduled at boot. */
+  async deadline(): Promise<void> {
+    if (!this.ctx.container?.running) return;
+    console.warn(`renderer ${this.ctx.id}: passed its deadline; destroying it`);
+    await this.destroy();
+  }
+}
+
+RendererContainer.outboundByHost = { [SITE_HOST]: (request, env) => siteFetch(request, env as Env) };

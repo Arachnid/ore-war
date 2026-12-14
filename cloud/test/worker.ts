@@ -36,7 +36,7 @@ export class MatchRoom extends RealRoom {
   constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
 }
 
-export type TestEnv = Omit<Env, 'RUNNER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner> };
+export type TestEnv = Omit<Env, 'RUNNER' | 'RENDERER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner>; RENDERER: DurableObjectNamespace<FakeRenderer> };
 
 type Pushed = { type: 'status' | 'lines' | 'error'; [field: string]: unknown };
 
@@ -153,4 +153,24 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
 function frame(event: RunnerEvent): Uint8Array {
   const { seq, type, ...data } = event;
   return new TextEncoder().encode(`id: ${seq}\nevent: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
+}
+
+/** A stand-in for the render service's Container: it answers /render, /health and /video as the service does, and
+ *  a test says how its render goes (`finish`, `breakIt`) and reads what it was asked (`asked`). */
+export class FakeRenderer extends DurableObject {
+  private state: { booted: number; halted: number; asked: string[]; health: Record<string, unknown>; video: number[] | null } =
+    { booted: 0, halted: 0, asked: [], health: { state: 'idle' }, video: null };
+  async boot(): Promise<void> { this.state.booted++; }
+  async halt(): Promise<void> { this.state.halted++; }
+  async finish(bytes: number[]): Promise<void> { this.state.health = { state: 'done', bytes: bytes.length }; this.state.video = bytes; }
+  async breakIt(error: string): Promise<void> { this.state.health = { state: 'failed', error }; }
+  async look(): Promise<{ booted: number; halted: number; asked: string[] }> { return { booted: this.state.booted, halted: this.state.halted, asked: this.state.asked }; }
+  async fetch(request: Request): Promise<Response> {
+    const path = new URL(request.url).pathname;
+    this.state.asked.push(`${request.method} ${path}${request.method === 'POST' ? ` ${await request.text()}` : ''}`);
+    if (path === '/render') { this.state.health = { state: 'rendering', ms: 0, total: 0 }; return Response.json({ ok: true }, { status: 202 }); }
+    if (path === '/health') return Response.json(this.state.health);
+    if (path === '/video' && this.state.video) return new Response(new Uint8Array(this.state.video), { headers: { 'content-type': 'video/mp4', 'content-length': String(this.state.video.length) } });
+    return Response.json({ error: 'not found' }, { status: 404 });
+  }
 }

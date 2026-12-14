@@ -29,6 +29,10 @@ export interface MatchCommentary {
   productionError?: string | null;
   /** Where a voiced cut's clips are: a line's `audio` is a name under it. Null until voiced. */
   voiceUrl?: string | null;
+  /** The shareable video (MP4) of the cut, made once it is voiced: `none` before that. */
+  video?: 'none' | 'rendering' | 'done' | 'failed';
+  videoError?: string | null;
+  videoUrl?: string | null;
 }
 
 export interface MatchFaction {
@@ -124,6 +128,8 @@ export const notesPath = (id: string): string => `/api/matches/${id}/notes`;
 export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
 /** A voiced cut's clips: `${voicePath(id)}${line.audio}`. */
 export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
+/** A cut's video, once made. */
+export const videoPath = (id: string): string => `/api/matches/${id}/video`;
 /** The watch page playing the match's cut, with its notes when it has them. */
 export const cutPath = (id: string, notes: boolean, voice = false): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}${voice ? `&voice=${encodeURIComponent(voicePath(id))}` : ''}&play=1`;
 

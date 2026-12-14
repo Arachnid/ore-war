@@ -1,0 +1,128 @@
+// The render service: makes the shareable video of a hosted match's cut, one at a time, in its own Container
+// (cloud/src/renderer.ts, image Dockerfile.render: Chromium, ffmpeg and a viewer build). It is told which match;
+// it fetches the replay, the cut, the notes and the voiced lines' clips from the site (through the Worker, at
+// ORE_WAR_SITE, so the Container needs no internet), records the cut frame by frame with `render` and keeps the
+// MP4 until the site takes it.
+//
+//   POST /render {match, width?, height?, fps?}   202; 409 while one is being made
+//   GET  /health                                  {state, ms, total, error?}: idle | rendering | done | failed
+//   GET  /video                                   the MP4, once done
+//
+// Nothing here runs model-written text: the cut is checked as `arena render` checks it, and clip names must be
+// plain file names before they are fetched or written.
+import { createReadStream, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { render, type RenderOptions, type RenderResult } from '../commentary/render';
+import type { ShotsFile } from '../commentary/shots';
+import type { MatchInfo } from './api';
+
+export interface RenderJob { state: 'idle' | 'rendering' | 'done' | 'failed'; match?: string; ms: number; total: number; error?: string; video?: string; bytes?: number }
+export interface RenderServiceOptions {
+  /** The site, as the Container reaches it. */
+  site: string;
+  /** The viewer build to record with. */
+  dist?: string;
+  log?: (line: string) => void;
+  fetcher?: typeof fetch;
+  /** For tests: what records (default `render`). */
+  record?: (o: RenderOptions, log: (line: string) => void) => Promise<RenderResult>;
+}
+export const RENDER_DEFAULTS = { width: 1280, height: 720, fps: 30 } as const;
+const CLIP = /^[\w-]+\.mp3$/, ID = /^[a-z0-9]{1,40}$/;
+
+class Refused extends Error { constructor(readonly status: number, message: string) { super(message); } }
+
+/** Fetch the match's files into `dir`: the replay, the cut, the notes if any, and the voiced lines' clips. */
+export async function fetchCut(site: string, id: string, dir: string, get: typeof fetch = fetch): Promise<{ replay: string; shots: string; notes?: string; voice?: string }> {
+  const fetchOk = async (path: string): Promise<Response> => {
+    const res = await get(`${site}${path}`);
+    if (!res.ok) throw new Error(`${path}: the site answered ${res.status}`);
+    return res;
+  };
+  const info = await (await fetchOk(`/api/matches/${id}`)).json() as MatchInfo;
+  const c = info.commentary;
+  if (!info.replayUrl || !c?.shotsUrl) throw new Refused(409, 'this match has no cut');
+  const replay = join(dir, 'match.replay.gz'), shots = join(dir, 'match.shots.json');
+  writeFileSync(replay, new Uint8Array(await (await fetchOk(info.replayUrl)).arrayBuffer()));
+  const shotsText = await (await fetchOk(c.shotsUrl)).text();
+  writeFileSync(shots, shotsText);
+  const out: { replay: string; shots: string; notes?: string; voice?: string } = { replay, shots };
+  if (c.notesUrl) { out.notes = join(dir, 'match.notes.json'); writeFileSync(out.notes, await (await fetchOk(c.notesUrl)).text()); }
+  const names = new Set<string>();
+  for (const s of (JSON.parse(shotsText) as ShotsFile).shots ?? []) for (const l of s.lines ?? []) if (typeof l.audio === 'string') names.add(l.audio);
+  if (names.size && c.voiceUrl) {
+    out.voice = join(dir, 'voice');
+    mkdirSync(out.voice);
+    for (const name of names) {
+      if (!CLIP.test(name)) throw new Error(`a clip has a name that is not a plain file name: ${name.slice(0, 40)}`);
+      writeFileSync(join(out.voice, name), new Uint8Array(await (await fetchOk(`${c.voiceUrl}${name}`)).arrayBuffer()));
+    }
+  }
+  return out;
+}
+
+export function renderService(o: RenderServiceOptions): { server: http.Server; job: () => RenderJob } {
+  const log = o.log ?? ((l: string) => console.log(l)), record = o.record ?? render;
+  let job: RenderJob = { state: 'idle', ms: 0, total: 0 };
+
+  async function make(id: string, size: { width: number; height: number; fps: number }): Promise<void> {
+    const dir = mkdtempSync(join(tmpdir(), 'render-'));
+    try {
+      const files = await fetchCut(o.site, id, dir, o.fetcher);
+      const out = join(dir, 'cut.webm'), mp4 = join(dir, 'cut.mp4');
+      log(`render ${id}: ${size.width}x${size.height} at ${size.fps} fps${files.voice ? ', with voices' : ''}`);
+      await record({ ...files, out, mp4, ...size, dist: o.dist }, (line) => {
+        const m = /render: ([\d.]+) s of ([\d.]+) s/.exec(line);
+        if (m) { job.ms = Math.round(Number(m[1]) * 1000); job.total = Math.round(Number(m[2]) * 1000); }
+        log(`render ${id}: ${line}`);
+      });
+      job = { ...job, state: 'done', ms: job.total, video: mp4, bytes: statSync(mp4).size };
+      log(`render ${id}: done, ${job.bytes} bytes`);
+    } catch (e) {
+      job = { ...job, state: 'failed', error: ((e as Error).message ?? String(e)).split('\n')[0].slice(0, 300) };
+      log(`render ${id}: failed: ${(e as Error).stack ?? e}`);
+    }
+  }
+
+  const server = http.createServer((req, res) => {
+    const send = (status: number, body: unknown) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(body)); };
+    const path = (req.url ?? '/').split('?')[0];
+    if (path === '/health' && req.method === 'GET') return send(200, { state: job.state, match: job.match, ms: job.ms, total: job.total, ...(job.error ? { error: job.error } : {}), ...(job.bytes ? { bytes: job.bytes } : {}) });
+    if (path === '/video' && req.method === 'GET') {
+      if (job.state !== 'done' || !job.video) return send(404, { error: 'there is no video yet' });
+      res.writeHead(200, { 'content-type': 'video/mp4', 'content-length': String(job.bytes) });
+      createReadStream(job.video).pipe(res);
+      return;
+    }
+    if (path === '/render' && req.method === 'POST') {
+      let raw = '';
+      req.on('data', (c) => { raw += c; if (raw.length > 4096) req.destroy(); });
+      req.on('end', () => {
+        try {
+          if (job.state === 'rendering') throw new Refused(409, 'a video is being made already');
+          let body: { match?: unknown; width?: unknown; height?: unknown; fps?: unknown };
+          try { body = JSON.parse(raw); } catch { throw new Refused(400, 'the body must be JSON'); }
+          if (typeof body.match !== 'string' || !ID.test(body.match)) throw new Refused(400, 'match: must be a match id');
+          const num = (v: unknown, d: number) => (v === undefined ? d : Number.isInteger(v) ? (v as number) : NaN);
+          const size = { width: num(body.width, RENDER_DEFAULTS.width), height: num(body.height, RENDER_DEFAULTS.height), fps: num(body.fps, RENDER_DEFAULTS.fps) };
+          if (Object.values(size).some((v) => !Number.isFinite(v))) throw new Refused(400, 'width, height and fps must be whole numbers');
+          job = { state: 'rendering', match: body.match, ms: 0, total: 0 };
+          void make(body.match, size);
+          send(202, { ok: true });
+        } catch (e) { send(e instanceof Refused ? e.status : 500, { error: (e as Error).message }); }
+      });
+      return;
+    }
+    send(404, { error: 'not found' });
+  });
+  return { server, job: () => job };
+}
+
+export async function main(env: Record<string, string | undefined> = process.env, log: (line: string) => void = console.log): Promise<http.Server> {
+  const { server } = renderService({ site: env.ORE_WAR_SITE ?? 'http://site.internal', dist: env.ORE_WAR_VIEWER_DIST, log });
+  await new Promise<void>((ok) => server.listen(Number(env.PORT ?? 8080), env.HOST ?? '0.0.0.0', ok));
+  log(`render service on port ${(server.address() as { port: number }).port}`);
+  return server;
+}
