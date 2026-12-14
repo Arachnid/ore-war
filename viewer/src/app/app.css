@@ -331,3 +331,7 @@ body.viewer-full { overflow: hidden; }
   .modes button { padding: 6px 10px; }
   #expand { padding: 8px 12px; }
 }
+
+/* a row of buttons that wrap to equal widths on a phone */
+.actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
+.actions .button { flex: 1 1 200px; max-width: 260px; }
