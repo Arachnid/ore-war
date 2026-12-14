@@ -59,7 +59,7 @@ describe('placings at the tick cap', () => {
     expect(m.placings()).toEqual([2, 0, 0]);
   });
 
-  it('survivors level on both are split by the build cost of other factions\' bots their shots destroyed', async () => {
+  it('survivors level on hit points are split first by the build cost of other factions\' bots their shots destroyed', async () => {
     // Test matches 1 and 2 drew 1000 to 1000 although one side had destroyed bots of the other's (Nick, 2026-12-14).
     const m = world(open(20, 10), { rules: { tickCap: 12 } });
     const HUNT = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { fire(seenId(i)); break; } }`;
@@ -77,8 +77,10 @@ describe('placings at the tick cap', () => {
     expect(f0.botValueDestroyed).toBe(victim.cost);
     expect(f1.botValueDestroyed).toBe(0);
     expect(m.placings()).toEqual([0, 1]);
-    // Damage to bases still comes first.
+    // Damage to bases comes after it (Nick, 2026-12-14), and splits survivors level on both.
     f1.baseDamage = 1;
+    expect(m.placings()).toEqual([0, 1]);
+    f1.botValueDestroyed = victim.cost;
     expect(m.placings()).toEqual([1, 0]);
   });
 
