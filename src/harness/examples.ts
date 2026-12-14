@@ -64,14 +64,15 @@ let chopping: i32 = 0; let noChopUntil: i32 = 0;
 function chop(x: i32, y: i32, d: i32): bool {
   const dx = x - posX(), dy = y - posY(), ax = abs(dx), ay = abs(dy);
   if (chopping > CHOP_FOR) { chopping = 0; noChopUntil = now() + CHOP_REST; }
-  if ((ax == ay) | (ax + ay < 6) | (now() < noChopUntil)) return false;
+  const reach = weaponRange();
+  if ((reach == 0) | (ax == ay) | (ax + ay < 6) | (now() < noChopUntil)) return false;
   const sx = ax > ay ? (dx > 0 ? 1 : -1) : 0, sy = ax > ay ? 0 : (dy > 0 ? 1 : -1);
   if (d == sx * sx * (2 - sx) + sy * sy * (1 + sy)) return false;   // the way is already straight on
-  // The first tree on the straight way, with only open ground before it and within the gun's reach (three cells), so
+  // The first tree on the straight way, with only open ground before it and within the gun's reach (weaponRange()), so
   // that the trees already cut need not be walked into. Then open ground again just behind it, or one tree on; ground
   // not yet seen counts, since nobody can see through a tree (and CHOP_FOR ends the try if the belt was thicker).
   let k = 1;
-  while (k < 3 && terrain(posX() + k * sx, posY() + k * sy) == 0) k++;
+  while (k < reach && terrain(posX() + k * sx, posY() + k * sy) == 0) k++;
   if (terrain(posX() + k * sx, posY() + k * sy) != FOREST) return false;
   let thin = false;
   for (let j = k + 1; j <= k + 2; j++) {

@@ -1,5 +1,6 @@
 // The tools an agent has. Every effect an agent can have on a match goes through here,
 // as a simulator command that is also written to the replay.
+import { baseChecks, botChecks } from './lint';
 import { knownBox, knownRows, MAP_KEY } from './observe';
 import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
 import { practiceMap } from './practice';
@@ -217,6 +218,12 @@ export class ToolExecutor {
     return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
   }
 
+  /** Design checks (src/harness/lint.ts) as a paragraph to add to a reply, or ''. */
+  private checks(d: SavedDesign): string {
+    const w = d.parts ? botChecks(d.parts, d.source) : baseChecks(d.source);
+    return w.length ? `\nCheck "${d.name}":\n${w.map((x) => `- ${x}`).join('\n')}` : '';
+  }
+
   /** What is said of a bot design just saved or changed: its name, cost and figures, and who still has the old version. */
   private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
@@ -240,9 +247,9 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin, a.slots);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : ''));
+          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : '') + this.checks(d));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
-          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`), 'png' in look ? look.png : undefined);
+          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`) + this.checks(d), 'png' in look ? look.png : undefined);
         },
       },
       {
@@ -258,7 +265,7 @@ export class ToolExecutor {
           if (!s.ok) return err(`not saved: "${d.name}" is as it was.\n${s.error}`);
           const now = this.lib.designs.get(d.name)!;
           const did = `edited "${d.name}" (${r.count} replacement${r.count === 1 ? '' : 's'}) and saved it`;
-          return ok(now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.${this.installed(now)}`);
+          return ok((now.parts ? `${did}: ${this.summary(now).slice(now.name.length + 4)}` : `${did}.${this.installed(now)}`) + this.checks(now));
         },
       },
       {
@@ -270,7 +277,7 @@ export class ToolExecutor {
           const d = this.lib.designs.get(a.design as string)!;
           if (!r.changed.length) return ok(`"${d.name}" already has those parts: nothing changed.`);
           return ok(`parts of "${d.name}" changed (${r.changed.join(', ')}): cost ${d.cost} ore (was ${r.was}), ${this.summary(d, 'Bots already built keep the parts they were built with.').split(' ore, ').slice(1).join(' ore, ')}` +
-            (r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : ''));
+            (r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '') + this.checks(d));
         },
       },
       {

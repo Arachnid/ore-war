@@ -645,12 +645,17 @@ export class Scene {
     }
     // Turrets: on what they last fired at for a while, kicked back by the shot, then round to the front again.
     const fired = new Map<number, { frame: number; at: { x: number; y: number } }>();
-    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, to] of this.model.frame(f).shots) {
-      // It follows its target while the target lives, and stays on where it was once it is gone.
-      const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
-      if (at) fired.set(from, { frame: f, at });
-    } // and on the tree it shot (one shot a tick, so a bot is in shots or in chops, never both)
-    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) for (const [from, x, y] of this.model.frame(f).chops ?? []) fired.set(from, { frame: f, at: { x: x + 0.5, y: y + 0.5 } });
+    // Frame by frame, so the latest shot wins whether it was at a unit or at a tree (one shot a tick, so a bot is in
+    // shots or in chops of a frame, never both).
+    for (let f = Math.max(0, tick - AIM_HOLD - AIM_RETURN); f <= tick; f++) {
+      const fr = this.model.frame(f);
+      for (const [from, to] of fr.shots) {
+        // It follows its target while the target lives, and stays on where it was once it is gone.
+        const live = this.units.get(to), at = live ? { x: live.box.position.x, y: live.box.position.z } : this.where(to, f);
+        if (at) fired.set(from, { frame: f, at });
+      }
+      for (const [from, x, y] of fr.chops ?? []) fired.set(from, { frame: f, at: { x: x + 0.5, y: y + 0.5 } });
+    }
     for (const [id, s] of this.units) {
       if (!s.turret) continue;
       const front = -s.turn.rotation.y, shot = fired.get(id), age = shot ? time - shot.frame : 0;
