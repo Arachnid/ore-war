@@ -397,5 +397,39 @@ describe('viewer: notes', () => {
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
   });
 
+  it('on a phone, opens with the notes closed and the map in view, and keeps one drawer open at a time', async () => {
+    for (const viewport of [{ width: 390, height: 664 }, { width: 750, height: 342 }]) { // an iPhone 13's stage, upright and on its side
+      await page.setViewportSize(viewport);
+      await open('good.json', '&t=300');
+      expect(await arena('a.notes.status')).toBe('loaded');
+      await frame();
+      expect(await page.locator('#notes').isHidden(), `${viewport.width}`).toBe(true);
+      expect(await arena('a.controller.notes.open')).toBe(false);
+      const notesButton = page.locator('#notes-toggle'), feed = page.locator('#feed-toggle'), radio = page.locator('#radio-toggle');
+      await notesButton.click();
+      await page.locator('#notes').waitFor({ state: 'visible' });
+      await feed.click();
+      await page.locator('#notes').waitFor({ state: 'hidden' });
+      expect(await page.locator('#feed').isVisible()).toBe(true);
+      await page.locator('#agents-toggle').click();
+      await page.locator('#agents').waitFor({ state: 'visible' });
+      await page.locator('#feed').waitFor({ state: 'hidden' });
+      expect(await feed.getAttribute('aria-pressed')).toBe('false');
+      await notesButton.click();
+      await page.locator('#notes').waitFor({ state: 'visible' });
+      expect(await arena('a.controller.agent.open')).toBe(false);
+      await radio.click();
+      await page.locator('#radio').waitFor({ state: 'visible' });
+      expect(await arena('a.controller.notes.open')).toBe(false);
+    }
+    // On a wider screen the notes open with their file, beside the feed, as before.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open('good.json');
+    expect(await page.locator('#notes').isVisible()).toBe(true);
+    await page.locator('#feed-toggle').click();
+    await page.locator('#feed').waitFor({ state: 'visible' });
+    expect(await page.locator('#notes').isVisible()).toBe(true);
+  });
+
   it('logged no errors', () => { expect(errors).toEqual([]); });
 });
