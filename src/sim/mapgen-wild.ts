@@ -45,7 +45,7 @@ const SITE_CLEAR = 4.5;
 /** Most spacingSpread a finished map may have (on foot, trees standing). */
 const MAX_SPACING = 0.15;
 /** Home package for every site: kind, amount, and the walking distance it is placed nearest to. */
-const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6], ['crystal', 150, 8]];
+const HOME: [PlacedDeposit['kind'], number, number][] = [['ore', 1500, 4], ['ore', 800, 6]];
 /** What an outpost (a candidate site no base took) holds, as HOME: crystal lies mostly away from the bases. */
 const OUTPOST: [PlacedDeposit['kind'], number, number][] = [['ore', 900, 4], ['crystal', 600, 6]];
 /** Candidate sites beyond one per faction: at least the first, up to the first plus the second. */
