@@ -971,14 +971,17 @@ describe('gallery', () => {
     expect(first).toMatch(/^Claude Opus 5 5 beat Claude Sonnet 5 5 faultline · 4,312 ticks · /);
     expect(await rowsOf('#matches').first().locator('.result b').innerText()).toBe('Claude Opus 5 5');
     expect(await rowsOf('#matches').first().locator('.result').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    expect(first).toMatch(/red Claude Opus 5 5 1st blue Claude Sonnet 5 5 2nd/);
+    // Each side once: in the result, with its colour, the winner first. No second list of the sides.
+    expect(first.match(/Claude Opus 5 5/g)).toHaveLength(1);
+    expect(await rowsOf('#matches').first().locator('.result .team').count()).toBe(2);
+    expect(await rowsOf('#matches').first().locator('.sides, .place').count()).toBe(0);
     expect(first).not.toContain('$');
     expect(await rowsOf('#matches').first().locator('time').getAttribute('datetime')).toBe('2026-12-13T18:30:00.000Z');
     expect(await rowsOf('#matches').first().locator('a.watch').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    // a draw: both first, and a spend with one faction unpriced
-    expect(await rowsOf('#matches').nth(1).locator('.place').allInnerTexts()).toEqual(['1st=', '1st=']);
-    expect(await rowsOf('#matches').nth(2).locator('.place').allInnerTexts()).toEqual(['2nd=', '4th', '1st', '2nd=']);
-    expect(await rowsOf('#matches').nth(2).locator('.model').allInnerTexts()).toEqual(['Claude Opus 5 5', 'Scripted', 'Claude Sonnet 5 5', 'Scripted']);
+    // A draw; and four sides, the winner first and the rest in their places' order.
+    expect(await rowsOf('#matches').nth(1).locator('.result').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
+    expect(await rowsOf('#matches').nth(2).locator('.result').innerText()).toBe('Claude Sonnet 5 5 beat Claude Opus 5 5, Scripted and Scripted');
+    expect(await rowsOf('#matches').nth(2).locator('.result b').allInnerTexts()).toEqual(['Claude Sonnet 5 5']);
     expect(await page.locator('#state').isHidden()).toBe(true);
     // Starting a match is the admin's: the public pages do not offer it.
     expect(await page.locator('#top a.primary').count()).toBe(0);
@@ -1002,7 +1005,8 @@ describe('gallery', () => {
     // One button a row: the highlights when there is a cut, else the whole match.
     expect(await first.locator('.links a').allInnerTexts()).toEqual(['Highlights']);
     expect(await first.locator('a.cut').getAttribute('class')).toContain('primary');
-    expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
+    // The match's page, which plays the cut: a plain address to share, not the viewer's long one.
+    expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}`);
     expect(await rowsOf('#matches').nth(1).locator('.links a').allInnerTexts()).toEqual(['Full match']);
     // Notes without shots are no cut; nor is a commentary that failed, or one still being written.
     expect(await page.locator('#matches a.cut').count()).toBe(1);
@@ -1056,13 +1060,17 @@ describe('gallery', () => {
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
   });
 
-  it('names a side once when its name only shortens its model\'s', async () => {
-    api.matches[0].factions = api.matches[0].factions.map((f, i) => ({ ...f, name: i ? 'Sonnet' : 'red' }));
+  it('puts the winner first even when the winner is the second side, each in its own colour', async () => {
+    api.matches[0].factions = api.matches[0].factions.map((f, i) => ({ ...f, place: i ? 0 : 1 }));
     await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
-    const sides = rowsOf('#matches').first().locator('.sides li');
-    expect((await sides.nth(1).innerText()).replace(/\s+/g, ' ')).toBe('Claude Sonnet 5 5 2nd');
-    expect((await sides.nth(0).innerText()).replace(/\s+/g, ' ')).toBe('red Claude Opus 5 5 1st');
+    const result = rowsOf('#matches').first().locator('.result');
+    expect(await result.innerText()).toBe('Claude Sonnet 5 5 beat Claude Opus 5 5');
+    expect(await result.locator('b').innerText()).toBe('Claude Sonnet 5 5');
+    // The chips keep the sides' own colours (side 2 first here), as on the map.
+    const colours = await result.locator('.team').evaluateAll((els) => els.map((e) => (e as HTMLElement).style.getPropertyValue('--c')));
+    expect(colours).toHaveLength(2);
+    expect(colours[0]).not.toBe(colours[1]);
   });
 
   it('shows names from the server as text, never as HTML', async () => {
@@ -1070,8 +1078,7 @@ describe('gallery', () => {
     await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     const odd = page.locator(`article.match[data-id="${fakeId(103)}"]`);
-    expect(await odd.locator('.name').first().innerText()).toBe('<img src=x onerror="window.__xss=1">');
-    expect(await odd.locator('.model').first().getAttribute('title')).toBe('<b>bold</b>');
+    expect(await odd.locator('.result .team').last().innerText()).toBe('B>'); // names.ts's label for the model "<b>bold</b>", as text
     expect(await odd.locator('img, b b').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
   });
