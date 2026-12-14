@@ -237,6 +237,17 @@ export interface DevOptions {
   holdAt?: number;
   /** Send the prep status and then nothing until `send()` is called: no timers, so a test decides what has arrived. */
   byHand?: boolean;
+  /** Join late, at this tick: the batches up to it come first with no status among them (and no prep), then the
+   *  status after them, as the hosted stream sends its history to a watcher who joins a match late. */
+  join?: number;
+}
+
+/** The events as a watcher who joins at `tick` is sent them (see DevOptions.join). */
+export function joinedLate(events: readonly RunnerEvent[], tick: number): RunnerEvent[] {
+  let cut = events.findIndex((e) => e.type === 'lines' && e.lines.some((l) => l.k === 'tick' && l.t >= tick));
+  if (cut < 0) cut = events.length;
+  const before = events.slice(0, cut), status = before.filter((e) => e.type === 'status').pop();
+  return [...before.filter((e) => e.type === 'lines'), ...(status ? [status] : []), ...events.slice(cut)];
 }
 
 /** A recorded replay fed batch by batch at a chosen rate: live mode without a server (`?live=<replay-url>&rate=`). */
@@ -253,6 +264,7 @@ export class DevSource extends Source {
     super();
     const rate = opts.rate && opts.rate > 0 ? opts.rate : 50, batch = Math.max(1, Math.floor(opts.batch && opts.batch > 0 ? opts.batch : rate / 10));
     this.events = replayEvents(lines, batch);
+    if (opts.join !== undefined) this.events = joinedLate(this.events, opts.join);
     this.gap = (1000 * batch) / rate;
     this.held = !!opts.byHand;
     this.timer = setTimeout(() => { this.timer = null; this.connection(true); if (opts.byHand) this.emit(this.events[this.next++]); else this.step(); }, 0);
@@ -296,6 +308,9 @@ export class DevSource extends Source {
   close(): void { this.closed = true; if (this.timer !== null) clearTimeout(this.timer); this.timer = null; }
 }
 
+/** The newest tick arrived may trail the runner's own by this many and still be at the live edge. */
+const LIVE_EDGE_TICKS = 30;
+
 /** The part of a re-simulation that a live match needs: somewhere to send what the new lines add. */
 export interface Appendable { append(part: ResimPart): void }
 
@@ -337,9 +352,20 @@ export class LiveSession {
     ctl.setLive(this.state);
   }
 
+  /** Whether the lines arrived so far are history the runner is well past. A late joiner is sent the lines held first
+   *  and the latest status after them (cloud/src/room.ts), so lines before any status are history; so are lines
+   *  that trail well behind the tick the runner last said it had reached. */
+  private catchingUp(): boolean {
+    const m = this.model, s = this.state;
+    if (!m || !m.length) return false;
+    if (s.phase === 'connecting') return true;
+    return s.phase === 'running' && m.tickOf(m.length - 1) + 1 + LIVE_EDGE_TICKS < s.tick;
+  }
+
   private set(change: Partial<LiveState>): void {
     // The controller owns `following`; everything else is as the source says.
     this.state = { ...this.state, ...change };
+    this.state.catchingUp = this.catchingUp();
     if (this.ctl) { const { following: _f, ...rest } = this.state; this.ctl.setLive(rest); this.state = this.ctl.live!; }
     this.hooks.onChange?.(this);
   }
@@ -356,6 +382,7 @@ export class LiveSession {
       this.timeline = new TimelineBuilder(this.model);
       this.feed = new AgentFeed(this.model.replay);
       this.lastAppend = { ms: performance.now() - t0, lines: lines.length };
+      this.state = { ...this.state, catchingUp: this.catchingUp() };
       this.hooks.onReady?.(this);
       this.hooks.onChange?.(this);
       return;
@@ -369,6 +396,7 @@ export class LiveSession {
       this.ctl.useTimeline(this.timeline!.events());
       this.ctl.setLength(this.model.length);
     }
+    if (this.catchingUp() !== !!this.state.catchingUp) { this.set({}); return; } // set() tells onChange
     this.hooks.onChange?.(this);
   }
 

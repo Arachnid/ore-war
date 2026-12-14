@@ -111,7 +111,7 @@ describe('viewer, live', () => {
     expect(seen).toEqual({ frame: 199, state: 'unit', bytes: 65536 });
     await page.evaluate(() => (window as any).__arena.controller.setView(0));
     await until('a.sight.now().sight && a.sight.now().sight.frame === 199 && !a.sight.now().error');
-    expect(await page.locator('#viewnote').innerText()).toMatch(/^As \w+ knew it/);
+    expect(await page.locator('#viewnote').innerText()).toMatch(/^As [\w ]+ knew it/);
     await page.evaluate(() => { const c = (window as any).__arena.controller; c.setView('truth'); c.openInspector(false); });
     mkdirSync(join(root, 'out'), { recursive: true });
     await page.screenshot({ path: join(root, 'out/viewer-live.png') });
@@ -173,6 +173,36 @@ describe('viewer, live', () => {
     expect(await arena('a.controller.state.playing')).toBe(false);
     expect(await arena('a.controller.live.following')).toBe(false);
     expect(errors).toEqual([]);
+  });
+
+  it('joined late: says it is catching up, with Live unlit, waits at the newest tick so far, and is at the live edge once the history is in', async () => {
+    // A watcher joining at tick 200 is sent the match so far first, with no status among it (cloud/src/room.ts).
+    await page.goto(`${url}?live=replay.gz&batch=20&feed=hand&clock=hand&join=200`);
+    await until('a.ready === true');
+    expect(await arena('[a.controller.live.following, a.controller.live.catchingUp]')).toEqual([true, true]);
+    await page.waitForFunction(() => /catching up/.test(document.getElementById('live')!.innerText));
+    expect(await page.locator('#follow').innerText()).toBe('Catching up…');
+    expect(await page.locator('#follow').getAttribute('aria-pressed')).toBe('false');
+    expect(await page.locator('#follow').evaluate((b) => b.classList.contains('on'))).toBe(false);
+    await page.evaluate(() => { const a = (window as any).__arena; a.seen = []; a.controller.onChange((s: any) => a.seen.push(s.tick)); });
+    // More of the history: not played through, but waited at.
+    expect(await send(4)).toBe(4);
+    await arena('a.controller.pass(50)');
+    expect(await arena('[a.model.length, a.controller.state.tick, a.controller.live.catchingUp]')).toEqual([100, 99, true]);
+    // The last of the history, and the status after it: straight to the live edge, Live lit.
+    expect(await send(5)).toBe(5);
+    expect(await arena('[a.model.length, a.controller.live.phase, a.controller.live.catchingUp, a.controller.live.following]')).toEqual([200, 'running', false, true]);
+    expect(await arena('a.controller.state.tick')).toBe(199);
+    expect(new Set(await arena<number[]>('a.seen')).size).toBeLessThan(10); // jumped, never played through
+    await page.waitForFunction(() => /running · tick 200/.test(document.getElementById('live')!.innerText));
+    expect(await page.locator('#follow').innerText()).toBe('Live');
+    expect(await page.locator('#follow').getAttribute('aria-pressed')).toBe('true');
+    // From here on each batch is played through as usual.
+    await send(1);
+    await arena('a.controller.pass(50)');
+    expect(await arena('a.controller.state.tick')).toBeLessThan(219);
+    expect(await playUntil('a.controller.state.tick === 219')).toBe(true);
+    expect(await arena('a.controller.live.catchingUp')).toBe(false);
   });
 
   it('a hosted match: asks the API on the same origin, and falls back to the replay when there is no stream', async () => {

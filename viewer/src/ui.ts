@@ -2,6 +2,7 @@
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
 import { COLOURS } from '../../src/palette';
+import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
 import { paint } from './app/highlight';
 import { TILT_DEFAULT, type Controller } from './controller';
@@ -159,7 +160,7 @@ export class Ui {
     const chips = this.model.standing(tick).map((f, i) => {
       const kills = h('span', { class: 'kills', title: `Enemy bots ${f.name} has shot down, and the ore they had cost: the tiebreak at the tick cap` }, 'kills ', h('b', {}, String(f.kills)), ` · ${f.destroyed} ore`);
       const chip = h('button', { class: 'faction' + (f.alive ? '' : ' out'), style: `--c:${css(f.colour)}`, title: `Go to ${f.name}'s base` },
-        h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), h('span', { class: 'model' }, f.model), kills,
+        h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), kills,
           // The one-line card of a small screen (frame.css) shows this in place of the row of stats.
           h('span', { class: 'brief' }, ...(f.alive ? ['base ', h('b', {}, String(f.baseHp)), ' · bots ', h('b', {}, String(f.bots))] : [f.bots ? `out · bots ${f.bots}` : 'out'])),
           h('span', { class: 'place' }, this.place(i) ?? '')),
@@ -186,6 +187,10 @@ export class Ui {
   }
 
   private name(faction: number | undefined): string { return this.model.factions[faction ?? -1]?.name ?? 'unknown'; }
+  /** A unit as spectators know it: "Claude Opus's base", "Claude Opus's Fighter Kilo". Its id goes in a tooltip. */
+  private who(id: number, faction: number | undefined, kind: string | undefined, design?: string): string {
+    return `${this.name(faction)}'s ${kind === 'base' ? 'base' : this.model.names.get(id) ? this.model.botName(id) : design ?? 'bot'}`;
+  }
 
   private describe(e: ReplayEvent): string | null { return this.model.eventText(e); }
 
@@ -244,21 +249,21 @@ export class Ui {
     const u = this.model.unit(tick, selected);
     if (u) { this.unitPanel(u); return; }
     const k = this.model.known(selected), wreck = this.model.wrecks(tick).find((w) => w.id === selected);
-    const title = h('h2', { style: `--c:${css(this.model.factions[k?.faction ?? -1]?.colour ?? COLOURS.wreck)}` }, h('span', { class: 'swatch' }),
-      wreck ? `Wreck of ${this.name(k?.faction)} ${k?.design ?? ''} #${selected}` : `${this.name(k?.faction)} ${k?.design ?? ''} #${selected}`);
+    const title = h('h2', { style: `--c:${css(this.model.factions[k?.faction ?? -1]?.colour ?? COLOURS.wreck)}`, title: `#${selected}`, 'data-unit': String(selected) }, h('span', { class: 'swatch' }),
+      `${wreck ? 'Wreck of ' : ''}${this.who(selected, k?.faction, k?.kind, k?.design)}`, k?.kind === 'bot' && k.design ? h('small', {}, `“${k.design}”`) : null);
     if (wreck) {
       const died = this.model.events.find((e) => e.type === 'died' && e.id === selected);
       panel.replaceChildren(title, h('dl', {},
         h('dt', {}, 'Position'), h('dd', {}, `${wreck.x}, ${wreck.y}`),
-        h('dt', {}, 'Destroyed'), h('dd', {}, died ? `tick ${this.model.tickOf(died.frame)}` : 'unknown'),
-        h('dt', {}, 'Now'), h('dd', {}, wreck.carriedBy ? `under tow by #${wreck.carriedBy}` : 'lying where it fell')),
+        h('dt', {}, 'Destroyed'), h('dd', {}, died ? `at ${matchClock(this.model.tickOf(died.frame))}` : 'unknown'),
+        h('dt', {}, 'Now'), h('dd', {}, wreck.carriedBy ? `under tow by ${this.model.botName(wreck.carriedBy)}` : 'lying where it fell')),
         h('div', { class: 'hint' }, 'A base that takes in a wreck scraps it for ore, and its agent can read the program and memory it died with. Its former owner is not told.'),
         this.inspectButton() ?? '');
       return;
     }
-    const back = h('button', {}, k ? `Go to tick ${this.model.tickOf(k.lastFrame)}, when it was last on the map` : 'Clear');
+    const back = h('button', {}, k ? `Go to ${matchClock(this.model.tickOf(k.lastFrame))}, when it was last on the map` : 'Clear');
     back.addEventListener('click', () => { if (k) { this.ctl.pause(); this.ctl.goTo(k.lastFrame); } else this.ctl.select(null); });
-    panel.replaceChildren(title, h('div', { class: 'hint' }, 'Not on the map at this tick.'), back);
+    panel.replaceChildren(title, h('div', { class: 'hint' }, 'Not on the map at this moment.'), back);
   }
 
   /** A deposit: how much is left at this tick, of how much it started with, and when it ran out if it has. In a
@@ -300,21 +305,24 @@ export class Ui {
       // only thing worth saying is why a bot is cut off (no antenna, or no base), and the Radio column says that.
       !isBase && !open && h('dt', {}, 'Contact'), !isBase && !open && h('dd', {}, u.linked ? 'linked to its base' : 'out of contact'),
       !isBase && open && !u.linked && h('dt', {}, 'Radio'), !isBase && open && !u.linked && h('dd', {}, this.cutOff(u)),
-      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
+      u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `the wreck of ${this.towed(u.towing)}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
     const lines = this.model.recentLines(u.id, tick, 7).map((l) => h('li', { class: l.kind === 'trap' ? 'mono trap' : 'mono', title: l.text }, h('span', { class: 't' }, String(l.tick)), l.kind === 'trap' ? `stopped: ${l.text}` : l.text));
 
     $('panel').replaceChildren(
-      h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}` }, h('span', { class: 'swatch' }),
-        isBase ? `${this.name(u.faction)} base #${u.id}` : `${this.name(u.faction)} ${u.design} #${u.id}`,
-        h('small', {}, isBase ? `running “${u.program}”` : [u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
+      h('h2', { style: `--c:${css(this.model.factions[u.faction]?.colour ?? 0xffffff)}`, title: `#${u.id}`, 'data-unit': String(u.id) }, h('span', { class: 'swatch' }),
+        this.who(u.id, u.faction, u.kind, u.design),
+        h('small', {}, isBase ? `running “${u.program}”` : [`“${u.design}”`, u.program !== u.design ? `reflashed, now running “${u.program}”` : '', u.firmware !== u.program ? `carries “${u.firmware}” to flash` : ''].filter(Boolean).join('; ')),
         source, this.inspectButton()),
       ...(parts ? [h('div', { class: 'parts' }, parts)] : []),
       h('div', { class: 'cols' },
         h('div', {}, stats),
         h('div', {}, h('h3', {}, 'Log'), lines.length ? h('ul', {}, ...lines) : h('div', { class: 'hint' }, 'Nothing logged lately.'))));
   }
+
+  /** A towed wreck as spectators know it: "Gemini's Fighter Echo". */
+  private towed(id: number): string { const k = this.model.known(id); return this.who(id, k?.faction, k?.kind, k?.design); }
 
   /** Why a bot is cut off from its side: with open radio, only for want of an antenna, or of a base. */
   private cutOff(u: UnitView): string {

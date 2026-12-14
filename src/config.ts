@@ -215,9 +215,11 @@ export const HARNESS = {
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   lastSeenInReport: 20, // other factions' units out of sight listed in a report, at their last known place; the rest are counted
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
-  // the report warns when the base has held at least `ore` ore for `ticks` ticks running: a stockpile left at the end is
-  // worth nothing (match tk8adwqkppibw92b: Opus 5.5 lost with 1,400 ore in store, its factory capped by its program)
-  stockpile: { ore: 500, ticks: 300 },
+  // a linked bot that has not moved for this many ticks shows the tick it stopped in the report's unit table (match
+  // wpeicxwy4iqndl3j: raiders still running an old program sat on one cell for 2,259 ticks)
+  stillInReport: 100,
+  // most shooters listed in the report's table of shots that hit the side
+  hurtInReport: 10,
   idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
   stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
