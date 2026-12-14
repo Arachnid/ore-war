@@ -282,6 +282,12 @@ describe('arena render', () => {
     await fails({ dist: fakeBuild('blank', ''), loadMs: 400 }, /the viewer did not load the replay and the cut within 0\.4 s/);
     await fails({ dist: fakeBuild('stuck', 'window.__cut = { done: false, shot: 0, ms: 0, total: 2000, ready: true }; window.__cutStart = () => {}'), marginMs: 300 },
       /the cut is 2\.0 s long and had not ended 0\.3 s after that/);
+    // Drawn in parts, frame by frame: ffmpeg gives up on what it is given.
+    const stepping = fakeBuild('stepping', 'const c = window.__cut = { done: false, shot: 0, ms: 0, total: 2000, ready: true }; window.__arena = { director: { director: { playing: false }, pass(ms) { c.ms += ms; c.done = c.ms >= c.total; } } }; window.__cutStart = () => { window.__arena.director.director.playing = true; }');
+    const bad = join(dir, 'bad-ffmpeg');
+    writeFileSync(bad, '#!/bin/sh\n[ "$1" = -version ] && exit 0\ncat > /dev/null\necho "no encoder for this" >&2\nexit 1\n', { mode: 0o755 });
+    await fails({ dist: stepping, fps: 10, parts: 2, ffmpeg: bad }, /ffmpeg could not make the video: no encoder for this/);
+    await expect(render({ replay, shots: one, out, fps: 10, parts: 0 })).rejects.toThrow(/--parts must be a whole number from 1 to 16/);
   }, 120_000);
 });
 
