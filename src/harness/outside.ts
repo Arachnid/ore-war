@@ -75,9 +75,10 @@ export class OutsideAgent implements Agent {
   /**
    * A turn outside the match: its debrief once the match is over, or a new player's setup before its first. The
    * game's commands are closed, the agent's own shell and repository are not. `practice`: tools it may call meanwhile (prep's: simulate_match and the rest), up to `limit` calls; spending
-   * them does not end the turn. Ends when the harness is done, at `ms`, or when `stop` aborts. Never throws.
+   * them does not end the turn. Ends when the harness is done, at `ms`, when `stop` aborts, or once it has spent
+   * `tokens` (counted by budgetTokens, where the harness can count). Never throws.
    */
-  async extraTurn(prompt: string, ms: number, stop?: AbortSignal, practice?: { tools: Toolbox; limit: number }): Promise<HarnessTurn & { late: boolean }> {
+  async extraTurn(prompt: string, ms: number, stop?: AbortSignal, practice?: { tools: Toolbox; limit: number }, tokens?: number): Promise<HarnessTurn & { late: boolean }> {
     if (stop?.aborted) return { error: 'stopped before it began', late: false };
     const ctl = new AbortController();
     let late = false;
@@ -85,7 +86,7 @@ export class OutsideAgent implements Agent {
     const onStop = () => ctl.abort('stopped');
     stop?.addEventListener('abort', onStop, { once: true });
     if (practice) this.o.slot.open(practice.tools, practice.limit);
-    try { return { ...(await this.o.harness.turn(prompt, ctl.signal)), late }; }
+    try { return { ...(await this.o.harness.turn(prompt, ctl.signal, tokens)), late }; }
     catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 300), late }; }
     finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); if (practice) this.o.slot.close(); }
   }

@@ -292,9 +292,9 @@ export class Runner {
     const ms = this.o.setupMs ?? HARNESS.devbox.setupMs;
     const P = HARNESS.prep;
     const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
-    const prompt = setupPrompt({ rules, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls });
+    const prompt = setupPrompt({ rules, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens: HARNESS.devbox.extraTokens });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
-    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, HARNESS.devbox.extraTokens);
     this.log(`match ${this.id}: ${f.name}: setup turn ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
     let error = r.error ? this.scrub(r.error).slice(0, 300) : undefined;
     try {
@@ -348,8 +348,8 @@ export class Runner {
       let practice: { tools: ToolExecutor; limit: number } | undefined;
       try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, won.length ? { fallen: won } : {}), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}) });
-      const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice);
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens: HARNESS.devbox.extraTokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}) });
+      const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice, HARNESS.devbox.extraTokens);
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
       // Kept in the replay, after its end, with the prompt first as a wake-up's report is.

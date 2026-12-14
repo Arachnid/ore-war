@@ -137,6 +137,6 @@ describe('a dev box turn stops when the budget runs out', () => {
     const long = await h.turn('long', new AbortController().signal, 5000);
     expect(long.error).toBeUndefined();
     expect(long.usage!.input).toBeGreaterThanOrEqual(5000);
-    expect((long.transcript as unknown[]).at(-1)).toEqual({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the match\'s token budget is spent' }] });
+    expect((long.transcript as unknown[]).at(-1)).toEqual({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
   });
 });

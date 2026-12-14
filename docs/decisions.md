@@ -30,6 +30,10 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **[call]** The game sends the files with the tool's answer (`files`) and `orewar` writes them; the built-in loop ignores them. The fallen base comes from a debrief-only command, `read_fallen_base` (the runner cannot write into a box), named in the debrief prompt.
 - **[call]** "Destroyed by" = factions whose shots hit the base on the tick it fell (`FactionState.fell`, not hashed). A conceded base names nobody, even if hit that tick. Looks and base slots are not in the files: the simulator does not keep them.
 
+## 2026-12-14: the debrief and setup turns have token budgets of their own
+**[Nick]** Give the wrap-up a token cap (200K) and 10 minutes instead of 5. Until now the debrief and the setup turn were limited only by time.
+- **[call]** `HARNESS.devbox.extraTokens` 200,000 for each of the debrief and the setup turn, counted as the match budget is (budgetTokens: uncached prompt plus output) and apart from it; OpenCode's meter watch stops the turn there. Both prompts say the time and the tokens. `debriefMs` 600,000.
+
 ## 2026-12-14: enemies are remembered where last seen
 **[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
 - **[call]** The simulator keeps, per faction, other factions' units as its base or linked bots last saw them (`FactionMemory.enemies`: place, hp, tick). A bot's row goes when the side sees its wreck (wrecks keep the bot's id) or sees it in its own colours (taken over); a base's when its site is in plain view and empty. A bot's last place being in view does not drop it: it is where it was last seen, which is usually at the edge of sight.
