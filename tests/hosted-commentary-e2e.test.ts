@@ -93,6 +93,7 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     await page.locator('#maps input[value="faultline"]').check();
     await page.locator('#tick-cap').fill('300');
     await page.locator('#commentary-on').check();
+    await page.locator('#c-pick').selectOption('__other');
     await page.locator('#c-model').fill('lab/stand-in-commentator');
     await page.locator('#c-max-usd').fill('3');
     await page.screenshot({ path: join(root, 'out/hosted-commentary-form.png'), fullPage: true });

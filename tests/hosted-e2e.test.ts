@@ -134,6 +134,7 @@ async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   await page.waitForSelector('#maps input[name="map"]');
   const red = faction(page, 1);
   await red.locator('[data-f="adapter"]').selectOption('devbox');
+  await red.locator('[data-f="pick"]').selectOption('__other');
   await red.locator('[data-f="model"]').fill(model.name);
   return () => posted;
 }
