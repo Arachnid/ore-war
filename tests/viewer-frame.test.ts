@@ -66,6 +66,21 @@ const state = (p: Page | PwFrame) => p.evaluate(() => {
   return { mode: a.frame.mode, layout: a.frame.layout, cls: document.body.className, playing: a.director?.director.playing ?? null, tick: a.controller.state.tick };
 });
 
+/** Two sides' cards on a small screen: one line each, the first in the top-left corner and the second in the top-right,
+ *  with the middle of the map between them clear. */
+async function corners(page: Page, cards: string, width: number): Promise<void> {
+  const [a, b] = await Promise.all([page.locator(cards).nth(0).boundingBox(), page.locator(cards).nth(1).boundingBox()]);
+  const stage = (await page.locator('#stage').boundingBox())!;
+  for (const box of [a!, b!]) {
+    expect(box.height).toBeLessThan(34); // one line
+    expect(box.y - stage.y).toBeLessThan(12); // at the top of the map
+  }
+  expect(a!.x).toBeLessThan(12);
+  expect(b!.x + b!.width).toBeGreaterThan(width - 12);
+  expect(a!.x + a!.width).toBeLessThan(width / 2);
+  expect(b!.x).toBeGreaterThan(width / 2);
+}
+
 describe('viewer, frame', () => {
   it('has a bar whose name links home, and switches between the cut and the timeline', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1');
@@ -194,12 +209,14 @@ describe('viewer, frame', () => {
     await page.close();
   }, 120_000);
 
-  it('on a phone, puts the score above the map and the quotes, caption and controls under it, with nothing wider than the screen', async () => {
+  it('on a phone, puts a one-line score in the map\'s top corners and the quotes, caption and controls under it, with nothing wider than the screen', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
     await ready(page);
     await page.waitForFunction(() => !document.getElementById('cut-caption')!.hidden, undefined, { timeout: 30_000 });
-    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), ...['cut-caption', 'cut-bar', 'cut-quote', 'cut-score'].map((id) => document.getElementById(id)!.parentElement!.id)])).toEqual([true, 'below', 'below', 'below', 'above']);
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), ...['cut-caption', 'cut-bar', 'cut-quote', 'cut-score'].map((id) => document.getElementById(id)!.parentElement!.id)])).toEqual([true, 'below', 'below', 'below', 'stage']);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    await expect.poll(() => page.locator('#cut-score').isVisible(), SLOW).toBe(true);
+    await corners(page, '#cut-score .side', 390);
     const stage = await page.locator('#stage').boundingBox(), caption = await page.locator('#cut-caption').boundingBox();
     expect(caption!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height - 1);
     // The map keeps its own shape rather than taking the whole height with a dark band under it.
@@ -209,6 +226,19 @@ describe('viewer, frame', () => {
     await page.locator('#modes [data-mode="timeline"]').click();
     expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-score')!.parentElement!.id])).toEqual([false, 'stage', 'stage']);
     await page.close();
+  }, 120_000);
+
+  it('puts the result banner under the faction cards, not over them', async () => {
+    for (const viewport of [{ width: 1280, height: 720 }, { width: 390, height: 844 }, { width: 844, height: 390 }]) {
+      const page = await open('/index.html?replay=/replay.gz&t=99999', viewport);
+      await ready(page);
+      await page.waitForFunction(() => /^Match over: /.test(document.getElementById('banner')!.innerText), undefined, SLOW);
+      const banner = (await page.locator('#banner').boundingBox())!;
+      const cards = await page.locator('#factions .faction').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().bottom));
+      expect(banner.y, `${viewport.width}`).toBeGreaterThanOrEqual(Math.max(...cards));
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
+      await page.close();
+    }
   }, 120_000);
 
   it('on the timeline, the explorer\'s panels are drawers over the map: the unit panel with a unit, Feed and ? on asking', async () => {
@@ -231,6 +261,7 @@ describe('viewer, frame', () => {
       await page.evaluate(() => { const a = (window as any).__arena; a.controller.select(a.model.units(200).find((u: any) => u.kind === 'bot').id); });
       await expect.poll(() => page.locator('#panel').isVisible(), SLOW).toBe(true);
       expect(await page.locator('#minimap').isVisible()).toBe(viewport.width > 700);
+      if (viewport.width <= 700) await corners(page, '#factions .faction', viewport.width);
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(viewport.width);
       await page.screenshot({ path: join(root, `out/viewer-frame-timeline-${viewport.width}.png`) });
       await page.evaluate(() => (window as any).__arena.controller.select(null));
