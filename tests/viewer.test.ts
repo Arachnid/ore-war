@@ -303,11 +303,11 @@ describe('viewer', () => {
     expect(note).toMatch(/As red knew it/);
     await page.screenshot({ path: join(root, 'out/viewer-faction-view.png') });
 
-    // The buttons and the key do the same, and leave the agent panel alone.
-    await page.locator('#views button[data-view="1"]').click();
+    // The view list and the key do the same, and leave the agent panel alone.
+    await page.selectOption('#view', '1');
     expect(await arena(`return a.controller.state.view;`)).toBe(1);
     await settled();
-    expect(await page.locator('#views button.on').innerText()).toMatch(/blue/);
+    expect(await page.locator('#view').evaluate((e: HTMLSelectElement) => e.selectedOptions[0].textContent)).toMatch(/blue/);
     expect(await page.locator('#viewnote').innerText()).toMatch(/As blue knew it/);
     expect((await arena<any>(`return a.scene.drawn();`)).units).not.toEqual(d.units);
     await page.keyboard.press('v');
@@ -318,7 +318,7 @@ describe('viewer', () => {
     await page.waitForFunction(() => (window as any).__arena.controller.state.tick > 330);
     await arena(`a.controller.pause(); a.controller.setSpeed(1);`);
     await settled();
-    await page.locator('#views button[data-view="truth"]').click();
+    await page.selectOption('#view', 'truth');
     await settled();
     d = await arena<any>(`return a.scene.drawn();`);
     expect(d).toMatchObject({ view: 'truth', fog: false, hiddenUnits: [], ghosts: [] });

@@ -50,20 +50,14 @@ export class Ui {
     $('back').addEventListener('click', () => ctl.step(-1));
     $('fwd').addEventListener('click', () => ctl.step(1));
     $('fit').addEventListener('click', () => this.fit());
-    for (const s of SPEEDS) {
-      const b = h('button', { 'data-speed': String(s), title: `${s * 10} ticks a second` }, `${s}×`);
-      b.addEventListener('click', () => ctl.setSpeed(s));
-      $('speeds').append(b);
-    }
-    const views = $('views');
-    const truth = h('button', { 'data-view': 'truth', title: 'Everything, whoever could see it (v steps through the views)' }, 'Truth');
-    truth.addEventListener('click', () => ctl.setView('truth'));
-    views.append(truth);
-    model.factions.forEach((f, i) => {
-      const b = h('button', { 'data-view': String(i), style: `--c:${css(f.colour)}`, title: `The match as ${f.name} knew it: fog over what was off its map, and only what its base and linked bots could see` }, h('i'), f.name);
-      b.addEventListener('click', () => ctl.setView(i));
-      views.append(b);
-    });
+    const speed = $<HTMLSelectElement>('speed');
+    for (const s of SPEEDS) speed.append(h('option', { value: String(s), title: `${s * 10} ticks a second` }, `${s}×`));
+    speed.addEventListener('change', () => { ctl.setSpeed(Number(speed.value)); speed.blur(); });
+    const view = $<HTMLSelectElement>('view');
+    view.append(h('option', { value: 'truth', title: 'Everything, whoever could see it' }, 'Truth'));
+    model.factions.forEach((f, i) => view.append(h('option', { value: String(i), title: `The match as ${f.name} knew it: fog over what was off its map, and only what its base and linked bots could see` }, f.name)));
+    // Blurred once chosen, so that the keys (v, the arrows) go on driving the viewer rather than the list.
+    view.addEventListener('change', () => { ctl.setView(view.value === 'truth' ? 'truth' : Number(view.value)); view.blur(); });
     scene.sight.onUpdate(() => { this.dirty = true; });
     $('source-close').addEventListener('click', () => $<HTMLDialogElement>('source').close());
     window.addEventListener('keydown', (e) => this.key(e));
@@ -86,7 +80,7 @@ export class Ui {
   private key(e: KeyboardEvent): void {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
     const on = (e.target as HTMLElement | null)?.tagName;
-    if (on === 'INPUT' || on === 'TEXTAREA') return;
+    if (on === 'INPUT' || on === 'TEXTAREA' || on === 'SELECT') return;
     const big = e.shiftKey ? 50 : 1;
     if (e.key === ' ') { if (on === 'BUTTON') return; this.ctl.toggle(); }
     else if (e.key === 'ArrowLeft') this.ctl.step(-big);
@@ -111,7 +105,12 @@ export class Ui {
     const s = this.ctl.state, cam = `${s.camera.x},${s.camera.y},${s.camera.zoom},${s.camera.yaw},${s.camera.tilt}`;
     const tickChanged = s.tick !== this.last.tick, selChanged = s.selected !== this.last.selected || s.deposit !== this.last.deposit;
     $('play').textContent = s.playing ? 'Pause' : 'Play';
-    for (const b of $('speeds').children) b.classList.toggle('on', Number((b as HTMLElement).dataset.speed) === s.speed);
+    const speed = $<HTMLSelectElement>('speed');
+    if (speed.value !== String(s.speed)) {
+      // A speed set from elsewhere (a cut, a live match catching up) that the list does not have is added to it.
+      if (![...speed.options].some((o) => o.value === String(s.speed))) speed.append(h('option', { value: String(s.speed) }, `${s.speed}×`));
+      speed.value = String(s.speed);
+    }
     // A match in progress: the model has grown since the last draw.
     const grown = this.model.version !== this.last.version;
     if (grown) $<HTMLInputElement>('scrub').max = String(this.model.length - 1);
@@ -124,7 +123,9 @@ export class Ui {
     }
     const seen = this.scene.sight.now(), sightKey = seen.faction === null ? null : seen.sight ?? seen.faction;
     if (tickChanged || selChanged || s.inspector !== this.last.inspector || (s.deposit !== null && sightKey !== this.last.sight)) this.panel();
-    for (const b of $('views').children) b.classList.toggle('on', (b as HTMLElement).dataset.view === String(s.view));
+    const view = $<HTMLSelectElement>('view');
+    if (view.value !== String(s.view)) view.value = String(s.view);
+    view.style.setProperty('--c', s.view === 'truth' ? 'var(--accent)' : css(this.model.factions[s.view]?.colour ?? 0xffffff));
     this.viewNote(seen);
     if (!tickChanged && selChanged) this.radio();
     if (tickChanged || selChanged || cam !== this.last.cam || sightKey !== this.last.sight) this.minimap(seen);

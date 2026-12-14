@@ -158,7 +158,7 @@ export class Frame {
     toggle(this.radioButton, 'show-radio', [this.feedButton, 'show-feed']);
     toggle(this.helpButton, 'show-help');
     document.getElementById('agents-toggle')?.before(this.feedButton, this.radioButton);
-    document.getElementById('transport')?.append(this.helpButton);
+    (document.getElementById('drawer-toggles') ?? document.getElementById('transport'))?.append(this.helpButton);
     const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
     this.ctl.onChange(chosen);
     chosen();
