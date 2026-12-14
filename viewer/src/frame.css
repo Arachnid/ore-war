@@ -68,6 +68,9 @@ body.stacked #cut-title h1 { font-size: 24px; }
   #modes { margin-left: auto; margin-right: 0; }
   #modes button { padding: 4px 10px; min-height: 42px; }
   #shrink { min-height: 44px; padding: 4px 10px; }
+  /* The speaker alone: a phone's bar has no room for the word. */
+  #mute { min-height: 44px; padding: 4px 10px; }
+  #mute span { display: none; }
 }
 
 /* The small viewer: the map, the caption and nothing to press but the whole of it. */

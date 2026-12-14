@@ -177,10 +177,10 @@ describe('viewer, frame', () => {
     expect(await frame.locator('#mute').isVisible()).toBe(true);
     expect(await frame.locator('#sound').isHidden()).toBe(true);
     expect(await frame.evaluate(() => (window as any).__arena.frame.soundOn)).toBe(true); // as chosen on the small one
-    expect(await frame.locator('#mute').innerText()).toBe('Sound');
+    expect(await frame.locator('#mute').textContent()).toBe('Sound');
     await frame.locator('#mute').click();
     expect(await frame.evaluate(() => [(window as any).__arena.frame.soundOn, (window as any).__arena.sound.enabled, localStorage.getItem('orewar.sound')])).toEqual([false, false, 'off']);
-    expect(await frame.locator('#mute').innerText()).toBe('Muted');
+    expect(await frame.locator('#mute').textContent()).toBe('Muted');
     expect(await frame.locator('#mute').getAttribute('aria-pressed')).toBe('true');
     // Small again: silent; full again: as last chosen.
     await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
