@@ -789,10 +789,11 @@ describe('gallery', () => {
     // The commentary's tagline, as text.
     expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
     expect(await page.locator('#matches .tagline').count()).toBe(1);
-    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Watch the cut', 'Watch']);
+    // One button a row: the highlights when there is a cut, else the whole match.
+    expect(await first.locator('.links a').allInnerTexts()).toEqual(['Highlights']);
     expect(await first.locator('a.cut').getAttribute('class')).toContain('primary');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
-    expect(await first.locator('a.watch').getAttribute('href')).toBe(`/m/${id}`);
+    expect(await rowsOf('#matches').nth(1).locator('.links a').allInnerTexts()).toEqual(['Full match']);
     // Notes without shots are no cut; nor is a commentary that failed, or one still being written.
     expect(await page.locator('#matches a.cut').count()).toBe(1);
     expect(await page.locator('#matches img, #running a.cut').count()).toBe(0);
@@ -808,6 +809,8 @@ describe('gallery', () => {
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').first().locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${fakeId(107)}/poster?v=1`);
     expect(await rowsOf('#matches').nth(1).locator('.thumb img').count()).toBe(0);
+    // Before it has a poster, a match shows its map, never a blank block.
+    await expect.poll(() => rowsOf('#matches').nth(1).locator('.thumb canvas.map').count()).toBe(1);
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#results a');
     expect(await page.locator(`#results a[data-id="${fakeId(107)}"] .thumb`).evaluate((e) => (e as HTMLElement).style.backgroundImage)).toContain(`/api/matches/${fakeId(107)}/poster?v=1`);
@@ -841,6 +844,15 @@ describe('gallery', () => {
     expect(await page.locator('#count').innerText()).toBe('7 matches shown.');
     expect(api.requests.filter((r) => r.includes('/api/matches'))).toEqual(['GET /api/matches?', 'GET /api/matches?cursor=3', 'GET /api/matches?cursor=6']);
     expect(await rowsOf('#running').count()).toBe(1); // still there after paging
+  });
+
+  it('names a side once when its name only shortens its model\'s', async () => {
+    api.matches[0].factions = api.matches[0].factions.map((f, i) => ({ ...f, name: i ? 'Sonnet' : 'red' }));
+    await page.goto(`${api.url}/matches?tests`);
+    await page.waitForSelector('#matches article.match');
+    const sides = rowsOf('#matches').first().locator('.sides li');
+    expect((await sides.nth(1).innerText()).replace(/\s+/g, ' ')).toBe('Claude Sonnet 5 5 2nd');
+    expect((await sides.nth(0).innerText()).replace(/\s+/g, ' ')).toBe('red Claude Opus 5 5 1st');
   });
 
   it('shows names from the server as text, never as HTML', async () => {
