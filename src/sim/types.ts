@@ -151,5 +151,14 @@ export type Command =
   | { t: 'concede'; faction: number };
 export interface CommandResult { ok: boolean; error?: string }
 
-/** What a faction's linked bots' shots at units came to, by design, since its agent last read it (see Match.combat). */
+/** What a faction's linked bots' shots at units came to, by design (see Match.combat). */
 export interface Combat { ordered: number; landed: number; damage: number; range: number; sight: number; charge: number; gone: number }
+/** Shots by one unit of another faction that hit a faction's base or its linked bots (see Match.hurt). `perHit`: the damage of its last hit; `partsDesign`: what it was built as, which the agent is
+ *  shown only if it has studied a wreck built the same way. */
+export interface Hurt { faction: number; hits: number; damage: number; perHit: number; kills: number; partsDesign: number }
+/** A faction's factory, tick by tick (see Match.factory): building, or why not. */
+export interface FactoryTicks { building: number; empty: number; ore: number; crystal: number; blocked: number }
+/** Radio words a faction's base and linked bots heard (see Match.radioHealth): `garbled`
+ *  were two or more words sent on one channel in one tick, heard XORed; `ownTx` of those were in a tick and on a
+ *  channel its own side was sending on. */
+export interface RadioHealth { heard: number; garbled: number; ownTx: number }

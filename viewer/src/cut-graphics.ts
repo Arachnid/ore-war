@@ -48,6 +48,7 @@ export class CutGraphics {
   private lowerKey = '';
   private quoteKey = '';
   private callKey = '';
+  private bannerKey = '';
   private maxHp: number;
 
   /** `unitAt`: where a unit is at a playback time, in cells (the director's own reckoning), or null if never. */
@@ -130,6 +131,10 @@ export class CutGraphics {
       this.callKey = key;
       this.calls.replaceChildren(...s.callouts.map((c) => el('div', 'call', c.text)));
     }
+    // A unit with a banner on show loses its ground tag meanwhile (scene.ts), so it is not named twice. The banners
+    // are hidden in the timeline view (frame.css), and then the tags are back.
+    const banners = s.callouts.length && this.calls.offsetParent !== null ? s.callouts.flatMap((c) => (c.unit !== undefined ? [c.unit] : [])) : [];
+    if (banners.join() !== this.bannerKey) { this.bannerKey = banners.join(); this.scene.bannered = new Set(banners); }
     if (!s.callouts.length) return;
     const origin = this.stage.getBoundingClientRect();
     s.callouts.forEach((c, i) => {
@@ -144,5 +149,5 @@ export class CutGraphics {
     });
   }
 
-  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls]) e.remove(); }
+  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls]) e.remove(); this.scene.bannered = new Set(); }
 }

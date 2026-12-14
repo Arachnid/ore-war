@@ -245,13 +245,14 @@ async function watch(id: string): Promise<void> {
 // A page at /m/<id> (or ?match=<id>) is a hosted match on this origin; ?live=<replay-url>&rate= plays a recorded
 // replay as if it were live (rate: ticks a second; batch: ticks per message; prep: milliseconds of prep phase;
 // hold: stop feeding at that tick until __arena.live.source.resume(); feed=hand: send nothing but the prep status
-// until __arena.live.source.send(batches)). Otherwise ?replay=<url>. ?clock=hand stops playback following the
+// until __arena.live.source.send(batches); join: a watcher joining at that tick, sent the match so far as history
+// first). Otherwise ?replay=<url>. ?clock=hand stops playback following the
 // frames drawn: see Controller.handClock.
 const match = params.get('match') ?? /^\/m\/([^/]+)\/?$/.exec(location.pathname)?.[1] ?? null;
 const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.get(k))) ? Number(params.get(k)) : undefined);
 if (match) void watch(match);
 else if (params.get('live')) {
   say('LIVE · connecting…');
-  DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand' })
+  DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand', join: number('join') })
     .then((source) => follow(source), () => askForFile('That replay could not be fetched.'));
 } else void load(params.get('replay') ?? 'replay.gz');
