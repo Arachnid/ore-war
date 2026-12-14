@@ -175,7 +175,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.waitForURL(`${hosted.url}/m/${id}`);
     await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 60_000 });
     expect(await arena(page, '[a.live, a.model.length]')).toEqual([null, listed.ticks]);
-    await page.evaluate(() => (window as any).__arena.controller.goTo(1499));
+    await page.evaluate((last) => (window as any).__arena.controller.goTo(last), listed.ticks - 1);
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#live').isHidden()).toBe(true);
     await page.screenshot({ path: join(root, 'out/hosted-replay.png') });

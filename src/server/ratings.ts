@@ -88,10 +88,26 @@ export function eligible(factions: { model?: string | null }[], isPublic: boolea
 export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
 }
-/** Whether a match that could count does, now that it is over: it finished with a result, and nobody stopped it
- *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine). */
-export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; places: (number | null)[] | null }): boolean {
-  return m.rateable && m.done && m.stopped !== 'stop-requested' && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+/** Whether a match that could count does, now that it is over: it finished with a result, nobody stopped it
+ *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine), and it is
+ *  not void (see voidReason). */
+export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; void?: string | null; places: (number | null)[] | null }): boolean {
+  return m.rateable && m.done && m.stopped !== 'stop-requested' && m.stopped !== 'harness-failed' && !m.void && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+}
+
+/** A side's harness may fail on this share of its wake-ups before the match is void. */
+export const VOID_SKIPPED_SHARE = 0.25;
+/** Why a match is void, or null when it stands. A match is void when a side was not really in it: its first wake-up
+ *  failed, or more than VOID_SKIPPED_SHARE of them did (the model or its harness could not be used). Such a match has
+ *  no result: it is not rated, and the site shows it as void rather than as a win, loss or draw. */
+export function voidReason(names: string[], wakes: number[], skippedBy: number[], firstFailed: boolean[]): string | null {
+  const why: string[] = [];
+  names.forEach((name, i) => {
+    if (!wakes[i]) return;
+    if (firstFailed[i]) why.push(`${name}'s first wake-up failed`);
+    else if (skippedBy[i] / wakes[i] > VOID_SKIPPED_SHARE) why.push(`${skippedBy[i]} of ${name}'s ${wakes[i]} wake-ups failed`);
+  });
+  return why.length ? `Void: ${why.join('; ')}.` : null;
 }
 
 /** A series as things to rate: one result for each pair whose verdict counts (`rated`: enough games on enough maps,

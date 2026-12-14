@@ -317,6 +317,11 @@ describe('the match of the day', () => {
     expect(matchOfTheDay([m('a', 'failed', null)])).toBeNull();
     expect(matchOfTheDay([])).toBeNull();
   });
+  it('is never a void match', () => {
+    const v = { ...m('v', 'done', '/s'), void: 'Void: x.' } as MatchInfo;
+    expect(matchOfTheDay([v, m('b', 'done', null)])?.id).toBe('b');
+    expect(matchOfTheDay([v])).toBeNull();
+  });
 });
 
 describe('the rating graph', () => {

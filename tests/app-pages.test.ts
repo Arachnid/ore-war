@@ -99,33 +99,29 @@ describe('home', () => {
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
   });
 
-  it('plays the match of the day, muted, over its map: its video, else its cut; the map alone for less motion or no cut', async () => {
+  it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
     const id = fakeId(107);
-    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
-    // A stand-in for the viewer, so that the test says how the cut is going.
-    await page.route(/\/m\/[^/?]+\?/, (r) => r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>cut</title>' }));
+    // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
+    let frames = 0;
+    await page.route(/\/m\/[^/?]+\?frame=small$/, (r) => { frames++; return r.fulfill({ contentType: 'text/html', body: '<!doctype html><title>small</title>' }); });
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#motd-play iframe');
-    const src = (await page.locator('#motd-play iframe').getAttribute('src'))!;
-    expect(src.startsWith(`/m/${id}?shots=`)).toBe(true);
-    expect(src).toContain('&notes=');
-    expect(src).not.toContain('voice=');
-    expect(src.endsWith('&play=1&record=1')).toBe(true);
-    expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/match?id=${id}`);
-    expect(Number(await page.locator('#motd-play').evaluate((e) => getComputedStyle(e).getPropertyValue('--fit')))).toBeCloseTo((await page.locator('#motd-play').evaluate((e) => e.clientWidth)) / 1280, 3);
-    // See-through until the cut is under way; the map is beneath it.
+    expect(await page.locator('#motd-play iframe').getAttribute('src')).toBe(`/m/${id}?frame=small`);
+    // See-through until the viewer says it is ready; the map is beneath it.
     expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
-    const cut = page.frameLocator('#motd-play iframe');
-    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 1200, shot: 0, total: 9000 }; });
+    const small = page.frameLocator('#motd-play iframe').locator('title');
+    await small.evaluate(() => window.parent.postMessage({ oreWar: 'ready', mode: 'commentary', cut: true }, location.origin));
     await expect.poll(() => page.locator('#motd-play').getAttribute('class')).not.toContain('waiting');
-    // A cut that cannot play is taken away, and the map stays.
-    await cut.locator('title').evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: false, ms: 0, shot: 0, total: 0, error: 'no' }; });
-    await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
-    expect(await page.locator('#motd-play > *').count()).toBe(0);
-    expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+    // A cut that has ended starts again.
+    await small.evaluate(() => { (window as unknown as { __cut: unknown }).__cut = { done: true, ms: 9000, shot: 3, total: 9000 }; });
+    await expect.poll(() => frames, { timeout: 10_000 }).toBe(2);
+    expect(await page.locator('#motd-play').getAttribute('class')).toContain('waiting');
+    // A press on it opens the match.
+    await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
+    await page.waitForURL(`${api.url}/m/${id}`);
 
-    api.matches[0].commentary = { ...api.matches[0].commentary, videoUrl: `/api/matches/${id}/video.mp4` };
+    api.matches[0].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 1, error: null, notesUrl: null, shotsUrl: null, videoUrl: `/api/matches/${id}/video.mp4` };
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -135,9 +131,11 @@ describe('home', () => {
     const video = page.locator('#motd-play video');
     expect(await video.getAttribute('src')).toBe(`/api/matches/${id}/video.mp4`);
     expect(await video.evaluate((v) => [(v as HTMLVideoElement).muted, (v as HTMLVideoElement).autoplay, (v as HTMLVideoElement).loop])).toEqual([true, true, true]);
+    expect(await page.locator('#motd-play a.cover').getAttribute('href')).toBe(`/m/${id}`);
     // A video that fails is taken away, and the map stays.
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
+    expect(await page.locator('#motd-pic').isVisible()).toBe(true);
 
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(`${api.url}/`);

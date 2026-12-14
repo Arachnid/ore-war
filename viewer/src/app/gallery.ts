@@ -21,6 +21,7 @@ function card(m: MatchInfo): HTMLElement {
   // The commentary's few words on the match, when it wrote some.
   if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
+  else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   if (date) what.append(h('time', { datetime: date.toISOString() }, whenText.format(date)));
   const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
   if (cut) what.append(h('span', { class: 'status cut', title: `A commentary by ${String(m.commentary!.model)}` }, 'Has a cut'));

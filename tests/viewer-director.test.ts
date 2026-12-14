@@ -238,7 +238,9 @@ describe('viewer, director', () => {
     await settled();
     const total = cutMs(mainCut), at = new Director(mainCut);
     const clock = (ms: number) => `${Math.floor(ms / 60000)}:${String(Math.floor(ms / 1000) % 60).padStart(2, '0')}`;
-    for (const id of ['top', 'transport', 'hud', 'cut-bar', 'cut-title']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    // The Commentary view: the cut alone over the map; the explorer's controls are a switch away (frame.ts).
+    for (const id of ['bar', 'cut-bar', 'cut-title']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
+    for (const id of ['top', 'transport', 'hud']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
     expect(await page.locator('#cut-title').innerText()).toBe(`${TITLE}\nhand`);
     expect(await page.locator('#cut-caption').isVisible()).toBe(false);
     expect(await page.locator('#cut-play').innerText()).toBe('Play');
@@ -278,8 +280,9 @@ describe('viewer, director', () => {
       .toEqual({ tick: 300, view: 1, selected: mover.id, inspector: true, playing: false, zoom: 2 });
     expect(await page.locator('#cut-caption').innerText()).toBe(HOSTILE);
     expect(await page.locator('#cut-where').innerText()).toBe(`shot 2 / 3 · ${clock(at.starts[1])} / ${clock(total)}`);
-    expect(await page.locator('#inspector').isVisible()).toBe(true);
-    expect(await page.locator('#panel').innerText()).toContain(`#${mover.id}`);
+    // The unit is chosen and its inspector open, for the Timeline view; the Commentary view keeps them off the map.
+    expect(await page.locator('#inspector').isVisible()).toBe(false);
+    expect(await page.locator('#panel').textContent()).toContain(`#${mover.id}`);
     await scrubTo(2);
     await frames();
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, camera: c.state.camera })'))
@@ -381,7 +384,8 @@ describe('viewer, director', () => {
     expect(rect).toMatchObject({ x: 10, y: 5 });
     // The map is seen at a tilt, which squeezes its depth: the zoom that fits is the scene's own, a little closer than a flat map's.
     expect(rect.zoom).toBeCloseTo(await arena<number>('a.scene.fitBox(12, 6)'));
-    expect(rect.zoom).toBeGreaterThan(Math.min(size.width / (12 * 32), size.height / (6 * 32)) * 0.9);
+    // (Nearer the screen's edges the tilt costs more: with the map's part of the page as wide as the cut's is, 0.8.)
+    expect(rect.zoom).toBeGreaterThan(Math.min(size.width / (12 * 32), size.height / (6 * 32)) * 0.8);
     // The rectangle's corners are on the page, inside the map's part of it.
     const corners = await arena<{ x: number; y: number }[]>('[a.scene.screenOf(3.5, 1.5), a.scene.screenOf(15.5, 7.5), a.scene.screenOf(3.5, 7.5), a.scene.screenOf(15.5, 1.5)]');
     const box = (await page.locator('#map').boundingBox())!;

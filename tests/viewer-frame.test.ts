@@ -1,0 +1,156 @@
+// How the viewer sits on a page (viewer/src/frame.ts), in a real browser: the bar with the site's name linking
+// home and the Commentary / Timeline switch; a link to a moment opening on the timeline; the small viewer in a
+// page's frame, which asks to be opened, is opened and shrunk by its page, and is sent to a moment; and on a phone,
+// the caption and the cut's controls under the map, with nothing wider than the screen.
+import { existsSync, mkdtempSync, readFileSync, statSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { extname, join, resolve, sep } from 'node:path';
+import { chromium, type Browser, type Frame as PwFrame, type Page } from 'playwright';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { main } from '../src/cli';
+import { replayDigest } from '../src/commentary/digest';
+import type { ShotsFile } from '../src/commentary/shots';
+import { copyViewerDist } from './viewer-build';
+
+const root = join(__dirname, '..');
+let server: http.Server, browser: Browser, url: string;
+const errors: string[] = [];
+const MIME: Record<string, string> = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff' };
+/** A page that holds the small viewer in a frame and notes what it is told, as the match page does. */
+const HOST = `<!doctype html><html><body style="margin:0">
+<iframe id="v" src="/index.html?replay=/replay.gz&shots=/cut.json&frame=small" style="width:640px;height:360px;border:0"></iframe>
+<script>window.__got = []; addEventListener('message', (e) => { if (e.origin === location.origin) window.__got.push(e.data); });
+window.tell = (m) => document.getElementById('v').contentWindow.postMessage(m, location.origin);</script></body></html>`;
+
+beforeAll(async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'arena-frame-')), dist = join(dir, 'dist');
+  expect(await main(['run', join(root, 'examples/scripted.json'), '--out', dir, '--ticks', '400'], () => {})).toBe(0);
+  const replay = readFileSync(join(dir, 'match-1.replay.gz'));
+  const cut: ShotsFile = { version: 1, replay: await replayDigest(replay), author: 'hand', title: '', shots: [
+    { from: 0, to: 99, speed: 20, camera: { fit: 'map' }, narration: 'The bases wake.' },
+    { from: 200, to: 299, speed: 20, camera: { x: 10, y: 8, zoom: 2 }, narration: 'Out to the ore.' },
+  ] };
+  copyViewerDist(dist);
+  server = http.createServer((req, res) => {
+    const path = (req.url ?? '/').split('?')[0];
+    if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
+    if (path === '/cut.json') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(cut)); return; }
+    if (path === '/host.html') { res.writeHead(200, { 'content-type': 'text/html' }); res.end(HOST); return; }
+    const file = resolve(dist, '.' + path);
+    if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
+    res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
+    res.end(readFileSync(file));
+  });
+  await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+  url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  browser = await chromium.launch();
+}, 120_000);
+
+afterAll(async () => { await browser?.close(); server?.close(); });
+
+async function open(path: string, viewport = { width: 1280, height: 720 }): Promise<Page> {
+  const page = await browser.newPage({ viewport });
+  page.on('console', (m) => { if (m.type() === 'error') errors.push(m.text()); });
+  page.on('pageerror', (e) => errors.push(String(e)));
+  await page.goto(url + path);
+  return page;
+}
+/** Wait until the viewer in `p` has settled whether it has a cut. */
+const ready = (p: Page | PwFrame) => p.waitForFunction(() => (window as any).__arena?.director !== undefined && (window as any).__arena?.frame, undefined, { timeout: 60_000 });
+const state = (p: Page | PwFrame) => p.evaluate(() => {
+  const a = (window as any).__arena;
+  return { mode: a.frame.mode, layout: a.frame.layout, cls: document.body.className, playing: a.director?.director.playing ?? null, tick: a.controller.state.tick };
+});
+
+describe('viewer, frame', () => {
+  it('has a bar whose name links home, and switches between the cut and the timeline', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1');
+    await ready(page);
+    expect(await page.locator('#home').getAttribute('href')).toBe('/');
+    expect(await page.locator('#brand').getAttribute('href')).toBe('/');
+    expect(await page.locator('#home').innerText()).toContain('ORE WAR');
+    expect(await page.locator('#shrink').isHidden()).toBe(true); // no page to shrink to
+    expect(await state(page)).toMatchObject({ mode: 'commentary', layout: 'full', playing: true });
+    expect(await page.locator('#transport').isHidden()).toBe(true);
+    expect(await page.locator('#modes [data-mode="commentary"]').getAttribute('aria-pressed')).toBe('true');
+
+    await page.locator('#modes [data-mode="timeline"]').click();
+    expect(await state(page)).toMatchObject({ mode: 'timeline', playing: false });
+    expect(await page.locator('#transport').isVisible()).toBe(true);
+    expect(await page.locator('#cut-caption').isVisible()).toBe(false);
+
+    // Back to the cut from a moment in its second shot: it plays from that shot.
+    await page.evaluate(() => (window as any).__arena.controller.goTo(250));
+    await page.locator('#modes [data-mode="commentary"]').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__arena.director.director.state.shot)).toBe(1);
+    expect(await state(page)).toMatchObject({ mode: 'commentary', playing: true });
+    await page.close();
+  }, 120_000);
+
+  it('opens a link to a moment on the timeline, and a match with no cut on the timeline with Commentary off', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&t=120');
+    await ready(page);
+    expect(await state(page)).toMatchObject({ mode: 'timeline', playing: false, tick: 120 });
+    await page.close();
+    const bare = await open('/index.html?replay=/replay.gz');
+    await ready(bare);
+    expect(await state(bare)).toMatchObject({ mode: 'timeline' });
+    expect(await bare.locator('#modes [data-mode="commentary"]').isDisabled()).toBe(true);
+    await bare.close();
+  }, 120_000);
+
+  it('in a page\'s frame: small, asks to be opened, is opened, sent to a moment and shrunk', async () => {
+    const page = await open('/host.html');
+    const frame = page.frame({ url: /index\.html/ })!;
+    await ready(frame);
+    await expect.poll(() => page.evaluate(() => (window as any).__got.map((m: any) => m.oreWar))).toContain('ready');
+    expect(await state(frame)).toMatchObject({ layout: 'small', mode: 'commentary', playing: true });
+    expect(await frame.locator('#bar').isHidden()).toBe(true);
+    expect(await frame.locator('#small-chip').innerText()).toBe('COMMENTARY');
+
+    await frame.locator('#small-hit').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'expand' });
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'full' }));
+    await expect.poll(() => state(frame).then((s) => s.layout)).toBe('full');
+    expect(await frame.locator('#shrink').isVisible()).toBe(true);
+    expect(await frame.locator('#home').getAttribute('target')).toBe('_top');
+
+    await page.evaluate(() => (window as any).tell({ oreWar: 'goto', tick: 300 }));
+    await expect.poll(() => state(frame)).toMatchObject({ mode: 'timeline', tick: 300, playing: false });
+    await frame.locator('#modes [data-mode="commentary"]').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'mode', mode: 'commentary', cut: true });
+    await page.evaluate(() => (window as any).tell({ oreWar: 'mode', mode: 'timeline' }));
+    await expect.poll(() => state(frame).then((s) => s.mode)).toBe('timeline');
+
+    await frame.locator('#shrink').click();
+    await expect.poll(() => page.evaluate(() => (window as any).__got.at(-1))).toEqual({ oreWar: 'shrink' });
+    await frame.locator('#modes [data-mode="timeline"]').click(); // the key goes to the viewer; with nothing selected, Esc shrinks
+    await frame.evaluate(() => (window as any).__arena.controller.select(null));
+    await page.keyboard.press('Escape');
+    await expect.poll(() => page.evaluate(() => (window as any).__got.filter((m: any) => m.oreWar === 'shrink').length)).toBe(2);
+    // Junk and other shapes are not heard.
+    await page.evaluate(() => { const t = (window as any).tell; t(null); t({ oreWar: 'goto', tick: 'x' }); t({ oreWar: 'layout', layout: 'huge' }); });
+    await page.evaluate(() => (window as any).tell({ oreWar: 'layout', layout: 'small' }));
+    await expect.poll(() => state(frame).then((s) => s.layout)).toBe('small');
+    await page.close();
+  }, 120_000);
+
+  it('on a phone, puts the caption and the cut\'s controls under the map, with nothing wider than the screen', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
+    await ready(page);
+    await page.waitForFunction(() => !document.getElementById('cut-caption')!.hidden, undefined, { timeout: 30_000 });
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id, document.getElementById('cut-bar')!.parentElement!.id])).toEqual([true, 'below', 'below']);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
+    const stage = await page.locator('#stage').boundingBox(), caption = await page.locator('#cut-caption').boundingBox();
+    expect(caption!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height - 1);
+    await page.screenshot({ path: join(root, 'out/viewer-frame-phone.png') });
+    // On the timeline they go back over the map (hidden there).
+    await page.locator('#modes [data-mode="timeline"]').click();
+    expect(await page.evaluate(() => [document.body.classList.contains('stacked'), document.getElementById('cut-caption')!.parentElement!.id])).toEqual([false, 'stage']);
+    await page.close();
+  }, 120_000);
+
+  it('logs no errors', () => { expect(errors).toEqual([]); });
+});

@@ -155,11 +155,15 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     expect(await page.evaluate(() => (window as any).__cut.error)).toBeUndefined();
     expect(await page.locator('#message').isHidden()).toBe(true); // nothing was refused
 
-    // The finished match's own page opens on its cut, waiting on the title card for Play; its notes come with it.
+    // The finished match's own page opens on its cut, playing, in the Commentary view; its notes come with it.
     await page.goto(`${hosted.url}/m/${id}`);
     await page.waitForFunction(() => (window as any).__arena?.controller.notes.file?.notes.length === 2, undefined, { timeout: 90_000 });
-    await page.waitForFunction(() => (window as any).__arena?.director && !document.getElementById('cut-title')!.hidden, undefined, { timeout: 30_000 });
-    expect(await arena(page, '[a.live, a.director.director.playing]')).toEqual([null, false]);
+    await page.waitForFunction(() => (window as any).__arena?.director?.director.playing, undefined, { timeout: 30_000 });
+    expect(await arena(page, '[a.live, a.frame.mode]')).toEqual([null, 'commentary']);
+    // A link to a moment opens there, on the timeline, with the cut a switch away.
+    await page.goto(`${hosted.url}/m/${id}?t=120`);
+    await page.waitForFunction(() => (window as any).__arena?.director, undefined, { timeout: 90_000 });
+    expect(await arena(page, '[a.frame.mode, a.controller.state.tick, a.director.director.playing]')).toEqual(['timeline', 120, false]);
     // With ?cut=0 it is the explorer alone, and the cut is offered.
     await page.goto(`${hosted.url}/m/${id}?cut=0`);
     await page.waitForFunction(() => (window as any).__arena?.controller.notes.file?.notes.length === 2, undefined, { timeout: 90_000 });
