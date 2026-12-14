@@ -364,6 +364,25 @@ describe('the writing tools', () => {
     expect(t.draft.files().notes!.tagline).toBe('Lone raider topples an idle base');
   });
 
+  it('turns down tick numbers and unit ids in what people read, and keeps them where the tools use them', async () => {
+    const t = tools();
+    expect(await refused(t, 'set_summary', { text: `Red won at tick 400.` })).toContain('the summary is for spectators: "tick 400"');
+    expect(await refused(t, 'set_title', { text: `The fall of #${bot}` })).toContain(`the title is for spectators: "#${bot}"`);
+    expect(await refused(t, 'set_tagline', { text: `Unit ${bot} walks east` })).toContain(`"Unit ${bot}" (name the bot, not its id)`);
+    expect(await refused(t, 'add_shot', { ...SHOT, narration: 'By tick 60 they move.' })).toContain('narration is for spectators: "tick 60"');
+    expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: bot, text: `unit ${bot}` }] })).toContain('callouts[0].text is for spectators');
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'x', source: 'wake-up at tick 0' } })).toContain('quote.source is for spectators: "tick 0"');
+    // Ids stay in the fields the tools read: a callout pinned to a unit, a shot following one.
+    expect(await good(t, 'add_shot', { ...SHOT, camera: { follow: bot, zoom: 2 }, narration: 'Six seconds in, they move.', callouts: [{ unit: bot, text: 'Scout Alpha' }] })).toContain('added shot 1');
+  });
+
+  it('gives the commentator the id-to-name table and the spectator rule', () => {
+    const p = commentatorPrompt({ replay, budgets: COMMENTARY_BUDGETS });
+    expect(p).toContain('# Spectator names');
+    expect(p).toMatch(new RegExp(`\\n${bot} = red's (Miner|Fighter|Tug|Scout) [A-Z]\\w+ \\("red's first \\w+"\\), from 0:\\d\\d`));
+    expect(p).toContain('never by tick number');
+  });
+
   it('add_shot checks the shot against the format and against this match', async () => {
     const t = tools();
     await good(t, 'add_note', NOTE);

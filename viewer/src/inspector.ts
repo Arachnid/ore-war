@@ -115,7 +115,8 @@ export class Inspector {
       return;
     }
     const faction = this.model.factions[d.faction]?.name ?? `faction ${d.faction}`;
-    const name = d.kind === 'base' ? 'base' : d.built?.name ?? 'bot';
+    // A bot by its spectator name and its design; the id stays, as the tools and notes use it.
+    const name = d.kind === 'base' ? 'base' : this.model.names.get(d.id) ? `${this.model.botName(d.id)} (${d.built?.name ?? 'bot'})` : d.built?.name ?? 'bot';
     el.title.textContent = `${d.state === 'wreck' ? 'Wreck of ' : ''}${faction} ${name} #${d.id}`;
     el.note.textContent = d.state === 'wreck' ? `Destroyed. The memory and variables it died with.` : `At the end of tick ${d.frame}.`;
     el.program.replaceChildren(...[

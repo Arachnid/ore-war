@@ -49,6 +49,8 @@ export interface WakeLine {
   woken?: string[];
   /** When it asked to be woken next, as it ended the turn (absent in a one-shot match and in replays from before). */
   next?: { every: number; on: string[] };
+  /** When the wake-up was over (ms since 1970): absent in replays from before, and in matches run without a clock. */
+  at?: number;
 }
 /** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
  *  and how it ended. Written after the end line; nothing in it changes the match. */
@@ -69,8 +71,9 @@ export interface MemLine { k: 'mem'; t: number; id: number; data: string; /** mo
 export interface HashLine { k: 'hash'; t: number; h: string }
 /** `ranking`: faction numbers, best first (drawn factions in faction order). `places`: each faction's place, 0 best,
  *  shared by factions that drew; replays written before draws existed lack it. `stopped`: why the match was ended
- *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). */
-export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string }
+ *  at a wake-up before the rules ended it (a re-run stops at `tick` either way). `at`: when the match ended (ms since
+ *  1970), as wake-up lines have it; absent where they lack it. */
+export interface EndLine { k: 'end'; tick: number; ranking: number[]; places?: number[]; stopped?: string; at?: number }
 export type ReplayLine = HeaderLine | DesignLine | StyleLine | CmdLine | WakeLine | TickLine | MemLine | HashLine | EndLine | DebriefLine | SetupLine;
 
 export interface Replay {

@@ -6,6 +6,9 @@ left them at your next match.
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
 - Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
   push it. The match plays the setup at the head of that branch.
+- You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks) and `wake_on` (events that wake you
+  sooner). A match has a token budget for your model calls; each wake-up report says how much is left, and when it
+  is spent your faction plays on by its programs alone. Plan for long stretches with nobody awake.
 - `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your

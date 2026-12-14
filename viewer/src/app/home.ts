@@ -14,21 +14,32 @@ function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement 
   return h('tr', {},
     h('td', { class: 'pos' }, String(i + 1)),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, modelName(String(m.model), players))),
-    h('td', { class: 'num rating' }, String(m.rating), ' ', h('small', {}, `±${m.spread}`)),
+    h('td', { class: 'num rating', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
     h('td', { class: 'num hm' }, String(m.matches)),
   );
 }
 
-/** A model with no rated series yet: its tentative place and line, or dashes for a player that has not played. */
-function unrankedRow(m: ModelRating | null, model: string, i: number, players: Player[]): HTMLElement {
+/** A model with no rated series yet: its tentative place and line. The uncertainty is on its page (and on hover). */
+function unrankedRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
+  const model = String(m.model);
   return h('tr', {},
-    h('td', { class: 'pos' }, m ? String(i + 1) : '–'),
+    h('td', { class: 'pos' }, String(i + 1)),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players))),
-    h('td', { class: 'num rating' }, m ? String(m.rating) : '–', m ? ' ' : '', m ? h('small', {}, `±${m.spread}`) : null),
-    h('td', { class: 'num' }, m ? `${m.wins}-${m.draws}-${m.losses}` : '–'),
-    h('td', { class: 'num hm' }, m ? String(m.matches) : '0'),
+    h('td', { class: 'num rating tentative', title: `±${m.spread}` }, String(m.rating)),
+    h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
+    h('td', { class: 'num hm' }, String(m.matches)),
   );
+}
+
+/** Players that have not played yet, in one line of links rather than a table of dashes. */
+function idleLine(models: string[], players: Player[]): HTMLElement[] {
+  const out: HTMLElement[] = [];
+  models.forEach((model, i) => {
+    if (i) out.push(h('span', {}, i === models.length - 1 ? ' and ' : ', '));
+    out.push(h('a', { href: ROUTES.model(model) }, modelName(model, players)));
+  });
+  return out;
 }
 
 function resultRow(m: MatchInfo): HTMLElement {
@@ -59,15 +70,19 @@ async function standings(): Promise<void> {
     // The players only lend names and fill in those that have not played: without them the ids stand.
     const [page, players] = await Promise.all([listRatings(), publicPlayers().catch((): Player[] => [])]);
     $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, i, players)));
-    table.hidden = note.hidden = page.models.length === 0;
-    box.hidden = page.models.length > 0;
-    if (!page.models.length) box.replaceChildren(h('p', {}, 'No rated series yet.'));
+    const rated = page.models.length > 0, tentative = page.unranked.length > 0;
+    table.hidden = note.hidden = !rated;
+    // While nothing is rated, the tentative table is the standings: no empty box above it.
+    box.hidden = rated || tentative;
+    if (!rated && !tentative) box.replaceChildren(h('p', {}, 'No rated series yet.'));
+    $('unranked-title').textContent = rated ? 'Unranked' : 'Provisional standings';
     const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
-    const idle = players.filter((p) => !listed.has(p.model));
-    $('unranked-rows').replaceChildren(
-      ...page.unranked.map((m, i) => unrankedRow(m, String(m.model), i, players)),
-      ...idle.map((p, i) => unrankedRow(null, p.model, page.unranked.length + i, players)));
-    waiting.hidden = page.unranked.length + idle.length === 0;
+    const idle = players.filter((p) => !listed.has(p.model)).map((p) => p.model);
+    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, i, players)));
+    $('unranked-table').hidden = $('unranked-note').hidden = !tentative;
+    $('idle').hidden = idle.length === 0;
+    $('idle-names').replaceChildren(...idleLine(idle, players));
+    waiting.hidden = !tentative && idle.length === 0;
   } catch (e) { table.hidden = note.hidden = waiting.hidden = true; failed(box, 'the standings', e, () => { void standings(); }); }
 }
 

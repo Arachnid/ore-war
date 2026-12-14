@@ -115,3 +115,21 @@ export function whenNext(at: number, now: number, zone?: string): string {
   if (day(at) === day(now + 86_400_000)) return `tomorrow ${time}`;
   return `${new Intl.DateTimeFormat('en-GB', { timeZone: zone, weekday: 'short', day: 'numeric', month: 'short' }).format(at)} ${time}`;
 }
+
+/**
+ * A match story as short paragraphs: the writer's own, where it left blank lines; otherwise a long block is cut
+ * between sentences into parts of about `size` characters, so "How it happened" is never one wall of text.
+ */
+export function storyParagraphs(text: string, size = 420): string[] {
+  const own = text.split(/\n\s*\n/).map((p) => p.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  if (own.length !== 1 || own[0].length <= size * 1.25) return own;
+  const sentences = own[0].match(/[^.!?]+(?:[.!?]+["'”’)]*|$)\s*/g)?.map((s) => s.trim()).filter(Boolean) ?? [own[0]];
+  const parts = Math.max(1, Math.round(own[0].length / size)), target = own[0].length / parts, out: string[] = [];
+  let cur = '';
+  for (const s of sentences) {
+    if (cur && out.length < parts - 1 && cur.length + s.length / 2 > target) { out.push(cur); cur = ''; }
+    cur = cur ? `${cur} ${s}` : s;
+  }
+  if (cur) out.push(cur);
+  return out;
+}

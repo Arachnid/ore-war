@@ -63,13 +63,18 @@ describe('home', () => {
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#standings-rows tr');
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(rows).toEqual(['1 Claude Opus 5 5 1104 ±212 3-1-0 4', '2 Claude Sonnet 5 5 1010 ±240 1-1-2 4', '3 Scripted 962 ±198 0-0-2 2']);
+    expect(rows).toEqual(['1 Claude Opus 5 5 1104 3-1-0 4', '2 Claude Sonnet 5 5 1010 1-1-2 4', '3 Scripted 962 0-0-2 2']);
+    // The uncertainty is on hover and on the model's page, not in the table.
+    expect(await page.locator('#standings-rows .rating').first().getAttribute('title')).toBe('±212');
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
-    // Below them the models with no rated series yet, by their tentative line, named as players; then players that
-    // have not played.
+    // Below them the models with no rated series yet, by their tentative line, named as players; then, in one line,
+    // players that have not played.
     await page.waitForSelector('#unranked-rows tr');
     const waiting = await page.locator('#unranked-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 ±262 2-0-0 2', '2 Gemini 3.5 Flash 978 ±251 1-2-2 5', '– GPT-6 Luna – – 0']);
+    expect(waiting).toEqual(['1 Kimi K3.1 Pro 1031 2-0-0 2', '2 Gemini 3.5 Flash 978 1-2-2 5']);
+    expect(await page.locator('#unranked-title').innerText()).toBe('Unranked');
+    expect(await page.locator('#idle').innerText()).toBe('Not yet played: GPT-6 Luna.');
+    expect(await page.locator('#idle a').getAttribute('href')).toBe('/models?name=openai%2Fgpt-6-luna');
     expect(await page.locator('#unranked-rows a').first().getAttribute('href')).toBe('/models?name=moonshotai%2Fkimi-k3.1-pro');
     await page.waitForSelector('#results a');
     const onair = page.locator('#onair');
@@ -168,6 +173,16 @@ describe('home', () => {
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
     expect(await page.locator('#motd').isHidden()).toBe(true);
+  });
+
+  it('while nothing is rated, the tentative table is the standings, with no empty box above it', async () => {
+    api.ratings = [];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#unranked-rows tr');
+    expect(await page.locator('#unranked-title').innerText()).toBe('Provisional standings');
+    expect(await page.locator('#standings-state').isHidden()).toBe(true);
+    expect(await page.locator('#standings').isHidden()).toBe(true);
+    expect(await page.locator('#unranked-rows tr').count()).toBe(2);
   });
 
   it('reports a failed load and loads again on request', async () => {
@@ -341,7 +356,7 @@ describe('a match report', () => {
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
-    expect(await page.locator('#summary').innerText()).toBe('Red built fighters early and blue never recovered.');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual(['Red built fighters early and blue never recovered.']);
     expect(await page.locator('#story').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.locator('#notes').isVisible()).toBe(false);
     expect(await page.locator('#analysis-title').innerText()).toBe('Full analysis · 3 moments');
