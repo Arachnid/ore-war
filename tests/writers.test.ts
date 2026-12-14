@@ -48,12 +48,30 @@ describe("the writers' room", () => {
     expect(coldOpen({ ...shots, shots: shots.shots.slice(1) })).toBe(false);
     const p = writersPrompt({ replay, notes, shots, cast });
     expect(p).toContain('0. Jax: caller\n1. Ada: analyst');
-    expect(p).toContain('Shot 1 (the cold open): ticks 470 to 500 at 10 a second, 3.1 s on screen. Close on (5,5).');
-    expect(p).toContain('Shot 2: ticks 0 to 199 at 100 a second, 2.0 s on screen. The whole map.\n    Notes known by now: 1.');
-    expect(p).toContain('Shot 3: ticks 200 to 260 at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen as faction 1 saw it.');
+    expect(p).toContain('Shot 1 (the cold open): ticks 470 to 500 (0:47 to 0:50) at 10 a second, 3.1 s on screen. Close on (5,5).');
+    expect(p).toContain('Shot 2: ticks 0 to 199 (0:00 to 0:19) at 100 a second, 2.0 s on screen. The whole map.\n    Notes known by now: 1.');
+    expect(p).toContain('Shot 3: ticks 200 to 260 (0:20 to 0:26) at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen as faction 1 saw it.');
     expect(p).toContain('Notes known by now: 1, 2.');
     expect(p).toContain('[2] tick 200-260, combat, seen: Blue raid fails');
     expect(p).not.toContain('Red wins at tick 500.'); // the summary gives the result away
+    expect(p).toMatch(/\n\d+ = \w+'s Miner Alpha \("\w+'s first miner"\), from 0:\d\d\n/); // the id-to-name table
+  });
+
+  it('turns down lines that say ticks or unit ids, and follows a unit by its name', () => {
+    const bot = replay.ticks[100].units.find((u) => u[1] === 0)![0];
+    const r = checkScript({ lines: [
+      { shot: 2, speaker: 0, text: 'At tick 150 the miners roll out.', notes: [1] },
+      { shot: 2, speaker: 1, text: `Watch unit ${bot}.`, notes: [1] },
+      { shot: 2, speaker: 1, text: `And ${bot} too.`, notes: [1] },
+      { shot: 2, speaker: 0, text: 'Fifteen seconds in, the miners roll out.', notes: [1] },
+    ] }, shots, notes, cast, new Set([bot]));
+    expect(r.lines[1].map((l) => l.text)).toEqual(['Fifteen seconds in, the miners roll out.']);
+    expect(r.faults).toHaveLength(3);
+    expect(r.faults[0]).toContain('"tick 150" (say match time');
+    expect(r.faults[1]).toContain(`"unit ${bot}" (name the bot, not its id)`);
+    expect(r.faults[2]).toContain(`"${bot}" (that is a unit id`);
+    const follow = { ...shots, shots: [{ ...shots.shots[1], camera: { follow: bot, zoom: 2 } }] };
+    expect(writersPrompt({ replay, notes, shots: follow, cast })).toMatch(new RegExp(`Following unit ${bot} \\((Miner|Fighter|Tug|Scout) [A-Z]\\w+\\)\\.`));
   });
 
   it('keeps the lines that pass and says what is wrong with the rest', () => {
