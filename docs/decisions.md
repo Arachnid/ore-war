@@ -24,6 +24,9 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 - **Games:** the examples cost a little less (raider 205 to 200 ore, fighter 225 to 200). On faultline at 1,000 base hit points the rush ends the foreman at a median tick of 989, rush against rush 1,121, two foremen 2,199, close to before. The rush now beats the foreman 4 to 12.
 - **Revisit if:** crystal turns out to be worth much more than ore, or agents settle on one level. At two ore a crystal, weapon 2 loses 0 to 20 at both sizes and armour 3 loses massed fights to armour 1 20 to 0; then cut the crystal prices of weapon 2 and armour 3 rather than the ore.
 
+## 2026-12-14: practice runs report shots that never went off (test match 3)
+The commentary on test match 3 found Gemini 3.5 Flash's defenders firing from 3 cells with 2-cell guns all match: play drops a shot order that is out of range or has a wall in the way, without a word, so the agent never learnt why its defenders did no damage (two died having dealt none). `simulate_match` now counts such orders by design and says so ("shots ordered that never went off … N defender: out of range"). The sim tells practice through `Match.missed`, a hook that play never sets and that is not part of a snapshot or the state hash, like `drop`. Live wake-up reports are unchanged for now.
+
 ## 2026-12-14: the first wake-up after a setup turn says the match has begun (test match 3)
 Kimi K3.1 Pro's setup turn ran out of time; its first wake-up read like more of the same turn, and it went on preparing (editing designs, practising) instead of playing. That wake-up now opens with: "Your setup turn is over[: its time ran out]. The match has begun, playing your setup at commit X. From now on you are woken every 100 ticks, with the match's budget of N `orewar` commands a wake-up, not prep's." (`OutsideAgent` option `opening`, set by the runner after a setup turn; later wake-ups are unchanged.)
 

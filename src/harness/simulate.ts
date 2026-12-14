@@ -55,6 +55,8 @@ export interface SimFaction {
   baseDamage: number; firstHit: number;
   traps: Record<string, number>; trapSamples: string[]; stopped: string[];
   logs: string[];
+  /** Shots its bots ordered that never went off, by design: out of range, or with a wall in the way. */
+  misfires: Record<string, number>;
 }
 export interface SimReport {
   ticks: number; places: number[]; factions: SimFaction[];
@@ -107,7 +109,7 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const baseIds = m.state.factions.map((f) => f.baseId);
   const factions: SimFaction[] = sides.map((s) => ({
     name: s.name, place: 0, baseHp: 0, eliminatedAt: -1, ore: 0, crystal: 0, built: {}, alive: {}, lost: 0, scrapped: 0, taken: 0, captured: 0,
-    baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [],
+    baseDamage: 0, firstHit: -1, traps: {}, trapSamples: [], stopped: [], logs: [], misfires: {},
   }));
   // The first side's view of the match, kept as a woken match keeps it, and its turn updates at each interval.
   const view = o.viewer === false ? null : new FactionView(o.viewer ?? 0);
@@ -115,6 +117,8 @@ export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimRepo
   const nameOf = (id: number): string => { const u = m.unit(id); return u ? (u.kind === 'base' ? 'base' : m.designs[u.programDesign]?.name ?? '?') : '?'; };
   /** The faction a unit belonged to when it was last seen alive, for attributing a tick's records. */
   const owner = new Map<number, number>();
+  // Test match 3: Gemini's defenders fired from 3 cells with 2-cell guns all match long, and play drops such orders without a word.
+  m.missed = (id, why) => { const u = m.unit(id); if (u) bump(factions[u.faction].misfires, `${nameOf(id)}: ${why === 'range' ? 'out of range' : 'wall in the way'}`); };
 
   while (!m.finished()) {
     for (const l of logs) l.step(m);
@@ -205,6 +209,7 @@ export function describeSimulation(r: SimReport, o: { every?: number; chars?: nu
   out.push(`program trouble (ticks): ${counts(me.traps)}`);
   for (const t of me.trapSamples) out.push(`  ${t}`);
   for (const t of me.stopped) out.push(`  never ran again: ${t}`);
+  if (Object.keys(me.misfires).length) out.push(`shots ordered that never went off (no damage, no energy spent; check the range with weaponRange() and the line of sight): ${counts(me.misfires)}`);
   if (me.logs.length) out.push(`first log lines your bots wrote out of radio contact (these reach no report; the lines of your base and of bots in contact are in the updates below):`, ...me.logs.map((l) => `  ${l}`));
   const u = chooseUpdates(r, o);
   out.push(`--- the match as your wake-up reports would have shown it, one update every ${u.every} ticks${u.every === r.wakeInterval ? '' : ` (a woken agent gets one every ${r.wakeInterval})`} ---`);
