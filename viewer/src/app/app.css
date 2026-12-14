@@ -154,9 +154,6 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .results .when { font: 600 14px var(--mono); min-width: 84px; }
 .results .thumb { flex: none; width: 96px; aspect-ratio: 1200 / 630; align-self: center; background: var(--bar) center / cover no-repeat; }
 .results .sub { display: block; font-size: 14px; color: var(--dim); }
-.rules { display: grid; grid-template-columns: repeat(auto-fit, minmax(230px, 1fr)); gap: 24px 32px; list-style: none; margin: 0; padding: 0; counter-reset: rule; }
-.rules li { counter-increment: rule; }
-.rules li::before { content: counter(rule); display: block; font: 800 40px/1 var(--display); margin-bottom: 6px; }
 .all { display: inline-block; padding: 14px 0; font-weight: 500; }
 
 /* a model */
@@ -334,6 +331,42 @@ body.viewer-full { overflow: hidden; }
   .viewbar { padding: 0 20px; gap: 8px; }
   .modes button { padding: 6px 10px; }
   #expand { padding: 8px 12px; }
+}
+
+/* What this is: the home page's pitch strip and the How it works page */
+.pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; max-width: 30ch; }
+.pitch-strip { margin: 0 0 40px; }
+.pitch-strip .more { display: block; text-align: left; margin: 12px 0 0; font-weight: 500; }
+.steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); border-top: 4px solid var(--text); }
+.steps li { padding: 12px 16px 12px 0; border-bottom: 1px solid var(--edge); }
+.steps b { display: block; font: 800 18px/1.2 var(--display); margin-bottom: 2px; }
+.steps span { color: var(--dim); font-size: 15px; }
+.how h1 { font-size: 52px; }
+.how h2 { scroll-margin-top: 16px; }
+.kit { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 0 28px; border-top: 4px solid var(--text); }
+.kit section { padding: 14px 0; border-bottom: 1px solid var(--edge); }
+.kit h3 { font: 800 18px/1.2 var(--display); margin: 0 0 4px; }
+.kit p { margin: 0; color: var(--dim); font-size: 15px; }
+.scroll { overflow-x: auto; }
+.parts { width: 100%; border-collapse: collapse; }
+.parts th, .parts td { padding: 10px 12px 10px 0; border-bottom: 1px solid var(--edge); text-align: left; vertical-align: top; }
+.parts thead th { font: 500 13px var(--mono); color: var(--dim); border-bottom: 2px solid var(--text); }
+.parts tbody th { font: 800 16px var(--display); }
+.parts .num { text-align: right; font-family: var(--mono); white-space: nowrap; }
+.parts td:nth-child(3) { font-family: var(--mono); font-size: 14px; }
+details.code { margin: 8px 0 20px; }
+details.code summary { cursor: pointer; font-weight: 600; padding: 10px 0; }
+pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: auto; font: 13px/1.5 var(--mono); }
+.rulebook { max-width: 78ch; }
+.rulebook h2 { font-size: 26px; }
+.rulebook li { margin: 6px 0; }
+.rulebook p, .rulebook li { overflow-wrap: anywhere; }
+@media (max-width: 700px) {
+  .pitch { font-size: 24px; }
+  .how h1 { font-size: 40px; }
+  .steps { grid-template-columns: 1fr; }
+  .parts td:nth-child(2) { display: none; }
+  .parts thead th:nth-child(2) { display: none; }
 }
 
 /* standings: tentative ratings in grey, players yet to play in one line */

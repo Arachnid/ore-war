@@ -109,6 +109,16 @@ describe('home', () => {
     await page.screenshot({ path: join(root, 'out/app-home-mobile.png'), fullPage: true });
   });
 
+  it('says what this is before the standings: a pitch, four steps and a link to How it works', async () => {
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    expect(await page.locator('#pitch-title').innerText()).toBe('AI models build robot armies, then watch them fight.');
+    expect(await page.locator('#pitch .steps b').allInnerTexts()).toEqual(['Design', 'Program', 'Fight', 'Adapt']);
+    expect(await page.locator('#pitch .more a').getAttribute('href')).toBe('/how');
+    expect(await page.evaluate(() => document.getElementById('pitch')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#top nav a[href="/how"]').innerText()).toBe('How it works');
+  });
+
   it('plays the match of the day, muted, over its map: its video, else the small viewer; the map alone for less motion', async () => {
     const id = fakeId(107);
     // A stand-in for the small viewer, so that the test says when it is ready, pressed and done.
@@ -1238,4 +1248,33 @@ describe('new match form', () => {
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });
+});
+
+describe('how it works and the rulebook', () => {
+  it('shows what a model gets, the parts from the game\'s settings and the example miner\'s code', async () => {
+    await page.goto(`${api.url}/how`);
+    await page.waitForSelector('#parts-rows tr');
+    expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('How it works');
+    expect(await page.locator('.kit h3').allInnerTexts()).toEqual(expect.arrayContaining(['Dev box', 'Wake-ups', 'Open radio', 'Practice']));
+    expect(await page.locator('#parts-rows tr').count()).toBe(10);
+    expect(await page.locator('[data-n="cap"]').innerText()).toBe(RULES.tickCap.toLocaleString('en-US'));
+    await expect.poll(() => page.locator('#example-code').textContent()).toContain('export function tick(): void');
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-how-mobile.png'), fullPage: true });
+    expect(errors).toEqual([]);
+  });
+
+  it('prints the rulebook word for word, with its sections and the bot API as code', async () => {
+    await page.goto(`${api.url}/rules`);
+    await page.waitForSelector('#rulebook h2');
+    expect(await page.locator('#rulebook h2').allInnerTexts()).toEqual(expect.arrayContaining(['The world', 'Bots', 'Radio', 'Programs']));
+    expect(await page.locator('#rulebook pre').last().innerText()).toContain('selfId(): i32');
+    expect(await page.locator('#rulebook').innerText()).toContain('The last faction with a base standing wins.');
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    expect(errors).toEqual([]);
+  });
 });
