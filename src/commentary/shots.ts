@@ -107,6 +107,15 @@ export function shotStarts(file: ShotsFile): number[] {
   return file.shots.map((s) => { const start = at; at += shotMs(s); return start; });
 }
 /** The length of the whole cut: the title card and every shot. */
+/** The shot that shows a tick: the first one whose stretch holds it, or else the first to start after it, or
+ *  else the last shot. For a viewer that goes back to the cut from a moment of the match. */
+export function shotAtTick(file: ShotsFile, tick: number): number {
+  const holds = file.shots.findIndex((s) => s.from <= tick && tick <= s.to);
+  if (holds >= 0) return holds;
+  let best = -1;
+  file.shots.forEach((s, i) => { if (s.from > tick && (best < 0 || s.from < file.shots[best]!.from)) best = i; });
+  return best >= 0 ? best : Math.max(0, file.shots.length - 1);
+}
 export function cutMs(file: ShotsFile): number { return file.shots.reduce((sum, s) => sum + shotMs(s), titleMs(file)); }
 
 // ---- validation ----

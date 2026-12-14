@@ -159,6 +159,9 @@ export class DirectorView {
     this.voice?.destroy();
   }
 
+  /** Show the cut's moment again, as when the map's part of the page has changed size: the camera's fit depends on it. */
+  refresh(): void { this.applied = { ms: -1, playing: this.applied.playing }; }
+
   /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
    *  or a script sees every stretch of the cut drawn however slowly the machine draws; the next frame shows it. */
   pass(ms: number): void { if (this.director.playing) this.director.advance(ms); }

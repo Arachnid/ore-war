@@ -67,7 +67,7 @@ beforeAll(async () => {
   await new Promise<void>((ok) => files.listen(0, '127.0.0.1', ok));
   notesUrl = `http://127.0.0.1:${(files.address() as AddressInfo).port}/`;
   browser = await chromium.launch();
-  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+  page = await browser.newPage({ viewport: { width: 1280, height: 860 } }); // 800 of map and panels under the viewer's bar
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
 }, 120_000);

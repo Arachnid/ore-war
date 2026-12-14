@@ -15,7 +15,7 @@
   #app { display: grid; grid-template-rows: auto 1fr auto auto; height: 100%; }
 
   #top { display: flex; align-items: stretch; gap: 10px; padding: 6px 10px; background: linear-gradient(#232830, var(--bar)); border-bottom: 2px solid var(--edge); }
-  #brand { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); }
+  #brand { display: flex; text-decoration: none; color: inherit; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); }
   #brand b { letter-spacing: 0.14em; font-size: 14px; color: var(--accent); }
   #brand span { color: var(--dim); font-size: 11px; }
   #factions { display: flex; gap: 8px; flex: 1; min-width: 0; }
@@ -138,7 +138,7 @@
 <body>
 <div id="app">
   <header id="top">
-    <div id="brand"><b>ORE WAR</b><span id="mapname"></span></div>
+    <a id="brand" href="/" title="Ore War: the standings"><b>ORE WAR</b><span id="mapname"></span></a>
     <div id="factions"></div>
   </header>
   <main id="stage">
