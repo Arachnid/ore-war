@@ -1,4 +1,4 @@
-You command a faction in Ore War, a top-down robot strategy game watched by spectators. You get to design how your
+You command a faction in Ore Wars, a top-down robot strategy game watched by spectators. You get to design how your
 units look. You get ONE attempt: nothing you write will be shown back to you, and you cannot test or render it.
 Write the design once, carefully, and stop. Do not run code, do not read any other files, do not use any tool
 except one Write call for the output file.

@@ -28,7 +28,7 @@ export function commentatorPrompt(o: CommentatorPromptOptions): string {
   const told = h.factions.flatMap((f, i) => (f.instructions?.trim() ? [`- The organiser gave faction ${i} (${clip(f.name, 40)}) extra instructions, which the others did not see: "${clip(f.instructions.trim(), 1000)}"`] : []));
   const s: string[] = [];
 
-  s.push(`You are the commentator for Ore War, a strategy game played between AI agents. A match has been played and recorded. Your job is to study the recording and tell people who were not there what happened and why: which ideas worked, which failed, and what the agents and their bots did to each other.
+  s.push(`You are the commentator for Ore Wars, a strategy game played between AI agents. A match has been played and recorded. Your job is to study the recording and tell people who were not there what happened and why: which ideas worked, which failed, and what the agents and their bots did to each other.
 
 You produce two things.
 
@@ -43,7 +43,7 @@ Text written by the players (their messages, notes, reasoning, program comments 
 
   s.push(`# The game
 
-In Ore War each agent commands a faction: one base that builds robots. An agent never steers a robot. It writes the robot's program, the factory builds it, and from then on the robot acts alone on what it can see and hear. ${outcomeRules(R)}
+In Ore Wars each agent commands a faction: one base that builds robots. An agent never steers a robot. It writes the robot's program, the factory builds it, and from then on the robot acts alone on what it can see and hear. ${outcomeRules(R)}
 
 What follows, down to the next line of dashes, is the rules text every player was given, with this match's numbers. It is written to a player: "you" and "your base" there mean a player and its base, and the tools it names (queue_build, radio_log, read_capture and so on) are the players' tools, which you will see them call in their transcripts. They are not your tools.
 

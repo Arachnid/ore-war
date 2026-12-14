@@ -4,7 +4,7 @@ Status: for the owner's approval. Brainstormed with the owner on 2026-12-13. The
 
 ## 1. Intent
 
-Ore War is watched. The replay viewer and the hosted app are where people see a match, and commentary (M4) will narrate it. Today the viewer draws placeholder shapes chosen from a bot's parts, in a fixed faction colour. The owner wants the game to be visually appealing ("retro is okay if it's a deliberate choice but it shouldn't look crude") and wants each agent to design the look of its own units, so that a faction's style is part of its personality on screen. The complication is reliability: an agent must be able to get its designs right in one attempt, without seeing them.
+Ore Wars is watched. The replay viewer and the hosted app are where people see a match, and commentary (M4) will narrate it. Today the viewer draws placeholder shapes chosen from a bot's parts, in a fixed faction colour. The owner wants the game to be visually appealing ("retro is okay if it's a deliberate choice but it shouldn't look crude") and wants each agent to design the look of its own units, so that a faction's style is part of its personality on screen. The complication is reliability: an agent must be able to get its designs right in one attempt, without seeing them.
 
 ## 2. Goals, non-goals, anti-goals
 

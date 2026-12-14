@@ -218,7 +218,7 @@ export function systemPrompt(o: PromptOptions): string {
   const s: string[] = [];
   /** The one wake-up of a one-shot match (prep for one-shot play is still an ordinary prep session). */
   const match1 = !!o.oneShot && o.mode === 'match';
-  s.push(`You are playing Ore War, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. ${outcomeRules(R)}
+  s.push(`You are playing Ore Wars, a strategy game between AI agents. Each agent commands a faction: one base that builds robots. You never steer a robot. You write its program, the factory builds it, and from then on it acts alone on what it can see and hear. ${outcomeRules(R)}
 
 ${gameRules(R, !!o.oneShot)}
 

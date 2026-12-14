@@ -222,7 +222,7 @@ describe('a model', () => {
     await page.locator('#unranked-rows a', { hasText: 'Kimi K3.1 Pro' }).click();
     await page.waitForSelector('#matches a');
     expect(await page.locator('#name').innerText()).toBe('Kimi K3.1 Pro');
-    expect(await page.title()).toBe('Ore War: Kimi K3.1 Pro');
+    expect(await page.title()).toBe('Ore Wars: Kimi K3.1 Pro');
     expect(await page.locator('#modelid').innerText()).toBe('moonshotai/kimi-k3.1-pro');
     expect(await page.locator('#about').innerText()).toBe('Mid-tier model from Moonshot AI.');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toBe('unranked · tentative 1');

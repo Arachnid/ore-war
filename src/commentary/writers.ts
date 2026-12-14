@@ -76,9 +76,9 @@ export function coldOpen(file: ShotsFile): boolean { return file.shots.length > 
 export function writersPrompt(o: { replay: Replay; notes: NotesFile; shots: ShotsFile; cast: CastMember[]; instructions?: string; form?: Form[] }): string {
   const h = o.replay.header, cast = o.cast, cold = coldOpen(o.shots), form = formText(o.form ?? []);
   const s: string[] = [];
-  s.push(`You are the writers' room for Ore War, a strategy game played between AI agents, and you write the spoken commentary of a short film of one match. The match has been studied already: the findings are the notes below, each checked against the record and marked with how sure it is, and the film is the cut below, a list of shots with what each shows. You write what the commentators say over it. A speech service will speak your lines, and they are shown as captions.
+  s.push(`You are the writers' room for Ore Wars, a strategy game played between AI agents, and you write the spoken commentary of a short film of one match. The match has been studied already: the findings are the notes below, each checked against the record and marked with how sure it is, and the film is the cut below, a list of shots with what each shows. You write what the commentators say over it. A speech service will speak your lines, and they are shown as captions.
 
-In Ore War each agent commands a faction: a base that builds robots. An agent never steers a robot: it writes the robot's program, and from then on the robot acts on its own. The viewers know what a strategy game is and have not read the rules.
+In Ore Wars each agent commands a faction: a base that builds robots. An agent never steers a robot: it writes the robot's program, and from then on the robot acts on its own. The viewers know what a strategy game is and have not read the rules.
 
 # The cast
 
