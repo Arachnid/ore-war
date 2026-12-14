@@ -161,7 +161,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // otherwise say "program: none" (8 of 10 sides in the matches of 2026-12-14 installed it again, and one wrote
         // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}) });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}),
+          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd) });
         let record: WakeRecord;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
@@ -172,7 +173,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         const fi = side.view.faction;
         wakes[fi]++;
         schedules[fi].woke(tick, side.tools.wakePlan);
-        if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); } // what it was shown is shown again next time
+        if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); side.view.failed.push(tick); } // what it was shown is shown again next time
+        else side.view.failed = [];
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
