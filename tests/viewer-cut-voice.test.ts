@@ -86,9 +86,14 @@ describe('voices in the browser', () => {
   it('plays each line as the cut reaches it, pauses and follows a seek, and is quiet between lines', async () => {
     const page = await open('&voice=/clips/');
     expect(await page.textContent('#mute')).toBe('Sound');
+    // A page around the viewer's frame can unlock the voices from its own press.
+    expect(await page.evaluate(() => typeof (window as any).oreWarPress)).toBe('function');
     // Every clip is asked for ahead, from the folder given.
     expect(await page.evaluate(() => (window as any).__clips.map((c: { src: string }) => c.src))).toEqual(['/clips/s01-l01.mp3', '/clips/s01-l02.mp3', '/clips/s03-l01.mp3']);
     await page.click('#cut-play');
+    // The press unlocks every clip: each is played once, silently, and stopped (as Safari asks).
+    expect(await log(page)).toEqual(['play s01-l01.mp3 at 0.00 muted', 'play s01-l02.mp3 at 0.00 muted', 'play s03-l01.mp3 at 0.00 muted', 'pause s01-l01.mp3', 'pause s01-l02.mp3', 'pause s03-l01.mp3']);
+    await page.evaluate(() => { (window as any).__log.length = 0; });
     await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 500);
     expect(await log(page)).toEqual(['play s01-l01.mp3 at 0.50']);
     // Paused with the cut, and on again from where the cut is; then kept in step as the cut moves on.
@@ -133,6 +138,7 @@ describe('voices in the browser', () => {
   it('says when the browser refuses sound, and a press on Mute brings it', async () => {
     const page = await open('&voice=/clips/&refuse=1');
     await page.click('#cut-play');
+    await page.evaluate(() => { (window as any).__log.length = 0; }); // the press's unlocking, refused too
     await pass(page, titleMs(cut) + LINE_TIMING.leadMs + 200);
     await page.waitForFunction(() => document.getElementById('mute')!.textContent === 'Press for sound');
     await pass(page, 100);

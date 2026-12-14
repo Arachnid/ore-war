@@ -81,6 +81,7 @@ export class Frame {
   /** Whether sound is heard now. The small viewer starts silent; full screen, as the listener last chose. */
   soundOn = false;
   private shownPlaying: boolean | null = null;
+  private blockedAtPress: boolean | null = null;
   private shownSound: string | null = null;
   private chip = el('span', { id: 'small-chip' });
   private below = el('div', { id: 'below' });
@@ -166,10 +167,11 @@ export class Frame {
       if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null) this.post({ oreWar: 'shrink' });
     });
     this.stacked?.addEventListener?.('change', () => this.place());
-    // A browser lets a page make sound only after a press on it: at the first, try again whatever it held back.
-    const first = () => { this.applySound(); removeEventListener('pointerdown', first, true); removeEventListener('keydown', first, true); };
-    addEventListener('pointerdown', first, true);
-    addEventListener('keydown', first, true);
+    // Whether the sound was held back as the press began: the voices take any press to unlock themselves (cut-voice.ts),
+    // before the press reaches Mute, which should then let the sound be heard, not silence it.
+    const press = () => { this.blockedAtPress = this.soundOn && !!this.director?.voice?.isBlocked; };
+    window.addEventListener('pointerdown', press, true);
+    window.addEventListener('keydown', press, true);
     scene.onFrame(() => this.showControls());
     this.setLayout(this.layout);
     this.setMode('timeline', false);
@@ -179,7 +181,9 @@ export class Frame {
    *  unless `start` says Timeline (a link to a moment of the match). `autoplay`: the cut plays at once. */
   attach(director: DirectorView | null, autoplay: boolean, start: Mode = 'commentary'): void {
     this.director = director;
-    this.applySound();
+    this.applySound(); // small: silent, and so the browser lets the voices start; full: as the listener chose
+    // A page around this frame calls this while handling a press (Full screen), so the voices may sound.
+    (window as Window & { oreWarPress?: () => void }).oreWarPress = () => this.director?.voice?.unlock();
     this.commentary.disabled = !director;
     this.commentary.title = director ? 'The commentator\'s cut of the match' : 'This match has no commentary';
     if (director && start === 'commentary') {
@@ -230,8 +234,10 @@ export class Frame {
 
   /** Sound on or off, by the listener: kept for their next visit, full screen or small. */
   toggleSound(): void {
-    const blocked = this.soundOn && !!this.director?.voice?.isBlocked;
-    if (!blocked) this.soundOn = !this.soundOn; // a press on a sound the browser held back lets it be heard
+    const blocked = this.blockedAtPress ?? (this.soundOn && !!this.director?.voice?.isBlocked);
+    this.blockedAtPress = null;
+    if (blocked) this.director?.voice?.unlock(); // a press on a sound the browser held back lets it be heard
+    else this.soundOn = !this.soundOn;
     this.store?.setItem(SOUND_KEY, this.soundOn ? 'on' : 'off');
     this.applySound();
   }
