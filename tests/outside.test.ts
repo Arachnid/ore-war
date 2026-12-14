@@ -3,7 +3,9 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { debriefPrompt, setupPrompt } from '../src/devbox/debrief';
+import { debriefPrompt, setupPrompt, setupUnstyledPrompt, unstyled } from '../src/devbox/debrief';
+import { starterSetup } from '../src/harness/repo';
+import { EXAMPLE_LIVERY } from '../src/look/examples';
 import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -238,6 +240,85 @@ describe('the debrief', () => {
     expect(capped).toContain('You have about 10 minutes and 200,000 tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match\'s budget); the turn stops when either runs out.');
     expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toContain('You have about 10 minutes. Anything');
     expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
+  });
+});
+
+describe('turns outside the match keep the agent told', () => {
+  const opts = (finish?: () => Promise<string | null>) => ({ label: 'debrief', lastCall: (left: string) => `LAST CALL, ${left} left`, ...(finish ? { finish } : {}) });
+
+  it('interrupts once when the tokens run low, and says what is left', async () => {
+    const prompts: string[] = [];
+    const h: OutsideHarness = { turn: async (prompt, signal, tokens, onSpent) => {
+      prompts.push(`${prompt} (${tokens})`);
+      if (prompts.length === 1) { onSpent!(90_000); expect(signal.aborted).toBe(true); return { usage: { calls: 3, input: 100_000, cacheRead: 10_000, cacheWrite: 0, output: 0 } }; }
+      return { usage: { calls: 1, input: 5_000, cacheRead: 0, cacheWrite: 0, output: 1_000 } };
+    } };
+    const agent = new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: h });
+    const r = await agent.extraTurn('debrief now', 60_000, undefined, undefined, 100_000, opts());
+    expect(prompts).toEqual(['debrief now (100000)', 'LAST CALL, about 10,000 tokens and 1 minute left (10000)']);
+    expect(r.usage).toEqual({ calls: 4, input: 105_000, cacheRead: 10_000, cacheWrite: 0, output: 1_000 });
+    expect(r.late).toBe(false);
+    expect(r.error).toBeUndefined();
+    expect(r.transcript).toEqual([{ role: 'user', content: [{ type: 'text', text: 'LAST CALL, about 10,000 tokens and 1 minute left' }] }]);
+  });
+
+  it('interrupts once when time runs low', async () => {
+    const prompts: string[] = [];
+    const h = harness(async (prompt, signal, n) => { prompts.push(prompt); if (n === 0) await new Promise((ok) => signal.addEventListener('abort', ok)); });
+    const agent = new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: h });
+    const r = await agent.extraTurn('go', 1500, undefined, undefined, undefined, opts());
+    expect(prompts).toEqual(['go', 'LAST CALL, about 1 minute left']);
+    expect(r.late).toBe(false);
+  });
+
+  it('sends the agent back while finish has more for it, at most twice', async () => {
+    const prompts: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (p) => { prompts.push(p); }) });
+    let asked = 0;
+    await agent.extraTurn('setup', 60_000, undefined, undefined, 1_000_000, opts(async () => (++asked < 5 ? `more ${asked}` : null)));
+    expect(prompts).toEqual(['setup', 'more 1', 'more 2']);
+    const done: string[] = [];
+    const quick = new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (p) => { done.push(p); }) });
+    await quick.extraTurn('setup', 60_000, undefined, undefined, undefined, opts(async () => null));
+    expect(done).toEqual(['setup']);
+  });
+
+  it('ends every orewar answer with what is left, and warns when it is low', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async (_p, _s, _t, onSpent) => {
+      outs.push((await sh(slot, 'ping')).out);
+      onSpent!(75_000);
+      outs.push((await sh(slot, 'ping')).out);
+      return {};
+    } } });
+    await agent.extraTurn('debrief', 600_000, undefined, { tools: fakeTools(), limit: 5 }, 300_000, opts());
+    expect(outs[0]).toBe('did ping\n\n[debrief: about 300,000 tokens and 10 minutes left]');
+    expect(outs[1]).toBe('did ping\n\n[debrief: about 225,000 tokens and 10 minutes left]');
+    const low = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async (_p, _s, _t, onSpent) => { onSpent!(220_000); outs.push((await sh(slot, 'ping')).out); return {}; } } });
+    await low.extraTurn('debrief', 600_000, undefined, { tools: fakeTools(), limit: 5 }, 300_000, { ...opts(), lastCall: () => 'x' });
+    expect(outs[2]).toMatch(/about 80,000 tokens and 10 minutes left\. Running low: commit and push your work now\]$/);
+    expect(slot.footer).toBeNull();
+  });
+});
+
+describe('what a setup turn must leave', () => {
+  it('names what still looks like the starter, and nothing once it is all its own', () => {
+    const start = starterSetup(7);
+    expect(unstyled(start, start)).toEqual([
+      'your livery ("livery" in orewar.json: your faction\'s two colours)',
+      'your base\'s look ("baseLook" in orewar.json)',
+      `the look of the bot designs ${[...new Set(start.blueprints)].filter((n) => start.designs.find((d) => d.name === n)?.kind === 'bot').join(', ')} (each design's "look" in orewar.json)`,
+    ]);
+    const look = { ...start.designs.find((d) => d.look)!.look!, rows: ['x'] } as never;
+    const mine = { ...start, livery: { primary: '#123456', accent: '#abcdef' }, baseLook: look, designs: start.designs.map((d, i) => (d.kind === 'bot' ? { ...d, look: { ...(look as object), n: i } as never } : d)) };
+    expect(unstyled(start, mine)).toEqual([]);
+    expect(setupUnstyledPrompt(['a', 'b'])).toContain('\n- a\n- b\n');
+  });
+
+  it('gives each new repository a livery of its own', () => {
+    expect(starterSetup(1).livery).not.toEqual(starterSetup(2).livery);
+    expect(starterSetup().livery).toEqual(EXAMPLE_LIVERY);
   });
 });
 

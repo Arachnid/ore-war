@@ -18,7 +18,7 @@ import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, t
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
 import { partTiles } from '../viewer/src/app/parts';
-import { highlight } from '../viewer/src/app/highlight';
+import { highlight, highlightLines, highlightable } from '../viewer/src/app/highlight';
 import { ICONS, SAMPLE_BOTS } from '../viewer/src/app/icon-looks';
 import { iconFiles, trim } from '../viewer/vite.config';
 import { repairLook } from '../src/look/repair';
@@ -706,6 +706,20 @@ describe('how it works and the rulebook', () => {
     expect(kinds('type')).toEqual(['i32']);
     expect(kinds('call')).toEqual(['tick', 'move']);
     expect(highlight('')).toEqual([]);
+  });
+
+  it('colours code line by line, carrying a comment over its lines, and leaves other files plain', () => {
+    const lines = highlightLines('/* one\ntwo */ let x = 1;\n\nend', 'bots/miner.ts');
+    expect(lines).toEqual([
+      [{ text: '/* one', kind: 'comment' }],
+      [{ text: 'two */', kind: 'comment' }, { text: ' ', kind: 'plain' }, { text: 'let', kind: 'keyword' }, { text: ' x = ', kind: 'plain' }, { text: '1', kind: 'number' }, { text: ';', kind: 'plain' }],
+      [],
+      [{ text: 'end', kind: 'plain' }],
+    ]);
+    expect(highlightLines('let x\n', 'NOTES.md')).toEqual([[{ text: 'let x', kind: 'plain' }], []]);
+    expect(highlightLines('', 'a.ts')).toEqual([[]]);
+    expect(['a.ts', 'b.JSON', 'c.as', 'd.mjs'].every(highlightable)).toBe(true);
+    expect(['NOTES.md', 'Makefile', 'ts'].some(highlightable)).toBe(false);
   });
 
   it('reads the rulebook into headings, lists, code and runs of API lines', () => {

@@ -5,6 +5,7 @@
 import { HARNESS } from '../config';
 import type { Parts } from '../config';
 import type { Livery, Look } from '../look/types';
+import { repairLivery } from '../look/repair';
 import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../look/examples';
 import { EXAMPLES } from './examples';
 import type { DesignOrigin, PrepFile } from './prep-file';
@@ -187,6 +188,21 @@ const SHARED_KEY_LINE = /(\n)\/\/ working after WINDOW ticks\. Change KEY: every
  * radio signing key is that number instead of the one every example library shares (test match 4: a rival forged
  * recalls with the shared key, which its owner had never changed).
  */
+/** A livery of a new player's own, from its key: a hue of its own for both colours, so that two new players do not
+ *  start alike (sample match tk8adwqkppibw92b: both kept the starter grey). Without a key, the examples' livery. */
+export function starterLivery(key?: number): Livery {
+  if (key === undefined) return { ...EXAMPLE_LIVERY };
+  const hue = (key >>> 0) % 360;
+  // Deep blues come out darker than the ground allows: repaired as a player's own livery would be.
+  return repairLivery({ primary: hsl(hue, 70, 62), accent: hsl((hue + 25) % 360, 50, 48) }, EXAMPLE_LIVERY).livery;
+}
+
+function hsl(h: number, s: number, l: number): string {
+  const a = (s / 100) * Math.min(l / 100, 1 - l / 100);
+  const f = (n: number) => { const k = (n + h / 30) % 12; return Math.round(255 * (l / 100 - a * Math.max(-1, Math.min(k - 3, 9 - k, 1)))); };
+  return `#${[f(0), f(8), f(4)].map((v) => v.toString(16).padStart(2, '0')).join('')}`;
+}
+
 export function starterSetup(key?: number): PrepFile {
   const bots = EXAMPLES.filter((e) => e.kind === 'bot').map((e) => e.name);
   const slots = EXAMPLES.find((e) => e.name === STARTER_BASE)!.slots!;
@@ -197,6 +213,6 @@ const KEY: u32 = 0x${(key >>> 0).toString(16).toUpperCase().padStart(8, '0')};`)
     version: 1, model: 'starter', notes: '', baseProgram: STARTER_BASE,
     blueprints: [...slots, ...bots.filter((b) => !slots.includes(b))],
     designs: EXAMPLES.map((e) => ({ name: e.name, kind: e.kind, parts: e.parts, source: own(e.source), ...(EXAMPLE_LOOKS[e.name] ? { look: EXAMPLE_LOOKS[e.name] } : {}), ...(e.slots ? { slots: [...e.slots] } : {}) })),
-    livery: { ...EXAMPLE_LIVERY }, tests: [],
+    livery: starterLivery(key), tests: [],
   };
 }

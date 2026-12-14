@@ -62,7 +62,7 @@ describe('end_turn plans the next wake-up', () => {
     expect(r.isError).toBe(true);
     expect(tools.wakePlan.every).toBe(RULES.wakeInterval);
     expect(tools.ended).toBe(false);
-    expect((await tools.call('end_turn', { next_wake: 60, wake_on: 'bot_lost' })).text).toBe('turn ended. Next wake-up in 60 ticks, or sooner on bot_lost.');
+    expect((await tools.call('end_turn', { next_wake: 60, wake_on: 'bot_lost' })).text).toBe(`turn ended. Next wake-up in 60 ticks, or sooner on bot_lost, and on a hit on your base no sooner than ${W.baseHitGap} ticks from now.`);
     expect(tools.wakePlan).toEqual({ every: 60, on: ['bot_lost'] });
   });
 });
@@ -125,6 +125,39 @@ describe('triggers wake an agent early', () => {
     s.afterTick(m);
     expect(s.fired.map((x) => x.trigger)).toEqual(['enemy_near_base']);
     expect(s.fired[0].text).toMatch(/^an enemy bot, unit 999, at \(\d+,\d+\)/);
+  });
+});
+
+describe('a base hit always wakes', () => {
+  it('wakes an agent that did not ask for base_hit, but only after the longer gap', () => {
+    const m = new Match({ map: loadMap(faultline(), 2), seed: 1, rules: RULES, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }] });
+    const s = new WakeSchedule(0, 100);
+    s.woke(0, { every: 2000, on: [] });
+    m.tick();
+    m.state.factions[0].events.push({ tick: 1, type: 'base_hit', amount: 5 }, { tick: 1, type: 'lost', id: 9, x: 3, y: 4 });
+    s.afterTick(m);
+    expect(s.fired).toEqual([{ trigger: 'base_hit', text: 'your base took damage at tick 1', always: true }]); // bot_lost was not asked for
+    expect(s.due(W.minGap)).toBe(false);
+    expect(s.due(W.baseHitGap - 1)).toBe(false);
+    expect(s.due(W.baseHitGap)).toBe(true);
+    expect(s.reasons(W.baseHitGap)).toEqual(['base_hit: your base took damage at tick 1']);
+  });
+
+  it('keeps the short gap when base_hit was asked for, or when another trigger fired too', () => {
+    const m = new Match({ map: loadMap(faultline(), 2), seed: 1, rules: RULES, factions: [{ name: 'a', site: 0 }, { name: 'b', site: 1 }] });
+    const s = new WakeSchedule(0, 100);
+    s.woke(0, { every: 2000, on: ['bot_lost'] });
+    m.tick();
+    m.state.factions[0].events.push({ tick: 1, type: 'base_hit', amount: 5 }, { tick: 1, type: 'lost', id: 9, x: 3, y: 4 });
+    s.afterTick(m);
+    expect(s.due(W.minGap)).toBe(true);
+    const t = new WakeSchedule(0, 100);
+    t.woke(0, { every: 2000, on: ['base_hit'] });
+    m.state.factions[0].events.push({ tick: 2, type: 'base_hit', amount: 5 });
+    t.afterTick(m);
+    expect(t.fired[0].always).toBeUndefined();
+    expect(t.due(W.minGap)).toBe(true);
+    expect(planText(t.plan)).toBe('in 2000 ticks, or sooner on base_hit');
   });
 });
 

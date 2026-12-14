@@ -5,13 +5,14 @@ import { type ApiError, type Fixture, type FixtureStatus, type FixturesPage } fr
 import type { MatchRequest } from '../../src/server/protocol';
 import { freshMap } from '../../src/server/map-pick';
 import { accessGate } from './admin';
+import { clashMessage, findClash } from './busy';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
 
 type Request_ = MatchRequest & { seed: number; spendCapUsd: number };
 /** How the Worker starts a match: the id on success; otherwise the status and words `POST /api/matches` would answer. */
-export type StartMatch = (match: Request_, isPublic: boolean) => Promise<{ ok: true; id: string } | { ok: false; status: number; error: string }>;
+export type StartMatch = (match: Request_, isPublic: boolean) => Promise<{ ok: true; id: string } | { ok: false; status: number; error: string; busy?: boolean }>;
 
 interface Row {
   id: string; created: number; run_at: number; status: FixtureStatus; request: string; public: number;
@@ -53,6 +54,9 @@ async function schedule(request: Request, env: Env): Promise<Response> {
   if (runAt > now + MAX_AHEAD_MS) throw new BadRequest('runAt: at most 90 days ahead');
   if (typeof match !== 'object' || match === null || Array.isArray(match)) throw new BadRequest('match: the match to play, as POST /api/matches takes it');
   const { request: valid, isPublic } = validateCreate(match, limits);
+  // A model has one dev box: refused, not moved, when it is booked then (the admin picks the time; say what is in the way).
+  const clash = await findClash(env, limits, valid, runAt);
+  if (clash) return fail(409, clashMessage(clash));
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   // Counted and added in one statement, so two requests cannot both take the last place.
   const added = await env.DB.prepare(
@@ -95,7 +99,7 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
 }
 
 /** Starts the fixtures that are due, oldest first, a few per run. One that finds the server full waits for the
- *  next run; one that cannot start is marked failed with the reason. Returns what it did, for the log and the tests. */
+ *  next run, and so do those after it; one whose model is still in another match waits alone; one that cannot start is marked failed with the reason. Returns what it did, for the log and the tests. */
 export async function runDueFixtures(env: Env, now: number, start: StartMatch): Promise<{ started: string[]; failed: string[]; waiting: number }> {
   const out = { started: [] as string[], failed: [] as string[], waiting: 0 };
   // A run that died between taking a fixture and starting it leaves it 'starting': say so rather than start it late or twice.
@@ -118,10 +122,14 @@ export async function runDueFixtures(env: Env, now: number, start: StartMatch): 
     if (result.ok) {
       await env.DB.prepare("UPDATE fixtures SET status = 'started', match_id = ? WHERE id = ?").bind(result.id, row.id).run();
       out.started.push(row.id);
+    } else if (result.busy) {
+      // A player is still in a match that ran late: this one waits for it, and those after it go ahead.
+      await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL WHERE id = ?").bind(row.id).run();
+      out.waiting++;
     } else if (result.status === 503) {
       // No free slot: it, and those after it, wait their turn.
       await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL WHERE id = ?").bind(row.id).run();
-      out.waiting = due.length - i;
+      out.waiting += due.length - i;
       break;
     } else {
       await env.DB.prepare("UPDATE fixtures SET status = 'failed', error = ? WHERE id = ?").bind(result.error.slice(0, 300), row.id).run();

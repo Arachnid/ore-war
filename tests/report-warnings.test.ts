@@ -108,3 +108,21 @@ describe('wake report warnings', () => {
     expect(log.updates.at(-1)).toContain('has stood still at');
   });
 });
+
+describe('stockpile warning', () => {
+  it('warns once the base has held a stockpile for long enough, and forgets it when spent', async () => {
+    const { step, warnings, base } = await scene();
+    const S = HARNESS.stockpile;
+    base.ore = S.ore;
+    step(S.ticks); // counted from the first tick seen
+    expect(warnings()).toBeUndefined();
+    step(1);
+    expect(warnings()).toContain(`your base has held ${S.ore} ore or more for ${S.ticks} ticks (${S.ore} now, the factory queue is empty)`);
+    base.ore = S.ore - 1;
+    step(1);
+    expect(warnings()).toBeUndefined();
+    base.ore = S.ore + 50;
+    step(S.ticks);
+    expect(warnings()).toBeUndefined();
+  });
+});

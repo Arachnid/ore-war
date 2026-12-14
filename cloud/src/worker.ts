@@ -6,11 +6,12 @@ import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePat
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
-import { CodeError, agentsOf, codeAt, fleetOf, replayHeader } from './agents';
+import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
+import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, posterStamp } from './studio';
@@ -81,6 +82,9 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
   const body = await readLimitedJson(request, limits.maxBodyBytes);
   const { request: match, isPublic } = validateCreate(body, limits);
   const now = Date.now();
+  // A model has one dev box: a match that needs one another match holds, or will hold before this one can be over, is refused.
+  const clash = await findClash(env, limits, match, now);
+  if (clash) return fail(409, clashMessage(clash));
   // The admin is not rate-limited: Access has already said who they are.
   if (admin) return started(await startMatch(env, limits, match, isPublic, now));
 
@@ -288,6 +292,19 @@ async function code(request: Request, env: Env, id: string, faction: number): Pr
     const cache = { 'cache-control': 'public, max-age=86400' };
     if ('tree' in r) return json(r.tree, 200, cache);
     return new Response(r.file, { headers: { 'content-type': 'text/plain; charset=utf-8', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'", ...cache } });
+  } catch (e) {
+    if (e instanceof CodeError) return fail(e.status, e.message);
+    throw e;
+  }
+}
+
+/** `GET /api/matches/:id/diff/:faction?commit=`: what a side's commit changed (JSON CodeDiff). */
+async function diff(request: Request, env: Env, id: string, faction: number): Promise<Response> {
+  const got = await headerOf(env, id);
+  if (got instanceof Response) return got;
+  if (!got.header) return fail(500, 'the replay cannot be read');
+  try {
+    return json(await diffAt(env.ARTIFACTS, got.header, faction, new URL(request.url).searchParams.get('commit') ?? ''), 200, { 'cache-control': 'public, max-age=86400' });
   } catch (e) {
     if (e instanceof CodeError) return fail(e.status, e.message);
     throw e;
@@ -529,8 +546,8 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
-  const codeAsk = /^\/api\/matches\/([^/]+)\/code\/(\d{1,2})$/.exec(path);
-  if (codeAsk) return !ID.test(codeAsk[1]) ? fail(404, 'no such match') : method === 'GET' ? code(request, env, codeAsk[1], Number(codeAsk[2])) : fail(405, 'method not allowed');
+  const codeAsk = /^\/api\/matches\/([^/]+)\/(code|diff)\/(\d{1,2})$/.exec(path);
+  if (codeAsk) return !ID.test(codeAsk[1]) ? fail(404, 'no such match') : method !== 'GET' ? fail(405, 'method not allowed') : (codeAsk[2] === 'code' ? code : diff)(request, env, codeAsk[1], Number(codeAsk[3]));
   const match = /^\/api\/matches\/([^/]+)(\/[a-z]+)?$/.exec(path);
   if (!match) return fail(404, 'not found');
   const [, id, action] = match;
@@ -584,7 +601,12 @@ async function page(request: Request, env: Env, path: string): Promise<Response>
 /** One cron run: start the fixtures that are due. */
 export async function runFixtures(env: Env, now = Date.now()): ReturnType<typeof runDueFixtures> {
   const limits = limitsOf(env);
-  return runDueFixtures(env, now, (match, isPublic) => startMatch(env, limits, match, isPublic, Date.now()));
+  return runDueFixtures(env, now, async (match, isPublic) => {
+    // Only running matches count here: the other fixtures were checked against this one when they were scheduled.
+    const clash = await findClash(env, limits, match, Date.now(), { fixtures: false });
+    if (clash) return { ok: false, status: 409, error: clashMessage(clash), busy: true };
+    return startMatch(env, limits, match, isPublic, Date.now());
+  });
 }
 
 export default {

@@ -7,7 +7,9 @@ import type { Budgets } from '../config';
 import type { Agent, Toolbox, WakeRecord } from './agent';
 import type { DoorSlot } from './door';
 import type { Observation } from './observe';
-import type { Usage } from './spend';
+import { budgetTokens, type Usage } from './spend';
+
+const addUsageTo = (a: Usage | undefined, b: Usage): Usage => (a ? { calls: a.calls + b.calls, input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output } : { ...b });
 
 /** What a harness reports of one turn. `error`: the turn was lost (the harness or its model failed). */
 export interface HarnessTurn { transcript?: unknown[]; usage?: Usage; error?: string }
@@ -18,8 +20,25 @@ export interface OutsideHarness {
    * Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly.
    * `tokens`: what the turn may spend (the rest of the match's budget); a harness that can count as it goes stops there.
    */
-  turn(prompt: string, signal: AbortSignal, tokens?: number): Promise<HarnessTurn>;
+  turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void): Promise<HarnessTurn>;
 }
+
+/** How a turn outside the match (setup or debrief) keeps its agent told of what it has left, and what it must have done. */
+export interface ExtraTurnOptions {
+  /** What the turn is called to the agent: "setup turn", "debrief". */
+  label: string;
+  /** Said once when the turn is nearly spent (time or tokens), in place of whatever the agent was doing; given what is
+   *  left in words ("about 40,000 tokens and 2 minutes"). */
+  lastCall: (left: string) => string;
+  /** Asked when the agent finishes of its own accord: a prompt sending it back to work (something it must still do),
+   *  or null when it may stop. Asked at most twice, and only while there is time and tokens to spare. */
+  finish?: () => Promise<string | null>;
+}
+
+/** The share of an extra turn's tokens kept back for its last call, and the most of its time. */
+export const LAST_CALL = { tokens: 0.15, ms: 120_000, share: 0.2 } as const;
+/** Below this share of either tokens or time, every `orewar` answer says the turn is running low. */
+export const LOW = 0.3;
 
 export interface OutsideAgentOptions {
   model: string; harness: OutsideHarness; slot: DoorSlot;
@@ -74,20 +93,61 @@ export class OutsideAgent implements Agent {
 
   /**
    * A turn outside the match: its debrief once the match is over, or a new player's setup before its first. The
-   * game's commands are closed, the agent's own shell and repository are not. `practice`: tools it may call meanwhile (prep's: simulate_match and the rest), up to `limit` calls; spending
-   * them does not end the turn. Ends when the harness is done, at `ms`, when `stop` aborts, or once it has spent
-   * `tokens` (counted by budgetTokens, where the harness can count). Never throws.
+   * game's commands are closed, the agent's own shell and repository are not. `practice`: tools it may call meanwhile
+   * (prep's: simulate_match and the rest), up to `limit` calls; spending them does not end the turn. Ends when the
+   * harness is done (and `finish` lets it go), at `ms`, when `stop` aborts, or once it has spent `tokens` (counted by
+   * budgetTokens, where the harness can count). With `o`, every `orewar` answer says what is left, and when little is
+   * left the agent is interrupted once and told to save its work. Never throws.
    */
-  async extraTurn(prompt: string, ms: number, stop?: AbortSignal, practice?: { tools: Toolbox; limit: number }, tokens?: number): Promise<HarnessTurn & { late: boolean }> {
+  async extraTurn(prompt: string, ms: number, stop?: AbortSignal, practice?: { tools: Toolbox; limit: number }, tokens?: number, o?: ExtraTurnOptions): Promise<HarnessTurn & { late: boolean }> {
     if (stop?.aborted) return { error: 'stopped before it began', late: false };
-    const ctl = new AbortController();
-    let late = false;
-    const timer = setTimeout(() => { late = true; ctl.abort('time'); }, ms);
-    const onStop = () => ctl.abort('stopped');
-    stop?.addEventListener('abort', onStop, { once: true });
+    const began = Date.now(), endAt = began + ms;
+    const lastCallMs = Math.min(LAST_CALL.ms, ms * LAST_CALL.share);
+    let spent = 0, late = false, called = false, checks = 0;
+    const transcript: unknown[] = [];
+    let usage: Usage | undefined, error: string | undefined;
+    const msLeft = () => Math.max(0, endAt - Date.now());
+    const tokensLeft = () => (tokens === undefined ? Infinity : Math.max(0, tokens - spent));
+    const left = () => `about ${tokens === undefined ? '' : `${Math.round(tokensLeft()).toLocaleString('en-US')} tokens and `}${Math.max(1, Math.round(msLeft() / 60_000))} minute${Math.round(msLeft() / 60_000) > 1 ? 's' : ''}`;
+    const low = () => msLeft() < ms * LOW || (tokens !== undefined && tokensLeft() < tokens * LOW);
+    const nearlyOut = () => msLeft() <= lastCallMs || (tokens !== undefined && tokensLeft() <= tokens * LAST_CALL.tokens);
+    if (o) this.o.slot.footer = () => `[${o.label}: ${left()} left${low() ? '. Running low: commit and push your work now' : ''}]`;
     if (practice) this.o.slot.open(practice.tools, practice.limit);
-    try { return { ...(await this.o.harness.turn(prompt, ctl.signal, tokens)), late }; }
-    catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 300), late }; }
-    finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); if (practice) this.o.slot.close(); }
+    let next: string | null = prompt;
+    try {
+      while (next !== null) {
+        const ctl = new AbortController();
+        let why = '';
+        const abort = (reason: string) => { if (!ctl.signal.aborted) { why = reason; ctl.abort(reason); } };
+        const timer = setTimeout(() => { late = true; abort('time'); }, msLeft());
+        // Once, when little is left: interrupt and say so, rather than let the agent be cut off mid-merge.
+        const watch = o && !called ? setInterval(() => { if (nearlyOut()) abort('last call'); }, 250) : undefined;
+        const onStop = () => abort('stopped');
+        stop?.addEventListener('abort', onStop, { once: true });
+        const from = spent;
+        try {
+          const r = await this.o.harness.turn(next, ctl.signal, tokens === undefined ? undefined : tokensLeft(), (n) => {
+            spent = from + n;
+            if (o && !called && nearlyOut()) abort('last call');
+          });
+          transcript.push(...(r.transcript ?? []));
+          if (r.usage) { usage = addUsageTo(usage, r.usage); spent = Math.max(spent, from + budgetTokens(r.usage)); }
+          if (r.error && why !== 'last call') error = r.error;
+        } catch (e) { if (why !== 'last call') error = String((e as Error)?.message ?? e).slice(0, 300); }
+        finally { clearTimeout(timer); clearInterval(watch); stop?.removeEventListener('abort', onStop); }
+        next = null;
+        if (error || why === 'time' || why === 'stopped' || (tokens !== undefined && tokensLeft() <= 0)) break;
+        if (o && !called && (why === 'last call' || nearlyOut())) {
+          called = true;
+          next = o.lastCall(left());
+          transcript.push({ role: 'user', content: [{ type: 'text', text: next }] });
+        } else if (o?.finish && !why && checks < 2 && !nearlyOut()) {
+          checks++;
+          next = await o.finish();
+          if (next !== null) transcript.push({ role: 'user', content: [{ type: 'text', text: next }] });
+        }
+      }
+    } finally { if (practice) this.o.slot.close(); this.o.slot.footer = null; }
+    return { transcript, ...(usage ? { usage } : {}), ...(error ? { error } : {}), late };
   }
 }
