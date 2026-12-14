@@ -146,6 +146,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           k: 'wake', tick, faction: fi,
           observation: { text: obs.text, ...(setup.recordImages && obs.png ? { image: b64encode(obs.png) } : {}) },
           transcript: record.transcript, commands: side.tools.commands, dms: side.tools.dms, notes: side.lib.notes,
+          ...(side.tools.studied.length ? { studied: side.tools.studied } : {}),
           ...(record.skipped ? { skipped: record.skipped } : {}),
           ...(record.usage?.calls ? { usage: record.usage } : {}),
         };

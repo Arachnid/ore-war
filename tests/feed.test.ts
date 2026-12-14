@@ -146,6 +146,9 @@ describe('agent feed of a match', () => {
     expect(feed.wakes(1)[3].dmsReceived.map((d) => d.tick)).toEqual([100, 200]);
     expect(feed.wakes(1)[2].dmsReceived).toEqual([]);
     expect(feed.wakes(0)[0].dmsSent[0].text).toContain(HOSTILE);
+    expect(feed.wakes(0)[0].studied).toEqual([]); // nothing read: older replays have no field
+    const read = new AgentFeed({ ...replay, wakes: replay.wakes.map((w, i) => (i ? w : { ...w, studied: [{ id: 7, from: 1, design: 'raider' }] })) });
+    expect(read.wakes(replay.wakes[0].faction)[0].studied).toEqual([{ id: 7, from: 1, design: 'raider' }]);
     expect(feed.dms.some((d) => d.from === 2)).toBe(true); // the scripted agent says good luck
     for (let i = 1; i < feed.dms.length; i++) expect(feed.dms[i].tick).toBeGreaterThanOrEqual(feed.dms[i - 1].tick);
   });

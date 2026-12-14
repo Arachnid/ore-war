@@ -404,6 +404,13 @@ describe('agents', () => {
     expect(bare.wake({ faction: 1, index: 1 })).toMatch(/Shown \(in full\): \nCommands accepted: none\.[^]*Transcript: 0 items\./); expect(bare.wakes({ faction: 1 })).toContain('0 tool calls, 0 commands, 0 messages sent');
     expect(bare.wake({ faction: 1, index: 1, show: 'report' })).toMatch(/the report it was shown\.\n$/); expect(bare.events({ type: 'wake' })).toContain("blue's agent woke (0 commands, 0 messages sent)");
   });
+  it('lists each captured enemy wreck an agent read as an event, and counts them', () => {
+    const w = agents.wakes.find((x) => x.faction === 0)!;
+    const made = new Analyst({ ...agents, wakes: agents.wakes.map((x) => (x !== w ? x : { ...x, studied: [{ id: 77, from: 1, design: 'raider' }] })) });
+    expect(made.events({ type: 'studied' })).toContain(`tick ${w.tick} [studied] red's agent read the captured wreck of blue's raider #77 (its memory, variables and program`);
+    expect(made.summary()).toContain('captured wreck read 1');
+    expect(A.summary()).not.toContain('captured wreck read');
+  });
   it('lists direct messages', () => {
     const all = allRows((from) => A.messages({ from }));
     const n = agents.wakes.reduce((k, w) => k + w.dms.length, 0);
