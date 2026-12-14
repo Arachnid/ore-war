@@ -542,7 +542,15 @@ describe('the prompt', () => {
     for (const part of ['# The game', '# The world', '# Radio', '# Programs', '# This match', '# How to work', '# Confidence and evidence', '# What to look for', '# Notes', '# The cut', '# Finishing', '# Budgets']) expect(p).toContain(`\n${part}\n`);
     for (const word of ['match_summary', 'inspect_unit', 'counterfactual', 'seen', 'inferred', 'guess', 'Open cold', 'Authentication', 'Deception', 'betrayals', 'Bugs', '6 to 20 shots', '2 to 6 minutes', 'as one faction saw it', 'a still']) expect(p).toContain(word);
     expect(p).toContain(`${COMMENTARY_BUDGETS.toolCalls} tool calls and about ${COMMENTARY_BUDGETS.outputTokens} output tokens for the whole session, and at most $${COMMENTARY_BUDGETS.maxUsd} of model spend`);
-    expect(p).toContain(`Agents were woken every ${replay.header.rules.wakeInterval} ticks.`);
+    expect(p).toContain(`Agents were first woken every ${replay.header.rules.wakeInterval} ticks`);
+    expect(p).toContain('the same signing key included');
+    // Dev-box factions keep their repositories between matches: no shared key, and who is new is said.
+    const boxed = { ...replay, header: { ...replay.header, factions: replay.header.factions.map((f, i) => ({ ...f, repo: { branch: `match/x${i}`, commit: 'c'.repeat(40) } })) }, setups: [{ k: 'setup' as const, faction: 1, transcript: [] }] };
+    const q = prompt(boxed as Replay);
+    expect(q).not.toContain('the same signing key included');
+    expect(q).toContain('a signing key of its own');
+    expect(q).toMatch(/dev box, a returning player\)/);
+    expect(q).toMatch(/dev box, a new player with a setup turn\)/);
     // The players' own tools are explained as theirs, and their prompt's turn section is not copied in.
     expect(p).not.toContain('# Your turn');
     expect(p).not.toContain('# Tests');
