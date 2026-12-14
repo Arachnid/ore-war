@@ -862,6 +862,10 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 
 - In the match review Nick agreed that rated play should use random 2-site maps, so a setup tuned to one fixed map's corners (the stock raider "goes to the far corner") gains nothing. A map named `random-2p`, with no seed (a biome or style may follow, as in `random-2p-mirror`), now means a random map of that kind with a new seed. The seed is picked when the series or fixture starts, and the full name (`random-2p-<seed>`), which makes the same map again, is what gets recorded (src/server/map-pick.ts).
 - This works in a series config's `maps` (each entry gets its own seed) and in a scheduled fixture (the map is picked when the cron starts it). The admin form's own random default belongs to the random maps thread.
+### Wake report warnings for idle guards and stuck loaded bots (2026-12-14)
+- **[Nick]** From the match review (P3): tell the agent when an armed design never fires and when a loaded bot stands still.
+- **[call]** A `Warnings` part after the events: an armed design (by program) whose linked bots have landed no shot for `HARNESS.idleTicks` 1,000 ticks, how far from the base they stayed, and how far out the side lost bots in that time; and each linked bot that has stood on one cell carrying cargo for as long (10 listed, the rest counted). Only linked bots count, so nothing the side could not know leaks in. Shots that are ordered but miss do not count as firing (the combat table already explains those).
+
 
 ## Flashing is quick (2026-12-14)
 

@@ -202,6 +202,8 @@ export const HARNESS = {
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   lastSeenInReport: 20, // other factions' units out of sight listed in a report, at their last known place; the rest are counted
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
+  idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
+  stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
   sourceChars: 40_000,
   maxDesigns: 24,
