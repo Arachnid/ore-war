@@ -286,7 +286,7 @@ describe('viewer, director', () => {
     expect(await page.locator('#cut-where').innerText()).toBe(`shot 2 / 3 · ${clock(at.starts[1])} / ${clock(total)}`);
     // The unit is chosen and its inspector open, for the Timeline view; the Commentary view keeps them off the map.
     expect(await page.locator('#inspector').isVisible()).toBe(false);
-    expect(await page.locator('#panel').textContent()).toContain(`#${mover.id}`);
+    expect(await page.locator('#panel h2').getAttribute('data-unit')).toBe(String(mover.id));
     await scrubTo(2);
     await frames();
     expect(await arena('({ tick: c.state.tick, view: c.state.view, selected: c.state.selected, inspector: c.state.inspector, camera: c.state.camera })'))

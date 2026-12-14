@@ -252,6 +252,10 @@ describe('the debrief', () => {
     expect(lost).toContain('`match/x`');
     expect(lost).toContain('NOTES.md');
     expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
+    // The match record, when it is offered; and "lost" said once.
+    expect(lost).not.toContain('match_record');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar match_record`');
+    expect(lost).not.toMatch(/minutes.*Anything not pushed/);
     expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
     expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);
     // OpenCode tells its agent to commit only when asked: here nobody answers, so every opening prompt says so.
@@ -265,7 +269,7 @@ describe('the debrief', () => {
   it('tells the agent its time and its own token budget, apart from the match\'s', () => {
     const capped = debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10, tokens: 200_000 });
     expect(capped).toContain('You have about 10 minutes and 200,000 tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match\'s budget); the turn stops when either runs out.');
-    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toContain('You have about 10 minutes. Anything');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toMatch(/You have about 10 minutes\.$/);
     expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
   });
 });
