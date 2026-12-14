@@ -22,6 +22,8 @@ export function addUsage(into: Usage, u: Usage | undefined): Usage {
   if (u) { into.calls += u.calls; into.input += u.input; into.cacheRead += u.cacheRead; into.cacheWrite += u.cacheWrite; into.output += u.output; }
   return into;
 }
+/** Tokens counted against a match budget: each prompt token once (those not read from the cache) plus output. */
+export const budgetTokens = (u: Pick<Usage, 'input' | 'cacheRead' | 'output'>): number => Math.max(0, u.input - u.cacheRead) + u.output;
 /** Cost in dollars, or null when no price is known for the model. */
 export function usd(u: Usage, p: Price | undefined): number | null {
   if (!p) return null;

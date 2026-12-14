@@ -27,6 +27,7 @@ function drawGraph(changes: RatingChange[], tentative: boolean): void {
   $('graph-box').hidden = oldestFirst.length === 0;
   $('graph-title').textContent = tentative ? 'Tentative rating' : 'Rating';
   const chart = ratingChart(oldestFirst.map((c) => ({ rating: c.after, spread: spread(c) })));
+  $('band-note').textContent = chart.clipped ? 'Band: uncertainty, wider than the chart shows.' : 'Band: uncertainty.';
   const graph = $('graph') as unknown as SVGSVGElement;
   graph.setAttribute('viewBox', `0 0 ${chart.width} ${chart.height}`);
   const first = oldestFirst[0], last = oldestFirst[oldestFirst.length - 1];
@@ -80,7 +81,7 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
   document.title = `Ore Wars: ${name}`;
-  $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Unranked · tentative ${page.tentativePosition}` : 'Unranked';
+  $('kicker').textContent = ranked ? `Model · rank ${page.position}` : page.tentativePosition ? `Provisional #${page.tentativePosition}` : 'Unranked';
   $('name').textContent = name;
   $('modelid').textContent = id;
   const about = $('about');

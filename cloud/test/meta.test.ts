@@ -35,6 +35,8 @@ describe('link previews', () => {
     await insert('meta000000000003', { finished: 10, poster: null });
     expect(await tags('/?html')).toMatchObject({ 'og:title': 'Ore Wars: which AI builds the best robot army?', 'og:image': 'https://ore.example/api/matches/meta000000000002/poster?v=77' });
     expect((await tags('/matches?html'))['og:title']).toBe('Matches | Ore Wars');
+    expect((await tags('/how?html'))['og:title']).toBe('How it works | Ore Wars');
+    expect((await tags('/rules?html'))['og:title']).toBe('The rulebook | Ore Wars');
     expect((await tags('/models?name=anthropic%2Fclaude-opus-5.5&html'))['og:title']).toBe('Claude Opus 5.5 | Ore Wars');
     expect((await tags('/match?id=meta000000000002&html'))['og:description']).toBe('Quotes &quot; and &lt;tags&gt;. faultline · 1,286 ticks');
     // A match with no poster of its own borrows the latest.

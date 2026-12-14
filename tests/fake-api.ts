@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { MOVED, pagePath } from '../cloud/src/routes';
-import type { AgentsPage, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
+import type { AgentsPage, CodeTree, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
 import type { Fleet } from '../src/harness/repo';
 import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
@@ -160,6 +160,8 @@ export interface FakeApi {
   fleets: Record<string, Fleet>;
   /** What GET /api/matches/:id/agents answers for every match; null: a 404, as a match with no replay gets. */
   agents: AgentsPage | null;
+  /** What GET /api/matches/:id/code/:side answers, by `path` (a folder's tree, or a file's text); a missing path is a 404. */
+  code: Record<string, CodeTree | string>;
   /** When set, GET /api/matches answers 500 with this message. */
   listError: string | null;
   /** When set, POST /api/matches (and /api/admin/matches) answers 400 with this message. */
@@ -186,7 +188,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -255,6 +257,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       });
       const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
       return send(res, 201, created);
+    }
+    const code = /^\/api\/matches\/([^/]+)\/code\/(\d+)$/.exec(path);
+    if (code && method === 'GET') {
+      const got = api.code[url.searchParams.get('path') ?? ''];
+      if (got === undefined) return send(res, 404, { error: 'that is not in this commit' });
+      if (typeof got !== 'string') return send(res, 200, got);
+      res.writeHead(200, { 'content-type': 'text/plain; charset=utf-8' }); res.end(got); return;
     }
     const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings|\/agents)?$/.exec(path);
     if (one) {

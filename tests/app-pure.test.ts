@@ -12,12 +12,16 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
-import { mapsIndex, rootLinks } from '../viewer/vite.config';
-import { learnModelNames, modelLabel, tidyModelId } from '../viewer/src/app/names';
+import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
+import { partRows } from '../viewer/src/app/parts';
+import { blocks } from '../viewer/src/app/rulebook';
+import { gameRules } from '../src/harness/prompt';
+import { PART_NAMES, RULES } from '../src/config';
+import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
 
 const root = join(__dirname, '..');
 const maps: MapFile[] = JSON.parse(mapsIndex(join(root, 'maps'))).maps;
@@ -353,6 +357,16 @@ describe('the rating graph', () => {
     expect(ratingChart([])).toMatchObject({ line: '', band: '', rules: [], points: [] });
     expect(ratingChart([{ rating: 0, spread: 9000 }]).rules.length).toBeLessThanOrEqual(12);
   });
+  it('keeps the line in view when the uncertainty is wide: the axis reaches 250 past it, the band is cut there', () => {
+    const c = ratingChart([{ rating: 1189, spread: 932 }, { rating: 1281, spread: 932 }]);
+    expect(c.rules[0].rating).toBeGreaterThanOrEqual(800);
+    expect(c.rules[c.rules.length - 1].rating).toBeLessThanOrEqual(1600);
+    expect(c.clipped).toBe(true);
+    const ys = c.band.split(' ').map((p) => Number(p.split(',')[1]));
+    expect(Math.min(...ys)).toBe(12);
+    expect(Math.max(...ys)).toBe(230 - 12);
+    expect(ratingChart([{ rating: 1000, spread: 100 }]).clipped).toBe(false);
+  });
 });
 
 describe('the box score', () => {
@@ -610,5 +624,71 @@ describe('when the next match starts', () => {
 describe('the match clock', () => {
   it('says a moment in minutes and seconds of play, never ticks', () => {
     expect([0, 9, 10, 600, 7250, -5].map(matchClock)).toEqual(['0:00', '0:00', '0:01', '1:00', '12:05', '0:00']);
+  });
+});
+
+describe('what a side is called', () => {
+  it('uses the model\'s label when the side\'s name is a colour, a letter or a shortening of it', () => {
+    learnModelNames([{ model: 'moonshotai/kimi-k3.1-pro', label: 'Kimi K3.1 Pro' }, { model: 'google/gemini-3.5-flash', label: 'Gemini 3.5 Flash' }]);
+    expect(plainSideName('Kimi', 'Kimi K3.1 Pro')).toBe(true);
+    expect(plainSideName('Gemini Flash', 'Gemini 3.5 Flash')).toBe(true);
+    expect(plainSideName('Red', 'Claude Haiku 5.5')).toBe(true);
+    expect(plainSideName('B', 'Scripted')).toBe(true);
+    expect(plainSideName('Haiku 4-5', 'Claude Haiku 4.5')).toBe(true);
+    expect(plainSideName('The Swarm', 'Kimi K3.1 Pro')).toBe(false);
+    expect(sideNames([{ name: 'red', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'blue', model: 'scripted' }])).toEqual(['Kimi K3.1 Pro', 'Scripted']);
+    expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
+    // Two sides that would share a name keep their own.
+    expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
+  });
+});
+
+describe('how it works and the rulebook', () => {
+  it('publishes the rules every player reads, word for word, and the example miner', () => {
+    const file = JSON.parse(rulesFile()) as { rules: string; example: { name: string; source: string; parts: Record<string, number> } };
+    expect(file.rules).toContain(gameRules(RULES));
+    expect(file.rules.startsWith('The last faction with a base standing wins.')).toBe(true);
+    expect(file.example.name).toBe('miner');
+    expect(file.example.source).toContain('export function tick(): void');
+  });
+
+  it('lists every part with the levels a new design can have, ore by level and crystal for the top', () => {
+    const rows = partRows();
+    expect(rows.map((r) => r.name)).toEqual(PART_NAMES);
+    const by = Object.fromEntries(rows.map((r) => [r.name, r]));
+    expect(by.weapon).toMatchObject({ levels: 'range 2, 5 dmg · range 3, 5 dmg · range 3, 12 dmg', ore: '35 · 60 · 70', crystal: '50' });
+    expect(by.antenna).toMatchObject({ levels: 'the whole map', ore: '10', crystal: '–' });
+    expect(by.hitch.levels).toBe('one level');
+    expect(by.drive.levels).toBe('a step per 3 ticks · a step per 2 ticks · a step a tick');
+    expect(by.battery.levels).toBe('600 Wt · 1500 Wt · 3000 Wt');
+    expect(rows.every((r) => r.role)).toBe(true);
+  });
+
+  it('reads the rulebook into headings, lists, code and runs of API lines', () => {
+    const md = 'Intro `x`.\n\n# The world\n\n- one\n- two\nBot API:\nselfId(): i32  // id\nhp(): i32  // hp\n```ts\nlet a = 1;\n```';
+    expect(blocks(md)).toEqual([
+      { kind: 'p', text: 'Intro `x`.' }, { kind: 'h2', text: 'The world' }, { kind: 'ul', items: ['one', 'two'] },
+      { kind: 'p', text: 'Bot API:' }, { kind: 'pre', text: 'selfId(): i32  // id\nhp(): i32  // hp' }, { kind: 'pre', text: 'let a = 1;' },
+    ]);
+    const real = blocks(gameRules(RULES));
+    expect(real.filter((b) => b.kind === 'h2').map((b) => (b as { text: string }).text)).toContain('Radio');
+  });
+});
+
+describe('the match story in paragraphs', () => {
+  it("keeps the writer's own paragraphs, tidied", () => {
+    expect(storyParagraphs('Red raids early.\n\n  Blue   holds.\n \nThen it ends.')).toEqual(['Red raids early.', 'Blue holds.', 'Then it ends.']);
+    expect(storyParagraphs('Short and whole.')).toEqual(['Short and whole.']);
+    expect(storyParagraphs('  ')).toEqual([]);
+  });
+  it('cuts one long block between sentences into parts of about the size asked', () => {
+    const sentence = (i: number) => `Sentence ${i} says something about the match that a reader should know.`; // 70 characters
+    const block = Array.from({ length: 18 }, (_, i) => sentence(i)).join(' ');
+    const parts = storyParagraphs(block);
+    expect(parts).toHaveLength(3);
+    expect(parts.join(' ')).toBe(block);
+    for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
+    expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
+    expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
   });
 });
