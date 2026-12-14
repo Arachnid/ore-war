@@ -1,5 +1,5 @@
 {
-  "maps": ["../maps/faultline.json", "../maps/highlands.json"],
+  "maps": ["random-2p-101", "random-2p-102", "random-2p-103", "random-2p-104"],
   "seeds": 8,
   "ticks": 6000,
   "out": "../out/rate",

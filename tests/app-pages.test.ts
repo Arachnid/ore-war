@@ -872,9 +872,12 @@ describe('gallery', () => {
 describe('new match form', () => {
   it('shows every map with a drawn preview and its facts', async () => {
     await openForm();
-    expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four', 'Random']);
-    expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
-    const card = page.locator('#maps label.map').first();
+    // A random map comes first and is chosen, made from a fresh seed; the fixed maps follow.
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toMatch(/^random-2p-\d+$/);
+    expect(await page.locator('#maps label.map b').evaluateAll((els) => els.map((e) => e.textContent!.replace(/^random-.*/, 'Random')))).toEqual(['Random', 'faultline', 'highlands', 'ridge-four']);
+    expect(await page.locator('#maps input[name="map"]:checked').getAttribute('aria-label')).toBe('Random map');
+    expect(await page.locator('label.map.random canvas').count()).toBe(1);
+    const card = page.locator('#maps label.map').nth(1);
     expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Crystal [\d,]+ in \d+ deposits/);
     expect(await card.locator('canvas').getAttribute('aria-label')).toMatch(/^faultline: 64 × 44 cells, up to 2 factions/);
     // the picture really is the map: rock, water, ore, crystal and a base colour are all on it
@@ -891,7 +894,7 @@ describe('new match form', () => {
   it('limits the number of factions to the map', async () => {
     await openForm();
     expect(await page.locator('fieldset.faction').count()).toBe(2);
-    expect(await page.locator('#add-faction').isDisabled()).toBe(true); // faultline seats two
+    expect(await page.locator('#add-faction').isDisabled()).toBe(true); // the random map starts with two sites
     expect(await faction(1).locator('button.remove').isHidden()).toBe(true);
     await page.locator('#maps input[value="ridge-four"]').check();
     await page.locator('#add-faction').click();
@@ -1045,7 +1048,9 @@ describe('new match form', () => {
     await openForm();
     await page.locator('#maps input[name="map"]:checked').focus();
     await page.keyboard.press('ArrowRight'); // radios: arrows move the choice
-    expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('highlands');
+    expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
+    await page.keyboard.press('ArrowLeft');
+    expect(await page.locator('#maps input[name="map"]:checked').getAttribute('aria-label')).toBe('Random map');
     await page.keyboard.press('Tab');
     // The random map's options come next, then the factions.
     expect(await page.evaluate(() => document.activeElement?.id)).toBe('r-sides');
@@ -1098,7 +1103,7 @@ describe('new match form', () => {
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
     expect(api.posts).toEqual([{
-      map: 'faultline', rules: { tickCap: RULES.tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
+      map: expect.stringMatching(/^random-2p-\d+$/), rules: { tickCap: RULES.tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
       commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
     }]);
   });
@@ -1106,8 +1111,6 @@ describe('new match form', () => {
   it('plays on a random map, made and shown from its options before it starts', async () => {
     await openForm();
     const card = page.locator('label.map.random');
-    expect(await card.locator('.pic').innerText()).toMatch(/Choose it to see it/);
-    await card.locator('input[type="radio"]').check();
     await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toMatch(/^random-2p-\d+$/);
     expect(await card.locator('canvas').count()).toBe(1);
     await page.locator('#r-sides').selectOption('3');
@@ -1201,7 +1204,7 @@ describe('new match form', () => {
     expect(api.posts).toEqual([]);
     expect(api.fixturePosts).toHaveLength(1);
     expect(api.fixturePosts[0].runAt).toBe(when.getTime());
-    expect(api.fixturePosts[0].match).toMatchObject({ map: 'faultline', factions: [{ name: 'red', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
+    expect(api.fixturePosts[0].match).toMatchObject({ map: expect.stringMatching(/^random-2p-\d+$/), factions: [{ name: 'red', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
     await page.locator('#scheduled a.primary').click();
     await page.waitForSelector('#desk:not([hidden])');
     expect(await page.locator('.day .fx').count()).toBe(1);
