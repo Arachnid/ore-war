@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { OpenCodeHarness } from '../src/devbox/opencode';
 
 /** Just enough of `opencode serve` (its v1 session API) to drive: `reply` answers each prompt. */
-function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object } | 'fail'>) {
+function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object; finish?: string } | 'fail'>) {
   const messages: { info: { id: string; role: string; error?: object }; parts: unknown[] }[] = [];
   const seen: { method: string; url: string; auth?: string; body?: any }[] = [];
   let n = 0, aborted: () => void = () => {};
@@ -23,7 +23,7 @@ function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ p
         messages.push({ info: { id: `u${++n}`, role: 'user' }, parts: [{ type: 'text', text: body.parts[0].text }] });
         const r = await reply(body.parts[0].text, new Promise((ok) => (aborted = ok)));
         if (r === 'fail') return send(500, { message: 'boom' });
-        const m = { info: { id: `a${n}`, role: 'assistant', ...(r.error ? { error: r.error } : {}) }, parts: r.parts };
+        const m = { info: { id: `a${n}`, role: 'assistant', ...(r.error ? { error: r.error } : {}), ...(r.finish ? { finish: r.finish } : {}) }, parts: r.parts };
         messages.push(m);
         return send(200, m);
       }
@@ -116,6 +116,39 @@ describe('OpenCode as the harness', () => {
     expect((await h.turn('go', new AbortController().signal)).error).toBe('UnknownError');
     fail = true;
     expect((await h.turn('go', new AbortController().signal)).error).toMatch(/answered 500/);
+  });
+});
+
+describe('a reply cut off at the output limit', () => {
+  it('takes the turn up again, a few times at most, so a long thinker does not lose it', async () => {
+    const { CUT_OFF, CUT_RETRIES } = await import('../src/devbox/opencode');
+    let cut = 1;
+    const fake = fakeOpenCode(async (text) => (cut-- > 0 ? { parts: [{ type: 'reasoning', text: 'hmm' }], finish: 'length' } : { parts: [{ type: 'text', text: `did ${text.slice(0, 10)}` }], finish: 'stop' }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'z-ai/glm-5.3' });
+    const r = await h.turn('go', new AbortController().signal);
+    const sent = fake.seen.filter((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message')).map((s) => s.body.parts[0].text);
+    expect(sent).toEqual(['go', CUT_OFF]);
+    expect(r.error).toBeUndefined();
+    expect(JSON.stringify(r.transcript)).toContain('did Your last');
+    // One that is always cut off is taken up only so often.
+    cut = 99;
+    await h.turn('again', new AbortController().signal);
+    expect(fake.seen.filter((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message')).length).toBe(2 + 1 + CUT_RETRIES);
+  });
+
+  it('does not take it up when the game has stopped the turn', async () => {
+    const fake = fakeOpenCode(async () => ({ parts: [], finish: 'length' }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm' });
+    const stop = new AbortController();
+    stop.abort();
+    await h.turn('go', stop.signal);
+    const ac = new AbortController();
+    const turn = h.turn('go', ac.signal);
+    setTimeout(() => ac.abort(), 0);
+    await turn;
+    expect(fake.seen.filter((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message')).length).toBeLessThanOrEqual(1);
   });
 });
 
