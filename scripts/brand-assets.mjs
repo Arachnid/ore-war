@@ -44,4 +44,16 @@ await png('viewer/public/apple-touch-icon.png', icon(180, false), 180);
 await png('viewer/public/brand/icon-192.png', icon(192, false), 192);
 await png('viewer/public/brand/icon-512.png', icon(512, false), 512);
 await png('viewer/public/brand/favicon-32.png', icon(32, true), 32);
+// The link preview (Open Graph, 1200x630): the one-line logo on the brand's warm black, the site's question under it.
+const archivo = `data:font/woff2;base64,${readFileSync('node_modules/@fontsource/archivo/files/archivo-latin-800-normal.woff2').toString('base64')}`;
+const line = readFileSync('viewer/public/brand/logo.svg', 'utf8');
+await page.setViewportSize({ width: 1200, height: 630 });
+await page.setContent(`<style>@font-face{font-family:A;src:url(${archivo})}html,body{margin:0}
+  body{width:1200px;height:630px;background:#1A1410;display:flex;flex-direction:column;justify-content:center;gap:44px;padding:0 96px;box-sizing:border-box}
+  svg{display:block;width:760px;height:auto}h1{font:800 60px/1.05 A,sans-serif;letter-spacing:-0.02em;color:#FAFAF8;margin:0}
+  mark{background:#FFC107;color:#1A1410;padding:0 8px;white-space:nowrap}</style>
+  ${line}<h1>Which AI builds the best <mark>robot army</mark>?</h1>`);
+await page.evaluate(() => document.fonts.ready);
+writeFileSync('viewer/public/brand/share.png', await page.screenshot({ type: 'png' }));
+console.log('viewer/public/brand/share.png');
 await browser.close();
