@@ -229,7 +229,7 @@ export class ToolExecutor {
     const s = designStats(d.parts!);
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
-    return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, radio range ${s.txRange}, ${s.steps} steps per tick` +
+    return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, ${s.txRange ? 'radio' : 'no radio (antenna 0)'}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
   }
 
@@ -490,7 +490,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north, strength. The base hears every channel; it does not know who sent a word.`,
+        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north (-1: several words sent together, XORed). The base hears every channel; it does not know who sent a word.`,
           schema: obj({ since: INT, channel: INT, limit: INT }) },
         run: (a) => {
           for (const k of ['since', 'channel', 'limit']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
@@ -498,8 +498,8 @@ export class ToolExecutor {
           const rows = f.heard.filter((h) => (a.since === undefined || h.tick >= (a.since as number)) && (a.channel === undefined || h.ch === a.channel));
           const limit = Math.max(1, Math.min((a.limit as number) ?? HARNESS.radioLogLines, HARNESS.radioLogLines));
           const shown = rows.slice(-limit);
-          return ok(`${rows.length} word(s) match; showing ${shown.length}\ntick ch word bearing strength\n` +
-            shown.map((h) => `${h.tick} ${h.ch} 0x${(h.word >>> 0).toString(16).padStart(8, '0')} ${h.bearing} ${h.strength}`).join('\n'));
+          return ok(`${rows.length} word(s) match; showing ${shown.length}\ntick ch word bearing\n` +
+            shown.map((h) => `${h.tick} ${h.ch} 0x${(h.word >>> 0).toString(16).padStart(8, '0')} ${h.bearing}`).join('\n'));
         },
       },
       {

@@ -536,23 +536,24 @@ export class Analyst {
 
   // ---------- signals ----------
 
-  /** Radio in a range of ticks: each word sent, with its true sender, channel, word and power, and who heard what
+  /** Radio in a range of ticks: each word sent, with its true sender, channel, word and power (range radio only), and who heard what
    *  on the next tick (a receiver hears the XOR of overlapping words). Filter by `channel`, `sender` (a unit) or
    *  `word`. Paged by `from`. */
   radio(a: Args = {}): string {
     return this.answer(() => {
       const [from, to] = this.range(a);
       const ch = opt(a, 'channel', { min: 0 }), sender = this.unitArg(a, 'sender', false), w = opt(a, 'word');
-      const rows: string[] = [];
+      const rows: string[] = [], open = (this.replay.header.rules as { radio?: string }).radio === 'open';
       for (let t = from; t <= to; t++) {
         const rec = this.ticks[t];
         for (const [id, c, sent, power] of rec.tx) {
           if ((ch !== undefined && c !== ch) || (sender !== undefined && id !== sender) || (w !== undefined && (sent | 0) !== (w | 0))) continue;
           const s = this.row(t, id);
           // Those in range and tuned in. A sender destroyed in the same tick has no position in the record: then everyone on the channel.
-          const got = rec.rx.filter((r) => { const u = this.row(t, r[0]); return r[1] === c && r[0] !== id && (!s || !u || dist2(s[X], s[Y], u[X], u[Y]) <= power * power); })
+          // Open radio (power 0) reaches everyone on the channel.
+          const got = rec.rx.filter((r) => { const u = this.row(t, r[0]); return r[1] === c && r[0] !== id && (open || !s || !u || dist2(s[X], s[Y], u[X], u[Y]) <= power * power); })
             .map((r) => `#${r[0]}${(r[2] | 0) === (sent | 0) ? '' : ` as ${hex(r[2])} (mixed with another word)`}`);
-          rows.push(`tick ${t}: ${this.label(id, t)}${s ? ` at (${s[X]},${s[Y]})` : ''} sent ${word(sent)} on channel ${c}, power ${power}; heard by ${got.length ? clip(got.join(', '), 110) : 'nobody'}`);
+          rows.push(`tick ${t}: ${this.label(id, t)}${s ? ` at (${s[X]},${s[Y]})` : ''} sent ${word(sent)} on channel ${c}${open ? '' : `, power ${power}`}; heard by ${got.length ? clip(got.join(', '), 110) : 'nobody'}`);
         }
       }
       const what = [...(ch === undefined ? [] : [`on channel ${ch}`]), ...(sender === undefined ? [] : [`sent by ${this.label(sender)}`]), ...(w === undefined ? [] : [`of the word ${word(w)}`])].join(', ');

@@ -102,6 +102,7 @@ const MINER = `// Miner: works a deposit, carries the load home, repeats. It rem
 ${SIGNING}
 ${MOVING}
 const NEED_CRYSTAL: i32 = 0xC0;
+const CALL: i32 = 12;
 let want: i32 = ORE; let wantUntil: i32 = 0;
 let oreX: i32 = -1; let oreY: i32 = -1; let cryX: i32 = -1; let cryY: i32 = -1;
 let roamX: i32 = -1; let roamY: i32 = -1;
@@ -113,7 +114,8 @@ export function tick(): void {
   listen(CH);
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
-    if (p >= 0 && (p >> 8) == NEED_CRYSTAL) { want = CRYSTAL; wantUntil = now() + 300; }
+    // Radio reaches the whole map: only miners within CALL of home answer, so the far ones keep the ore coming.
+    if (p >= 0 && (p >> 8) == NEED_CRYSTAL && within(bx, by, CALL)) { want = CRYSTAL; wantUntil = now() + 300; }
   }
   if (now() > wantUntil) want = ORE;
 
@@ -156,11 +158,9 @@ export function tick(): void {
   go(roamX, roamY);
 }`;
 
-const RELAY = `// Relay: drives to the post its base gives it by touch (two bytes: x, y), stays there, and repeats
-// our signed words so they carry further. It also extends the linked view from the base.
-${SIGNING}
+const RELAY = `// Lookout (still called relay): drives to the post its base gives it by touch (two bytes: x, y) and
+// keeps watch there. It has an antenna, so it is linked: what it sees is in your view, wherever it stands.
 ${MOVING}
-let lastPayload: i32 = -1; let lastAt: i32 = -1000;
 let postX: i32 = -1; let postY: i32 = -1;
 
 // A touch packet can be read only on the tick it arrives, so the post is copied into variables. Any unit standing
@@ -174,35 +174,28 @@ function orders(): void {
 }
 
 export function tick(): void {
-  listen(CH);
   orders();
   if (postX >= 0 && (posX() != postX | posY() != postY)) go(postX, postY);
-  for (let i = 0; i < radioCount(); i++) {
-    const p = verify(radioWord(i));
-    if (p < 0) continue;                                      // not ours, mixed, or stale
-    if (p == lastPayload && now() - lastAt < 30) continue;     // already repeated: do not ping-pong
-    lastPayload = p; lastAt = now();
-    transmit(CH, sign(p as u32), 5);
-    return;
-  }
 }`;
 
 const RAIDER = `// Raider: heads for the far corner of the map, shoots any enemy it sees, and comes home when
-// the base calls for help with a signed ALERT. Its plant makes less than moving and shooting
-// together take, so after the first few shots it fires as fast as the plant recharges it.
+// the base calls for help with a signed ALERT while it is near enough to help. Its plant makes less
+// than moving and shooting together take, so after the first few shots it fires as fast as the
+// plant recharges it.
 ${SIGNING}
 ${MOVING}
 const ALERT: i32 = 0xA1;
+const HELP: i32 = 10; // radio reaches the whole map: only raiders this close to home answer an ALERT
 let alertUntil: i32 = 0;
 let roamX: i32 = -1; let roamY: i32 = -1;
 
 export function tick(): void {
   listen(CH);
+  const bx = baseX(), by = baseY();
   for (let i = 0; i < radioCount(); i++) {
     const p = verify(radioWord(i));
-    if (p >= 0 && (p >> 8) == ALERT) alertUntil = now() + 150;
+    if (p >= 0 && (p >> 8) == ALERT && bx >= 0 && within(bx, by, HELP)) alertUntil = now() + 150;
   }
-  const bx = baseX(), by = baseY();
   let enemy = 0; let ex = 0; let ey = 0;
   const n = scan();
   for (let i = 0; i < n; i++) {
@@ -233,17 +226,17 @@ const BASE = `// Base program: a signed beacon every 100 ticks, and a signed ALE
 ${SIGNING}
 const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1;
 let seq: u32 = 0;
-function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
+function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
 
 export function tick(): void {
   const t = now();
   if (t % 10 == 3) {
     const n = scan();
     for (let i = 0; i < n; i++) {
-      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
+      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT); return; }
     }
   }
-  if (t % 100 == 50) say(BEACON, 8);
+  if (t % 100 == 50) say(BEACON);
 }`;
 
 const FOREMAN = `// Foreman: a base program that runs the factory itself, so the faction keeps building with nobody awake.
@@ -255,7 +248,7 @@ const BEACON: u32 = 0xBE; const ALERT: u32 = 0xA1; const NEED_CRYSTAL: u32 = 0xC
 const MINER: i32 = 0; const RAIDER: i32 = 2;
 let seq: u32 = 0;
 let miners: i32 = 0; let raiders: i32 = 0; let lastMiner: i32 = 0;
-function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
+function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
 
 function factory(): void {
   if (queueLen() > 0 || blueprints() <= RAIDER) return;       // one build at a time; no blueprints, no factory
@@ -273,12 +266,12 @@ export function tick(): void {
   if (t % 10 == 3) {
     const n = scan();
     for (let i = 0; i < n; i++) {
-      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT, 10); return; }
+      if (seenKind(i) == BOT && seenFaction(i) != faction()) { say(ALERT); return; }
     }
   }
   // Short of crystal for the next raider: miners that hear this fetch crystal instead of ore for a while.
-  if (t % 60 == 20 && blueprints() > RAIDER && cargoOre() >= blueprintCost(RAIDER) && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL, 12); return; }
-  if (t % 100 == 50) say(BEACON, 8);
+  if (t % 60 == 20 && blueprints() > RAIDER && cargoOre() >= blueprintCost(RAIDER) && crystal() < blueprintCrystal(RAIDER)) { say(NEED_CRYSTAL); return; }
+  if (t % 100 == 50) say(BEACON);
 }`;
 
 const FIGHTER = `// Fighter: the bot of a rush. It drives to the point opposite its own base (on a map with
@@ -320,7 +313,7 @@ const STALL: i32 = 240;               // ticks with no ore coming in before the 
 let seq: u32 = 0;
 let miners: i32 = 0; let fighters: i32 = 0;
 let lastOre: i32 = 0; let lastGain: i32 = 0;
-function say(op: u32, power: i32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq), power); }
+function say(op: u32): void { seq = (seq + 1) & 0xFF; transmit(CH, sign((op << 8) | seq)); }
 
 function factory(): void {
   const ore = cargoOre();
@@ -341,15 +334,15 @@ function factory(): void {
 export function tick(): void {
   const t = now();
   if (t % 5 == 0) factory();
-  if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL, 12); return; }
-  if (t % 100 == 50) say(BEACON, 8);
+  if (t % 60 == 20 && blueprints() > FIGHTER && cargoOre() >= blueprintCost(FIGHTER) && crystal() < blueprintCrystal(FIGHTER)) { say(NEED_CRYSTAL); return; }
+  if (t % 100 == 50) say(BEACON);
 }`;
 
 export const EXAMPLES: Example[] = [
   { name: 'miner', kind: 'bot', about: 'Gathers ore, and crystal when the base calls for it, and brings them home.',
     parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 2, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: MINER },
-  { name: 'relay', kind: 'bot', about: 'Sits at a post and repeats signed words; extends the linked view. Give it the post as a message: [x, y].',
-    parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 2, sensor: 1, cpu: 1 }, source: RELAY },
+  { name: 'relay', kind: 'bot', about: 'A lookout: sits at a post and keeps it in your view. Give it the post as a message: [x, y].',
+    parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Attacks what it sees; returns on a signed alert.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'fighter', kind: 'bot', about: 'Armed and heavily armoured. Drives to the point opposite its own base and shoots the base there; never comes home.',

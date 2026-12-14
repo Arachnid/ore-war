@@ -104,7 +104,7 @@ describe('observation map image', () => {
 
   it('draws an own bot out of contact as a hollow square at its last known position', async () => {
     const { m, view, step, see } = await scene();
-    const mine = await addDesign(m, 0, IDLE, { ...BASIC, antenna: 1 });
+    const mine = await addDesign(m, 0, IDLE, { ...BASIC, antenna: 0 });
     const bot = m.spawn(0, mine, 20, 8);
     step(1);
     expect(bot.linked).toBe(false);

@@ -1,5 +1,5 @@
 import { readFileSync, writeFileSync } from 'node:fs';
-import { HARNESS, PART_NAMES, RULES, designCost, validateParts, type Parts } from '../config';
+import { HARNESS, PARTS, PART_NAMES, RULES, designCost, validateParts, type Parts } from '../config';
 import { compileProgram } from '../bot/compile';
 import { EXAMPLES } from './examples';
 import type { Usage } from './spend';
@@ -52,6 +52,9 @@ export class Library {
     if (kind !== 'bot' && kind !== 'base') return { ok: false, error: 'kind must be "bot" or "base"' };
     if (typeof source !== 'string' || !source.trim()) return { ok: false, error: 'source must be the program text' };
     if (source.length > HARNESS.sourceChars) return { ok: false, error: `source is limited to ${HARNESS.sourceChars} characters` };
+    // An antenna above level 1, from before radio reached the whole map, is read as level 1, which does the same now.
+    const raised = kind === 'bot' && parts && typeof parts === 'object' && Number.isInteger((parts as Parts).antenna) && (parts as Parts).antenna > PARTS.antenna.top;
+    if (raised) parts = { ...(parts as Parts), antenna: PARTS.antenna.top };
     if (kind === 'bot') { const bad = validateParts(parts as Parts); if (bad) return { ok: false, error: bad }; }
     if (slots !== undefined && slots !== null) {
       if (kind !== 'base') return { ok: false, error: 'slots: only a base program has blueprint slots' };
@@ -69,6 +72,7 @@ export class Library {
     // Left out, a base keeps the slots it had; [] clears them.
     const kept_slots = slots === undefined || slots === null ? (kind === 'base' ? this.designs.get(name)?.slots : undefined) : (slots as string[]);
     this.designs.set(name, { name, kind, parts: p, source, wasm: c.wasm, cost, look: kept, ...(origin ? { origin: { ...origin } } : {}), ...(kept_slots?.length ? { slots: [...kept_slots] } : {}) });
+    if (raised) warnings.push(`antenna: level ${PARTS.antenna.top} is the only level now (any antenna reaches the whole map), so it was saved at ${PARTS.antenna.top}`);
     return { ok: true, cost, warnings };
   }
 

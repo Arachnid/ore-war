@@ -228,12 +228,14 @@ describe('the map around a cell', () => {
     expect(S.mapAt({ tick: mined.t, x: dx, y: dy, radius: 1 })).toMatch(new RegExp(`(ore|crystal) deposit at \\(${dx},${dy}\\): ${left} left`));
     const before = scripted.header.map.deposits.find((d) => d.x === dx && d.y === dy)!;
     if (mined.t > 0) expect(S.mapAt({ tick: 0, x: dx, y: dy, radius: 1 })).toContain(`deposit at (${dx},${dy}): ${before.amount} left`);
-    const out = scripted.ticks.findLast((x) => x.units.some((u) => u[1] === 0 && !u[11]))!, lost = out.units.find((u) => u[1] === 0 && !u[11])!;
-    expect(S.mapAt({ tick: out.t, x: lost[3], y: lost[4], radius: 1 })).toMatch(new RegExp(`#${lost[0]} \\(.*out of contact`));
+    // With open radio the example bots all have antennas, so one is taken out of contact in a copy of the record.
+    const at = scripted.ticks[1500], lone = at.units.find((u) => u[1] === 0)!;
+    const cut = new Analyst({ ...scripted, ticks: scripted.ticks.map((x) => (x !== at ? x : { ...x, units: x.units.map((u) => (u === lone ? u.map((v, i) => (i === 11 ? 0 : v)) : u)) })) });
+    expect(cut.mapAt({ tick: at.t, x: lone[3], y: lone[4], radius: 1 })).toMatch(new RegExp(`#${lone[0]} \\(.*out of contact`));
     const big = S.mapAt({ tick: 1999, x: 20, y: 15, radius: 12 });
     expect(big.length).toBeLessThanOrEqual(LIMITS.answer); expect(isError(big)).toBe(false);
     // An ore deposit mined out is gone from the map; a tow is said.
-    const tug = out.units.find((u) => u[1] === 0)!;
+    const tug = at.units.find((u) => u[1] === 0)!;
     const made = new Analyst({ ...scripted, ticks: scripted.ticks.map((x) => (x.t !== 5 ? x : { ...x, deposits: [[before.x, before.y, 0]], units: x.units.map((u) => (u[0] === x.units.find((v) => v[1] === 0)?.[0] ? u.map((v, i) => (i === 10 ? 77 : v)) : u)) })) });
     const five = scripted.ticks[5].units.find((u) => u[1] === 0);
     if (before.kind === 'ore') expect(made.mapAt({ tick: 6, x: dx, y: dy, radius: 1 })).not.toContain(`deposit at (${dx},${dy})`);
@@ -301,7 +303,8 @@ describe('radio and touch', () => {
   it('lists each word with its true sender and who heard it', () => {
     const [listener, caller] = idsOf(signals, 0), base = idsOf(signals, 1, 0)[0];
     const tx = signals.ticks.find((t) => t.tx.length)!.t;
-    const line = `tick ${tx}: #${caller} (red caller) at (3,6) sent 0x0000beef (${WORD}) on channel ${CHANNEL}, power 6; heard by #${base}, #${listener}`;
+    const heard = [base, idsOf(signals, 1, 1)[0], listener].sort((a, b) => a - b).map((id) => `#${id}`).join(', '); // open radio: both bases hear it
+    const line = `tick ${tx}: #${caller} (red caller) at (3,6) sent 0x0000beef (${WORD}) on channel ${CHANNEL}; heard by ${heard}`;
     expect(G.radio()).toBe(`Radio words sent in ticks 0 to 139: 1. The sender shown is the true one; a word is heard on the tick after it is sent.\n${line}`);
     for (const a of [{ channel: CHANNEL }, { sender: caller }, { word: WORD }, { word: '0xBEEF' }, { from_tick: tx, to_tick: tx, channel: CHANNEL, sender: caller, word: WORD }]) expect(G.radio(a).split('\n')[1]).toBe(line);
     expect(G.radio({ channel: CHANNEL, sender: caller, word: WORD })).toContain(`on channel ${CHANNEL}, sent by #${caller} (red caller), of the word 0x0000beef (${WORD}): 1.`);
@@ -314,12 +317,12 @@ describe('radio and touch', () => {
     const some = scripted.ticks.find((t) => t.t > 300 && t.tx.length && t.rx.length)!;
     const all = allRows((from) => S.radio({ from_tick: some.t, to_tick: some.t + 60, from }));
     expect(all.rows.length).toBe(scripted.ticks.slice(some.t, some.t + 61).reduce((n, t) => n + t.tx.length, 0));
-    expect(all.rows[0]).toMatch(/^tick \d+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) sent 0x[0-9a-f]{8} \(-?\d+\) on channel \d, power \d+; heard by (nobody|#\d+)/);
+    expect(all.rows[0]).toMatch(/^tick \d+: #\d+ \(\w+ \w+\) at \(\d+,\d+\) sent 0x[0-9a-f]{8} \(-?\d+\) on channel \d; heard by (nobody|#\d+)/);
     expect(S.radio({ from_tick: 0, to_tick: 1999 })).toContain(`: ${sent}. `);
     // Nobody in range hears nothing; a word mixed with another is said to be; a sender destroyed that tick has no place.
     const [listener, caller] = idsOf(signals, 0), tx = signals.ticks.find((t) => t.tx.length)!;
     const made = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t !== tx ? t : { ...t, tx: [...t.tx, [listener, 5, 1, 1]], rx: t.rx.map((r) => (r[0] === listener ? [r[0], r[1], 7, r[3], r[4]] : r)) })) });
-    expect(made.radio()).toContain(`#${listener} as 0x00000007 (mixed with another word)`); expect(made.radio({ channel: 5 })).toMatch(/on channel 5, power 1; heard by nobody$/);
+    expect(made.radio()).toContain(`#${listener} as 0x00000007 (mixed with another word)`); expect(made.radio({ channel: 5 })).toMatch(/on channel 5; heard by nobody$/);
     const lost = new Analyst({ ...signals, ticks: signals.ticks.map((t) => (t.t < tx.t - 1 ? t : { ...t, units: t.units.filter((u) => u[0] !== caller) })) });
     expect(lost.radio()).toMatch(new RegExp(`tick ${tx.t}: #${caller} \\(red caller\\) sent 0x0000beef`));
   });
@@ -456,19 +459,19 @@ describe('counterfactual re-runs', () => {
     expect(run.dropped).toEqual({ radio: 1, touch: 0 }); expect(run.firstDifference).toBe(tx);
     expect(run.same.slice(0, 3)).toEqual([true, true, true]); expect(run.same.slice(3).some(Boolean)).toBe(false); expect(run.checkpoints.every((c) => !c.same)).toBe(true);
     // The word is still in the re-run's record as sent; nobody heard it.
-    expect(run.records[3].tx).toEqual(signals.ticks[tx].tx); expect(run.records[3].rx).toEqual([]); expect(signals.ticks[tx].rx.length).toBe(2);
+    expect(run.records[3].tx).toEqual(signals.ticks[tx].tx); expect(run.records[3].rx).toEqual([]); expect(signals.ticks[tx].rx.length).toBe(3);
     const l = run.units.find((u) => u.id === listener)!;
     expect(Object.fromEntries(l.aspects)).toMatchObject({ 'radio heard': tx, position: tx + 1, variables: tx + 1 });
     expect([l.record![3], l.record![4]]).not.toEqual([l.rerun![3], l.rerun![4]]); expect([l.rerun![3], l.rerun![4]]).toEqual([4, 5]);
-    expect(run.units.map((u) => u.id).sort()).toEqual([base, listener].sort()); expect(run.units.find((u) => u.id === base)!.aspects).toEqual([['radio heard', tx]]);
+    expect(run.units.map((u) => u.id).sort()).toEqual([base, idsOf(signals, 1, 1)[0], listener].sort()); expect(run.units.find((u) => u.id === base)!.aspects).toEqual([['radio heard', tx]]);
     const text = G.counterfactual({ tick: tx - 3, ticks: 60, remove: [{ tick: tx, sender: caller, channel: CHANNEL }] });
     expect(text).toContain(`Re-run of ticks ${tx - 3} to ${tx + 56} (60 ticks) without: radio of #${caller} at tick ${tx} on channel ${CHANNEL}.`);
     expect(text).toContain('Taken out: 1 radio word, 0 touch packets.');
     expect(text).toContain(`Result: the re-run first differs from the record at tick ${tx}; at tick ${tx + 56} the whole state is still different. 0 of the replay's 3 state hashes in this stretch matched.`);
-    expect(text).toContain('Events in the record only: none.\nEvents in the re-run only: none.\nUnits that differ: 2 (aspect and the first tick it differed).');
+    expect(text).toContain('Events in the record only: none.\nEvents in the re-run only: none.\nUnits that differ: 3 (aspect and the first tick it differed).');
     expect(text).toMatch(new RegExp(`#${listener} \\(red listener\\): radio heard ${tx}, position ${tx + 1}, .*variables ${tx + 1}.*\\. At tick ${tx + 56}: record at \\(\\d+,5\\) hp 20; re-run at \\(4,5\\) hp 20\\.`));
     // Asked again (the next page of the same question), the same run answers; without a channel, by kind, the same.
-    expect(G.counterfactual({ tick: tx - 3, ticks: 60, remove: [{ tick: tx, sender: caller, channel: CHANNEL }], from: 2 })).toMatch(/\n… rows 2-2 of 2\. That is the end\.$/);
+    expect(G.counterfactual({ tick: tx - 3, ticks: 60, remove: [{ tick: tx, sender: caller, channel: CHANNEL }], from: 2 })).toMatch(/\n… rows 2-3 of 3\. That is the end\.$/);
     for (const r of [{ tick: tx, sender: caller }, { tick: tx, sender: caller, kind: 'radio' }]) expect(G.counterfactual({ tick: tx - 3, ticks: 60, remove: [r] }).split('\n').slice(2)).toEqual(text.split('\n').slice(2));
   });
   it('without a touch packet between bots, the receiver never holds its byte', () => {

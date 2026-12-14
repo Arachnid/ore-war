@@ -20,7 +20,8 @@ export function botChecks(parts: Parts, source: string): string[] {
   if (shoots && s.weaponRange && !calls(src, 'weaponRange'))
     out.push(`it shoots but never calls weaponRange(): its gun reaches ${s.weaponRange} cells (dx*dx + dy*dy <= ${s.weaponRange * s.weaponRange}). A shot from further away does nothing; compare with weaponRange() rather than a number`);
   if (calls(src, 'mine') && !s.cargo) out.push('it calls mine() but has no cargo hold (cargo 0): it cannot carry what it mines');
-  if (calls(src, 'transmit') && !s.txRange) out.push('it calls transmit() but has no antenna (antenna 0): it can listen, but nothing it sends goes out');
+  if (!s.txRange && (calls(src, 'transmit') || calls(src, 'radioCount')))
+    out.push(`it uses the radio (${calls(src, 'transmit') ? 'transmit()' : 'radioCount()'}) but has no antenna (antenna 0): it can neither send nor hear`);
   if (calls(src, 'tow') && !s.hitch) out.push('it calls tow() but has no hitch (hitch 0): it cannot tow a wreck');
   if (calls(src, 'touchByte') && !calls(src, 'touchFaction') && !calls(src, 'touchFrom'))
     out.push('it reads touch packets without checking touchFaction() or touchFrom(): any unit beside it, an enemy included, can give it orders');

@@ -264,9 +264,10 @@ export class Ui {
       u.towing ? h('dt', {}, 'Towing') : null, u.towing ? h('dd', {}, `wreck #${u.towing}`) : null,
       h('dt', {}, 'Steps'), h('dd', {}, steps === undefined ? 'did not run' : `${steps} this tick`));
 
+    const open = this.model.openRadio();
     const radio = this.model.recentRadio(u.id, tick, 7).map((r) => h('li', { class: 'mono' }, h('span', { class: 't' }, String(r.tick)),
-      r.dir === 'tx' ? `sent  ch${r.ch} ${hex(r.word)} power ${r.power}` : `heard ch${r.ch} ${hex(r.word)} ${COMPASS[r.bearing ?? 0]} ${r.strength}`));
-    for (const li of radio) li.title = 'sent: channel, word, power. heard: channel, word, direction it came from, strength.';
+      r.dir === 'tx' ? `sent  ch${r.ch} ${hex(r.word)}${open ? '' : ` power ${r.power}`}` : `heard ch${r.ch} ${hex(r.word)} ${(r.bearing ?? -1) < 0 ? 'mixed' : COMPASS[r.bearing!]}${open ? '' : ` ${r.strength}`}`));
+    for (const li of radio) li.title = open ? 'sent: channel, word. heard: channel, word, direction it came from (mixed: several senders, XORed).' : 'sent: channel, word, power. heard: channel, word, direction it came from, strength.';
     const lines = this.model.recentLines(u.id, tick, 7).map((l) => h('li', { class: l.kind === 'trap' ? 'mono trap' : 'mono', title: l.text }, h('span', { class: 't' }, String(l.tick)), l.kind === 'trap' ? `stopped: ${l.text}` : l.text));
 
     $('panel').replaceChildren(

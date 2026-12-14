@@ -19,6 +19,8 @@ export function parseReplayLines(bytes: Uint8Array): ReplayLine[] {
 export function checkHeader(line: HeaderLine): HeaderLine {
   if (!(line.version >= OLDEST_READABLE_VERSION && line.version <= REPLAY_VERSION))
     throw new Error(`this replay is version ${line.version}; this program reads versions ${OLDEST_READABLE_VERSION} to ${REPLAY_VERSION}` + (line.version < OLDEST_READABLE_VERSION ? ' (the rules have changed since it was recorded, so it cannot be re-run)' : ''));
+  // Recorded before radio was opened up (2026-12-14): played with the old radio rules.
+  if (line.rules && (line.rules as { radio?: string }).radio === undefined) line.rules = { ...line.rules, radio: 'range' };
   return line;
 }
 

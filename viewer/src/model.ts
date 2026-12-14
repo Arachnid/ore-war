@@ -178,7 +178,12 @@ export class ReplayModel {
     for (const s of this.replay.styles) if (s.faction === faction && s.tick <= tick) found = s;
     return { livery: found?.livery ?? { ...DEFAULT_LIVERY }, team: found?.team ?? FACTION_COLOURS[faction % FACTION_COLOURS.length], baseLook: found?.baseLook ?? defaultLook(null) };
   }
+  /** Radio reaches the whole map, with no power or strength (matches from 2026-12-14 on). */
+  openRadio(): boolean { return (this.replay.header.rules as { radio?: string }).radio === 'open'; }
+
+  /** How far a unit's radio reaches, in cells; 0 with open radio, where it has no range. */
   radioRange(u: UnitView): number {
+    if (this.openRadio()) return 0;
     return u.parts ? (this.replay.header.parts as PartTable).antenna.range[u.parts.antenna] : this.replay.header.rules.base.radioRange;
   }
   sight(u: UnitView): number {

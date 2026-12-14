@@ -8,8 +8,14 @@ export const RULES = {
   // Whether bots can flash (overwrite) other bots' programs in the field. Off by default in one-shot play (see
   // oneShotRules), where nobody is woken to load firmware for it or to read what a capture reveals.
   flashing: true,
+  // Radio. 'open': a transmission reaches the whole map at a flat cost (txFlat), every bot with an antenna hears it on its
+  // channel, words sent on one channel in the same tick are XORed together, and every bot with an antenna is linked.
+  // 'range': the rules before 2026-12-14 (power = range, strength, mixThresholdPct, relayed links), kept so that older
+  // replays, whose headers have no `radio`, play as they were recorded.
+  radio: 'open' as 'open' | 'range',
+  txFlat: 75, // watt-ticks per transmission with open radio (a base pays nothing)
   channels: 8,
-  mixThresholdPct: 50, // signals at least this % as loud as the loudest are XORed together
+  mixThresholdPct: 50, // 'range' radio: signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
   blueprintMax: 16,        // bot designs a base can hold for its own program to build from
   baseQueueMax: 8,         // a base program's build() is refused while the factory queue is this long
@@ -76,7 +82,9 @@ export const PARTS = {
   weapon: { min: 0, cost: [0, 35, 60], crystal: [0, 0, 60], range: [0, 2, 3], damage: [0, 5, 5], energy: [0, 450, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
-  antenna: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },
+  // antenna: with open radio, level 1 is the only one a new design can have: any antenna reaches the whole map. Levels 2
+  // and 3 and the ranges remain for older replays, played with 'range' radio.
+  antenna: { min: 0, top: 1, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], range: [0, 12, 24, 40] },
   sensor: { min: 1, cost: [0, 5, 15, 30], crystal: [0, 0, 0, 20], radius: [0, 3, 5, 7] },
   // cpu: two levels. A third (45 ore, 20000 steps) was dropped: the examples fit in 2000 steps and nothing needed more than 6000
   cpu: { min: 1, cost: [0, 5, 20], crystal: [0, 0, 0], steps: [0, 2000, 6000] },
@@ -89,7 +97,7 @@ export function validateParts(p: Parts): string | null {
   for (const name of PART_NAMES) {
     const v = (p as any)[name];
     const def = PARTS[name];
-    const max = def.cost.length - 1;
+    const max = 'top' in def ? def.top : def.cost.length - 1;
     if (!Number.isInteger(v)) return `parts.${name} is required and must be an integer ${def.min}..${max}`;
     if (v < def.min || v > max) return `parts.${name} must be ${def.min}..${max}, got ${v}`;
   }

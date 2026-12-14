@@ -2,7 +2,7 @@ import { RULES, designCost, designCrystal, designStats, siegePct, siegeStart, tx
 import { BotInstance, type HostCalls, type InstanceSave } from '../bot/runtime';
 import { Rng } from './rng';
 import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
-import { receive, type Tx, type Rx } from './radio';
+import { receive, receiveOpen, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered,
@@ -505,14 +505,16 @@ export class Match {
     }
     // Radio and touch, sent now, delivered next tick.
     const txs: Tx[] = this.injected;
+    const open = R.radio === 'open';
     this.injected = [];
     for (const u of acting) {
       const x = act(u).tx;
       if (!x || !this.here(u)) continue;
       const range = u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange;
       if (range <= 0) continue;
-      const power = Math.max(1, Math.min(x[2], range));
-      const cost = txCost(power, R);
+      // Open radio: no power, a flat cost, the whole map. A base needs no power, so canPay and draw cost it nothing.
+      const power = open ? 0 : Math.max(1, Math.min(x[2], range));
+      const cost = open ? R.txFlat : txCost(power, R);
       if (!this.canPay(u, cost)) continue;
       this.draw(u, this.perWt(cost));
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
@@ -587,7 +589,10 @@ export class Match {
     // Who hears what next tick.
     if (txs.length) {
       for (const u of s.units) {
-        const got = receive(txs, u, u.kind === 'base' ? null : [u.tuned], R.mixThresholdPct);
+        const channels = u.kind === 'base' ? null : [u.tuned];
+        // Open radio is heard only through an antenna; with range radio every bot heard what reached it.
+        if (open && u.kind === 'bot' && this.statsOf(u).txRange <= 0) continue;
+        const got = open ? receiveOpen(txs, u, channels) : receive(txs, u, channels, R.mixThresholdPct);
         if (!got.length) continue;
         this.radioIn.set(u.id, got);
         for (const g of got) {
@@ -605,7 +610,10 @@ export class Match {
     // Links.
     for (let fi = 0; fi < s.factions.length; fi++) {
       const base = this.byId.get(s.factions[fi].baseId);
-      const linked = base ? linkedIds(base, R.base.radioRange, s.units, (u) => (u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange)) : new Set<number>();
+      // Open radio links every bot of the faction with an antenna, wherever it is; range radio needs a chain of hops.
+      const linked = !base ? new Set<number>()
+        : open ? new Set(s.units.filter((u) => u.faction === fi && u.kind === 'bot' && this.statsOf(u).txRange > 0).map((u) => u.id))
+        : linkedIds(base, R.base.radioRange, s.units, (u) => (u.kind === 'base' ? R.base.radioRange : this.statsOf(u).txRange));
       for (const u of s.units) {
         if (u.faction !== fi || u.kind === 'base') continue;
         u.linked = linked.has(u.id);
@@ -1085,7 +1093,7 @@ export class Match {
       radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
       radioChannel: (i) => radio(i)?.ch ?? -1, radioWord: (i) => radio(i)?.word ?? 0,
       radioBearing: (i) => radio(i)?.bearing ?? -1, radioStrength: (i) => radio(i)?.strength ?? 0,
-      transmit: (ch, word, power) => (Number.isInteger(ch) && ch >= 0 && ch < R.channels && power >= 1 ? once('tx', [ch, word | 0, power | 0]) : 0),
+      transmit: (ch, word, power) => (Number.isInteger(ch) && ch >= 0 && ch < R.channels && (R.radio === 'open' || power >= 1) ? once('tx', [ch, word | 0, (power ?? 0) | 0]) : 0),
       touchCount: () => this.touchIn.get(u.id)?.length ?? 0,
       touchFrom: (i) => touch(i)?.from ?? 0, touchFaction: (i) => touch(i)?.faction ?? -1,
       touchLen: (i) => touch(i)?.bytes.length ?? 0, touchByte: (i, j) => touch(i)?.bytes[j] ?? 0,
