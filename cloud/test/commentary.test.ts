@@ -14,7 +14,7 @@ const status = (phase: string, commentary: Record<string, unknown>) => ({ type: 
 /** The match ends and the commentator starts. */
 const MATCH_OVER = [{ type: 'lines', lines: [tick(120), END] }, status('commentary', telling('running', { round: 0, toolCalls: 0, outputTokens: 0, notes: 0, shots: 0, usd: 0 }))];
 const WRITTEN = status('done', telling('done', { hasNotes: true, hasShots: true, finished: true }));
-const NOTES = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-commentator', summary: 'A quiet match.', notes: [{ id: 1, tick: 20, kind: 'other', title: '<b>t</b>', text: 'x' }] });
+const NOTES = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-commentator', summary: 'A quiet match.', tagline: 'Two bots,  no shots', notes: [{ id: 1, tick: 20, kind: 'other', title: '<b>t</b>', text: 'x' }] });
 const SHOTS = JSON.stringify({ version: 1, replay: 'ab'.repeat(32), author: 'claude-commentator', title: 'A cut', shots: [{ from: 0, to: 30, speed: 30, camera: { fit: 'map' }, narration: 'It opens.' }] });
 
 const row = (id: string) => E.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first<Record<string, unknown>>();
@@ -68,9 +68,9 @@ describe('a match with a commentary', () => {
     const done = await until(() => info(made.id), (m) => m.status === 'done', 'done');
     expect(done).toMatchObject({
       status: 'done', ticks: 120, error: null, replayUrl: `/api/matches/${made.id}/replay`,
-      commentary: { state: 'done', model: 'claude-commentator', usd: 0.07, error: null, notesUrl: `/api/matches/${made.id}/notes`, shotsUrl: `/api/matches/${made.id}/shots` },
+      commentary: { state: 'done', model: 'claude-commentator', usd: 0.07, error: null, notesUrl: `/api/matches/${made.id}/notes`, shotsUrl: `/api/matches/${made.id}/shots`, tagline: 'Two bots, no shots' },
     });
-    expect(await row(made.id)).toMatchObject({ status: 'done', commentary: 'done', commentary_error: null, notes_key: `replays/${made.id}.notes.json`, shots_key: `replays/${made.id}.shots.json` });
+    expect(await row(made.id)).toMatchObject({ status: 'done', commentary: 'done', commentary_error: null, notes_key: `replays/${made.id}.notes.json`, shots_key: `replays/${made.id}.shots.json`, tagline: 'Two bots, no shots' });
     expect(JSON.parse((await row(made.id))!.commentary_spend as string)).toEqual({ model: 'claude-commentator', usd: 0.07, toolCalls: 9, outputTokens: 400 });
     expect((await E.REPLAYS.list()).objects.map((o) => o.key).sort()).toEqual([`replays/${made.id}.notes.json`, `replays/${made.id}.replay.gz`, `replays/${made.id}.shots.json`]);
     expect((await fake(made.id).look()).replays).toBe(1); // the replay was not fetched again

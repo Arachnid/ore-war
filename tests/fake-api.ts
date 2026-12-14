@@ -6,8 +6,8 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { pagePath } from '../cloud/src/routes';
-import type { CreateFixtureBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
+import { MOVED, pagePath } from '../cloud/src/routes';
+import type { CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
 import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
@@ -63,8 +63,8 @@ export function cannedHistory(m: ModelRating): RatingChange[] {
 export function cannedUnranked(): ModelRating[] {
   return [rating('moonshotai/kimi-k3.1-pro', 1031, 262, 2, 0, 0), rating('google/gemini-3.5-flash', 978, 251, 1, 2, 2)];
 }
-/** Players: one that has played (unranked), one that has not. Labels and lines for the pages. */
-export function cannedPlayers(): Player[] {
+/** Public players: one that has played (unranked), one that has not. Labels and lines for the pages. */
+export function cannedPublicPlayers(): Player[] {
   const p = (model: string, label: string, vendor: string, tier: Player['tier'], description: string | null): Player => ({
     model, repo: model.replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled: true, note: null, description, created: Date.UTC(2026, 11, 13),
   });
@@ -116,6 +116,17 @@ export function cannedNotes(): NotesFile {
     ],
   };
 }
+/** A few players: two catalogue models, one held back, and one on a custom endpoint. */
+export function cannedPlayers(): Player[] {
+  const p = (model: string, label: string, vendor: string, tier: Player['tier'], enabled = true, note: string | null = null): Player => ({ model, repo: model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled, note, description: null, created: 1_797_000_000_000 });
+  return [
+    p('anthropic/claude-opus-5.5', 'Claude Opus 5.5', 'Anthropic', 'frontier'),
+    p('openai/gpt-5.5', 'GPT-5.5', 'OpenAI', 'frontier'),
+    p('z-ai/glm-5.3', 'GLM 5.3', 'Z.ai', 'mid', false, 'OpenCode cannot drive it yet'),
+    p('custom-lab/llama-4', 'Llama 4 (lab)', 'Lab', 'cheap'),
+  ];
+}
+
 export function cannedRunning(): MatchInfo[] {
   return [info(108, 0, 'running', 'highlands', 4, 1200, 6000, [['red', 'claude-opus-5-5', null, 1.1], ['blue', 'claude-opus-5-5', null, 1.1]])];
 }
@@ -127,10 +138,10 @@ export interface FakeApi {
   /** What the standings show; `ratingsError` makes GET /api/ratings answer 500 with that message. */
   ratings: ModelRating[]; ratingsError: string | null;
   /** Models with no rated series yet (tentative lines), and the players (GET /api/players; `playersError` fails it). */
-  unranked: ModelRating[]; players: Player[]; playersError: string | null;
+  unranked: ModelRating[]; publicPlayers: Player[]; playersError: string | null;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
-  fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; adminRefusal: { status: number; error: string } | null;
+  fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
   /** When set, GET /api/matches answers 500 with this message. */
@@ -155,7 +166,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), players: cannedPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -182,13 +193,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     }
     if (path === '/api/players' && method === 'GET') {
       if (api.playersError) return send(res, 500, { error: api.playersError });
-      return send(res, 200, { players: api.players } satisfies PlayersPage);
+      return send(res, 200, { players: api.publicPlayers } satisfies PlayersPage);
     }
     if (path === '/api/ratings/model' && method === 'GET') {
       if (api.ratingsError) return send(res, 500, { error: api.ratingsError });
       const name = url.searchParams.get('name');
       const at = api.ratings.findIndex((m) => m.model === name), waiting = api.unranked.findIndex((m) => m.model === name);
-      const player = api.players.find((p) => p.model === name) ?? null;
+      const player = api.publicPlayers.find((p) => p.model === name) ?? null;
       if (at < 0 && waiting < 0 && !player) return send(res, 404, { error: 'no matches for this model' });
       const ranked = at < 0 ? null : api.ratings[at], tentative = ranked ?? (waiting < 0 ? null : api.unranked[waiting]);
       const page: ModelRatingPage = {
@@ -262,6 +273,23 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       }
       return send(res, 200, view(found));
     }
+    if (path === '/api/admin/players' || path.startsWith('/api/admin/players/')) {
+      const body = method === 'POST' || method === 'PATCH' ? JSON.parse(await read(req)) : null;
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      if (path === '/api/admin/players') {
+        if (method === 'GET') return send(res, 200, { players: api.players } satisfies PlayersPage);
+        const asked = body as CreatePlayerBody;
+        if (api.players.some((p) => p.model === asked.model)) return send(res, 409, { error: `${asked.model} is already a player` });
+        const made: Player = { model: asked.model, repo: asked.model.toLowerCase().replace(/[^a-z0-9]+/g, '-'), label: asked.label, vendor: asked.vendor, tier: asked.tier, enabled: asked.enabled !== false, note: asked.note ?? null, description: asked.description ?? null, created: Date.now() };
+        api.players.push(made);
+        return send(res, 201, made);
+      }
+      const found = api.players.find((p) => p.repo === decodeURIComponent(path.split('/')[4]));
+      if (!found) return send(res, 404, { error: 'no such player' });
+      if (method === 'DELETE') { api.players = api.players.filter((p) => p !== found); res.writeHead(204); res.end(); return; }
+      if (method === 'PATCH') { Object.assign(found, body); return send(res, 200, found); }
+      return send(res, 200, found);
+    }
     if (path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) {
       const body = method === 'POST' ? await read(req) : '';
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
@@ -287,7 +315,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     if (path.startsWith('/api/')) return send(res, 404, { error: 'not found' });
     // The Worker's page routes; `/new` is new.html and `/matches` is matches.html, as the assets serve them.
     const to = pagePath(path, url.searchParams, '/index.html', '/home.html');
-    const file = resolve(root, '.' + (to === '/new' || to === '/matches' || to === '/models' || to === '/match' || to === '/admin' || to === '/admin-endpoints' || to === '/series' ? `${to}.html` : to));
+    if (MOVED[path]) { res.writeHead(301, { location: MOVED[path] }); res.end(); return; }
+    // A page's address without .html, as the assets serve it.
+    const file = resolve(root, '.' + (/^\/[a-z-]+$/.test(to) && existsSync(resolve(root, `.${to}.html`)) ? `${to}.html` : to));
     if (!file.startsWith(root + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404, { 'content-type': 'text/plain' }); res.end('not found'); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
     res.end(readFileSync(file));

@@ -4,7 +4,7 @@
 import './fonts';
 import './app.css';
 import { spread } from '../../../src/server/ratings';
-import { ApiError, ROUTES, getModelRating, listPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
+import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
 import { $, h } from './dom';
 
@@ -103,7 +103,7 @@ async function load(): Promise<void> {
   if (!name) { state.replaceChildren(h('p', {}, 'No model named.'), standings); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
   try {
-    const [page, players] = await Promise.all([getModelRating(name), listPlayers().catch((): Player[] => [])]);
+    const [page, players] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => [])]);
     show(page, name, players);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }

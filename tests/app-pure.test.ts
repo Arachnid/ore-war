@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, commentateMatch, createMatch, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
-import { boxScore, hpChart, type Box } from '../viewer/src/app/box';
+import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { ratingChart } from '../viewer/src/app/chart';
 import { buildFixture, byDay, fixtureTitle, past } from '../viewer/src/app/fixtures';
+import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
 import { matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendTotal, ticksLabel } from '../viewer/src/app/format';
@@ -299,7 +300,7 @@ describe('a result in words', () => {
 describe('the standings request', () => {
   it('reads the table and refuses an answer that is not one', async () => {
     const answer = (body: unknown) => async () => new Response(JSON.stringify(body), { status: 200 });
-    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0 });
+    expect(await listRatings(answer({ models: [], matches: 0 }))).toEqual({ models: [], matches: 0, unranked: [] });
     await expect(listRatings(answer({ nope: true }))).rejects.toThrow('could not read');
   });
 });
@@ -338,50 +339,74 @@ describe('the rating graph', () => {
 
 describe('the box score', () => {
   const frame = (t: number, hp: [number, number], bots: number[]) => ({
-    t, deposits: [], wrecks: [], ev: [] as { type: string; faction?: number; id?: number }[],
-    units: [[1, 1, 0, 1, 1, hp[0], 5, 30], [2, 1, 1, 8, 8, hp[1], 5, 12], ...bots.map((f, i) => [10 + i, 0, f, 3 + i, 3, 10, 1, 0])].filter((u) => u[1] === 0 || u[5] > 0),
+    t, deposits: [], wrecks: [], shots: [] as number[][], ev: [] as { type: string; faction?: number; id?: number }[],
+    units: [[1, 1, 0, 1, 1, hp[0], 5, 30], [2, 1, 1, 8, 8, hp[1], 5, 12], ...bots.map((f, i) => [10 + i, 0, f, 3 + i, 3, 10, 1, 0, 0, 0, 0, 0, 3, 3 + f])].filter((u) => u[1] === 0 || u[5] > 0),
   });
   function model(frames: ReturnType<typeof frame>[]): Parameters<typeof boxScore>[0] {
     const standing = (i: number) => [0, 1].map((f) => {
       const base = frames[i].units.find((u) => u[1] === 1 && u[2] === f);
-      return { name: f ? 'blue' : 'red', model: 'm', colour: f ? 0x0000ff : 0xff0000, alive: !!base, baseHp: base ? base[5] : 0, bots: frames[i].units.filter((u) => u[1] === 0 && u[2] === f).length, ore: base ? base[7] : 0, fuel: 0 };
+      return { name: f ? 'blue' : 'red', model: 'm', colour: f ? 0x0000ff : 0xff0000, alive: !!base, baseHp: base ? base[5] : 0, bots: frames[i].units.filter((u) => u[1] === 0 && u[2] === f).length, ore: base ? base[7] : 0, crystal: base ? base[6] : 0 };
     });
     return {
-      length: frames.length, standing, tickOf: (i: number) => frames[i].t, replay: { header: { rules: { base: { hp: 400 } } } },
-      events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))), known: (id: number) => ({ kind: id < 10 ? 'base' : 'bot' }),
+      length: frames.length, standing, tickOf: (i: number) => frames[i].t, frame: (i: number) => frames[i], replay: { header: { rules: { base: { hp: 400 } } } },
+      events: frames.flatMap((fr, i) => fr.ev.map((e) => ({ frame: i, ...e }))),
+      known: (id: number) => id === 77 ? undefined : ({ kind: id < 10 ? 'base' : 'bot', faction: id < 10 ? id - 1 : id === 12 || id === 13 ? 1 : 0, partsDesign: id === 12 ? 4 : 3 }),
+      costOf: (d: number) => d * 10, // red's design 3 costs 30, blue's design 4 costs 40
+
     } as unknown as Parameters<typeof boxScore>[0];
   }
   const frames = Array.from({ length: 10 }, (_, i) => frame(i * 10, [400, Math.max(0, 400 - i * 50)], i < 5 ? [0, 0, 1] : [0, 0]));
   frames[1].ev.push({ type: 'built', faction: 0, id: 10 }, { type: 'built', faction: 0, id: 11 }, { type: 'built', faction: 1, id: 12 }, { type: 'sighted', faction: 0, id: 12 });
   frames[5].ev.push({ type: 'died', faction: 1, id: 12 });
+  frames[5].shots.push([10, 12, 5], [11, 12, 5], [13, 12, 5], [77, 12, 5], [10, 2, 5]); // two red bots, a blue one and an unknown one hit it
+  frames[3].ev.push({ type: 'died', id: 13, faction: 1 }, { type: 'died', faction: 1 }); // nobody shot 13: nobody is credited
   frames[8].ev.push({ type: 'died', faction: 1, id: 2 }, { type: 'eliminated', faction: 1 }, { type: 'built', faction: 7, id: 99 });
   let box: Box;
   it('reads the last frame and counts bots built and lost, not bases', () => {
     box = boxScore(model(frames));
     expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
       { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
-      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 1, ore: 0 },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 0 },
     ]);
     expect(box.baseMax).toBe(400);
     expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
-    expect(box.hp[1]).toEqual([400, 350, 300, 250, 200, 150, 100, 50, 0, 0]);
+    expect(box.stats.hp[1]).toEqual([400, 350, 300, 250, 200, 150, 100, 50, 0, 0]);
+  });
+  it('follows stores, bots, the value of bots on the map and of enemy bots shot down', () => {
+    expect(box.stats.ore[0]).toEqual(Array(10).fill(30));
+    expect(box.stats.crystal[1].slice(0, 8)).toEqual(Array(8).fill(5));
+    expect(box.stats.bots[0]).toEqual(Array(10).fill(2));
+    expect(box.stats.bots[1]).toEqual([1, 1, 1, 1, 1, 0, 0, 0, 0, 0]);
+    expect(box.stats.value[0]).toEqual(Array(10).fill(60));
+    expect(box.stats.value[1]).toEqual([40, 40, 40, 40, 40, 0, 0, 0, 0, 0]);
+    expect(box.stats.destroyed[0]).toEqual([0, 0, 0, 0, 0, 40, 40, 40, 40, 40]); // once, though two red bots hit it
+    expect(box.stats.destroyed[1]).toEqual(Array(10).fill(0));
+    expect(Object.keys(box.stats)).toEqual(STATS.map((s) => s.key));
   });
   it('samples a long match and always keeps its last frame', () => {
     const few = boxScore(model(frames), 4);
     expect(few.ticks).toEqual([0, 40, 80, 90]);
-    expect(few.hp[1]).toEqual([400, 200, 0, 0]);
-    expect(boxScore(model([]))).toEqual({ rows: [], baseMax: 400, ticks: [], hp: [] });
+    expect(few.stats.hp[1]).toEqual([400, 200, 0, 0]);
+    expect(few.stats.destroyed[0]).toEqual([0, 0, 40, 40]);
+    expect(boxScore(model([]))).toMatchObject({ rows: [], baseMax: 400, ticks: [], stats: { hp: [], destroyed: [] } });
   });
   it('lays the lines out inside the box, full hit points at the top and none at the bottom', () => {
-    const chart = hpChart(box);
+    const chart = statChart(box);
     expect(chart.lines).toHaveLength(2);
     expect(chart.lines[0].split(' ')[0]).toBe('60,12');
     expect(chart.lines[1].split(' ').pop()).toBe('748,184');
-    expect(chart.rules).toEqual([{ y: 184, hp: 0 }, { y: 98, hp: 200 }, { y: 12, hp: 400 }]);
+    expect(chart.rules).toEqual([{ y: 184, value: 0 }, { y: 98, value: 200 }, { y: 12, value: 400 }]);
     expect(chart.marks).toEqual([{ x: 60, tick: 0 }, { x: 404, tick: 45 }, { x: 748, tick: 90 }]);
     expect(chart.ends).toEqual([{ x: 748, y: 12 }, { x: 748, y: 184 }]);
-    expect(hpChart({ rows: [], baseMax: 400, ticks: [], hp: [] })).toMatchObject({ lines: [], marks: [], ends: [] });
-    expect(hpChart({ ...box, ticks: [5], hp: [[400], [300]] }).marks).toEqual([{ x: 60, tick: 5 }]);
+    const none = { hp: [], ore: [], crystal: [], bots: [], value: [], destroyed: [] };
+    expect(statChart({ rows: [], baseMax: 400, ticks: [], stats: none })).toMatchObject({ lines: [], marks: [], ends: [] });
+    expect(statChart({ ...box, ticks: [5], stats: { ...none, hp: [[400], [300]] } }).marks).toEqual([{ x: 60, tick: 5 }]);
+  });
+  it('scales other figures from zero to a round number with a whole half', () => {
+    expect(statChart(box, 'value').rules.map((r) => r.value)).toEqual([0, 30, 60]);
+    expect(statChart(box, 'bots').rules.map((r) => r.value)).toEqual([0, 1, 2]);
+    expect(statChart(box, 'destroyed').lines[1].split(' ')[0]).toBe('60,184');
+    expect([0, 1, 2, 3, 9, 10, 11, 45, 61, 100, 999, 1001].map(niceTop)).toEqual([2, 2, 2, 4, 10, 10, 20, 60, 80, 100, 1000, 2000]);
   });
 });
 
@@ -478,5 +503,47 @@ describe('a commentary on a finished match, from the admin page', () => {
     expect(answer).toEqual({ ok: true, model: 'anthropic/claude-opus-5.5' });
     expect(seen[0][0]).toBe('/api/admin/matches/86yu24nhpfchwrhc/commentary');
     expect(JSON.parse(String(seen[0][1]!.body))).toEqual({ model: 'anthropic/claude-opus-5.5' });
+  });
+});
+
+describe('the models page', () => {
+  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, description: null, created: 0 };
+  const form = { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', note: '', enabled: true };
+  it('names the endpoint a model plays through', () => {
+    expect(endpointOf('custom-lab/llama-4')).toBe('lab');
+    expect(endpointOf('anthropic/claude-opus-5.5')).toBeNull();
+  });
+  it('guesses a name and maker from an id', () => {
+    expect(guessPlayer('openai/gpt-5.5-mini')).toEqual({ label: 'Gpt 5.5 Mini', vendor: 'OpenAI' });
+    expect(guessPlayer('acme/rocket_1')).toEqual({ label: 'Rocket 1', vendor: 'Acme' });
+    expect(guessPlayer('custom-lab/llama-4', 'Lab box')).toEqual({ label: 'Llama 4', vendor: 'Lab box' });
+    expect(guessPlayer('custom-lab/llama-4')).toEqual({ label: 'Llama 4', vendor: 'lab' });
+    expect(guessPlayer('')).toEqual({ label: '', vendor: '' });
+  });
+  it('builds a new player, or only what changed', () => {
+    expect(buildPlayer(form, null, [opus])).toEqual({ create: { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', enabled: true, note: null } });
+    expect(buildPlayer({ ...form, model: 'custom-lab/x', note: ' n ' }, null)).toMatchObject({ create: { model: 'custom-lab/x', note: 'n' } });
+    const same = { model: opus.model, label: opus.label, vendor: opus.vendor, tier: opus.tier, note: '', enabled: true };
+    expect(buildPlayer(same, opus)).toEqual({ update: {} });
+    expect(buildPlayer({ ...same, label: 'Opus', vendor: 'A', tier: 'mid', note: 'x', enabled: false }, opus)).toEqual({ update: { label: 'Opus', vendor: 'A', tier: 'mid', note: 'x', enabled: false } });
+    expect(buildPlayer(same, { ...opus, note: 'old' })).toEqual({ update: { note: null } });
+  });
+  it('says what is wrong', () => {
+    const errors = (over: Partial<typeof form>, known: Player[] = []) => { const r = buildPlayer({ ...form, ...over }, null, known); return 'errors' in r ? r.errors : {}; };
+    expect(Object.keys(errors({ model: 'opus' }))).toEqual(['model']);
+    expect(errors({ model: opus.model }, [opus]).model).toBe('That model is already listed.');
+    expect(errors({ label: ' ' }).label).toBe('Give it a name.');
+    expect(errors({ vendor: 'x'.repeat(41) }).vendor).toBe('At most 40 characters.');
+    expect(errors({ tier: 'legendary' }).tier).toBe('Choose a tier.');
+    expect(Object.keys(errors({ note: 'x'.repeat(301) }))).toEqual(['note']);
+  });
+  it('says whether a model can play now', () => {
+    const lab = { ...opus, model: 'custom-lab/x' };
+    expect(playable(opus, null)).toEqual({ ok: true, why: 'On' });
+    expect(playable({ ...opus, enabled: false }, [])).toEqual({ ok: false, why: 'Off' });
+    expect(playable(lab, null)).toEqual({ ok: true, why: 'On' });
+    expect(playable(lab, [])).toEqual({ ok: false, why: 'No endpoint lab' });
+    expect(playable(lab, [{ slug: 'lab', enabled: false }])).toEqual({ ok: false, why: 'Endpoint lab off' });
+    expect(playable(lab, [{ slug: 'lab', enabled: true }])).toEqual({ ok: true, why: 'On' });
   });
 });

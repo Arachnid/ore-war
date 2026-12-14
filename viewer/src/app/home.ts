@@ -1,7 +1,7 @@
 // The front page: the standings, what is on air, and the latest results.
 import './fonts';
 import './app.css';
-import { ROUTES, listMatches, listPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
+import { ROUTES, listMatches, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
 import { matchDate, matchOfTheDay, resultDetail, resultWords } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
@@ -53,7 +53,7 @@ async function standings(): Promise<void> {
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading standings…'));
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
-    const [page, players] = await Promise.all([listRatings(), listPlayers().catch((): Player[] => [])]);
+    const [page, players] = await Promise.all([listRatings(), publicPlayers().catch((): Player[] => [])]);
     $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, i, players)));
     table.hidden = note.hidden = page.models.length === 0;
     box.hidden = page.models.length > 0;

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { PARTS, RULES } from '../src/config';
+import { PARTS, RULES, designCost } from '../src/config';
 import { parseReplay } from '../src/replay/reader';
 import type { Replay } from '../src/replay/format';
 import { Controller, TICKS_PER_SECOND } from '../viewer/src/controller';
@@ -59,6 +59,19 @@ describe('replay model', () => {
     expect(s.length).toBe(4);
     expect(s[0]).toMatchObject({ name: 'red', alive: true, baseHp: RULES.base.hp });
     expect(s[0].bots).toBe(m.units(399).filter((u) => u.kind === 'bot' && u.faction === 0).length);
+  });
+
+  it('prices a design by the parts table the match was played with', () => {
+    const m = new ReplayModel(replay);
+    const miner = m.units(399).find((u) => u.kind === 'bot' && u.design === 'miner')!;
+    expect(m.costOf(miner.partsDesign)).toBe(designCost(miner.parts!));
+    const base = m.units(399).find((u) => u.kind === 'base')!;
+    expect(m.costOf(base.partsDesign)).toBe(0); // a base has no parts
+    expect(m.costOf(99999)).toBe(0);
+    const dear = new ReplayModel({ ...replay, header: { ...replay.header, parts: { ...PARTS, drive: { ...PARTS.drive, cost: PARTS.drive.cost.map((c) => c + 100) } } } });
+    expect(dear.costOf(miner.partsDesign)).toBe(designCost(miner.parts!) + 100);
+    expect(new ReplayModel({ ...replay, header: { ...replay.header, parts: undefined } }).costOf(miner.partsDesign)).toBe(0);
+    expect(new ReplayModel({ ...replay, header: { ...replay.header, parts: { cpu: {} } } }).costOf(miner.partsDesign)).toBe(0);
   });
 
   it('lists built and died events with the frame they happened in', () => {

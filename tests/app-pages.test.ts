@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { chromium, type Browser, type BrowserContext, type Page } from 'playwright';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { cannedMatches, cannedPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedPlayers, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -27,7 +27,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.players = cannedPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -92,7 +92,7 @@ describe('home', () => {
   });
 
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
-    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.players = [];
+    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = [];
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated series yet.');
     expect(await page.locator('#unranked-box').isHidden()).toBe(true);
@@ -291,6 +291,15 @@ describe('a match report', () => {
     for (const r of rows) { expect(r[1]).toMatch(/^([\d,]+ \/ [\d,]+|Destroyed)$/); expect(r.slice(2).every((v) => /^[\d,]+$/.test(v ?? ''))).toBe(true); }
     expect(await page.locator('#hp polyline').count()).toBe(4);
     expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Base hit points over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#stat-picks button').allTextContents()).toEqual(['Base hit points', 'Base ore', 'Base crystal', 'Bots', 'Bot value', 'Bot value destroyed']);
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Base hit points');
+    await page.getByRole('button', { name: 'Bots', exact: true }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bots by tick');
+    expect(await page.locator('#stat-picks [aria-pressed="true"]').textContent()).toBe('Bots');
+    expect(await page.locator('#hp').getAttribute('aria-label')).toMatch(/^Bots over the match\. At the end: red \d+(, \w+ \d+){3}\.$/);
+    expect(await page.locator('#hp polyline').count()).toBe(4);
+    await page.getByRole('button', { name: 'Bot value destroyed' }).click();
+    expect(await page.locator('#chart-title').textContent()).toBe('Bot value destroyed by tick');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-box-desktop.png'), fullPage: true });
@@ -437,16 +446,86 @@ describe('the admin fixtures desk', () => {
   });
 });
 
-describe('the admin endpoint editor', () => {
+describe('the admin models page', () => {
   async function open(): Promise<void> {
-    await page.goto(`${api.url}/admin-endpoints`);
+    await page.goto(`${api.url}/admin/models`);
     await page.waitForSelector('#desk:not([hidden])');
   }
+
+  it('lists every model that can play, catalogue and custom, and says which cannot play now', async () => {
+    api.endpoints = [{ slug: 'lab', name: 'Lab box', baseUrl: 'https://lab.example/v1', enabled: false, hasKey: false, created: 1 }];
+    await open();
+    await expect.poll(() => page.locator('#m-rows tr').count()).toBe(4);
+    const rows = (await page.locator('#m-rows tr').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(rows[0]).toMatch(/^Claude Opus 5\.5 anthropic\/claude-opus-5\.5 Frontier Catalogue On/);
+    expect(rows[2]).toMatch(/GLM 5\.3 z-ai\/glm-5\.3 OpenCode cannot drive it yet Mid Catalogue Off/);
+    // A custom model plays through its endpoint, and not while that endpoint is off.
+    await expect.poll(async () => (await page.locator('#m-rows tr').nth(3).innerText()).replace(/\s+/g, ' ')).toMatch(/Llama 4 \(lab\) custom-lab\/llama-4 Cheap Lab box Endpoint lab off/);
+    expect(await page.locator('#m-rows tr').nth(3).getAttribute('class')).toBe('off');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-models-desktop.png'), fullPage: true });
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-models-mobile.png'), fullPage: true });
+  });
+
+  it('adds a catalogue model, guessing its name and maker, then changes, turns off and deletes it', async () => {
+    await open();
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-model-error').innerText()).toContain('provider first');
+    await page.locator('#p-model').fill('anthropic/claude-opus-5.5');
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-model-error').innerText()).toBe('That model is already listed.');
+    await page.locator('#p-model').fill('deepseek/deepseek-v4');
+    expect(await page.locator('#p-label').inputValue()).toBe('Deepseek V4');
+    expect(await page.locator('#p-vendor').inputValue()).toBe('DeepSeek');
+    await page.locator('#p-label').fill('DeepSeek V4');
+    await page.locator('#p-tier').selectOption('mid');
+    await page.locator('#p-save').click();
+    await expect.poll(() => page.locator('#p-save-state').innerText()).toBe('Saved DeepSeek V4.');
+    expect(api.players.at(-1)).toMatchObject({ model: 'deepseek/deepseek-v4', label: 'DeepSeek V4', vendor: 'DeepSeek', tier: 'mid', enabled: true, note: null });
+    const row = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]');
+    await row.getByRole('button', { name: 'Change DeepSeek V4' }).click();
+    expect(await page.locator('#p-model').getAttribute('readonly')).not.toBeNull();
+    await page.locator('#p-save').click();
+    expect(await page.locator('#p-save-state').innerText()).toBe('Nothing changed.');
+    await page.locator('#p-note').fill('trial');
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.at(-1)?.note).toBe('trial');
+    await row.getByRole('button', { name: 'Turn off DeepSeek V4' }).click();
+    await expect.poll(() => api.players.at(-1)?.enabled).toBe(false);
+    const del = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]').getByRole('button', { name: 'Delete DeepSeek V4' });
+    await del.click();
+    expect(await del.innerText()).toBe('Delete for good');
+    await del.click();
+    await expect.poll(() => page.locator('#m-rows tr').count()).toBe(4);
+    expect(errors).toEqual([]);
+  });
+
+  it('adds a model on an endpoint from the endpoint\'s row', async () => {
+    api.endpoints = [{ slug: 'vllm', name: 'vLLM box', baseUrl: 'https://vllm.example.net/v1', enabled: true, hasKey: false, created: 2 }];
+    await open();
+    await page.getByRole('button', { name: 'Add a model on vLLM box' }).click();
+    expect(await page.locator('#p-model').inputValue()).toBe('custom-vllm/');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('p-model');
+    await page.locator('#p-model').pressSequentially('qwen-4');
+    expect(await page.locator('#p-label').inputValue()).toBe('Qwen 4');
+    expect(await page.locator('#p-vendor').inputValue()).toBe('vLLM box');
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.some((p) => p.model === 'custom-vllm/qwen-4')).toBe(true);
+    expect(errors).toEqual([]);
+  });
+
+  it('sends the old endpoint editor address here', async () => {
+    await page.goto(`${api.url}/admin-endpoints`);
+    await page.waitForSelector('#desk:not([hidden])');
+    expect(new URL(page.url()).pathname).toBe('/admin/models');
+  });
 
   it('adds an endpoint with a key it never shows again, and checks the form first', async () => {
     await open();
     expect(await page.locator('#state').innerText()).toBe('No endpoints yet.');
-    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Endpoints');
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('Models');
     await page.locator('#save').click();
     expect(await page.locator('#e-name-error').innerText()).toBe('Give it a name.');
     expect(await page.locator('#e-base-error').isVisible()).toBe(true);
@@ -534,7 +613,7 @@ describe('gallery', () => {
 
   it('marks a match that has a cut, links to it, and shows the commentator\'s name as text', async () => {
     const id = fakeId(107), evil = '<img src=x onerror="window.__xss=1">';
-    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots` };
+    api.matches[0].commentary = { state: 'done', model: evil, usd: 1.2, error: null, notesUrl: `/api/matches/${id}/notes`, shotsUrl: `/api/matches/${id}/shots`, tagline: `Lone raider ${evil}` };
     api.matches[1].commentary = { state: 'done', model: 'claude-opus-5-5', usd: 0.4, error: 'the tool-call budget ran out; what was written is kept', notesUrl: `/api/matches/${fakeId(106)}/notes`, shotsUrl: null };
     api.matches[2].commentary = { state: 'failed', model: 'claude-opus-5-5', usd: null, error: 'the commentator\'s model could not be used', notesUrl: null, shotsUrl: null };
     api.running[0].status = 'commentary';
@@ -544,6 +623,9 @@ describe('gallery', () => {
     const first = rowsOf('#matches').first();
     expect(await rowsOf('#matches').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cut ?? null))).toEqual(['yes', null, null]);
     expect(await first.locator('.status.cut').innerText()).toBe('Has a cut');
+    // The commentary's tagline, as text.
+    expect(await first.locator('.tagline').innerText()).toBe(`Lone raider ${evil}`);
+    expect(await page.locator('#matches .tagline').count()).toBe(1);
     expect(await first.locator('.status.cut').getAttribute('title')).toBe(`A commentary by ${evil}`);
     expect(await first.locator('a.cut').innerText()).toBe('Watch the cut');
     expect(await first.locator('a.cut').getAttribute('href')).toBe(`/m/${id}?shots=${encodeURIComponent(`/api/matches/${id}/shots`)}&notes=${encodeURIComponent(`/api/matches/${id}/notes`)}&play=1`);
