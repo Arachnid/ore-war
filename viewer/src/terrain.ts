@@ -91,6 +91,13 @@ function distances(w: number, d: number, outside: (x: number, z: number) => bool
  * cap of the biome's grass or snow covers part of its top. Water lies below the ground, shallow at its edge, with an
  * uneven shore around it.
  */
+/** The tone of open ground at a sub-cell (`TSUB` to a cell): slow patches of the biome's three tones and its dry one.
+ *  The minimap (ui.ts) draws the ground in the same patches. */
+export function groundTone(p: BiomePalette, sx: number, sz: number): number {
+  const n = fbm(sx / 22, sz / 22, 11), c = n < 0.4 ? p.ground[2] : n > 0.6 ? p.ground[1] : p.ground[0];
+  return fbm(sx / 30, sz / 30, 41) > 0.68 ? mix(c, p.dry, 0.6) : c;
+}
+
 export function groundMesh(map: MapLike, p: BiomePalette): CellMesh & { texture: Uint8Array; textureSize: [number, number] } {
   const W = map.width * TSUB, D = map.height * TSUB, G = GROUND_TOP;
   const kind = (sx: number, sz: number) => map.rows[Math.floor(sz / TSUB)][Math.floor(sx / TSUB)];
@@ -117,9 +124,7 @@ export function groundMesh(map: MapLike, p: BiomePalette): CellMesh & { texture:
       cols[sz * W + sx] = { h: G, top: shade(p.shore, jitter), side: () => p.strata[0], flat: true };
     } else {
       // Open ground: slow patches of the three tones and the dry one, a faint check by cell so that distances can be read.
-      const n = fbm(sx / 22, sz / 22, 11);
-      let c = n < 0.4 ? p.ground[2] : n > 0.6 ? p.ground[1] : p.ground[0];
-      if (fbm(sx / 30, sz / 30, 41) > 0.68) c = mix(c, p.dry, 0.6);
+      const c = groundTone(p, sx, sz);
       cols[sz * W + sx] = { h: G, top: shade(c, ((x + y) & 1 ? -p.check : p.check) + Math.round(jitter * 0.8)), side: () => p.strata[(sx + sz) % p.strata.length], flat: true };
     }
   }

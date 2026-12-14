@@ -124,6 +124,10 @@ input[aria-invalid="true"], select[aria-invalid="true"] { border-color: var(--ba
 
 /* home */
 .hero { font-size: 48px; margin-bottom: 20px; }
+/* The question leads the page, the pitch under it as its subline: both above the match of the day. */
+.intro { margin: 0 0 32px; }
+.intro .hero { margin: 0 0 10px; }
+.intro .lede { margin: 0; font-size: 18px; }
 .motd { display: flex; flex-wrap: wrap; align-items: center; gap: 24px 40px; margin-bottom: 40px; }
 .motd > * { flex: 1 1 420px; min-width: 0; }
 .motd .pic { display: grid; place-items: center; background: #1b1f24; aspect-ratio: 16 / 9; }

@@ -70,6 +70,14 @@ export const playerFor = async (env: Env, model: string): Promise<Player | null>
   return row ? playerOf(row) : null;
 };
 
+/** The players' labels by model, for the models given. */
+export async function labelsFor(env: Env, models: readonly string[]): Promise<Map<string, string>> {
+  const wanted = [...new Set(models)];
+  if (!wanted.length) return new Map();
+  const rows = await env.DB.prepare(`SELECT model, label FROM players WHERE model IN (${wanted.map(() => '?').join(', ')})`).bind(...wanted).all<{ model: string; label: string }>();
+  return new Map(rows.results.map((r) => [r.model, r.label]));
+}
+
 const one = (env: Env, repo: string) => env.DB.prepare('SELECT * FROM players WHERE repo = ?').bind(repo).first<Row>();
 
 async function add(request: Request, env: Env): Promise<Response> {

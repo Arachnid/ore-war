@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Parts } from '../src/config';
 import type { DesignLine, Replay, WakeLine } from '../src/replay/format';
-import { agentWork, designsOf, partsLine, placeCommits, quoteOf, subject } from '../src/replay/agents';
+import { agentWork, commitQuote, designsOf, partsLine, placeCommits, prose, quoteOf, subject } from '../src/replay/agents';
 
 const P = (over: Partial<Parts> = {}): Parts => ({ drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 0, cpu: 0, ...over });
 const design = (id: number, faction: number, name: string, over: Partial<DesignLine> = {}): DesignLine =>
@@ -83,6 +83,39 @@ describe("a side's own words", () => {
     expect(quoteOf(r, 1)).toEqual({ text: 'Then I will scout the eastern ridge for the enemy base today.', tick: 100, source: 'at a wake-up' });
     expect(quoteOf(replay({ wakes: [wake(0, 0, { transcript: [{ role: 'user' }, { role: 'assistant', content: 'x' }] as unknown[] })] }), 0)).toBeNull();
     expect(quoteOf(replay({ wakes: [wake(0, 0, { dms: [{ to: 5, text: 'A message to a side that is not in the header.' }] })] }), 0)?.source).toBe('to another side');
+  });
+});
+
+describe('a quote that reads as prose', () => {
+  it('turns down data, formulas and lines cut at the wrap', () => {
+    expect(prose('Crystal at (34,24) [2400], (25,31) [3600]. Big ore at (35,7).')).toBe(false);
+    expect(prose('Order: 2 miners, then guards (target 4 + t/200, at most 14),')).toBe(false);
+    expect(prose('Radio key 0x778ACE48 is shared by every bot we build here.')).toBe(false);
+    expect(prose('Updated miner, raider, heavy (plant 3), foreman at tick 445.')).toBe(false);
+    expect(prose('Base `warden` (base/warden.ts), blueprints: miner, guard, fighter.')).toBe(false);
+    expect(prose('the raiders wait for the second wake-up before they go east.')).toBe(false);
+    expect(prose('Builds the heavy guard instead of a guard when crystal allows.')).toBe(true);
+    expect(prose('Short words only.')).toBe(false);
+  });
+
+  it('joins a sentence wrapped over lines, and picks the prose in notes full of data', () => {
+    const notes = [
+      '# Notes', '- Base `warden`, blueprints: 0 miner, 1 guard.',
+      '  The factory counts. Order: 2 miners, then guards (target 4 + t/200, at most 14),',
+      '  miners up to 5. Builds hguard instead of guard when crystal allows.',
+      '- Enemy base at (18,22). Crystal at (34,24) [2400].',
+    ].join('\n');
+    expect(quoteOf(replay({ wakes: [wake(0, 50, { notes })] }), 0)).toEqual({ text: 'Builds hguard instead of guard when crystal allows.', tick: 50, source: 'its notes' });
+    const wrapped = 'Our raiders wait at the ridge until the heavies\njoin them, then they all go in together.';
+    expect(quoteOf(replay({ wakes: [wake(0, 50, { notes: wrapped })] }), 0)?.text).toBe('Our raiders wait at the ridge until the heavies join them, then they all go in together.');
+    expect(quoteOf(replay({ wakes: [wake(0, 50, { notes: 'Enemy base at (18,22). Crystal at (34,24) [2400].' })] }), 0)).toBeNull();
+  });
+
+  it('falls back to a commit message made in the match', () => {
+    const c = (message: string, tick: number | null, after = false) => ({ hash: 'a', message, at: 1, tick, after, flashed: [] });
+    expect(commitQuote([c('fix', 10), c('Debrief: keep the raider home next time', 900, true), c('Improve miner, raider, heavy (plant 3), and foreman\n\nbody', 350)]))
+      .toEqual({ text: 'Improve miner, raider, heavy (plant 3), and foreman', tick: 350, source: 'a commit' });
+    expect(commitQuote([c('Commit raider changes', 10), c('Tune the raiders and the foreman build order', null)])).toBeNull();
   });
 });
 

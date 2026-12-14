@@ -95,6 +95,10 @@ describe('home', () => {
     expect(await page.locator('#motd-cut').isHidden()).toBe(true);
     await expect.poll(() => page.locator('#motd-pic').isVisible()).toBe(true);
     expect(await page.evaluate(() => document.getElementById('motd')!.getBoundingClientRect().bottom <= document.getElementById('standings')!.getBoundingClientRect().top)).toBe(true);
+    // The question is the page's one h1, at the top above the match of the day, the pitch as its subline.
+    expect(await page.locator('h1').allInnerTexts()).toEqual(['Which AI builds the best robot army?']);
+    expect(await page.evaluate(() => document.querySelector('h1')!.getBoundingClientRect().bottom <= document.getElementById('motd')!.getBoundingClientRect().top)).toBe(true);
+    expect(await page.locator('#pitch-sub').innerText()).toMatch(/^Each model gets its own computer/);
     expect(await page.locator('#brand img').getAttribute('alt')).toBe('Ore Wars');
     expect(await page.locator('#brand img').evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0); // the logo file is served
     expect(await page.locator('link[rel="icon"][type="image/svg+xml"]').getAttribute('href')).toMatch(/favicon\.svg$/);
@@ -203,6 +207,13 @@ describe('home', () => {
     expect(await page.locator('#standings-state').isHidden()).toBe(true);
     expect(await page.locator('#standings').isHidden()).toBe(true);
     expect(await page.locator('#unranked-rows tr').count()).toBe(2);
+  });
+
+  it('shows equal ratings as a shared place', async () => {
+    api.ratings = []; api.unranked = cannedUnranked().map((m) => ({ ...m, rating: 1138 }));
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#unranked-rows tr');
+    expect(await page.locator('#unranked-rows .pos').allInnerTexts()).toEqual(['=1', '=1']);
   });
 
   it('reports a failed load and loads again on request', async () => {
@@ -452,7 +463,7 @@ describe('a match report', () => {
     const talker: Policy = async (o, tools, wake) => {
       if (wake === 0) {
         await tools.call('write_notes', { text: 'Miners first; the raiders wait for the second wake-up before they go east.' });
-        await tools.call('send_dm', { to: 1, text: 'Truce until tick 300? You keep north, I keep south.' });
+        await tools.call('send_dm', { to: 1, text: 'Truce until the siege? You keep north, I keep south.' });
       }
       await defaultPolicy(o, tools, wake);
     };
@@ -472,13 +483,13 @@ describe('a match report', () => {
     await page.goto(`${api.url}/m/${id}`);
     await page.waitForSelector('#agents-sides .agent');
     const red = page.locator('#agents-sides .agent').first(), blue = page.locator('#agents-sides .agent').nth(1);
-    expect(await red.locator('h3').innerText()).toMatch(/^Claude Opus 5 5\s+RED$/i);
+    expect(await red.locator('h3').innerText()).toBe('Claude Opus 5 5'); // no faction name under it: it only repeats the model's
     expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42`);
     expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
     expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
     expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
     expect(await red.locator('canvas.portrait').first().evaluate((c) => (c as HTMLCanvasElement).width)).toBeGreaterThan(10);
-    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until tick 300? You keep north, I keep south.”');
+    expect(await red.locator('blockquote p').innerText()).toBe('“Truce until the siege? You keep north, I keep south.”');
     expect(await red.locator('blockquote cite').innerText()).toBe('to blue, 0:00');
     expect((await red.locator('h4').allInnerTexts()).map((t) => t.toLowerCase())).toEqual(['2 commits in the match', '1 commit after the match']);
     const rows = red.locator('.commits li');
@@ -491,7 +502,7 @@ describe('a match report', () => {
     expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/m/${id}/commit/0/${a}`); // what it changed
     expect(await red.locator('.code a').getAttribute('href')).toBe(`/m/${id}/code/0/${b}`);
     // The house bot: no model, no repository.
-    expect(await blue.locator('h3').innerText()).toMatch(/^House bot\s+BLUE$/i);
+    expect(await blue.locator('h3').innerText()).toBe('House bot');
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
     expect(await blue.locator('h4').count()).toBe(0);
     expect(await blue.locator('.code').count()).toBe(0);
@@ -601,11 +612,17 @@ describe("a side's code", () => {
       '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, { name: 'NOTES.md', path: 'NOTES.md', type: 'file' }] },
       bots: { commit, path: 'bots', entries: [{ name: 'miner.ts', path: 'bots/miner.ts', type: 'file' }] },
       'bots/miner.ts': 'export function tick(): void {\n  // <img src=x onerror="window.__xss=1">\n}\n',
+      'NOTES.md': '# Plan\nMine first.\n',
     };
     await page.goto(`${api.url}/m/${id}/code/0/${commit}`);
     await page.waitForSelector('#tree li');
     expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
     expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
+    expect(await page.locator('#top nav a').allInnerTexts()).toEqual(['Standings', 'Matches', 'How it works']);
+    // The top folder opens the notes under its list, rather than stopping at the names; a file's row stays a plain row.
+    await expect.poll(() => page.locator('#file').innerText()).toContain('Mine first.');
+    expect(await page.locator('#opened a').getAttribute('href')).toBe(`/m/${id}/code/0/${commit}/NOTES.md`);
+    expect(await page.locator('#tree li.file').evaluate((li) => getComputedStyle(li).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
     await page.locator('#tree a', { hasText: 'bots/' }).click();
     await page.waitForURL(/\/bots$/);
     await page.waitForSelector('#tree li');

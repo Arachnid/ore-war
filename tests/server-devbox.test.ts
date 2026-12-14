@@ -73,6 +73,8 @@ describe('dev-box factions', () => {
     expect(box.said[2]).toMatch(/^Practice match 1 against mirror/);
     expect(box.said[2]).toContain(`${HARNESS.simulate.runs - 1} run(s) left this match`);
     expect(debrief).toContain('orewar simulate_match');
+    // The match record is offered in the debrief.
+    expect(debrief).toContain('orewar match_record');
     expect(box.said[3]).toMatch(/^Practice match 1 against mirror/);
     expect(box.said[3]).toContain('left this session');
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
