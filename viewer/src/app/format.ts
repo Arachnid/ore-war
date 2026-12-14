@@ -16,7 +16,7 @@ export const placeLabels = (places: readonly (number | null | undefined)[]): str
 
 /** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
 export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
-  const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v));
+  const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0); // below nothing is a miscount, not a refund
   if (!known.length) return { usd: null, partial: false };
   return { usd: known.reduce((a, b) => a + b, 0), partial: known.length < spend!.length };
 }

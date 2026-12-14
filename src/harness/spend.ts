@@ -25,7 +25,8 @@ export function addUsage(into: Usage, u: Usage | undefined): Usage {
 /** Cost in dollars, or null when no price is known for the model. */
 export function usd(u: Usage, p: Price | undefined): number | null {
   if (!p) return null;
-  const fresh = u.input - u.cacheRead - u.cacheWrite;
+  // Never below nothing: a total counted the other way (cached tokens left out of `input`) would price as a refund.
+  const fresh = Math.max(0, u.input - u.cacheRead - u.cacheWrite);
   return (fresh * p.input + u.cacheRead * (p.cacheRead ?? p.input) + u.cacheWrite * (p.cacheWrite ?? p.input) + u.output * p.output) / 1e6;
 }
 export const describeUsage = (u: Usage, cost: number | null): string =>

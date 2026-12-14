@@ -103,7 +103,11 @@ export function usageOf(completion: unknown): CompletionUsage | null {
   if (!u) return null;
   const n = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : 0);
   const details = isObject(u.prompt_tokens_details) ? u.prompt_tokens_details : {};
-  return { input: n(u.prompt_tokens), output: n(u.completion_tokens), cacheRead: n(details.cached_tokens), cacheWrite: n(details.cache_write_tokens) };
+  const cacheRead = n(details.cached_tokens), cacheWrite = n(details.cache_write_tokens);
+  // Some providers count only the uncached prompt tokens in prompt_tokens (Anthropic's way): a prompt smaller than
+  // its own cached part says so, and the cached part is added back.
+  const prompt = n(u.prompt_tokens), input = prompt < cacheRead + cacheWrite ? prompt + cacheRead + cacheWrite : prompt;
+  return { input, output: n(u.completion_tokens), cacheRead, cacheWrite };
 }
 
 /** `counted`, if given, hears of each answer the binding gives, with its usage: a dev box's calls are metered here,
