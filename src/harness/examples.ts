@@ -450,7 +450,7 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RELAY },
   { name: 'raider', kind: 'bot', about: 'Armed. Heads for the enemy base as last known, attacks what it sees; returns on a signed alert.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
-  { name: 'heavy', kind: 'bot', about: 'The raider with crystal armour and the crystal gun: costs crystal, and is worth several raiders in a fight.',
+  { name: 'heavy', kind: 'bot', about: 'The raider with crystal armour and the crystal gun: costs crystal, and is worth nearly two raiders in a fight.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 3, weapon: 3, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: RAIDER },
   { name: 'fighter', kind: 'bot', about: 'Armed and armoured, ore only. Drives to the enemy base as last known (searching the map until one is) and shoots it; never comes home.',
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: FIGHTER },

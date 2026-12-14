@@ -661,7 +661,7 @@ describe('how it works and the rulebook', () => {
     expect(tiles.map((t) => t.name)).toEqual(PART_NAMES);
     const by = Object.fromEntries(tiles.map((t) => [t.name, t]));
     expect(by.weapon.levels).toEqual([
-      { level: 1, stat: 'range 2, 5 dmg', ore: 35, crystal: 0 }, { level: 2, stat: 'range 3, 5 dmg', ore: 60, crystal: 0 }, { level: 3, stat: 'range 3, 12 dmg', ore: 70, crystal: 50 },
+      { level: 1, stat: 'range 2, 5 dmg', ore: 35, crystal: 0 }, { level: 2, stat: 'range 3, 5 dmg', ore: 60, crystal: 0 }, { level: 3, stat: 'range 3, 7 dmg', ore: 70, crystal: 50 },
     ]);
     expect(by.antenna.levels).toEqual([{ level: 1, stat: 'the whole map', ore: 10, crystal: 0 }]);
     expect(by.hitch.levels.map((l) => l.stat)).toEqual(['tows one wreck']);

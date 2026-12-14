@@ -903,3 +903,28 @@ Nick, after match tk8adwqkppibw92b (Opus 5.5 set no wake triggers with its base 
 ## Setup and debrief budgets, warnings, own looks (2026-12-14)
 After match tk8adwqkppibw92b, where Gemini 4 Hydrogen's setup ran out of time while it read the help and its debrief spent its 200k tokens mid-work without merging, Nick (15:22): debrief 300k tokens, setup 1M and at least 10 minutes, warnings when either runs low, and say plainly that what is not merged to `main` is lost. So `HARNESS.devbox.debriefTokens` 300,000, `setupTokens` 1,000,000, `setupMs` 900,000 (15 minutes, my choice; `extraTokens` is gone). In both turns every `orewar` answer ends with `[debrief: about N tokens and M minutes left]`, adding "Running low" under 30% of either (`LOW`); and once, when 15% of the tokens or the last 2 minutes (at most 20% of the time) are left, the harness interrupts the agent and sends a last call: save your work now (`LAST_CALL`, `ExtraTurnOptions` in src/harness/outside.ts). The debrief prompt asks for small commits merged into `main` as it goes.
 Nick (15:23), after both agents kept the starter's looks and grey livery: each new repository starts with a livery of its own (a hue from its signing key, `starterLivery`), and a setup turn that finishes with the starter livery, base look, or a bot in its blueprints with a starter look is sent back to make its own (`unstyled`, read from the pushed head; at most twice, and not once time or tokens are nearly out).
+
+## Crystal levels toned down; power made visible (2026-12-14)
+
+After the sample match (Claude Opus 5.5 v Gemini 4 Hydrogen), where three crystal heavies broke a ring of guards, Nick
+asked for tests of four ways to rein crystal in, and for energy costs to be looked at and made plain to agents.
+
+- **Per-unit strength (part-duel, plant 2 / battery 2 fighters, 16 fights per cell).** With armour 3 at 120 hp and the
+  crystal gun at 12 damage, one heavy beat 2 raiders alone and 4 heavies beat 12 raiders (about 3.5 raiders each),
+  for 10% more ore and 90 crystal. Tried 70-100 hp and 6-8 damage. Chosen: **armour 3 80 hp, weapon 3 7 damage at
+  300 Wt**: 8 heavies beat 14 raiders and lose to 16 to 20 (nearly two raiders each). Each crystal part alone now
+  breaks even at about 1 to 1.5 ore a crystal, both together at about 1.5 (they lose massed fights at 3).
+- **Slower mining, dearer, scarcer (scripted games, random 2-site maps, 32 seeds).** A crystal-first foreman against
+  an ore-only foreman won 20-12 today; mining crystal at 2 a tick instead of 8, doubling the crystal price, or
+  quartering the contested crystal each moved it towards even (16-15, 18-14, 17-15), and an all-heavy foreman lost
+  every way (it starves: the example miners do not fetch crystal fast enough). The scripted players build one or two
+  heavies a game, so these games cannot show what an agent that goes for crystal early gets; the duels can. Price and
+  scarcity stack on the stat cut and would make crystal not worth the trip, and scarcity runs against Nick's 06:36 ask
+  that the middle of the map last longer. Not changed; they remain levers if crystal still dominates.
+- **Energy.** Plant 2 (60 W) against drive 2 (50 W) leaves 10 W while moving, one weapon 2 shot per 38 ticks against
+  one per 7 standing; the program's own draw (up to 13 W on cpu 1) can take the rest. That is why most raider shots
+  failed for charge. Tried plant 2 at 80 W and moveEnergy 70 (24 seeds each, rush and foreman): games ended 0-200
+  ticks sooner, no clear change in who wins. Not changed: stopping to fight versus chasing is a fair trade once it is
+  visible. Made visible instead: save_design / edit_design / set_parts now say, for each bot design, what the drive
+  leaves of the plant and how often it fires standing and moving (config.ts `powerBudget`, tools.ts `powerLine`), and
+  the rulebook works it through for a drive 2 / plant 2 / weapon 2 fighter and gives the crystal levels' real worth.

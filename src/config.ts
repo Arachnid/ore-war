@@ -95,12 +95,14 @@ export const PARTS = {
   // armour and weapon: the levels below the top need only ore and are tuned so that each wins at equal cost in fights
   // of some size, with a fighter's real plant (level 1 small, level 2 massed; scripts/part-duel.ts, docs/decisions.md).
   // The top level is the crystal upgrade (2026-12-14, Nick: crystal is a late-game upgrade that is fought for, never a
-  // staple): far stronger, so that a bot with both beats ordinary fighters of equal ore until a crystal is worth about
-  // 4 ore. Level 0 armour is for bots not meant to fight.
-  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 120] },
+  // staple), better per bot than level 2 but not out of proportion (Nick, 2026-12-14, after a sample match that three
+  // heavies decided): a raider with both is worth about 1.75 to 2 ore-only raiders in a fight, against about 3.5 at
+  // 120 hp and 12 damage, so a crystal pays for itself when it is worth about 1.5 to 2 ore. Level 0 armour is for bots
+  // not meant to fight.
+  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 80] },
   // weapon: levels 1 and 2 hit alike; level 2 buys reach and fires a little more often on the same power. Level 3, the
-  // crystal gun, hits more than twice as hard and fires faster still, at level 2's reach (so it cannot outrange a base).
-  weapon: { min: 0, cost: [0, 35, 60, 70], crystal: [0, 0, 0, 50], range: [0, 2, 3, 3], damage: [0, 5, 5, 12], energy: [0, 450, 375, 300] },
+  // crystal gun, hits 40% harder and fires a little faster, at level 2's reach (so it cannot outrange a base).
+  weapon: { min: 0, cost: [0, 35, 60, 70], crystal: [0, 0, 0, 50], range: [0, 2, 3, 3], damage: [0, 5, 5, 7], energy: [0, 450, 375, 300] },
   cargo: { min: 0, cost: [0, 10, 25, 45], crystal: [0, 0, 0, 20], capacity: [0, 30, 80, 160] },
   hitch: { min: 0, cost: [0, 5], crystal: [0, 0] }, // cheap: a wreck is rarely on a bot's way, so the hitch has to cost little to be carried on the chance
   // antenna: with open radio, level 1 is the only one a new design can have: any antenna reaches the whole map. Levels 2
@@ -165,6 +167,17 @@ export function designStats(p: Parts, T: PartTable = PARTS): Stats {
     sight: PARTS.sensor.radius[p.sensor],
     steps: PARTS.cpu.steps[p.cpu],
   };
+}
+
+/** What a bot's power allows once its battery is spent, before its program's own draw: the watts its drive takes at
+ *  full speed, what the plant has left over then, and how often it can fire standing still and while moving at full
+ *  speed (0: never, the drive takes all of it). Shown to players with each design, so the trade between speed, power
+ *  and fire is in plain sight. */
+export function powerBudget(s: Stats, rules: Rules = RULES): { drive: number; spare: number; shotEvery: number; shotEveryMoving: number; batteryShots: number } {
+  const drive = s.moveEvery ? rules.moveEnergy / s.moveEvery : 0;
+  const spare = s.plant - drive;
+  const every = (w: number) => (s.weaponEnergy && w > 0 ? Math.ceil(s.weaponEnergy / w) : 0);
+  return { drive: Math.round(drive), spare: Math.round(spare), shotEvery: every(s.plant), shotEveryMoving: every(spare), batteryShots: s.weaponEnergy ? Math.floor(s.battery / s.weaponEnergy) : 0 };
 }
 
 /** Watt-ticks one transmission at this power (range in cells) takes. */
