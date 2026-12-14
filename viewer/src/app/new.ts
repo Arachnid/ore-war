@@ -59,10 +59,7 @@ async function loadMaps(): Promise<void> {
     fitFactions();
   } catch {
     const retry = h('button', { type: 'button' }, 'Try again');
-    retry.addEventListener('click', () => { void loadMaps();
-void loadModels();
-// The game's own setting, so a match left as it is plays as long as the rules say.
-if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks); });
+    retry.addEventListener('click', () => { void loadMaps(); });
     mapsBox.replaceChildren(h('p', { class: 'error', role: 'alert' }, 'Could not load the maps.'), retry);
   }
 }
