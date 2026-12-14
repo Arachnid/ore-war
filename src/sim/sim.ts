@@ -5,7 +5,7 @@ import { DIRS, dist2, lineOfSight, pathStep } from './geometry';
 import { receive, receiveOpen, type Tx, type Rx } from './radio';
 import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision';
 import type {
-  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered,
+  GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered, EnemyRow,
   Combat,
 } from './types';
 
@@ -34,7 +34,7 @@ interface SnapshotData {
   radioIn: [number, Rx[]][]; touchIn: [number, TouchPacket[]][]; orders: [number, TouchPacket[]][]; injected: Tx[]; pendingEv: SimEvent[];
   maps: [number, Uint8Array][]; fresh: [number, number[]][]; factionMaps: Uint8Array[]; factionMapVersion: number[];
   taken: [number, number][]; sighted: number[][];
-  memory: { own: OwnRow[]; deposits: [number, Remembered][]; eventsRead: number }[];
+  memory: { own: OwnRow[]; deposits: [number, Remembered][]; eventsRead: number; enemies?: EnemyRow[] }[];
   forest: Uint8Array;
 }
 /** Bytes kept as their non-zero 1 KB chunks: a program's 64 KB memory is mostly zeros. */
@@ -123,7 +123,7 @@ export class Match {
     this.state = { tick: 0, units: [], wrecks: [], deposits: this.map.deposits, factions: [] };
     opts.factions.forEach((f, i) => {
       this.factionMaps.push(new Uint8Array(this.map.width * this.map.height)); this.factionMapVersion.push(0); this.sighted.push(new Set());
-      this.memory.push({ own: new Map(), deposits: new Map(), eventsRead: 0 });
+      this.memory.push({ own: new Map(), deposits: new Map(), eventsRead: 0, enemies: new Map() });
       const fs: FactionState = { name: f.name, site: f.site, alive: true, baseId: 0, eliminatedAt: -1, baseDamage: 0, botValueDestroyed: 0, blueprints: [], queue: [], captures: [], heard: [], events: [], logs: [] };
       this.state.factions.push(fs);
       if (f.site === null) return;
@@ -719,6 +719,14 @@ export class Match {
     }
     // A remembered deposit whose cell is in plain view and empty has been mined out.
     for (const [key, d] of mem.deposits) if (!inView.has(key) && d.tick < s.tick && this.cellSeenBy(fi, d.x, d.y)) mem.deposits.delete(key);
+    // Other factions' units: where each was last seen, kept until the side learns it is gone. A wreck (it keeps the
+    // bot's id) or the unit in its own colours says so for a bot; a base's empty site in plain view, for a base.
+    for (const v of seen) {
+      if (v.kind === KIND.WRECK || ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction === fi)) { mem.enemies.delete(v.id); continue; }
+      if (v.kind !== KIND.BOT && v.kind !== KIND.BASE) continue;
+      mem.enemies.set(v.id, { id: v.id, faction: v.faction, kind: v.kind === KIND.BASE ? 'base' : 'bot', x: v.x, y: v.y, hp: v.hp, tick: s.tick });
+    }
+    for (const [id, e] of mem.enemies) if (e.kind === 'base' && e.tick < s.tick && this.cellSeenBy(fi, e.x, e.y)) mem.enemies.delete(id);
   }
 
   finished(): boolean {
@@ -786,7 +794,7 @@ export class Match {
       maps, fresh: [...this.fresh].map(([id, l]) => [id, [...l]]),
       factionMaps: this.factionMaps.map((m) => m.slice()), factionMapVersion: [...this.factionMapVersion],
       taken: [...this.taken], sighted: this.sighted.map((x) => [...x]),
-      memory: this.memory.map((m) => ({ own: [...m.own.values()].map((r) => ({ ...r })), deposits: [...m.deposits].map(([k, d]) => [k, { ...d }] as [number, Remembered]), eventsRead: m.eventsRead })),
+      memory: this.memory.map((m) => ({ own: [...m.own.values()].map((r) => ({ ...r })), deposits: [...m.deposits].map(([k, d]) => [k, { ...d }] as [number, Remembered]), eventsRead: m.eventsRead, enemies: [...m.enemies.values()].map((e) => ({ ...e })) })),
       forest: this.map.forest.slice(),
     };
     return { tick: s.tick, bytes, data };
@@ -811,7 +819,7 @@ export class Match {
     this.factionMaps = d.factionMaps.map((m) => m.slice()); this.factionMapVersion = [...d.factionMapVersion];
     this.taken = new Map(d.taken); this.sighted = d.sighted.map((x) => new Set(x));
     this.map.forest.set(d.forest);
-    this.memory = d.memory.map((m) => ({ own: new Map(m.own.map((r) => [r.id, { ...r }])), deposits: new Map(m.deposits.map(([k, x]) => [k, { ...x }])), eventsRead: m.eventsRead }));
+    this.memory = d.memory.map((m) => ({ own: new Map(m.own.map((r) => [r.id, { ...r }])), deposits: new Map(m.deposits.map(([k, x]) => [k, { ...x }])), eventsRead: m.eventsRead, enemies: new Map((m.enemies ?? []).map((e) => [e.id, { ...e }])) }));
     this.instances = new Map();
     for (const x of d.instances) {
       const u = this.byId.get(x.id);

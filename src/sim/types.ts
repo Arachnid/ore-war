@@ -85,7 +85,13 @@ export interface OwnRow { id: number; design: string; linked: boolean; x: number
 /** A deposit as a faction last saw it. */
 export interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amount: number; tick: number }
 /** What a faction's side remembers of the match: what its agent's report is drawn from, and what its base's program can ask. */
-export interface FactionMemory { own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number }
+/** A unit of another faction as one's own side last saw it. */
+export interface EnemyRow { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number; tick: number }
+export interface FactionMemory {
+  own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number;
+  /** Other factions' units: where and when the base or a linked bot last saw each, until it is seen not to be there. */
+  enemies: Map<number, EnemyRow>;
+}
 export interface FactionState {
   name: string; site: number | null; alive: boolean; baseId: number; eliminatedAt: number;
   /** Damage this faction's shots have done to other factions' bases: the tiebreak between survivors with equal base hit points. */
