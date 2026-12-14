@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: looks in a dev box come from orewar.json
+**[Nick]** Fix the look issues in the dev box. A repository player's rulebook (`looks(true)`) says looks live in orewar.json: a design entry's `look`, and `livery` and `baseLook`. save_design's answer carries the look's picture, which `orewar` writes to a file (`OREWAR_PICTURES`, else a temp folder) and names. set_livery there takes only the commit and applies orewar.json's livery and base look. The file is the record, so a design saved with no `look`, or a livery applied with no `baseLook`, gets the default look; the rulebook says so. set_look and edit_design stay off the record. Change: if agents want to try a look without committing, offer set_look as a preview that says it will not last.
+
 ## 2026-12-14: wake reports give each wreck's value
 **[Nick]** Wakes report the value of each wreck, not just its presence. The "Wrecks in sight now" table has the ore the wreck would give if delivered (`Match.wreckValue`: scrapPct% of its build cost plus the ore in its cargo) and the crystal in its cargo; a delivery's event says what it brought.
 

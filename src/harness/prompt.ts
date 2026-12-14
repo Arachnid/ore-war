@@ -19,6 +19,8 @@ export interface PromptOptions {
   oneShot?: boolean;
   /** simulate_match is offered in the match too (a dev box), within one session's runs for the whole match. */
   simulate?: boolean;
+  /** Designs, looks and livery come from the faction's repository (a dev box): orewar.json is the record. */
+  repo?: boolean;
 }
 
 // The levels a new design may have. The antenna's levels above `top`, and its ranges, are only for older replays.
@@ -60,7 +62,7 @@ export function tick(): void {
 }`;
 
 /** How an agent gives its units and base a look. Kept close to the brief of the model trial (docs/graphics-trial), which models followed at the first attempt. */
-export const LOOKS = `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
+export const looks = (repo = false): string => `Spectators watch your faction, and you decide how it looks. This is optional and changes nothing in play: no other agent sees it, and a design with no look gets a plain default. Spend a little on it, not a lot. A distinctive silhouette is worth more than fine detail, because units are shown small; make your fleet one family and each design different at a glance.
 
 A look is a small block model seen from above, written as two grids of the LEFT half only (the game mirrors it):
 - colour: ${LOOK.hull.rows} strings of exactly ${LOOK.hull.half} characters. Row 0 is the front (the way the bot faces), the last row the rear. Character 0 is the far left edge; the last character is the column next to the centre line.
@@ -81,12 +83,16 @@ You model everything yourself (a cargo bin is a lowered area of D and O inside h
   turret: { colour: [...], height: [...], pivot_row: n, mount_row: m }
 Its rows are exactly ${LOOK.turret.half} characters (${LOOK.turret.half * 2} cells wide after mirroring), ${LOOK.turret.minRows} to ${LOOK.turret.maxRows} of them, heights 0 to ${LOOK.turret.maxH}. Row 0 is the muzzle; the barrel points to the front. pivot_row is the turret row it turns about; mount_row is the hull row (0..${LOOK.hull.rows - 1}) it sits above. A barrel away from the centre line becomes two barrels.
 
-Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
+${repo
+  ? `Your looks live in orewar.json, like the rest of your designs. A design's look is its entry's "look": { "colour": [...], "height": [...], "turret": { "colour": [...], "height": [...], "pivot_row": n, "mount_row": m } } (turret only with a weapon). save_design reads it from the commit with the rest of the design, and its answer includes a picture of the look. A design saved with no "look" gets the plain default, whatever look it had before. Your faction's colours are orewar.json's "livery": { "primary": "#rrggbb", "accent": "#rrggbb" }, and your base's look is its "baseLook": the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. Commit them and run set_livery to apply them (it shows a picture of the base); a new match starts with what is on main. set_look and edit_design change nothing that lasts in a repository, so edit orewar.json instead.`
+  : `Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret.`} A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
 
 Syntax only (a deliberately dull crate; do not imitate it):
   colour: ["........","........","........","........","....DPPP","....DPPP","....DPTT","....DPTT","....DPPP","....DPPP","....DPGG","........","........","........","........","........"]
   height: ["00000000","00000000","00000000","00000000","00001222","00001222","00001233","00001233","00001222","00001222","00001211","00000000","00000000","00000000","00000000","00000000"]
 Count each row before you write it: ${LOOK.hull.half} characters in a hull, ${LOOK.turret.half} in a turret, ${LOOK.base.half} in a base.`;
+
+export const LOOKS = looks();
 
 const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint, setStore (a rich base, a poor one) and a long step(), finding the bots it built with builtCount() and builtBot(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
@@ -232,7 +238,7 @@ ${o.examples === false
 
 # Looks
 
-${LOOKS}
+${looks(!!o.repo)}
 
 # Your turn
 
