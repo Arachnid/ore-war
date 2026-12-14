@@ -5,7 +5,7 @@ import { GameSound } from './sound';
 import { openCut, type CutHost, type DirectorView } from './director-view';
 import { AgentFeed } from './feed';
 import { Bubbles } from './bubbles';
-import { Frame } from './frame';
+import { Frame, liveScore } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
 import { offerCut, settled } from './hosted';
@@ -196,6 +196,16 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   const record = params.get('record') === '1' || params.get('record') === 'wait';
   const frame = record ? null : new Frame(model, controller, scene, params, sound);
   if (session) frame?.attach(null, false); // a match in progress has no cut yet
+  // The page around a live match shows how it stands (its score, clock and agents): told now and then, when it changed.
+  if (session && frame) {
+    let told = '';
+    const tell = () => {
+      const score = liveScore(model, session.state), key = JSON.stringify(score);
+      if (key !== told) { told = key; frame.live(score); }
+    };
+    tell();
+    const timer = setInterval(() => { tell(); if (session.state.phase === 'done' || session.state.phase === 'failed') clearInterval(timer); }, 1000);
+  }
   (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, bubbles, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
 }
 

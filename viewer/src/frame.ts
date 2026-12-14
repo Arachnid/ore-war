@@ -8,7 +8,8 @@
 //
 // A page that holds the viewer in a frame talks to it with messages of this one shape (same origin only):
 //   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick }
-//   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut }
+//   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut },
+//                    and while a match is live { oreWar: 'live', score } now and then (how it stands: LiveScore)
 // The view and size are on <body> as classes (layout-small / layout-full, mode-commentary / mode-timeline), and
 // the styles in frame.css lay the page out from them.
 import { shotAtTick } from '../../src/commentary/shots';
@@ -27,7 +28,23 @@ export type FrameMessage =
   | { oreWar: 'goto'; tick: number }
   | { oreWar: 'ready'; mode: Mode; cut: boolean }
   | { oreWar: 'expand' }
-  | { oreWar: 'shrink' };
+  | { oreWar: 'shrink' }
+  | { oreWar: 'live'; score: LiveScore };
+
+/** How a live match stands at the newest tick the viewer has, for the page around it: the runner's phase, tick
+ *  and spend (dollars per side, null with no list price), and each side's base, bots, kills and wake-ups so far. */
+export interface LiveScore {
+  phase: string; tick: number; tickCap: number;
+  sides: { alive: boolean; baseHp: number; bots: number; kills: number; wakes: number; usd: number | null }[];
+}
+
+export function liveScore(model: ReplayModel, live: { phase: string; tick: number; tickCap: number; spend: readonly (number | null)[] }): LiveScore {
+  const standing = model.length ? model.standing(model.length - 1) : [];
+  return {
+    phase: live.phase, tick: live.tick, tickCap: live.tickCap,
+    sides: standing.map((s, i) => ({ alive: s.alive, baseHp: s.baseHp, bots: s.bots, kills: s.kills, wakes: model.replay.wakes.filter((w) => w.faction === i).length, usd: live.spend[i] ?? null })),
+  };
+}
 
 /** The speed the small viewer plays a match at when it has no cut to play: ticks a second over ten. */
 const SMALL_SPEED = 4;
@@ -323,6 +340,9 @@ export class Frame {
     this.scene.resize();
     if (this.mode === 'commentary') this.director?.refresh();
   }
+
+  /** Tells the page how the live match stands. */
+  live(score: LiveScore): void { this.post({ oreWar: 'live', score }); }
 
   private post(m: FrameMessage): void {
     if (this.embedded) window.parent.postMessage(m, location.origin);

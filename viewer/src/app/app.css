@@ -187,6 +187,7 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .score .who a { text-decoration: none; }
 .score .who small { display: block; font: 13px var(--mono); color: var(--dim); text-transform: uppercase; }
 .score .delta { font: 14px var(--mono); white-space: nowrap; }
+.score .live { font: 14px var(--mono); flex-basis: 100%; }
 .score .up { color: var(--good); }
 .score .down { color: var(--bad); }
 #report .links { display: flex; flex-wrap: wrap; gap: 10px; margin: 0; }

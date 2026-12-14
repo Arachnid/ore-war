@@ -2,8 +2,9 @@
 // opens it over the whole screen, and Shrink, Esc or the browser's back brings it back. The Commentary / Timeline
 // switch under it and the one in the viewer's own bar say the same. The viewer and this page talk by messages
 // (viewer/src/frame.ts says which); a tick link in the page's notes sends the viewer to that moment.
-import type { FrameMessage, Mode } from '../frame';
+import type { FrameMessage, LiveScore, Mode } from '../frame';
 import { $ } from './dom';
+import { matchClock } from './format';
 
 export interface WatchBox {
   /** Send the viewer to a moment of the match, on the timeline, and bring it into view. */
@@ -19,10 +20,11 @@ export function frameSrc(id: string, t: number | null): string {
   return `/m/${encodeURIComponent(id)}?frame=small${t !== null ? `&t=${t}` : ''}`;
 }
 
-/** Put the viewer for match `id` in the page's box and wire it up. `live`: the match is still being played. */
-export function openWatchBox(id: string, t: number | null, live: boolean): WatchBox {
+/** Put the viewer for match `id` in the page's box and wire it up. `live`: the match is still being played;
+ *  `onLive` hears how it stands, as the viewer follows it. */
+export function openWatchBox(id: string, t: number | null, live: boolean, onLive?: (score: LiveScore) => void): WatchBox {
   const box = $('watchbox'), wrap = $('viewer'), frame = $<HTMLIFrameElement>('viewer-frame'), modes = $('view-modes'), note = $('view-note');
-  let full = false, mode: Mode | null = null, cut = false;
+  let full = false, mode: Mode | null = null, cut = false, clock: number | null = null;
   const tell = (m: FrameMessage) => frame.contentWindow?.postMessage(m, location.origin);
 
   const showMode = () => {
@@ -33,7 +35,7 @@ export function openWatchBox(id: string, t: number | null, live: boolean): Watch
     const c = modes.querySelector<HTMLButtonElement>('[data-mode="commentary"]')!;
     c.disabled = !cut;
     c.title = cut ? 'The commentator\'s cut of the match' : live ? 'The commentary comes after the match' : 'This match has no commentary';
-    note.textContent = live ? 'Live.' : '';
+    note.textContent = !live ? '' : clock === null ? 'Live.' : `Live · ${matchClock(clock)}`;
   };
   const expand = () => {
     if (full) return;
@@ -71,6 +73,13 @@ export function openWatchBox(id: string, t: number | null, live: boolean): Watch
     if (m?.oreWar === 'expand') expand();
     else if (m?.oreWar === 'shrink') shrink();
     else if (m?.oreWar === 'ready' || m?.oreWar === 'mode') { mode = m.mode; cut = !!m.cut; showMode(); }
+    else if (m?.oreWar === 'live' && m.score) {
+      // Over once the runner says so: the viewer goes on as the explorer.
+      if (m.score.phase === 'done' || m.score.phase === 'failed') live = false;
+      if (m.score.phase === 'running') clock = m.score.tick;
+      showMode();
+      onLive?.(m.score);
+    }
   });
   document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && full) shrink(); });
   window.addEventListener('popstate', () => { if (full) shrink(true); });

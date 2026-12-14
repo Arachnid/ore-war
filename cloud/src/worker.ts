@@ -6,7 +6,7 @@ import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePat
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
 import { playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
-import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader } from './agents';
+import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSides } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
@@ -275,6 +275,13 @@ async function headerOf(env: Env, id: string): Promise<{ row: Row; header: Await
 
 /** `GET /api/matches/:id/agents`: each side's commits on its match branch (agents.ts). */
 async function agents(env: Env, id: string): Promise<Response> {
+  // A live match's replay is not saved yet: the room has each side's branch and start commit, which is all this needs,
+  // so the match page can show the commits as they are made.
+  const row = await rowOf(env, id);
+  if (row?.status === 'running' && !row.replay_key) {
+    const live = await room(env, id).info().catch(() => null) as { factions: RepoSides['factions'] } | null;
+    if (live) return json(await agentsOf(env.ARTIFACTS, live), 200, { 'cache-control': 'no-store' });
+  }
   const got = await headerOf(env, id);
   if (got instanceof Response) return got;
   if (!got.header) return fail(500, 'the replay cannot be read');
