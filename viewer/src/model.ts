@@ -27,7 +27,11 @@ export interface Standing {
 export interface Kill { frame: number; faction: number; cost: number; by: number[] }
 export interface ReplayEvent { frame: number; type: string; faction?: number; /** for 'flashed': whose the bot was before */ from?: number; id?: number; x?: number; y?: number }
 export interface UnitLine { tick: number; kind: 'log' | 'trap'; text: string }
-export interface RadioLine { tick: number; dir: 'tx' | 'rx'; ch: number; word: number; power?: number; bearing?: number; strength?: number }
+/** One word sent: by whom really (the radio itself carries no sender), and who heard it. `clash` is how many others
+ *  sent on the same channel that tick: then every listener heard the words XORed together, not this one. */
+export interface Transmission { tick: number; frame: number; sender: number; faction: number; ch: number; word: number; clash: number;
+  /** Listeners (other than the sender) by faction: units tuned to the channel, which read it next tick. */
+  heard: number[] }
 export interface Known { id: number; faction: number; kind: 'bot' | 'base'; design: string; program: string; lastFrame: number; parts: Parts | null; partsDesign: number }
 
 interface PartTable { armour: { hp: number[] }; battery: { capacity: number[] }; antenna: { range: number[] }; sensor: { radius: number[] } }
@@ -251,13 +255,24 @@ export class ReplayModel {
     return u.parts ? (this.replay.header.parts as PartTable).sensor.radius[u.parts.sensor] : this.replay.header.rules.base.sight;
   }
 
-  /** What a unit sent and heard, up to and including frame `i`, newest first. */
-  recentRadio(id: number, i: number, n: number): RadioLine[] {
-    const out: RadioLine[] = [];
+  /** The last `n` words sent on the radio, up to and including frame `i`, newest first, with their true senders. */
+  radioLog(i: number, n: number): Transmission[] {
+    const out: Transmission[] = [];
     for (let f = this.clamp(i); f >= 0 && f > i - LOOK_BACK && out.length < n; f--) {
       const t = this.replay.ticks[f];
-      for (const [who, ch, word, power] of t.tx) if (who === id) out.push({ tick: t.t, dir: 'tx', ch, word: word >>> 0, power });
-      for (const [who, ch, word, bearing, strength] of t.rx) if (who === id) out.push({ tick: t.t, dir: 'rx', ch, word: word >>> 0, bearing, strength });
+      if (!t.tx.length) continue;
+      const factionOf = new Map(this.frame(f).units.map((r) => [r[0], r[2]]));
+      const perCh = new Map<number, number>();
+      for (const [, ch] of t.tx) perCh.set(ch, (perCh.get(ch) ?? 0) + 1);
+      // The tick's record holds what listeners will hear of its words (they read them next tick).
+      for (const [who, ch, word] of t.tx) {
+        const heard = this.factions.map(() => 0);
+        for (const [by, c] of t.rx) {
+          const fi = factionOf.get(by);
+          if (c === ch && by !== who && fi !== undefined && fi < heard.length) heard[fi]++;
+        }
+        out.push({ tick: t.t, frame: f, sender: who, faction: factionOf.get(who) ?? this.known(who)?.faction ?? -1, ch, word: word >>> 0, clash: (perCh.get(ch) ?? 1) - 1, heard });
+      }
     }
     return out.slice(0, n);
   }
