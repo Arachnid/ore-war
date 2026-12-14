@@ -211,5 +211,17 @@ describe('looks from the repository', () => {
     expect(repo).not.toContain('change it alone with set_look');
     expect(plain).toContain('change it alone with set_look');
     expect(plain).not.toContain('orewar.json');
+    // A dev-box player is told what its dev box offers: no edit_design, set_parts or set_look, its own signing key,
+    // game commands counted per wake-up and its setup turn in place of prep.
+    expect(repo).not.toMatch(/edit_design|set_parts/);
+    expect(plain).toContain('edit_design changes part of a saved source');
+    expect(repo).toContain('a signing key made for your repository alone');
+    expect(plain).toContain('including the same signing key');
+    expect(repo).toContain('game commands. Your shell, your files and git are not counted');
+    const setup = systemPrompt({ mode: 'prep', budgets, repo: true });
+    expect(setup).toContain('# This turn: your setup');
+    expect(setup).not.toContain('one preparation session');
+    expect(setup).toContain('keep the old version there under another name');
+    expect(systemPrompt({ mode: 'prep', budgets })).toContain('one preparation session');
   });
 });

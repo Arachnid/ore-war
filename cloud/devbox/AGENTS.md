@@ -22,8 +22,8 @@ left them at your next match.
   `orewar rules` explains the letters). `save_design` reads it with the design and answers with a picture of it
   (it prints the file's path: open it). A design saved with no `look` gets the plain default. Your colours are
   `"livery": { "primary": "#rrggbb", "accent": "#rrggbb" }` and your base's look `"baseLook"` (24 strings of 12, no
-  turret): commit them and run `orewar set_livery` to apply them. `set_look` and `edit_design` change nothing that
-  lasts here: edit `orewar.json` instead.
+  turret): commit them and run `orewar set_livery` to apply them. To change a look, edit `orewar.json`, commit, and
+  save the design again.
 - `orewar simulate_match` plays your setup as `orewar.json` has it at your pushed branch head (it checks everything
   is committed and pushes first), so commit a change before you try it. It plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
   whole match (the game waits while one plays, but your turn's time runs on), and another 12 in the debrief. Use it

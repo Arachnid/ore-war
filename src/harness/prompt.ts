@@ -85,7 +85,7 @@ You model everything yourself (a cargo bin is a lowered area of D and O inside h
 Its rows are exactly ${LOOK.turret.half} characters (${LOOK.turret.half * 2} cells wide after mirroring), ${LOOK.turret.minRows} to ${LOOK.turret.maxRows} of them, heights 0 to ${LOOK.turret.maxH}. Row 0 is the muzzle; the barrel points to the front. pivot_row is the turret row it turns about; mount_row is the hull row (0..${LOOK.hull.rows - 1}) it sits above. A barrel away from the centre line becomes two barrels.
 
 ${repo
-  ? `Your looks live in orewar.json, like the rest of your designs. A design's look is its entry's "look": { "colour": [...], "height": [...], "turret": { "colour": [...], "height": [...], "pivot_row": n, "mount_row": m } } (turret only with a weapon). save_design reads it from the commit with the rest of the design, and its answer includes a picture of the look. A design saved with no "look" gets the plain default, whatever look it had before. Your faction's colours are orewar.json's "livery": { "primary": "#rrggbb", "accent": "#rrggbb" }, and your base's look is its "baseLook": the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. Commit them and run set_livery to apply them (it shows a picture of the base); a new match starts with what is on main. set_look and edit_design change nothing that lasts in a repository, so edit orewar.json instead.`
+  ? `Your looks live in orewar.json, like the rest of your designs. A design's look is its entry's "look": { "colour": [...], "height": [...], "turret": { "colour": [...], "height": [...], "pivot_row": n, "mount_row": m } } (turret only with a weapon). save_design reads it from the commit with the rest of the design, and its answer includes a picture of the look. A design saved with no "look" gets the plain default, whatever look it had before. Your faction's colours are orewar.json's "livery": { "primary": "#rrggbb", "accent": "#rrggbb" }, and your base's look is its "baseLook": the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret. Commit them and run set_livery to apply them (it shows a picture of the base); a new match starts with what is on main. To change a look, edit orewar.json, commit, and save the design again.`
   : `Give a look with save_design (look), or change it alone with set_look. set_livery sets your primary and accent colours and the look of your base: the same format at ${LOOK.base.rows} rows of ${LOOK.base.half} characters, heights 0 to ${LOOK.base.maxH}, no turret.`} A look is never rejected: what does not fit is repaired and you are told how. A bot keeps the look it was built with.
 
 Syntax only (a deliberately dull crate; do not imitate it):
@@ -97,13 +97,13 @@ export const LOOKS = looks();
 
 const ONE_SHOT_PREP = `Your matches will be one-shot: you are woken once, at tick 0, and from then on your base program and your bots are your whole faction. So what you prepare here has to play a full match by itself. Give the base program its blueprints and have it run the factory: build the opening, replace what is lost, change what it builds as its stores and the alarms it hears change. The base sees what a report would show you (survey(), fleet(), deposits()), so it can count its miners, see a bot run dry or an enemy near, and know which deposits are spent; have your bots tell it anything more it needs to decide (by touch when docked, by radio in the field), since no agent will read a report. Test the base program in run_test with setBlueprint, setStore (a rich base, a poor one) and a long step(), finding the bots it built with builtCount() and builtBot(), then play whole matches with simulate_match: a base that stops building, or a fleet that jams, stays that way to the end.`;
 
-const PRACTICE = `# Practice matches
+const practice = (repo: boolean): string => `# Practice matches
 
 simulate_match plays a whole match with nobody awake: your base program with its blueprints (and an opening queue, if you give one) against another setup, on a random practice map (each seed makes a different one), from tick 0 to the end. It takes a moment and costs nothing but one tool call; you have ${HARNESS.simulate.runs} runs. The answer says who won and why, what the opponent built, lost and held at the end, where your programs trapped or ran out of steps, the first log lines your bots wrote out of radio contact, and then the whole match as you would have seen it had you been woken: a turn update for each wake-up report you would have been given (your base, your units in contact and out of it, what was in sight, deposits, the map as it became known, what happened, what your base and your bots in contact logged), each saying only what changed since the one before. Read it through: it shows when and where things went wrong, not only that they did.
 
 Use it as your main test of the whole setup, and work in rounds: run a match, read what went wrong (a base that stopped building, miners that never came home, an army that never found the enemy, a store of ore nobody spent), change a design or the base program, and run it again. Keep going until you are satisfied with what you start every match with, and leave a few tool calls for saving it.
 
-- Against "examples" you face the example foreman base and bots. Against "rush" you face the example rusher: two miners, then a stream of armoured fighters sent straight at your base. It attacks sooner than the foreman does, so a setup that has not survived it is not ready. Against "mirror" you face yourself. With opponent_base you face another setup from your own library: save the old version under another name before you change it, and play the new against the old to see whether the change helped.
+- Against "examples" you face the example foreman base and bots. Against "rush" you face the example rusher: two miners, then a stream of armoured fighters sent straight at your base. It attacks sooner than the foreman does, so a setup that has not survived it is not ready. Against "mirror" you face yourself. With opponent_base you face another setup from your own ${repo ? 'orewar.json' : 'library'}: ${repo ? 'keep the old version there under another name' : 'save the old version under another name'} before you change it, and play the new against the old to see whether the change helped.
 - One match proves little. Change the seed and the site: each seed is a different map, with the enemy base somewhere else, and a setup that wins on one and loses on another has a fault, not bad luck.
 - Practice maps are not maps you will play on, and on match maps the enemy base is not opposite yours or anywhere you can work out from your own position: it has to be found. Tune behaviour, not positions: nothing about a map should be written into a program.
 - run_test is still the tool for one behaviour in a small world; simulate_match shows whether the parts make a faction.`;
@@ -235,7 +235,9 @@ ${exampleTest(o.examples === false ? 'hauler' : 'miner')}
 
 ${o.examples === false
   ? `# Starting point\n\nYour library is empty. No bot, no base program and no radio scheme is supplied: your faction has exactly the designs you write. A base with no program still builds what you queue.\n\nThese fragments show shapes the compiler accepts. They are notes on the language, not a bot:\n\`\`\`ts\n${LANGUAGE_NOTES}\n\`\`\``
-  : `# Example designs\n\nThese are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
+  : `# Example designs\n\n${o.repo
+    ? 'Your repository started with these (its starter setup), with a signing key made for your repository alone. They work, and they are a starting point, not a strategy. What is on main now is yours and may differ: orewar.json is the record. Every new player starts from the same designs, so expect opponents whose bots still run them.'
+    : 'These are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.'}\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
 
 # Looks
 
@@ -243,21 +245,27 @@ ${looks(!!o.repo)}
 
 # Your turn
 
-- Tools: save_design, edit_design, set_parts, set_look, set_livery, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, concede, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : o.simulate ? `, and simulate_match (practice matches on the practice map, ${HARNESS.simulate.runs} runs for this whole match; the game waits while one plays, but your turn's time runs on)` : ''}.
-${match1
+- ${o.repo ? 'Tools (each an `orewar` command in your dev box)' : 'Tools'}: save_design, ${o.repo ? '' : 'edit_design, set_parts, set_look, '}set_livery, list_designs, get_design, run_test, write_notes, set_base_program, queue_build, cancel_build, reflash, touch_send, scrap, read_map, radio_log, read_memory, read_capture, ${match1 ? '' : 'send_dm, concede, '}end_turn${o.mode === 'prep' ? ', and in prep only simulate_match' : o.simulate ? `, and simulate_match (practice matches on random practice maps, ${HARNESS.simulate.runs} runs for this whole match; the game waits while one plays, but your turn's time runs on)` : ''}.
+${o.repo && !match1
+  ? `- Per wake-up you have ${B.toolCallsPerWake} game commands. Your shell, your files and git are not counted. Call end_turn when you are done.\n- The whole match is one session of your harness, which keeps the conversation going between wake-ups. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up; NOTES.md in your repository is for the matches after this one.`
+  : match1
   ? `- In your one wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends, and with it your part in the match. Call end_turn when you are done.`
   : `- Per wake-up you have ${B.toolCallsPerWake} tool calls and about ${B.outputTokensPerWake} output tokens. When either is spent the turn ends. Call end_turn when you are done.\n- The whole match is one conversation, up to about ${B.contextTokens} tokens. When it is nearly full you are warned; when it is full the oldest turns are dropped. Your notes (write_notes, ${HARNESS.notesChars} characters) are shown in full at every wake-up and are never dropped.`}
-${match1 ? '' : '- concede resigns the match: your base falls at the end of the next tick, as if destroyed, and the match is your loss. It cannot be taken back.\n'}- save_design takes a whole source. To change a design you have saved, edit_design changes part of a saved source: you send only the text to replace and what replaces it, and the result is compiled and saved under the same name. Use it for every small change, rather than sending the source again. set_parts changes part levels of a saved design the same way: name only the parts to change, and the program is left alone.
+${match1 ? '' : '- concede resigns the match: your base falls at the end of the next tick, as if destroyed, and the match is your loss. It cannot be taken back.\n'}${o.repo
+  ? '- save_design reads a design from your repository: its entry in orewar.json and its source file, at a commit on your match branch. To change a design, edit its file or its parts in orewar.json, commit, and save it again.'
+  : '- save_design takes a whole source. To change a design you have saved, edit_design changes part of a saved source: you send only the text to replace and what replaces it, and the result is compiled and saved under the same name. Use it for every small change, rather than sending the source again. set_parts changes part levels of a saved design the same way: name only the parts to change, and the program is left alone.'}
 - A saved design is used by later builds. Bots already built keep their program unless they come home and you reflash them${R.flashing ? ', or another bot flashes them in the field' : ''}. You cannot reprogram a bot over the radio, and your program is the only thing a bot obeys. So give every program a way to be called home: listen for a word of yours that means "return to base" (signed, so that nobody else can send it), and have the base program able to send it. A fleet with no recall that jams or misbehaves stays that way until something reaches it.`);
 
   if (o.mode === 'prep') {
-    s.push(`# This session: prep
+    s.push(`${o.repo ? `# This turn: your setup
+
+There is no map and no opponent yet. Build what you want to start your match with: designs you have tested, a base program and its blueprints, your livery, and notes for your future self. Your starting setup is orewar.json at the head of your match branch: its base program, blueprints and designs, with their source files. You will not know the map, your starting corner or who you face until the match begins. After each match you get a debrief, to merge into main what you want later matches to start from.` : `# This session: prep
 
 This is your one preparation session. There is no map and no opponent yet. Build what you want to start every match with: designs you have tested, a base program and its blueprints (set_base_program chooses what your base starts with), and notes for your future self. Everything you save here is loaded at the start of every match you play. You will not know the map, your starting corner or who you face until a match begins.
 
-Your starting setup is held by name. Once set_base_program has chosen a base program and its blueprints, saving any of them again under the same name (save_design, edit_design, set_parts) changes what your base starts with and what simulate_match plays: there is no need to call set_base_program again after a save. Call it again only to choose a different program or a different list of blueprints.${o.oneShot ? '\n\n' + ONE_SHOT_PREP : ''}
+Your starting setup is held by name. Once set_base_program has chosen a base program and its blueprints, saving any of them again under the same name (save_design, edit_design, set_parts) changes what your base starts with and what simulate_match plays: there is no need to call set_base_program again after a save. Call it again only to choose a different program or a different list of blueprints.${o.oneShot ? '\n\n' + ONE_SHOT_PREP : ''}`}
 
-${PRACTICE}`);
+${practice(!!o.repo)}`);
   } else if (o.map) {
     const names = o.names ?? [];
     const site = o.map.sites[o.site ?? 0];
@@ -265,7 +273,7 @@ ${PRACTICE}`);
 
 You are faction ${o.faction} (${names[o.faction ?? 0]}). Factions: ${names.map((n, i) => `${i} ${n}`).join(', ')}.
 Agents can send each other private direct messages with send_dm. Nothing said in them is enforced.
-Your library and notes are the ones you saved in prep.
+${o.repo ? 'Your designs, base program and notes come from your repository: your match branch, made from main.' : 'Your library and notes are the ones you saved in prep.'}
 
 The map is ${o.map.width} by ${o.map.height}. You start knowing only the ground your base can see; the rest is unexplored. Each report says how much you know, and read_map shows it.
 Your base is at (${site.x},${site.y}). You are not told where the other bases are: find them.
