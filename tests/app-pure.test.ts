@@ -14,7 +14,7 @@ import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/a
 import type { Fixture } from '../src/server/api';
 import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
-import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
+import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
 import { partTiles } from '../viewer/src/app/parts';
@@ -213,24 +213,6 @@ describe('building the request', () => {
       ],
     });
     expect(JSON.stringify(req)).not.toContain('left over');
-  });
-});
-
-describe('the cost estimate', () => {
-  it('counts wake-ups and prices known models', () => {
-    const e = estimate(3000, ['anthropic/claude-opus-5.5', 'gpt-x', 'gpt-x']);
-    expect(e.wakes).toBe(30);
-    expect(e.output).toEqual([{ model: 'anthropic/claude-opus-5.5', usd: ((30 * 12000 + 60000) * 20) / 1e6 }]);
-    expect(e.unpriced).toEqual(['gpt-x']);
-    expect(estimate(250, []).wakes).toBe(3);
-  });
-  it('says it in plain words', () => {
-    expect(estimateNote(3000, [])).toEqual(['Scripted factions call no model, so this match costs nothing.']);
-    const note = estimateNote(9000, ['anthropic/claude-sonnet-5.5', 'gpt-x']).join('\n');
-    expect(note).toContain('90 wake-ups');
-    expect(note).toContain('anthropic/claude-sonnet-5.5: at most about $11.40 of output');
-    expect(note).toContain('No list price is built in for gpt-x');
-    expect(note).toContain('stops at the next wake-up');
   });
 });
 
