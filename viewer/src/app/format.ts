@@ -22,6 +22,23 @@ export function spendTotal(spend: readonly FactionSpend[] | null | undefined): {
 }
 
 export function formatUsd(usd: number): string { return `$${usd.toFixed(2)}`; }
+
+/** A token count, short: 950, 12k, 1.4M. */
+export function tokensText(n: number): string {
+  if (n < 1000) return String(Math.round(n));
+  if (n < 1_000_000) return `${Math.round(n / 1000)}k`;
+  return `${(n / 1_000_000).toFixed(1)}M`;
+}
+
+/** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { work: string; cost: string } | null {
+  if (!s || s.matches <= 0) return null;
+  const per = (n: number) => n / s.matches;
+  return {
+    work: `${Math.round(per(s.calls))} model calls · ${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
+    cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
+  };
+}
 /** "$1.23", "$1.23+" when some of it is unknown, "–" when none of it is known. */
 export function spendLabel(spend: readonly FactionSpend[] | null | undefined): string {
   const t = spendTotal(spend);

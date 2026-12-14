@@ -62,7 +62,7 @@ export async function listRatings(doFetch: Fetch = theFetch): Promise<RatingsPag
 export async function getModelRating(name: string, doFetch: Fetch = theFetch): Promise<ModelRatingPage> {
   const page = await json<ModelRatingPage>(doFetch, modelRatingPath(name), { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.history)) throw new ApiError('The server sent an answer this page could not read.', 200);
-  return { ...page, model: page.model ?? null, position: page.position ?? null, tentative: page.tentative ?? null, tentativePosition: page.tentativePosition ?? null, matches: Array.isArray(page.matches) ? page.matches : [], player: page.player ?? null };
+  return { ...page, model: page.model ?? null, position: page.position ?? null, tentative: page.tentative ?? null, tentativePosition: page.tentativePosition ?? null, matches: Array.isArray(page.matches) ? page.matches : [], player: page.player ?? null, spend: page.spend ?? null };
 }
 
 /** The players offered for matches, strongest tier first: their names and descriptions for the pages. */
