@@ -735,8 +735,9 @@ export class Match {
   }
 
   /** Each faction's place, 0 best, ties sharing a place: a place is the number of factions strictly ahead.
-   *  Survivors come first, by base hit points, then by the damage their shots did to other factions' bases, then by the
-   *  build cost of other factions' bots their shots destroyed; nothing they own counts, and survivors equal on all three draw.
+   *  Survivors come first, by base hit points, then by the build cost of other factions' bots their shots destroyed, then
+   *  by the damage their shots did to other factions' bases (Nick, 2026-12-14); nothing they own counts, and survivors
+   *  equal on all three draw.
    *  The eliminated follow, by how long they lasted; those eliminated on the same tick draw. */
   placings(): number[] {
     const fs = this.state.factions;
@@ -745,7 +746,7 @@ export class Match {
     const better = (a: number, b: number): number => {
       const fa = fs[a], fb = fs[b];
       if (fa.alive !== fb.alive) return fa.alive ? 1 : -1;
-      return fa.alive ? hp(a) - hp(b) || fa.baseDamage - fb.baseDamage || (fa.botValueDestroyed ?? 0) - (fb.botValueDestroyed ?? 0) : fa.eliminatedAt - fb.eliminatedAt;
+      return fa.alive ? hp(a) - hp(b) || (fa.botValueDestroyed ?? 0) - (fb.botValueDestroyed ?? 0) || fa.baseDamage - fb.baseDamage : fa.eliminatedAt - fb.eliminatedAt;
     };
     return fs.map((_f, i) => fs.filter((_g, j) => better(j, i) > 0).length);
   }
