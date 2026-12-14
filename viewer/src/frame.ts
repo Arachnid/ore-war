@@ -179,7 +179,7 @@ export class Frame {
     if (told && was !== mode && d) {
       if (mode === 'timeline') {
         // The explorer is the viewer's own while the cut is paused; it keeps the moment the cut was at.
-        d.director.pause();
+        d.pause();
         this.ctl.openInspector(false);
       } else {
         // Back to the cut at the shot that shows this moment.
