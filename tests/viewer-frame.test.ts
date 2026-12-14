@@ -291,5 +291,30 @@ describe('viewer, frame', () => {
     }
   }, 120_000);
 
+  it('keeps the timeline\'s controls to one row on a desktop, and the tick counter whole on a phone; speed and view are one list each', async () => {
+    for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+      const page = await open('/index.html?replay=/replay.gz&t=200', viewport);
+      await ready(page);
+      const tick = await page.locator('#tick').evaluate((e) => ({ text: e.textContent, whole: e.scrollWidth <= e.clientWidth, box: e.getBoundingClientRect().right }));
+      expect(tick.text).toMatch(/^\d+ \/ \d+$/);
+      expect(tick.whole, `${viewport.width}`).toBe(true);
+      expect(tick.box).toBeLessThanOrEqual(viewport.width);
+      // Every control but the timeline itself (a row of its own) on one line, on a desktop.
+      const middles = await page.$$eval('#transport > :not(#timeline)', (els) => els.filter((e) => (e as HTMLElement).offsetParent).map((e) => { const r = e.getBoundingClientRect(); return r.top + r.height / 2; }));
+      const rows = middles.filter((m, i) => middles.findIndex((n) => Math.abs(n - m) < 8) === i).length;
+      if (viewport.width > 700) expect(rows).toBe(1);
+      await page.selectOption('#speed', '4');
+      expect(await page.evaluate(() => (window as any).__arena.controller.state.speed)).toBe(4);
+      await page.evaluate(() => (window as any).__arena.controller.setSpeed(0.5));
+      await expect.poll(() => page.locator('#speed').inputValue(), SLOW).toBe('0.5');
+      await page.selectOption('#view', '1');
+      expect(await page.evaluate(() => (window as any).__arena.controller.state.view)).toBe(1);
+      await page.keyboard.press('v'); // the list let the key go: it steps on to the next view
+      await expect.poll(() => page.locator('#view').inputValue(), SLOW).toBe('2');
+      await page.screenshot({ path: join(root, `out/viewer-frame-transport-${viewport.width}.png`) });
+      await page.close();
+    }
+  }, 120_000);
+
   it('logs no errors', () => { expect(errors).toEqual([]); });
 });
