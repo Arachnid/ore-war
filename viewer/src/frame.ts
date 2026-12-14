@@ -145,6 +145,10 @@ export class Frame {
    *  unless `start` says Timeline (a link to a moment of the match). `autoplay`: the cut plays at once. */
   attach(director: DirectorView | null, autoplay: boolean, start: Mode = 'commentary'): void {
     this.director = director;
+    // Small, the voices are silent (and so the browser lets them start); they are heard full screen.
+    director?.voice?.setMuted(this.layout === 'small');
+    // A page around this frame calls this while handling a press (Full screen), so the voices may sound.
+    (window as Window & { oreWarPress?: () => void }).oreWarPress = () => this.director?.voice?.unlock();
     this.commentary.disabled = !director;
     this.commentary.title = director ? 'The commentator\'s cut of the match' : 'This match has no commentary';
     if (director && start === 'commentary') {
