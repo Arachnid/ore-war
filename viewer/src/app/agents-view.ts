@@ -106,12 +106,30 @@ function shortSide(s: Side): HTMLElement {
     h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, s.model ? [effortLine(s), s.repo ? plural(commits, 'commit') : ''].filter(Boolean).join(' · ') : 'Example programs')));
 }
 
+/** One side beside the viewer while its match is live: wake-ups so far, spend, and the latest commit it pushed. */
+export interface LiveCrew { model: string | null; colour: number; wakes: number; usd: number | null; commit: string | null }
+
+export function liveCrewLine(s: LiveCrew): string {
+  if (!s.model) return 'Example programs';
+  return [`${plural(s.wakes, 'wake-up')} so far`, s.usd !== null ? formatUsd(s.usd) : '', s.commit ? `latest commit “${subject(s.commit, 60)}”` : ''].filter(Boolean).join(' · ');
+}
+
+/** The short version beside the viewer, for a live match (the full section waits for its replay). */
+export function drawLiveCrew(sides: readonly LiveCrew[]): void {
+  if (!sides.length) return;
+  $('crew-list').replaceChildren(...sides.map((s) => h('li', { style: `--c:${cssColour(s.colour)}` },
+    h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, liveCrewLine(s))))));
+  $('crew-more').hidden = true;
+  $('crew').hidden = false;
+}
+
 /** Fills in the section and the short version beside the viewer. */
 export function drawAgents(id: string, sides: readonly Side[], goTo: (tick: number) => void): void {
   if (!sides.length) return;
   $('agents-sides').replaceChildren(...sides.map((s) => sideColumn(id, s, goTo)));
   $('agents').hidden = false;
   $('crew-list').replaceChildren(...sides.map(shortSide));
+  $('crew-more').hidden = false;
   $('crew').hidden = false;
 }
 

@@ -4,6 +4,7 @@ import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
+import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
@@ -11,6 +12,8 @@ import { lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords,
 import { openWatchBox, type WatchBox } from './watchbox';
 
 let viewer: WatchBox | null = null;
+/** How a live match stands, as the viewer last told it; null for a finished one, or before the viewer has said. */
+let score: LiveScore | null = null;
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
@@ -21,13 +24,22 @@ function sideNote(f: MatchInfo['factions'][number]): string {
   return plainSideName(String(f.name), modelLabel(f.model)) ? '' : String(f.name);
 }
 
-function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly RatingChange[]): HTMLElement {
+/** A side's live score in a line: its base, bots and kills. */
+function liveLine(s: LiveScore['sides'][number]): string {
+  const n = (k: number, one: string) => `${k.toLocaleString('en-US')} ${one}${k === 1 ? '' : 's'}`;
+  return [s.alive ? `Base ${s.baseHp.toLocaleString('en-US')} hp` : 'Base destroyed', n(s.bots, 'bot'), n(s.kills, 'kill')].join(' · ');
+}
+
+function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly RatingChange[], live: boolean): HTMLElement {
   const f = m.factions[i], model = f.model ?? 'scripted';
   const change = changes.find((c) => c.model === model && c.factions.includes(f.name)), delta = change ? change.after - change.before : 0;
+  const now = score?.sides[i];
   return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
-    h('span', { class: 'place' }, places[i] || '–'),
+    // While it is played there is no place yet: its score instead, once the viewer has said.
+    live ? null : h('span', { class: 'place' }, places[i] || '–'),
     h('span', { class: 'who' }, h('small', {}, sideNote(f)), h('a', { href: ROUTES.model(model), title: model }, modelLabel(f.model))),
     change && h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${change.before} to ${change.after} (${delta > 0 ? '+' : ''}${delta})`),
+    live && now ? h('span', { class: 'live' }, liveLine(now)) : null,
   );
 }
 
@@ -51,21 +63,30 @@ function showNotes(id: string, file: NotesFile): void {
   $('story').hidden = false;
 }
 
-function show(m: MatchInfo, changes: readonly RatingChange[]): void {
-  const id = String(m.id), date = matchDate(m), words = resultWords(m.factions).text;
-  const headline = m.void ? String(m.void) : words || (STATUS[m.status] ?? 'A match');
+const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'failed';
+
+/** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
+function head(m: MatchInfo, changes: readonly RatingChange[]): void {
+  const date = matchDate(m), words = resultWords(m.factions).text, live = isLive(m);
+  const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
   document.title = `Ore Wars: ${headline}`;
-  $('kicker').textContent = [date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(m), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  const ticks = score ? { ticks: score.tick, tickCap: score.tickCap } : m;
+  $('kicker').textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
-  $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes)));
+  $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes, live)));
+}
+
+function show(m: MatchInfo, changes: readonly RatingChange[]): void {
+  const id = String(m.id);
+  head(m, changes);
   const replay = $<HTMLAnchorElement>('replay');
   // The viewer, small at the top: a finished match from its replay, one being played as it runs. A failed match
   // with no replay has nothing to show.
-  const live = m.status !== 'done' && m.status !== 'failed';
+  const live = isLive(m);
   if (!viewer && (live || m.replayUrl)) {
     const t = Number(new URLSearchParams(location.search).get('t'));
-    viewer = openWatchBox(id, new URLSearchParams(location.search).has('t') && Number.isFinite(t) ? t : null, live);
+    viewer = openWatchBox(id, new URLSearchParams(location.search).has('t') && Number.isFinite(t) ? t : null, live, live ? (s) => onLive(m, s) : undefined);
   }
   // The cut as a video, made on the server for sharing: a link to pass on, and a press to save it.
   const video = $<HTMLAnchorElement>('video'), videoUrl = m.commentary?.videoUrl;
@@ -77,10 +98,57 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   $('report').hidden = false;
 }
 
+/** The latest commit message of each side, by faction, while the match is live: asked for now and then. */
+let commits: (string | null)[] = [];
+let commitsAsked = 0;
+const COMMITS_EVERY_MS = 30_000;
+
+/** The viewer has said how the live match stands: the score, the clock and the agents beside it follow. */
+function onLive(m: MatchInfo, s: LiveScore): void {
+  score = s;
+  if (s.phase === 'running' || s.phase === 'commentary') m.status = s.phase;
+  head(m, []);
+  const id = String(m.id);
+  void import('./agents-view').then((v) => {
+    v.drawLiveCrew(m.factions.map((f, i) => ({ model: f.model && f.model !== 'scripted' ? f.model : null, colour: FACTION_COLOURS[i % FACTION_COLOURS.length], wakes: s.sides[i]?.wakes ?? 0, usd: s.sides[i]?.usd ?? null, commit: commits[i] ?? null })));
+    if (Date.now() - commitsAsked < COMMITS_EVERY_MS || !m.factions.some((f) => f.adapter === 'devbox')) return;
+    commitsAsked = Date.now();
+    void v.getAgents(id).then((page) => {
+      if (!page) return;
+      commits = m.factions.map((_, i) => page.agents.find((a) => a.faction === i)?.commits.at(-1)?.message ?? null);
+      if (score) onLive(m, score);
+    });
+  });
+  // Over: the finished match's page, once the server has put the result on record.
+  if ((s.phase === 'done' || s.phase === 'failed') && !settling) { settling = true; void settle(id); }
+}
+let settling = false;
+
+/** Asks for the match until it is on record as over (a few times, a while apart), then shows it as finished. */
+async function settle(id: string, tries = 12): Promise<void> {
+  for (let i = 0; i < tries; i++) {
+    const m = await getMatch(id).catch(() => null);
+    if (m && !isLive(m)) { score = null; await fill(id, m); return; }
+    await new Promise((ok) => setTimeout(ok, 5000));
+  }
+}
+
 async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> {
   const [v, { loadReplay }] = await Promise.all([import('./agents-view'), import('./replay-file')]);
   const [replay, page] = await Promise.all([loadReplay(url), v.getAgents(id)]).catch(() => [null, null] as const);
   if (replay) v.drawAgents(id, v.sidesOf(replay, m, page), (tick) => viewer?.goTo(tick));
+}
+
+/** Shows the match, and what comes with a finished one: its ratings, box score, agents and story. */
+async function fill(id: string, m: MatchInfo): Promise<void> {
+  // The ratings and the notes are extras: the report stands without either.
+  const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
+  show(m, changes);
+  // The box score needs the whole replay: fetched and read only here, and the report stands without it.
+  if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
+  // What each side's agent made: from the same replay, and the commits its repository lists.
+  if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
+  if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
 }
 
 async function load(): Promise<void> {
@@ -92,14 +160,7 @@ async function load(): Promise<void> {
   state.replaceChildren(h('p', {}, 'Loading…'));
   try {
     const [m] = await Promise.all([getMatch(id), loadModelNames()]);
-    // The ratings and the notes are extras: the report stands without either.
-    const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
-    show(m, changes);
-    // The box score needs the whole replay: fetched and read only here, and the report stands without it.
-    if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
-    // What each side's agent made: from the same replay, and the commits its repository lists.
-    if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
-    if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
+    await fill(id, m);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such match.'), all); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

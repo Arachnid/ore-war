@@ -5,6 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
+import { liveScore } from '../viewer/src/frame';
 import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
 import { defaultFile } from '../viewer/src/app/code';
 import type { CodeTree } from '../src/server/api';
@@ -376,6 +377,18 @@ describe('the rating graph', () => {
     expect(Math.min(...ys)).toBe(12);
     expect(Math.max(...ys)).toBe(230 - 12);
     expect(ratingChart([{ rating: 1000, spread: 100 }]).clipped).toBe(false);
+  });
+});
+
+describe("a live match's score, as the small viewer tells its page", () => {
+  it('reads the newest frame, counts wake-ups so far and takes the spend from the status', () => {
+    const standing = [{ alive: true, baseHp: 840, bots: 7, kills: 3 }, { alive: false, baseHp: 0, bots: 1, kills: 1 }];
+    const model = { length: 5, standing: (i: number) => (i === 4 ? standing : []), replay: { wakes: [{ faction: 0 }, { faction: 1 }, { faction: 0 }] } } as unknown as Parameters<typeof liveScore>[0];
+    expect(liveScore(model, { phase: 'running', tick: 2577, tickCap: 4000, spend: [0.15] })).toEqual({ phase: 'running', tick: 2577, tickCap: 4000, sides: [
+      { alive: true, baseHp: 840, bots: 7, kills: 3, wakes: 2, usd: 0.15 },
+      { alive: false, baseHp: 0, bots: 1, kills: 1, wakes: 1, usd: null },
+    ] });
+    expect(liveScore({ ...model, length: 0 } as typeof model, { phase: 'prep', tick: 0, tickCap: 4000, spend: [] }).sides).toEqual([]);
   });
 });
 
