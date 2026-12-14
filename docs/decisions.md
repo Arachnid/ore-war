@@ -41,6 +41,9 @@ Nick asked how to make mistakes like Gemini's out-of-range defenders obvious. Tw
 ## 2026-12-14: a match's page holds its viewer
 **[Nick]** One page for a match (approved mockup above). **[call]** `/m/<id>` is now the match page (match.html); the viewer itself is `/m/<id>` with any query other than a bare `?t=` (the page frames `/m/<id>?frame=small`). `/match?id=` stays. The viewer goes full screen with the browser's own full screen where it has one, else a box over the page; Shrink, Esc and the browser's back bring it back (a history entry is pushed on opening). A note's tick sends the viewer there instead of leaving the page. A live match's Stop button is in the viewer's full view.
 
+## 2026-12-14: the explorer's panels are drawers over the map
+**[Nick]** Approved as drawn (mockup above). **[call]** In the Timeline view the faction cards sit over the top of the map, the minimap at its bottom left, the unit panel on the right only while a unit is chosen (or "?" asks for the help), and the event feed on the right when "Feed" is pressed; the bottom HUD is gone, so the map has the screen. On phones the transport wraps (timeline on its own row, fewer speeds), the minimap goes, and the unit panel and feed are bottom sheets. A note chosen in the notes panel is centred between that panel and the unit drawer.
+
 ## 2026-12-14: the middle deposits hold three times as much
 **[Nick]** "Resources should last longer too, specifically the ones in the middle, not the ones close to each base." In test matches 1 and 2 both economies ran dry around ticks 1,100 to 1,700 of 3,000 and the matches drew. Deposits between the sites now hold three times as much; those by each base are unchanged:
 - faultline: centre chamber ore 2 x 6,000 (was 2 x 2,000) and the pass crystal 3,600 each (was 1,200).
