@@ -66,6 +66,12 @@ export const RELEASES: Release[] = [
       'A wake-up report after failed wake-ups opens by saying so.',
     ],
   },
+  {
+    version: 8, date: '2026-12-14 20:53',
+    notes: [
+      'Your debrief now has the match record: `orewar match_record` sums up the match for your side (each side\'s economy over time, your fleet by design, who shot your units and your base and for how much, how your base fell, your radio, your programs\' traps, the log lines of bots out of contact, failed wake-ups). `orewar unit_history --unit <id>` follows one of your units, and `orewar match_events` lists what happened to your side tick by tick. Other sides\' bots are named, with their parts, only where you studied a wreck built the same way.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -76,7 +82,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '9d473d82f1a20ee2';
+export const AGENT_FINGERPRINT = 'e87b4b2087cc2aab';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

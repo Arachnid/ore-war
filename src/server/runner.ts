@@ -21,10 +21,11 @@ import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup, type FallenBase } from '../harness/match';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
+import { MatchRecord } from '../harness/record';
 import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
-import type { ReplayLine, SetupLine } from '../replay/format';
-import { parseReplay } from '../replay/reader';
+import type { Replay, ReplayLine, SetupLine } from '../replay/format';
+import { parseReplay, replayFromLines } from '../replay/reader';
 import { packLines } from '../replay/writer';
 import { voidReason } from './ratings';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
@@ -386,15 +387,18 @@ export class Runner {
     if (!agents.length || this.stopRequested) return;
     const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
     const names = match.factions.map((f) => f.name);
+    // The match as it was recorded, which each side reads from its own point of view (match_record and the rest).
+    let replay: Replay | undefined;
+    try { if (this.lines) replay = replayFromLines(this.lines); } catch (e) { this.log(`match ${this.id}: no match record in the debrief: ${(e as Error).message}`); }
     await Promise.all(agents.map(async ({ agent, faction, branch, setup }) => {
       // The bases its side blew up (never one that lost on the tiebreak): each one's program as it fell is its to read.
       const won = fallen.filter((b) => b.by.includes(faction) && b.program).map((b) => ({ name: b.name, tick: b.tick, program: b.program! }));
       // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
       let practice: { tools: ToolExecutor; limit: number } | undefined;
-      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, won.length ? { fallen: won } : {}), limit: HARNESS.prep.toolCalls }; }
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
       const tokens = HARNESS.devbox.debriefTokens;
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}) });
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}), record: !!(practice && replay) });
       const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice, tokens, { label: 'debrief', lastCall: debriefLastCall });
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);
