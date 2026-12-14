@@ -83,13 +83,13 @@ export class CutGraphics {
     if (!s.hud) return;
     const standing = this.model.standing(Math.max(0, Math.min(this.model.length - 1, s.tick)));
     standing.forEach((f, i) => {
-      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}`;
+      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}|${f.kills}|${f.destroyed}`;
       if (!side || side.key === key) return;
       side.key = key;
       side.root.classList.toggle('out', !f.alive);
       side.bar.style.width = `${Math.max(0, Math.min(100, (f.baseHp / this.maxHp) * 100))}%`;
       side.stats.replaceChildren();
-      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`]] as const) {
+      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`], ['kills', `${f.kills}`], ['destroyed', `${f.destroyed}`]] as const) {
         const item = el('span', undefined, `${label} `);
         item.append(el('b', undefined, value));
         side.stats.append(item);

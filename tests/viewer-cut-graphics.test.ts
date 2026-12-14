@@ -69,9 +69,9 @@ describe('viewer: a cut\'s graphics', () => {
 
     // The scoreboard: one side a faction, with the numbers of the tick on screen.
     const tick = await arena<number>('d.director.state.tick');
-    const standing = await arena<{ name: string; baseHp: number; ore: number; crystal: number; bots: number }[]>(`a.model.standing(${tick})`);
+    const standing = await arena<{ name: string; baseHp: number; ore: number; crystal: number; bots: number; kills: number; destroyed: number }[]>(`a.model.standing(${tick})`);
     const sides = await page.$$eval('#cut-score .side', (els) => els.map((e) => ({ name: e.querySelector('.name')!.textContent, stats: e.querySelector('.stats')!.textContent })));
-    expect(sides).toEqual(standing.map((f) => ({ name: f.name, stats: `base ${f.baseHp}ore ${f.ore}crystal ${f.crystal}bots ${f.bots}` })));
+    expect(sides).toEqual(standing.map((f) => ({ name: f.name, stats: `base ${f.baseHp}ore ${f.ore}crystal ${f.crystal}bots ${f.bots}kills ${f.kills}destroyed ${f.destroyed}` })));
     expect(await page.locator('#cut-score').isVisible()).toBe(true);
 
     // The faction card and the quote card: blue's name, model and colour; the quote as text.

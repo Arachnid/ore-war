@@ -153,7 +153,9 @@ export class Ui {
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(0, Math.min(100, (100 * f.baseHp) / baseHp))}%;background:${css(f.colour)}` })),
         f.alive
           ? h('div', { class: 'row stats' }, h('span', {}, 'base ', h('b', {}, String(f.baseHp))), h('span', {}, 'ore ', h('b', {}, String(f.ore))), h('span', {}, 'crystal ', h('b', {}, String(f.crystal))), h('span', {}, 'bots ', h('b', {}, String(f.bots))))
-          : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`));
+          : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`),
+        h('div', { class: 'row stats kills', title: 'Enemy bots this side has shot down, and the ore they had cost: the tiebreak at the tick cap' },
+          h('span', {}, 'kills ', h('b', {}, String(f.kills))), h('span', {}, 'destroyed ', h('b', {}, String(f.destroyed)), ' ore')));
       chip.addEventListener('click', () => {
         const base = this.model.units(this.ctl.state.tick).find((u) => u.kind === 'base' && u.faction === i);
         if (!base) return;
