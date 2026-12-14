@@ -27,6 +27,7 @@ import { FINE, GROUND_TOP, TSUB, groundMesh, sceneryMesh, type CellMesh } from '
 import { fall, fallBearing, shake, stumpBlocks, treeBlocks } from './trees';
 import { Bloom, FrameWatch, SHINE, bloomAtStart, bloomMode, rendererName } from './bloom';
 import { BOLT_TICKS, CHIP_TICKS, FIRE_TICKS, Fx, SCORCH_TICKS, SMOKE_START, SMOKE_TICKS, SPARK_TICKS, blast, chips, scorch, shake as blastShake, shot } from './fx';
+import { placeTags, type Tag } from './tags';
 
 /** Screen pixels to a map cell at zoom 1, at the middle of the view. */
 export const CELL = 32;
@@ -142,6 +143,10 @@ export class Scene {
   deltaMS = 0;
   /** What the last frame drawn showed (see init's frame loop), and a number for each sight it has shown. */
   private lastKey = '';
+  /** Units named in a banner over them (cut-graphics.ts): their ground tags are left out. */
+  bannered: ReadonlySet<number> = new Set();
+  /** The units (and ghosts) whose name tags the last frame drew: for tests. */
+  tagged: number[] = [];
   /** How many pictures have been drawn: for tests. */
   pictures = 0;
   private sightIds = new WeakMap<object, number>();
@@ -932,6 +937,9 @@ export class Scene {
     const text = (s: string, x: number, y: number, fill: string) => { g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(s, x, y); g.fillStyle = fill; g.fillText(s, x, y); };
     const yaw = (camera.yaw * Math.PI) / 180, near = { x: Math.sin(yaw), y: Math.cos(yaw) }; // the way along the ground towards the camera
     const inside = (p: { x: number; y: number }) => p.x > -50 && p.y > -50 && p.x < this.screen.width + 50 && p.y < this.screen.height + 50;
+    const away = (p: { x: number; y: number }) => Math.hypot(p.x - this.screen.width / 2, p.y - this.screen.height / 2);
+    const tags: (Tag & { text: string; fill: string; id: number })[] = [], tagHeight = Math.round(7 * k) + 2;
+    const tag = (s: string, x: number, y: number, fill: string, rank: number, id: number) => tags.push({ x, y, w: g.measureText(s).width + 3, h: tagHeight, rank, text: s, fill, id });
     for (const s of this.units.values()) {
       if (!s.box.visible) continue;
       const u = s.view, isBase = u.kind === 'base', b = s.box.position;
@@ -955,11 +963,17 @@ export class Scene {
       if (u.cargoCrystal > 0) badge(11, -5, css(COLOURS.crystal), false);
       if (!u.linked) badge(4, -5, '#0e1013', true, '#cbd5e1');
       if (u.charge === 0) badge(-4, -5, '#ef4444', true);
-      if (showLabels) text(this.model.botName(u.id), foot.x, below + 1, '#fff');
+      // A unit with a banner over it (a callout in a cut, cut-graphics.ts) is named there: no tag on the ground too.
+      if (showLabels && !this.bannered.has(u.id)) tag(this.model.botName(u.id), foot.x, below + 1, '#fff', u.id === selected ? -Infinity : away(foot) * (u.hp < u.maxHp ? 0.5 : 1), u.id);
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
       const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
-      if (inside(foot)) text(`${this.model.botName(id)}?`, foot.x, foot.y + 1, css(GHOST));
+      if (inside(foot)) tag(`${this.model.botName(id)}?`, foot.x, foot.y + 1, css(GHOST), away(foot) + this.screen.width, id);
     }
+    // Tags that would run into each other: the one nearest the middle of the view (where the camera looks, and what
+    // it follows) is kept, and so is the selected unit's; a damaged unit, likely in a fight, counts as nearer.
+    const kept = placeTags(tags);
+    this.tagged = kept.map((i) => tags[i].id);
+    for (const i of kept) text(tags[i].text, tags[i].x, tags[i].y, tags[i].fill);
   }
 }
