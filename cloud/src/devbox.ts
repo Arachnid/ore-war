@@ -32,7 +32,8 @@ export const PLAYERS = 'players';
 
 /** What a box needs to know about its current match, kept in its Durable Object for its outbound handlers. `deadline`
  *  (ms since the epoch): when it is stopped whatever is going on; 0 once the match has let it go. */
-export interface BoxConfig { matchId: string; repo: string; model: string; token: string; branch: string; deadline: number }
+/** `fresh`: its repository was made just now, so the player starts over (a deleted repository resets a player). */
+export interface BoxConfig { matchId: string; repo: string; model: string; token: string; branch: string; deadline: number; fresh?: boolean }
 
 /** The Artifacts binding, declared as loosely as this file uses it. */
 export interface ArtifactsRepo {
@@ -88,6 +89,8 @@ export class DevBox extends Container<Env> {
    */
   async boot(cfg: BoxConfig): Promise<{ first: boolean }> {
     const prev = await this.config();
+    // A new repository is a new player, whatever this box remembers of an earlier one.
+    if (cfg.fresh) await this.ctx.storage.delete(['played', 'usage']);
     // A player that has never played a match here: its first match begins with a setup turn. (Boxes from before this
     // was kept have counted usage, so they are not new.)
     const first = !(await this.ctx.storage.get<boolean>('played')) && !(await this.ctx.storage.get('usage'));
@@ -294,13 +297,17 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   if (!env.ARTIFACTS || !env.DEVBOX) throw new Error('dev boxes are not set up on this server');
   const repo = repoName(o.model);
   let handle: ArtifactsRepo;
+  let fresh = false;
   try { handle = await env.ARTIFACTS.get(repo); } catch {
     await env.ARTIFACTS.create(repo, { description: `Ore Wars player ${o.model}`, setDefaultBranch: 'main' });
     handle = await env.ARTIFACTS.get(repo);
+    fresh = true;
+    // A disk saved by an earlier player of the same name would hold a clone of a repository that is gone.
+    await env.REPLAYS?.delete(diskKey(repo));
   }
   const branch = matchBranch(o.matchId);
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<{ first?: boolean } | void> };
-  const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline });
+  const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline, ...(fresh ? { fresh } : {}) });
   const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
   // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));

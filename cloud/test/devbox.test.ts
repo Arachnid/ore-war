@@ -131,9 +131,17 @@ describe('dev boxes', () => {
       create: async (name) => { created.push(name); exists = true; },
     };
     const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return { first: true }; }, release: async (m: string, played: boolean) => { released.push(`${n} ${m} ${played}`); } }) } as unknown as DurableObjectNamespace;
-    const box = await bootBox({ ARTIFACTS, DEVBOX }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
+    const deleted: string[] = [];
+    const REPLAYS = { delete: async (k: string) => { deleted.push(k); } } as unknown as R2Bucket;
+    const box = await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(created).toEqual(['anthropic-claude-haiku-5-5']);
-    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99 }]);
+    // A new repository: the box forgets any earlier player of that name, and its old saved disk goes.
+    expect(booted).toEqual([{ matchId: 'm1', repo: 'anthropic-claude-haiku-5-5', model: 'anthropic/claude-haiku-5.5', token: 'tok', branch: 'match/m1', deadline: 99, fresh: true }]);
+    expect(deleted).toEqual(['devbox/anthropic-claude-haiku-5-5/home.tgz']);
+    // The repository is there now: the next match is an ordinary one.
+    await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm2', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
+    expect(booted[1]).not.toHaveProperty('fresh');
+    expect(deleted).toHaveLength(1);
     expect(box.url).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1');
     expect(box.repo).toBe('http://box.internal/anthropic-claude-haiku-5-5/m1/_orewar/repo');
     expect(box.branch).toBe('match/m1');
