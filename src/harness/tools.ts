@@ -107,11 +107,16 @@ export function applyEdits(source: string, edits: unknown[], name: string): { so
   return { source, count };
 }
 
+/** A delivered wreck an agent read with read_capture: its memory, variables and program (where keys hide). */
+export interface WreckStudy { id: number; from: number; design: string }
+
 export class ToolExecutor {
   ended = false;
   /** Commands accepted during the current wake-up, in order. */
   commands: Command[] = [];
   dms: { to: number; text: string }[] = [];
+  /** Delivered wrecks the agent read during the current wake-up, once each, in the order first read. */
+  studied: WreckStudy[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
   private registered = new Map<string, { id: number; design: SavedDesign }>();
   private tools: Tool[];
@@ -140,7 +145,7 @@ export class ToolExecutor {
   /** Whether a tool is offered in the match this executor plays. */
   private inMatch(t: Tool): boolean { return !t.prepOnly || (!!t.simulation && !!this.link?.simulate); }
 
-  beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.log = []; }
+  beginWake(): void { this.ended = false; this.commands = []; this.dms = []; this.studied = []; this.log = []; }
 
   async call(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const r = await this.dispatch(name, input, trusted);
@@ -552,7 +557,9 @@ export class ToolExecutor {
             (fwd && fwd !== d ? `carried "${fwd.name}" as firmware to write to other bots. read_capture with firmware: true shows that source.\n` : '') +
             `${variables(c.globals)}\n--- memory ---\n${mem.text}\n--- ${a.firmware === true && fwd ? `source of the firmware "${fwd.name}"` : 'source'} ---\n`;
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
-          return typeof src === 'string' ? ok(head + src) : src;
+          if (typeof src !== 'string') return src;
+          if (c.fromFaction !== faction && !this.studied.some((x) => x.id === c.id)) this.studied.push({ id: c.id, from: c.fromFaction, design: built.name });
+          return ok(head + src);
         },
       },
       {

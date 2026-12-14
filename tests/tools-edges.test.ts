@@ -177,6 +177,21 @@ describe('tools: match commands', () => {
     expect(cap).toMatch(/--- variables \(module level\) ---\nnone/);
   });
 
+  it('read_capture notes each enemy wreck read once per wake-up, for spectators, and not a failed read or an own wreck', async () => {
+    const { m, tools } = await linked();
+    const d = await addDesign(m, 1, IDLE), name = m.designs[d].name;
+    const cap = (id: number, fromFaction: number) => m.state.factions[0].captures.push({ id, fromFaction, designId: d, partsDesign: d, firmware: d, memory: new Uint8Array(8), globals: [], tick: 1 });
+    cap(5, 1); cap(6, 0);
+    await tools.call('read_capture', { id: 5, offset: -1 }); // refused
+    expect(tools.studied).toEqual([]);
+    await tools.call('read_capture', { id: 5 });
+    await tools.call('read_capture', { id: 5, offset: 4 });
+    await tools.call('read_capture', { id: 6 }); // its own
+    expect(tools.studied).toEqual([{ id: 5, from: 1, design: name }]);
+    tools.beginWake();
+    expect(tools.studied).toEqual([]);
+  });
+
   it('read_capture shows at most 60 variables and says how many more there were', async () => {
     const { m, tools } = await linked();
     const d = await addDesign(m, 1, IDLE);

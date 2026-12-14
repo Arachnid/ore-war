@@ -120,6 +120,20 @@ describe('timeline: events from the simulator', () => {
     ]);
   });
 
+  it('marks each captured enemy wreck an agent read, after its wake-up, in the hauling lane, also while the match runs', () => {
+    const wake = (tick: number, faction: number, more: object) => ({ k: 'wake' as const, tick, faction, observation: { text: '' }, transcript: [], commands: [], dms: [], notes: '', ...more });
+    const studied = [{ id: 77, from: 1, design: 'raider' }, { id: 78, from: 2, design: 'tug' }];
+    const m = withEvents({}, 400, [wake(100, 0, { studied }), wake(900, 0, { studied: [studied[0]] })]); // the second is not recorded yet
+    const list = timelineEvents(m), read = list.filter((e) => e.kind === 'studied');
+    expect(read.map((e) => [e.frame, e.faction, e.other, e.id, e.text])).toEqual([
+      [100, 0, [1], 77, "red's agent read the captured wreck of blue's raider #77: its memory, variables and program"],
+      [100, 0, [2], 78, "red's agent read the captured wreck of amber's tug #78: its memory, variables and program"],
+      [399, 0, [1], 77, "red's agent read the captured wreck of blue's raider #77: its memory, variables and program"],
+    ]);
+    expect(list.indexOf(read[0]) - 1).toBe(list.findIndex((e) => e.kind === 'wake'));
+    expect(LANES.find((l) => l.kinds.includes('studied'))?.name).toBe('hauling');
+  });
+
   it('lists everything in frame order with a stable index', () => {
     const m = withEvents({ 50: { shots: [[6, 5, 5]], ev: [{ type: 'died', id: 5, faction: 1 }] }, 10: ev({ type: 'delivered', id: 5, faction: 0 }) });
     const list = timelineEvents(m);
