@@ -448,6 +448,9 @@ describe('observation', () => {
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
+    // Its battery is shown as a percentage, as seenCharge gives it to programs.
+    expect(o.data.enemies.find((u) => u.id === mine.id)!.charge).toBe(m.chargePct(m.unit(mine.id)!));
+    expect(o.text).toMatch(/in sight now \(charge %/);
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
     // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
     // tick it is linked to its new base, wherever it is, and in that faction's report.

@@ -984,7 +984,8 @@ holds at most half of what it can hold, checked every tick of the count) left no
 either size, unarmed boarders at about 0.75, and a cycle: boarders beat shooters who have drained themselves,
 shooters keeping a high reserve beat boarders, free-firing shooters beat the high-reserve ones. 40% and 60% gave
 boarders 0.86 and 0.93; an absolute Wt gate made big batteries armour. `flash()` returns -2 while the target is too
-charged, which is how a bot learns of it (scan shows no charge). Replays recorded before play with the gate at 100
+charged. Nick (22:17): bots should be able to see it, so `seenCharge(i)` after scan gives any seen bot's battery as a
+percentage (no part levels revealed), for base programs too, and the wake report's foes table has a "charge %" column. Replays recorded before play with the gate at 100
 (checkHeader). Open: two unarmed boarders cannot board each other (both stay full).
 ## Forest that matters on random maps (2026-12-14)
 

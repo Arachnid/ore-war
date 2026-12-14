@@ -521,6 +521,19 @@ describe('flashing', () => {
     run(m, RULES.flashTicks + 1);
     expect(b.faction).toBe(0);
   });
+  it('seenCharge(i) shows how full a seen bot\'s battery is, as a percentage', async () => {
+    const m = world(open(12, 8));
+    const look = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) logi(seenKind(i), seenCharge(i)); }`);
+    const idle = await addDesign(m, 1, `export function tick(): void {}`);
+    const a = m.spawn(0, look, 5, 4);
+    const b = m.spawn(1, idle, 6, 4);
+    m.setCharge(b, 150); // a quarter of its 600 Wt
+    const said = logsOf(run(m, 1), a.id).filter((l) => l.startsWith('1: ')).map((l) => Number(l.slice(3)));
+    expect(said.length).toBe(1);
+    expect(said[0]).toBe(Math.floor(m.chargeOf(b) * 100 / 600));
+    expect(said[0]).toBeGreaterThanOrEqual(25);
+    expect(said[0]).toBeLessThan(35);
+  });
   it('replays recorded before the gate play with any bot flashable', async () => {
     const { checkHeader } = await import('../src/replay/reader');
     const h = checkHeader({ k: 'header', version: (await import('../src/replay/format')).REPLAY_VERSION, rules: { flashTicks: 2 } } as never) as unknown as { rules: { flashMaxCharge: number } };

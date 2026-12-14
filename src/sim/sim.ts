@@ -1118,6 +1118,8 @@ export class Match {
   /** Charge in the battery, in watt-ticks. */
   /** Set a bot's charge, in watt-ticks, to at most what its battery holds. */
   setCharge(u: Unit, wt: number): void { u.energy = this.perWt(Math.max(0, Math.min(wt, this.statsOf(u).battery))); }
+  /** How full a bot's battery is, as a whole percentage of what it holds. */
+  chargePct(u: Unit): number { return Math.floor(this.chargeOf(u) * 100 / this.statsOf(u).battery); }
   /** Whether a bot's battery is low enough for it to be flashed (rules.flashMaxCharge percent of what it holds). */
   flashable(v: Unit): boolean { return this.rules.flashMaxCharge >= 100 || this.chargeOf(v) * 100 <= this.statsOf(v).battery * this.rules.flashMaxCharge; }
   chargeOf(u: Unit): number { return Math.floor(Math.max(0, u.energy) / this.rules.stepsPerWt); }
@@ -1194,6 +1196,9 @@ export class Match {
       scan: () => { box.seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return box.seen.length; },
       seenKind: (i) => box.seen[i]?.kind ?? 0, seenId: (i) => box.seen[i]?.id ?? 0, seenFaction: (i) => box.seen[i]?.faction ?? -1,
       seenX: (i) => box.seen[i]?.x ?? -1, seenY: (i) => box.seen[i]?.y ?? -1, seenHp: (i) => box.seen[i]?.hp ?? 0,
+      // How full a seen bot's battery is now, as a percentage: what decides whether it can be flashed. -1 for anything
+      // that is not a bot.
+      seenCharge: (i) => { const x = box.seen[i], v = x && x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; return v && v.kind === 'bot' ? this.chargePct(v) : -1; },
       listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
       radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
       radioChannel: (i) => radio(i)?.ch ?? -1, radioWord: (i) => radio(i)?.word ?? 0,
