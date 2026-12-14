@@ -271,3 +271,9 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 .map.random .rnd .seed { grid-column: span 2; display: flex; gap: 6px; }
 .map.random .rnd .seed button { white-space: nowrap; }
 .map.random .pic .note { padding: 0 8px; text-align: center; }
+.results.finished a.inline { display: inline; padding: 0; border: 0; font-weight: 600; }
+.results.finished .plain { align-items: center; }
+.results.finished .plain > span:first-of-type { flex: 1; min-width: 0; }
+.late #late .row { flex-wrap: wrap; }
+.late #l-match { flex: 1; min-width: 200px; }
+.late .grid { max-width: 520px; }

@@ -28,7 +28,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -454,6 +454,40 @@ describe('the admin fixtures desk', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-admin-mobile.png'), fullPage: true });
     expect(errors).toEqual([]);
+  });
+
+  it('lists finished matches to commentate, by the model picked, and still takes an id', async () => {
+    api.matches[2].commentary = { state: 'done', model: 'anthropic/claude-opus-5.5', usd: 1, error: null, notesUrl: null, shotsUrl: null };
+    await open();
+    await expect.poll(() => page.locator('#finished li').count()).toBe(3);
+    const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
+    expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
+    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Again$/);
+    expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/match?id=${fakeId(107)}`);
+    // The commentator comes from the listed models, the rest of the catalogue after them.
+    expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');
+    await page.locator('#l-pick').selectOption('openai/gpt-5.5');
+    await page.locator('#finished li').first().getByRole('button').click();
+    await expect.poll(() => page.locator('#finished li').first().innerText()).toMatch(/Started with gpt-5\.5/);
+    expect(api.commentaryPosts).toEqual([{ id: fakeId(107), model: 'openai/gpt-5.5' }]);
+    expect(await page.locator('#finished li').first().getByRole('button').isDisabled()).toBe(true);
+    // More, page by page.
+    await page.locator('#finished-more').click();
+    await expect.poll(() => page.locator('#finished li').count()).toBeGreaterThan(3);
+    // By id or link, for one the list does not show.
+    await page.locator('#late-go').click();
+    expect(await page.locator('#late-state').innerText()).toMatch(/Give the match's id/);
+    await page.locator('#l-pick').selectOption('__other');
+    await page.locator('#l-model').fill('lab/commentator');
+    await page.locator('#l-match').fill(`https://x.test/match?id=${fakeId(105)}`);
+    await page.locator('#late-go').click();
+    await expect.poll(() => page.locator('#late-state').innerText()).toMatch(/Started with commentator/);
+    expect(api.commentaryPosts[1]).toEqual({ id: fakeId(105), model: 'lab/commentator' });
+    api.createError = 'a commentary on this match is already being written';
+    await page.locator('#late-go').click();
+    await expect.poll(() => page.locator('#late-state').innerText()).toBe('Not started. a commentary on this match is already being written');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-admin-desktop.png'), fullPage: true });
   });
 
   it('sends the admin to New match to schedule one', async () => {

@@ -151,6 +151,8 @@ export interface FakeApi {
   createError: string | null;
   /** Every match request received, parsed, in order. */
   posts: MatchRequest[]; fixturePosts: CreateFixtureBody[]; endpointPatches: UpdateEndpointBody[];
+  /** Commentaries asked for afterwards, in order. */
+  commentaryPosts: { id: string; model: string }[];
   /** The address each match request went to (/api/matches or /api/admin/matches), in step with `posts`. */
   paths: string[];
   /** When true, /api/admin/matches answers as Cloudflare Access does to someone it has not signed in: a redirect to its sign-in page. */
@@ -167,7 +169,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, replay: null, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], paths: [], signedOut: false, requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -273,6 +275,14 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         return send(res, 200, view(found));
       }
       return send(res, 200, view(found));
+    }
+    const late = /^\/api\/admin\/matches\/([^/]+)\/commentary$/.exec(path);
+    if (late && method === 'POST') {
+      const body = JSON.parse(await read(req)) as { model: string };
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      api.commentaryPosts.push({ id: late[1], model: body.model });
+      if (api.createError) return send(res, 409, { error: api.createError });
+      return send(res, 202, { ok: true, model: body.model });
     }
     if (path === '/api/admin/players' || path.startsWith('/api/admin/players/')) {
       const body = method === 'POST' || method === 'PATCH' ? JSON.parse(await read(req)) : null;
