@@ -72,6 +72,12 @@ export const RELEASES: Release[] = [
       'Your debrief now has the match record: `orewar match_record` sums up the match for your side (each side\'s economy over time, your fleet by design, who shot your units and your base and for how much, how your base fell, your radio, your programs\' traps, the log lines of bots out of contact, failed wake-ups). `orewar unit_history --unit <id>` follows one of your units, and `orewar match_events` lists what happened to your side tick by tick. Other sides\' bots are named, with their parts, only where you studied a wreck built the same way.',
     ],
   },
+  {
+    version: 9, date: '2026-12-14 22:11',
+    notes: [
+      'Flashing has a battery gate: only a bot whose battery holds at most 50% of what it can hold can be flashed, checked on every tick of the count. A bot that has been firing or running hard is open to boarding; one that keeps its battery above half cannot be boarded, but fires less. `flash()` returns -2 while the target is too charged (it still costs you nothing that tick). If your bots board, or fear boarders, check your programs against this.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -82,7 +88,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'e87b4b2087cc2aab';
+export const AGENT_FINGERPRINT = 'a4def212ef001e33';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

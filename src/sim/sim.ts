@@ -609,7 +609,7 @@ export class Match {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
       const v = id === undefined ? undefined : this.byId.get(id);
-      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !this.flashable(v)) { u.flashTarget = 0; u.flashCount = 0; continue; }
       this.draw(u, this.perWt(R.flashPower));
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
@@ -1118,6 +1118,8 @@ export class Match {
   /** Charge in the battery, in watt-ticks. */
   /** Set a bot's charge, in watt-ticks, to at most what its battery holds. */
   setCharge(u: Unit, wt: number): void { u.energy = this.perWt(Math.max(0, Math.min(wt, this.statsOf(u).battery))); }
+  /** Whether a bot's battery is low enough for it to be flashed (rules.flashMaxCharge percent of what it holds). */
+  flashable(v: Unit): boolean { return this.rules.flashMaxCharge >= 100 || this.chargeOf(v) * 100 <= this.statsOf(v).battery * this.rules.flashMaxCharge; }
   chargeOf(u: Unit): number { return Math.floor(Math.max(0, u.energy) / this.rules.stepsPerWt); }
   /** Does its battery hold this many watt-ticks? */
   private canPay(u: Unit, wt: number): boolean { return u.kind === 'base' || this.perWt(wt) <= u.energy; }
@@ -1211,7 +1213,9 @@ export class Match {
       release: () => (isBot && u.towing ? once('release', true) : 0),
       flash: (id) => {
         const v = this.byId.get(id);
-        if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !once('flash', id)) return -1;
+        if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) return -1;
+        if (!this.flashable(v)) return -2;
+        if (!once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
       // A base's own orders, from its blueprints.

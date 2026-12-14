@@ -19,7 +19,7 @@ describe('the rules of one-shot play', () => {
     for (const flashing of [true, false]) {
       const m = world(open(16, 8), { rules: { flashing } });
       const boarder = m.spawn(0, await addDesign(m, 0, FLASH), 6, 4);
-      const victim = m.spawn(1, await addDesign(m, 1, `export function tick(): void {}`), 7, 4);
+      const victim = m.spawn(1, await addDesign(m, 1, `export function tick(): void {}`), 7, 4, 0);
       const recs = run(m, RULES.flashTicks + RULES.reflashTicks + 2);
       const first = logsOf(recs, boarder.id)[0];
       if (flashing) { expect(first).not.toBe('0: -1'); expect(victim.faction).toBe(0); }

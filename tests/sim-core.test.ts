@@ -319,12 +319,14 @@ describe('touch link', () => {
   });
 });
 
+// These tests are about what flashing does; the battery gate (rules.flashMaxCharge) has its own tests below, so here it is off.
+const NOGATE = { rules: { flashMaxCharge: 100 } };
 describe('flashing', () => {
   // Flashes the nearest bot of another faction and logs what flash() answered; its first log line shows who runs it.
   const VIRUS = `export function tick(): void { logi(1, 7); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { logi(2, flash(seenId(i))); return; } }`;
   const said = (recs: ReturnType<typeof run>, id: number) => logsOf(recs, id).filter((l) => l.startsWith('2:'));
   it('a bot that stays beside another faction\'s bot long enough takes it over: program and side, and nothing else', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE, { armour: 3 });
     const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 5); // diagonal neighbours
     const hp = b.hp;
@@ -340,7 +342,7 @@ describe('flashing', () => {
     expect(logsOf(run(m, RULES.reflashTicks + 2), b.id)).toContain('1: 7');
   });
   it('a bot writes the firmware it carries, which need not be the program it runs, and the flashed bot carries it on', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, `export function tick(): void { logi(5, 3); }`);
     const idle = await addDesign(m, 1, IDLE);
     const a = m.spawn(0, boarder, 5, 4, undefined, worker);
@@ -357,7 +359,7 @@ describe('flashing', () => {
     expect(m.state.wrecks.find((w) => w.id === a.id)).toMatchObject({ designId: boarder, firmware: worker });
   });
   it('the base loads the firmware: at the factory, and again whenever it reflashes a docked bot', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const boarder = await addDesign(m, 0, VIRUS), worker = await addDesign(m, 0, IDLE), other = await addDesign(m, 0, `export function tick(): void { move(N); move(S); }`);
     const theirs = await addDesign(m, 1, IDLE);
     expect(m.apply([{ t: 'build', faction: 0, designId: boarder, firmware: theirs }])[0]).toMatchObject({ ok: false, error: 'no such design' });
@@ -373,7 +375,7 @@ describe('flashing', () => {
     expect([bot.programDesign, bot.firmware]).toEqual([boarder, worker]);
   });
   it('a target that moves off before the count is up keeps its program, and the count starts again', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const virus = await addDesign(m, 0, VIRUS, { sensor: 2 });
     // It steps off on the last tick before the count is up, and comes back a few ticks later.
     const back = RULES.flashTicks + 5;
@@ -398,7 +400,7 @@ describe('flashing', () => {
       if (max(abs(dx), abs(dy)) <= 2) { if (abs(dx) >= abs(dy)) move(dx >= 0 ? E : W); else move(dy >= 0 ? S : N); }
       return; } }`;
     const chase = async (target: string, drive: number, from = 18) => {
-      const m = world(open(40, 12), { sites: [{ x: 1, y: 1 }, { x: 1, y: 10 }] });
+      const m = world(open(40, 12), { sites: [{ x: 1, y: 1 }, { x: 1, y: 10 }], rules: { flashMaxCharge: 100 } });
       // Plant 2 on both, so that neither runs its battery flat over the chase.
       const boarder = await addDesign(m, 0, BOARD, { drive: 2, plant: 2, sensor: 2 }), them = await addDesign(m, 1, target, { drive, plant: 2, sensor: 2 });
       m.spawn(0, boarder, from - 3, 6);
@@ -411,7 +413,7 @@ describe('flashing', () => {
     expect(await chase(FLEE, 2, 36)).toBe(0);       // the same, with its back to the edge of the map
   });
   it('a match plays by the flashing numbers it was started with, so older replays (20 ticks) re-run as recorded', async () => {
-    const m = world(open(12, 8), { rules: { flashTicks: 20, flashPower: 40 } });
+    const m = world(open(12, 8), { rules: { flashMaxCharge: 100,  flashTicks: 20, flashPower: 40 } });
     const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE);
     const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 4);
     const recs = run(m, 19);
@@ -421,7 +423,7 @@ describe('flashing', () => {
     expect(b.faction).toBe(0);
   });
   it('flash refuses a base and a bot that is not adjacent, and a bot that cannot pay for it does not flash', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const atBase = await addDesign(m, 0, FIND('BASE', 'true', 'logi(2, flash(seenId(i)));'));
     const b = m.spawn(0, atBase, 2, 1);
     const virus = await addDesign(m, 0, VIRUS, { sensor: 2 }), idle = await addDesign(m, 1, IDLE);
@@ -433,7 +435,7 @@ describe('flashing', () => {
     expect([target.programDesign, beside.programDesign]).toEqual([idle, idle]);
   });
   it('two bots flashing each other swap programs', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const BOTH = (tag: number) => `export function tick(): void { logi(9, ${tag}); const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
     const one = await addDesign(m, 0, BOTH(1)), two = await addDesign(m, 1, BOTH(2));
     const a = m.spawn(0, one, 5, 4), b = m.spawn(1, two, 6, 4);
@@ -442,7 +444,7 @@ describe('flashing', () => {
     expect([a.faction, b.faction]).toEqual([1, 0]);
   });
   it('a bot taken over answers to its new base, counts as its new owner\'s, and can be taken back', async () => {
-    const m = world(open(30, 8), { sites: [{ x: 1, y: 1 }, { x: 28, y: 6 }] });
+    const m = world(open(30, 8), { sites: [{ x: 1, y: 1 }, { x: 28, y: 6 }], rules: { flashMaxCharge: 100 } });
     const HOME = `export function tick(): void { logi(3, baseX()); }`;
     // It boards only in the opening ticks, so that the bot it takes does not go on to board others.
     const virus = await addDesign(m, 0, `export function tick(): void { logi(3, baseX()); if (now() >= ${RULES.flashTicks + 2}) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`);
@@ -462,7 +464,7 @@ describe('flashing', () => {
   it('tells the old owner what a death would have told it, and the new owner only if its own bot was in contact', async () => {
     // Bases far apart with short radios: the bots in the middle are out of contact unless we say otherwise.
     const setup = async () => {
-      const m = world(open(60, 8), { sites: [{ x: 1, y: 1 }, { x: 58, y: 6 }], rules: { radio: 'range', base: { ...RULES.base, radioRange: 3 } } });
+      const m = world(open(60, 8), { sites: [{ x: 1, y: 1 }, { x: 58, y: 6 }], rules: { flashMaxCharge: 100,  radio: 'range', base: { ...RULES.base, radioRange: 3 } } });
       const virus = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`);
       return { m, virus, idle: await addDesign(m, 1, IDLE) };
     };
@@ -496,7 +498,7 @@ describe('flashing', () => {
     expect(of(m, 0, 'seized')).toEqual([{ tick: RULES.flashTicks - 1, type: 'seized', id: b.id, x: 3, y: 3, fromFaction: 1, by: a.id }]);
   });
   it('a bot flashed by its own side stays as it was in its owner\'s eyes, and nobody is told', async () => {
-    const m = world(open(12, 8));
+    const m = world(open(12, 8), NOGATE);
     const patch = await addDesign(m, 0, `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`);
     const old = await addDesign(m, 0, IDLE);
     m.spawn(0, patch, 2, 2);
@@ -505,6 +507,24 @@ describe('flashing', () => {
     expect([b.programDesign, b.believed, b.faction]).toEqual([patch, old, 0]);
     expect(m.state.factions[0].events).toEqual([]);
     expect(recs[recs.length - 1].ev).toContainEqual({ type: 'flashed', id: b.id, faction: 0, from: 0, designId: patch, x: 3, y: 3 });
+  });
+  it('only a bot whose battery is at most flashMaxCharge percent full can be flashed; flash() says -2 until then', async () => {
+    expect(RULES.flashMaxCharge).toBe(50);
+    const m = world(open(12, 8));
+    const virus = await addDesign(m, 0, VIRUS), idle = await addDesign(m, 1, IDLE);
+    const a = m.spawn(0, virus, 5, 4), b = m.spawn(1, idle, 6, 4); // b's battery is full
+    const recs = run(m, RULES.flashTicks + 3);
+    expect(b.faction).toBe(1);
+    expect(said(recs, a.id).every((l) => l === '2: -2')).toBe(true);
+    // Drained below the gate (as by firing or running), it is taken.
+    m.setCharge(b, 0);
+    run(m, RULES.flashTicks + 1);
+    expect(b.faction).toBe(0);
+  });
+  it('replays recorded before the gate play with any bot flashable', async () => {
+    const { checkHeader } = await import('../src/replay/reader');
+    const h = checkHeader({ k: 'header', version: (await import('../src/replay/format')).REPLAY_VERSION, rules: { flashTicks: 2 } } as never) as unknown as { rules: { flashMaxCharge: number } };
+    expect(h.rules.flashMaxCharge).toBe(100);
   });
 });
 
@@ -722,7 +742,7 @@ describe('what is known of the ground', () => {
     const m = world(open(40, 8), { sites: [{ x: 2, y: 2 }, { x: 37, y: 5 }] });
     const at = (x: number, y: number) => y * 40 + x;
     m.spawn(0, await addDesign(m, 0, BOARD), 12, 4);                          // sees to x = 15
-    const prize = m.spawn(1, await addDesign(m, 1, IDLE, { sensor: 2 }), 13, 4); // sees to x = 18
+    const prize = m.spawn(1, await addDesign(m, 1, IDLE, { sensor: 2 }), 13, 4, 0); // sees to x = 18
     run(m, RULES.flashTicks - 1);
     expect(m.knownTo(0)[at(18, 4)]).toBe(0);
     run(m, 2);
