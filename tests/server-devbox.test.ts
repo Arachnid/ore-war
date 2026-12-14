@@ -113,6 +113,12 @@ describe('dev-box factions', () => {
     expect(s.runner.phase).toBe('done');
     // The setup turn came first, with prep's rules and its practice runs.
     expect(box.prompts[0]).toContain('this is your setup turn');
+    // It kept the starter's looks, so it was sent back twice to make its own; then it was let go.
+    expect(box.prompts[1]).toContain('Before your match can start, give your faction a look of its own');
+    expect(box.prompts[1]).toContain('- your livery');
+    expect(box.prompts[2]).toBe(box.prompts[1]);
+    expect(JSON.stringify(parseReplay(s.runner.replay()!).setups![0].transcript)).toContain('give your faction a look of its own');
+    box.prompts.splice(1, 2);
     // Its first wake-up then says plainly that the match has begun, at the commit it plays.
     expect(box.prompts[1]).toContain(`The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
     expect(box.prompts[0]).toContain('`match/m1`');

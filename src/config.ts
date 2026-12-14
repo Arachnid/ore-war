@@ -237,8 +237,10 @@ export const HARNESS = {
   // An agent in a dev box (an outside harness): how long one wake-up may take, game commands, shell work and all; and
   // how long its debrief may take once the match is over (merging what it keeps into main, updating its notes); and
   // how long a new player's setup turn may take before its first match (its prep). Each of those two turns also has
-  // its own token budget (extraTokens), counted as the match's is (budgetTokens) and apart from it (Nick, 2026-12-14).
-  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 600_000, endGraceMs: 3_000, extraTokens: 200_000 },
+  // its own token budget, counted as the match's is (budgetTokens) and apart from it (Nick, 2026-12-14). Nick, 15:22:
+  // debrief 300k tokens, setup 1M and at least 10 minutes, both with warnings when low (Gemini 4 Hydrogen spent its
+  // 200k debrief mid-work and never merged; its setup ran out of time reading the help). 15 minutes is my choice.
+  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
