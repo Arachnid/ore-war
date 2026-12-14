@@ -402,7 +402,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
     // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
-    if (path === '/api/admin/players' && method === 'GET') return json(res, 200, { players: [] });
+    if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);
