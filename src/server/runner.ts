@@ -240,6 +240,8 @@ export class Runner {
       map: match.map, seed: match.seed, factions, sites: spreadSites(match.map, factions.length), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
       stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
+      // Wake-ups and the end are stamped with the time, so the match page can place each commit an agent made.
+      clock: Date.now,
       // Setup turns come just after the header: they happened before the match, and the header names what they made.
       onLine: (line) => { this.onLine(line); if (line.k === 'header') for (const s of this.setupLines.splice(0)) this.onLine(s); },
       shouldStop: () => (why = this.stopRequested ? 'stop-requested' : this.overCap() ? 'spend-cap' : undefined),

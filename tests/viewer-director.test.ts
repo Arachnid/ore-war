@@ -241,7 +241,7 @@ describe('viewer, director', () => {
     // The Commentary view: the cut alone over the map; the explorer's controls are a switch away (frame.ts).
     for (const id of ['bar', 'cut-bar', 'cut-title']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
     for (const id of ['top', 'transport', 'hud']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
-    expect(await page.locator('#cut-title').innerText()).toBe(`${TITLE}\nhand`);
+    expect(await page.locator('#cut-title').innerText()).toBe(`${TITLE}\nCommentary: hand`);
     expect(await page.locator('#cut-caption').isVisible()).toBe(false);
     expect(await page.locator('#cut-play').innerText()).toBe('Play');
     expect(await page.locator('#cut-where').innerText()).toBe(`title · 0:00 / ${clock(total)}`);
@@ -329,7 +329,7 @@ describe('viewer, director', () => {
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: false, shot: 0, ms: 0, total: 4000, ready: true });
     expect(await arena('[d.record, d.director.playing, c.state.tick, c.state.view, c.state.playing]')).toEqual([true, false, 300, 1, false]);
     for (const id of ['top', 'transport', 'hud', 'cut-bar', 'cut-caption']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
-    expect(await page.locator('#cut-title').innerText()).toBe('Wait for it\nhand');
+    expect(await page.locator('#cut-title').innerText()).toBe('Wait for it\nCommentary: hand');
     expect(await page.locator('#map').boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
     // Told to start, it starts at the start, and `ready` is gone: the cut is no longer waiting.
     const started = Date.now();

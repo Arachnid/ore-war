@@ -6,7 +6,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { $, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { matchDate, placeLabels, resultWords, ticksLabel } from './format';
+import { matchDate, placeLabels, resultWords, storyParagraphs, ticksLabel } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 
 let viewer: WatchBox | null = null;
@@ -29,7 +29,8 @@ function showNotes(id: string, file: NotesFile): void {
   const tagline = $('tagline'), words = String(file.tagline ?? '').trim();
   tagline.textContent = words;
   tagline.hidden = !words;
-  $('summary').textContent = String(file.summary ?? '');
+  // Short paragraphs, each as text: the writer's own breaks, or a long block cut between sentences.
+  $('summary').replaceChildren(...storyParagraphs(String(file.summary ?? '')).map((p) => h('p', {}, p)));
   $('analysis-title').textContent = `Full analysis · ${file.notes.length} ${file.notes.length === 1 ? 'moment' : 'moments'}`;
   $('analysis').hidden = file.notes.length === 0;
   $('notes').replaceChildren(...file.notes.map((n) => {

@@ -5,6 +5,7 @@ import { defaultLook } from '../../src/look/defaults';
 import { DEFAULT_LIVERY, type Livery, type Look } from '../../src/look/types';
 import type { DesignLine, Replay, ReplayLine, StyleLine, TickLine } from '../../src/replay/format';
 import { addLine } from '../../src/replay/reader';
+import { BotNamer } from '../../src/replay/bot-names';
 
 export interface UnitView {
   id: number; kind: 'bot' | 'base'; faction: number; x: number; y: number;
@@ -56,6 +57,8 @@ export class ReplayModel {
   private killTotals: { kills: number[]; destroyed: number[] }[] = [];
   /** How many of the replay's designs and ticks are indexed. */
   private designsDone = 0;
+  /** Each bot's spectator name ("Fighter Charlie"), given as its first tick is indexed. */
+  readonly names = new BotNamer((design) => this.designs.get(design)?.parts);
   private ticksDone = 0;
 
   /** `replay` is kept, and `append` adds to it. */
@@ -95,6 +98,7 @@ export class ReplayModel {
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
       for (const e of t.ev) if (e.type === 'died' && e.id !== undefined) this.credit(frame, e.id);
+      this.names.see(t.t, t.units);
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
       for (const [x, y, hp] of t.trees ?? []) this.treeSteps.get(y * this.map.width + x)?.push({ frame, hp });
     }
@@ -199,11 +203,13 @@ export class ReplayModel {
     const v = this.view(last.row);
     return { id, faction: v.faction, kind: v.kind, design: v.design, program: v.program, lastFrame: last.frame, parts: v.parts, partsDesign: v.partsDesign };
   }
+  /** A bot's spectator name ("Fighter Charlie"), or `#id` for a unit that has none (a base, or one not seen). */
+  botName(id: number): string { return this.names.label(id); }
   /** An event in words for the feed, or null for one that is not worth a line. */
   eventText(e: ReplayEvent): string | null {
     const name = (f: number | undefined) => this.factions[f ?? -1]?.name ?? 'unknown';
     const k = e.id === undefined ? undefined : this.known(e.id);
-    const what = k ? `${k.design} #${k.id}` : `#${e.id}`;
+    const what = k?.kind === 'bot' ? this.botName(k.id) : k ? `${k.design} #${k.id}` : `#${e.id}`;
     switch (e.type) {
       case 'built': return `${name(e.faction)} built ${what}`;
       case 'died': return k?.kind === 'base' ? `${name(e.faction)}'s base was destroyed` : `${name(e.faction)} lost ${what}`;

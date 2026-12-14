@@ -139,6 +139,23 @@ export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** A cut's video, once made. */
 export const videoPath = (id: string): string => `/api/matches/${id}/video`;
 export const posterPath = (id: string): string => `/api/matches/${id}/poster`;
+/** `GET` answers an AgentsPage: what each side's agent pushed to its match branch. */
+export const agentsPath = (id: string): string => `/api/matches/${id}/agents`;
+/** `GET ?commit=&path=`: a file of a side's repository at a commit of its match branch (text), or with no path (or a
+ *  folder's) a CodeTree. Read-only: the repositories themselves stay private. */
+export const codePath = (id: string, faction: number): string => `/api/matches/${id}/code/${faction}`;
+/** The page that shows a side's code at a commit. */
+export const codePagePath = (id: string, faction: number, commit: string, path = ''): string =>
+  `/code?match=${id}&side=${faction}&commit=${commit}${path ? `&path=${encodeURIComponent(path)}` : ''}`;
+
+/** A commit on a side's match branch. `at`: when it was committed (ms since 1970). */
+export interface RepoCommit { hash: string; message: string; at: number }
+/** One side played from its repository: the branch, the commit it started from, and the commits since (oldest first,
+ *  debrief ones included). Sides played without a repository are left out. */
+export interface AgentRepo { faction: number; branch: string; start: string; commits: RepoCommit[] }
+export interface AgentsPage { agents: AgentRepo[] }
+/** A folder at a commit: its files and folders, by path from the top of the repository. */
+export interface CodeTree { commit: string; path: string; entries: { name: string; path: string; type: 'file' | 'folder'; size?: number }[] }
 /** The watch page playing the match's cut, with its notes when it has them. */
 export const cutPath = (id: string, notes: boolean, voice = false): string => `/m/${id}?shots=${encodeURIComponent(shotsPath(id))}${notes ? `&notes=${encodeURIComponent(notesPath(id))}` : ''}${voice ? `&voice=${encodeURIComponent(voicePath(id))}` : ''}&play=1`;
 

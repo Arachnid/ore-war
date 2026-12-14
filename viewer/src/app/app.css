@@ -199,6 +199,8 @@ h2.plain { border: 0; padding: 0; margin: 0 0 10px; }
 .boxscore .side { font: 700 18px var(--display); text-transform: capitalize; border-left: 6px solid var(--c); }
 .standfirst { font: 700 24px/1.25 var(--display); max-width: 760px; margin: 0 0 12px; }
 .summary { font-size: 18px; max-width: 760px; margin: 0 0 16px; }
+.summary p { margin: 0 0 12px; }
+.summary p:last-child { margin-bottom: 0; }
 .analysis { max-width: 860px; margin: 0 0 8px; }
 .analysis > summary { cursor: pointer; font: 600 15px var(--mono); padding: 10px 0; border-top: 1px solid var(--edge); }
 .analysis[open] > summary { margin-bottom: 4px; }
@@ -335,3 +337,8 @@ body.viewer-full { overflow: hidden; }
 /* a row of buttons that wrap to equal widths on a phone */
 .actions { display: flex; flex-wrap: wrap; gap: 10px; justify-content: center; }
 .actions .button { flex: 1 1 200px; max-width: 260px; }
+
+/* standings: tentative ratings in grey, players yet to play in one line */
+.standings .rating.tentative { color: var(--dim); }
+.idle { margin: 8px 0 0; color: var(--dim); }
+.idle a { color: var(--text); }
