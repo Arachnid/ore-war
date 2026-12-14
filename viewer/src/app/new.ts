@@ -3,7 +3,8 @@
 import './fonts';
 import './app.css';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../../../src/palette';
-import { ROUTES, createFixture, createMatch, type Adapter, type CreateMatchResponse } from './api';
+import { ROUTES, createFixture, createMatch, listEndpoints, listPlayers, type Adapter, type CreateMatchResponse } from './api';
+import { OTHER, defaultModel, modelGroups, pickFor, type ModelGroup } from './model-choice';
 import { runAtOf } from './fixtures';
 import { $, cssColour, h } from './dom';
 import { describeMap, drawPreview, mapFacts, mapPreview, type MapFile, type MapIndex } from './mapdata';
@@ -15,7 +16,7 @@ const tickCap = $<HTMLInputElement>('tick-cap'), spendCap = $<HTMLInputElement>(
 const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox = $('errors'), errorsList = $('errors-list');
 const whenNow = $<HTMLInputElement>('when-now'), whenAt = $<HTMLInputElement>('when-at');
 const whenText = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
+const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cPick = $<HTMLSelectElement>('c-pick'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
 let maps: MapFile[] = [], uid = 0, sending = false;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
@@ -58,7 +59,10 @@ async function loadMaps(): Promise<void> {
     fitFactions();
   } catch {
     const retry = h('button', { type: 'button' }, 'Try again');
-    retry.addEventListener('click', () => { void loadMaps(); });
+    retry.addEventListener('click', () => { void loadMaps();
+void loadModels();
+// The game's own setting, so a match left as it is plays as long as the rules say.
+if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks); });
     mapsBox.replaceChildren(h('p', { class: 'error', role: 'alert' }, 'Could not load the maps.'), retry);
   }
 }
@@ -83,7 +87,7 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
     h('div', { class: 'grid' },
       field('Name', 'name', h('input', { type: 'text', value: name, maxlength: LIMITS.nameChars, required: true, autocomplete: 'off' })),
       field('Played by', 'adapter', select),
-      field('Model', 'model', h('input', { type: 'text', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off' }), 'Its name in Cloudflare\'s model catalogue, such as anthropic/claude-opus-5.5. It plays from its own repository and dev box, kept between matches; a model new here gets a setup turn first.'),
+      modelField(id),
       h('div', { class: 'field', 'data-wrap': 'vision', hidden: true }, vision),
     ), remove);
   select.addEventListener('change', () => { syncRow(row); updateEstimate(); });
@@ -97,14 +101,34 @@ function factionRow(name: string, adapter: Adapter): HTMLFieldSetElement {
   return row;
 }
 
+/** A faction's model: a pulldown of the listed models, and the id typed in when "Other" is picked. The typed field
+ *  (data-f="model") always holds the model the form sends. */
+function modelField(id: string): HTMLElement {
+  const pick = h('select', { id: `${id}-pick`, 'data-f': 'pick', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
+  const typed = h('input', { type: 'text', id: `${id}-model`, 'data-f': 'model', maxlength: LIMITS.modelChars, autocomplete: 'off', spellcheck: 'false', autocapitalize: 'off', 'aria-label': 'Model id', list: 'known-models', placeholder: 'vendor/model', 'aria-describedby': `${id}-model-hint ${id}-model-error` });
+  pick.addEventListener('change', () => { if (pick.value !== OTHER) typed.value = pick.value; typed.hidden = pick.value !== OTHER; if (!typed.hidden) typed.focus(); updateEstimate(); });
+  return h('div', { class: 'field', 'data-wrap': 'model' }, h('label', { for: pick.id }, 'Model'), pick, typed,
+    h('p', { class: 'hint', id: `${id}-model-hint` }, 'It plays from its own repository and dev box, kept between matches. Add models on the Models page.'),
+    h('p', { class: 'error', id: `${id}-model-error`, hidden: true }));
+}
+
+/** Fills a model pulldown with the groups, keeping the model it shows. */
+function fillPick(pick: HTMLSelectElement, typed: HTMLInputElement, groups: ModelGroup[]): void {
+  pick.replaceChildren(
+    ...groups.map((g) => h('optgroup', { label: g.label }, ...g.options.map((o) => h('option', { value: o.value }, o.label)))),
+    h('option', { value: OTHER }, 'Other: type its id'));
+  pick.value = pickFor(typed.value.trim(), groups);
+  typed.hidden = pick.value !== OTHER;
+}
+
 /** Shows the inputs that apply to the row's kind of player. */
 function syncRow(row: HTMLFieldSetElement): void {
   const adapter = part<HTMLSelectElement>(row, 'adapter').value as Adapter;
   const wrap = (key: string) => row.querySelector<HTMLElement>(`[data-wrap="${key}"]`)!;
   wrap('model').hidden = adapter === 'scripted';
   const model = part(row, 'model');
-  model.setAttribute('list', 'known-models');
-  if (adapter === 'devbox' && !model.value) model.value = KNOWN_MODELS[1] ?? KNOWN_MODELS[0] ?? '';
+  if (adapter === 'devbox' && !model.value) model.value = defaultModel(factionGroups, ['anthropic/claude-sonnet-5.5', ...KNOWN_MODELS]);
+  fillPick(part<HTMLSelectElement>(row, 'pick'), model, factionGroups);
 }
 
 /** Renumbers the rows and holds their count to what the chosen map has room for. */
@@ -139,7 +163,21 @@ function addFaction(adapter: Adapter = 'scripted'): HTMLFieldSetElement {
 /** Shows the commentator's inputs when a commentary is wanted. */
 function syncCommentary(): void {
   $('commentary-fields').hidden = !commentaryOn.checked;
-  if (commentaryOn.checked && !cModel.value) cModel.value = KNOWN_MODELS[0] ?? '';
+  if (commentaryOn.checked && !cModel.value) cModel.value = defaultModel(commentatorGroups, KNOWN_MODELS);
+  fillPick(cPick, cModel, commentatorGroups);
+}
+
+// ---- the models offered ----
+
+let factionGroups = modelGroups(null, KNOWN_MODELS, null), commentatorGroups = modelGroups(null, KNOWN_MODELS, null, { commentator: true });
+/** The models listed on the Models page, once they come; until then (or if they cannot be read) the known catalogue ones. */
+async function loadModels(): Promise<void> {
+  const [players, endpoints] = await Promise.all([listPlayers().catch(() => null), listEndpoints().catch(() => null)]);
+  if (!players?.length) return;
+  factionGroups = modelGroups(players, KNOWN_MODELS, endpoints);
+  commentatorGroups = modelGroups(players, KNOWN_MODELS, endpoints, { commentator: true });
+  for (const row of rows()) syncRow(row);
+  syncCommentary();
 }
 
 // ---- reading, checking, sending ----
@@ -175,9 +213,11 @@ function target(field: string): { input: HTMLElement | null; note: HTMLElement |
   if (field === 'seed') return byId('seed', 'seed-error');
   if (field === 'when') return byId('when-at', 'when-at-error');
   const c = /^commentary\.(\w+)$/.exec(field)?.[1];
-  if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; return byId(id ?? '', `${id}-error`); }
+  if (c) { const id = { model: 'c-model', maxUsd: 'c-max-usd' }[c]; const t = byId(id ?? '', `${id}-error`); return c === 'model' && cModel.hidden ? { ...t, input: cPick } : t; }
   const m = /^factions\.(\d+)\.(\w+)$/.exec(field), row = m ? rows()[Number(m[1])] : undefined;
-  const input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
+  let input = row && m ? row.querySelector<HTMLElement>(`[data-f="${m[2]}"]`) : null;
+  // A model picked from the pulldown: its error is shown, and focus goes, there.
+  if (row && input?.hidden && m?.[2] === 'model') return { input: row.querySelector<HTMLElement>('[data-f="pick"]'), note: document.getElementById(`${input.id}-error`) };
   return { input, note: input ? document.getElementById(`${input.id}-error`) : null };
 }
 
@@ -270,5 +310,9 @@ form.addEventListener('input', updateEstimate);
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
 syncCommentary();
 addFaction('devbox'); addFaction('scripted');
+cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value = cPick.value; cModel.hidden = cPick.value !== OTHER; if (!cModel.hidden) cModel.focus(); });
 fitFactions();
 void loadMaps();
+void loadModels();
+// The game's own setting, so a match left as it is plays as long as the rules say.
+if (!tickCap.value) tickCap.value = String(LIMITS.defaultTicks);

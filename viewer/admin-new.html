@@ -55,9 +55,10 @@
       <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. Its model is called through the same gateway as the factions', and its cost is counted apart from their spend cap.</p>
       <div class="grid" id="commentary-fields" hidden>
         <div class="field">
-          <label for="c-model">Model</label>
-          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-describedby="c-model-hint c-model-error">
-          <p class="hint" id="c-model-hint">Its name in Cloudflare's model catalogue, such as anthropic/claude-opus-5.5.</p>
+          <label for="c-pick">Model</label>
+          <select id="c-pick" aria-describedby="c-model-hint c-model-error"></select>
+          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-label="Commentator model id" placeholder="vendor/model" aria-describedby="c-model-hint c-model-error" hidden>
+          <p class="hint" id="c-model-hint">Any catalogue model; "Other" takes any id.</p>
           <p class="error" id="c-model-error" hidden></p>
         </div>
         <div class="field">
@@ -74,8 +75,8 @@
       <div class="grid">
         <div class="field">
           <label for="tick-cap">Tick cap</label>
-          <input type="text" inputmode="numeric" id="tick-cap" name="tickCap" value="3000" aria-describedby="tick-cap-hint tick-cap-error" required>
-          <p class="hint" id="tick-cap-hint">The match ends at this tick if no faction has won. At most 9000.</p>
+          <input type="text" inputmode="numeric" id="tick-cap" name="tickCap" value="" aria-describedby="tick-cap-hint tick-cap-error" required>
+          <p class="hint" id="tick-cap-hint">Filled with the game's setting. At most 9000.</p>
           <p class="error" id="tick-cap-error" hidden></p>
         </div>
         <div class="field">

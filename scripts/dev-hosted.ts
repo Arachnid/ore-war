@@ -399,6 +399,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       return found ? json(res, 200, found) : fail(res, 404, 'no rated matches for this model');
     }
     if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(req, res, path);
+    // No players or endpoints are kept here: New match offers the known catalogue models, and any id typed in.
+    if (path === '/api/admin/players' && method === 'GET') return json(res, 200, { players: [] });
+    if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);
       return fail(res, 405, 'method not allowed');

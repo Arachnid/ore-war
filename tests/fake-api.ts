@@ -103,6 +103,7 @@ export function cannedPlayers(): Player[] {
   return [
     p('anthropic/claude-opus-5.5', 'Claude Opus 5.5', 'Anthropic', 'frontier'),
     p('openai/gpt-5.5', 'GPT-5.5', 'OpenAI', 'frontier'),
+    p('anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5', 'Anthropic', 'mid'),
     p('z-ai/glm-5.3', 'GLM 5.3', 'Z.ai', 'mid', false, 'OpenCode cannot drive it yet'),
     p('custom-lab/llama-4', 'Llama 4 (lab)', 'Lab', 'cheap'),
   ];
