@@ -66,6 +66,9 @@ export class CutVoice {
     this.label();
   }
 
+  /** The browser keeps the page silent until it is pressed. */
+  get isBlocked(): boolean { return this.blocked; }
+
   private label(): void {
     this.button.textContent = this.blocked ? 'Sound off: press' : this.muted ? 'Sound off' : 'Sound on';
     this.button.title = this.blocked ? 'The browser keeps the page silent until you press it: press for the commentators' : this.muted ? 'Hear the commentators' : 'Silence the commentators';

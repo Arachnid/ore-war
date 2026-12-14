@@ -194,7 +194,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
 
   // How the viewer sits on its page (frame.ts): not for a recording, which shows the map and the cut alone.
   const record = params.get('record') === '1' || params.get('record') === 'wait';
-  const frame = record ? null : new Frame(model, controller, scene, params);
+  const frame = record ? null : new Frame(model, controller, scene, params, sound);
   if (session) frame?.attach(null, false); // a match in progress has no cut yet
   (window as unknown as { __arena: unknown }).__arena = { model, controller, scene, resim, timeline, feed, bubbles, notes, sight: scene.sight, live: session ?? null, frame, sound, ready: true };
 }

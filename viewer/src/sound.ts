@@ -156,6 +156,8 @@ export class GameSound {
     addEventListener('keydown', first);
   }
   get enabled(): boolean { return this.on; }
+  /** Sound on or off as the viewer's own controls say (frame.ts), without keeping it as the listener's choice. */
+  set(on: boolean): void { if (on === this.on) return; this.on = on; this.wake(); this.label(); }
   private label(): void { this.button.textContent = this.on ? 'Sound on' : 'Sound off'; this.button.setAttribute('aria-pressed', String(this.on)); }
   private wake(): void {
     if (this.log || !this.on) { if (!this.on) this.quiet(); return; }
