@@ -446,6 +446,22 @@ describe('a match report', () => {
   });
 });
 
+describe('the next match', () => {
+  it('fills the bar with the soonest public scheduled match when nothing is on air', async () => {
+    api.running = [];
+    const soon = Date.now() + 3_600_000;
+    api.fixtures = [
+      { id: fakeId(950), created: 1, runAt: soon + 60_000, status: 'scheduled', map: 'faultline', tickCap: null, public: false, matchId: null, error: null, commentary: null, factions: [{ name: 'a', adapter: 'devbox', model: 'x/hidden' }, { name: 'b', adapter: 'scripted', model: null }] },
+      { id: fakeId(951), created: 1, runAt: soon, status: 'scheduled', map: 'highlands', tickCap: null, public: true, matchId: null, error: null, commentary: null, factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'z-ai/glm-5.3' }] },
+    ];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#onair:not([hidden])');
+    const text = (await page.locator('#onair').innerText()).replace(/\s+/g, ' ');
+    expect(text).toMatch(/^NEXT Claude Opus 5\.5 v GLM 5\.3 (today|tomorrow) \d\d:\d\d · highlands$/);
+    expect(await page.locator('#onair').getAttribute('href')).toBe('/matches');
+  });
+});
+
 describe('the admin fixtures desk', () => {
   const at = (days: number, hour: number): number => { const d = new Date(); d.setDate(d.getDate() + days); d.setHours(hour, 0, 0, 0); return d.getTime(); };
   const fixture = (n: number, over: Partial<import('../src/server/api').Fixture> = {}): import('../src/server/api').Fixture => ({

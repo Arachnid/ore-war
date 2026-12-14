@@ -321,6 +321,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (method === 'PATCH') { Object.assign(found, body); return send(res, 200, found); }
       return send(res, 200, found);
     }
+    if (path === '/api/fixtures' && method === 'GET') return send(res, 200, { fixtures: api.fixtures.filter((f) => f.public && f.status === 'scheduled').sort((a, b) => a.runAt - b.runAt) } satisfies FixturesPage);
     if (path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) {
       const body = method === 'POST' ? await read(req) : '';
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
