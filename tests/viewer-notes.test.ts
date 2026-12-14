@@ -67,7 +67,7 @@ beforeAll(async () => {
   await new Promise<void>((ok) => files.listen(0, '127.0.0.1', ok));
   notesUrl = `http://127.0.0.1:${(files.address() as AddressInfo).port}/`;
   browser = await chromium.launch();
-  page = await browser.newPage({ viewport: { width: 1280, height: 860 } }); // 800 of map and panels under the viewer's bar
+  page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
   page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource/.test(m.text())) errors.push(m.text()); });
   page.on('pageerror', (e) => errors.push(String(e)));
 }, 120_000);
@@ -198,10 +198,12 @@ describe('viewer: notes', () => {
     await page.waitForFunction(() => (window as any).__arena.notes.highlighted().notes.length === 1);
     expect(await arena('a.notes.highlighted()')).toEqual({ notes: [2], units: [bot.id], cells: good.notes[1].cells });
     // the view has moved to what the note points at: it is in the middle of the map that the panel leaves showing
-    expect((await arena<{ zoom: number }>('a.controller.state.camera')).zoom).toBeGreaterThanOrEqual(1.5);
+    // (as close as the room between the notes and the unit drawer lets it fit the note's cells, with a margin)
+    expect((await arena<{ zoom: number }>('a.controller.state.camera')).zoom).toBeGreaterThanOrEqual(1.25);
     const mid = await arena<{ x: number; y: number }>(`a.scene.screenOf(${bot.x + 1}, ${bot.y})`);
-    const stage = (await page.locator('#stage').boundingBox())!, panel = (await page.locator('#notes').boundingBox())!;
-    expect(mid.x).toBeCloseTo(panel.width + (stage.width - panel.width) / 2, 0);
+    // (and that the unit panel, a drawer over the right of the map, leaves)
+    const stage = (await page.locator('#stage').boundingBox())!, panel = (await page.locator('#notes').boundingBox())!, drawer = (await page.locator('#panel').boundingBox())!;
+    expect(mid.x).toBeCloseTo((panel.width + drawer.x) / 2, 0);
     expect(mid.y).toBeCloseTo(stage.y + stage.height / 2, 0);
     expect(await page.locator('#notes .note.chosen').getAttribute('data-note')).toBe('2');
     expect(await page.locator('#note-marks button.chosen').getAttribute('data-note')).toBe('2');

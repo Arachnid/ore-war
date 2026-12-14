@@ -63,6 +63,10 @@ export class Frame {
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
   private chip = el('span', { id: 'small-chip' });
   private below = el('div', { id: 'below' });
+  /** The explorer's panels over the map, as drawers (Timeline view): the factions, minimap, unit panel and feed. */
+  private overlay = el('div', { id: 'overlay' });
+  private feedButton = el('button', { type: 'button', id: 'feed-toggle', title: 'The events of the match, newest first', 'aria-pressed': 'false' }, 'Feed');
+  private helpButton = el('button', { type: 'button', id: 'help-toggle', title: 'How to look around (and what the marks mean)', 'aria-label': 'Help', 'aria-pressed': 'false' }, '?');
   private stacked = window.matchMedia?.(STACKED) ?? null;
   /** In a page of this origin that can shrink it again. */
   readonly embedded: boolean;
@@ -100,6 +104,26 @@ export class Frame {
     this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
     stage.append(this.hit);
     stage.after(this.below);
+
+    // The explorer's panels go over the map, so that it has the screen: the faction cards at the top, the minimap
+    // at the bottom left, the unit panel on the right while a unit is chosen (or the help is asked for), the feed
+    // on the right when asked for.
+    for (const id of ['top', 'minimap', 'panel', 'feed']) { const e = document.getElementById(id); if (e) this.overlay.append(e); }
+    stage.append(this.overlay);
+    document.body.classList.add('drawers');
+    const toggle = (b: HTMLButtonElement, cls: string) => b.addEventListener('click', () => {
+      const on = !document.body.classList.contains(cls);
+      document.body.classList.toggle(cls, on);
+      b.setAttribute('aria-pressed', String(on));
+      b.classList.toggle('on', on);
+    });
+    toggle(this.feedButton, 'show-feed');
+    toggle(this.helpButton, 'show-help');
+    document.getElementById('agents-toggle')?.before(this.feedButton);
+    document.getElementById('transport')?.append(this.helpButton);
+    const chosen = () => document.body.classList.toggle('chosen', this.ctl.state.selected !== null);
+    this.ctl.onChange(chosen);
+    chosen();
 
     window.addEventListener('message', (e) => {
       if (e.origin !== location.origin) return;
