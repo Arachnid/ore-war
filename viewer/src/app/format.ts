@@ -33,11 +33,12 @@ export function tokensText(n: number): string {
 }
 
 /** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
-export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { work: string; cost: string } | null {
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { calls: string; tokens: string; cost: string } | null {
   if (!s || s.matches <= 0) return null;
   const per = (n: number) => n / s.matches;
   return {
-    work: `${Math.round(per(s.calls))} model calls · ${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
+    calls: String(Math.round(per(s.calls))),
+    tokens: `${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
     cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
   };
 }
