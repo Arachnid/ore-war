@@ -212,7 +212,8 @@ describe('the simulate_match tool', () => {
     expect(r.text).toMatch(new RegExp(`^Practice match 1 against examples, seed 1, starting at site 0\\. ${HARNESS.simulate.runs - 1} run\\(s\\) left this session\\.\\n`));
     expect(r.text).toContain('--- opponent (examples), the truth at the end ---');
     expect(r.text).toContain('built: 1 relay');                       // the examples' opening
-    expect(r.text).toContain('--- your programs ---\nprogram trouble (ticks): none\n--- the match as your wake-up reports would have shown it, one update every 100 ticks ---\n');
+    // A raider whose target steps away in the same tick shoots at nothing: that is reported too.
+    expect(r.text).toMatch(/--- your programs ---\nprogram trouble \(ticks\): none\n(shots ordered that never went off [^\n]*\n)?--- the match as your wake-up reports would have shown it, one update every 100 ticks ---\n/);
     expect(r.text).toContain('\n=== Tick 0 ===\n');
     expect(r.text).toContain('\n\n=== Tick 500, the end of the match ===\n');
     // The whole match is there, although it is longer than other tools' answers may be.

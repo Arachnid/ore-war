@@ -19,7 +19,7 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
+export interface ReportPart { key: 'head' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes'; text: string }
 export interface Observation { tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[] }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -137,6 +137,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: { image
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
   if (hits) events.push(`your base took ${hits} damage`);
   put('events', events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
+  // Test match 3: defenders fired from beyond their guns' reach all match and nobody was told (play drops such shots).
+  const fights = [...(m.combat[fi] ?? new Map())].sort((x, y) => (x[0] < y[0] ? -1 : 1));
+  m.combat[fi] = new Map();
+  if (fights.length) {
+    const why = (c: { range: number; sight: number; charge: number; gone: number }) => [[c.range, 'out of range'], [c.sight, 'no clear line'], [c.charge, 'too little charge'], [c.gone, 'target gone']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ') || '';
+    put('combat', `Shots at units by your linked bots since the last wake-up (a shot that does not land does no damage and costs no energy):\n${table([['design', 'ordered', 'landed', 'damage', 'did not land'], ...fights.map(([d, c]) => [d, c.ordered, c.landed, c.damage, why(c)])])}`);
+  }
 
   const heard = f.heard.filter((h) => h.tick >= view.lastWake);
   const perCh = new Map<number, number>();

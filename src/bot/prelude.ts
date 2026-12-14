@@ -63,8 +63,9 @@ export const BOT_API: ApiFn[] = [
   // actions
   f('moved(): i32', '1 if the move this bot asked for on the last tick it acted was carried out, else 0 (the drive was not ready, too little in the battery, the cell was a wall, water or a deposit, or another unit held or won it).'),
   f('fired(): i32', '1 if the shot this bot asked for on the last tick it acted landed, else 0 (out of range, no clear line, too little in the battery, the target was gone, or fireAt aimed at a cell with no tree).'),
+  f('fireMiss(): i32', 'Why the fire() this bot asked for on the last tick it acted did not land: OUT_OF_RANGE (1), NO_LINE (2, a mountain or tree in the way), LOW_CHARGE (3), TARGET_GONE (4); 0 when it landed or no fire() was asked for. Checked in that order, after the tick\'s moves.'),
   f('move(dir: i32): i32', 'Step N, E, S or W. One per tick; speed depends on the drive. Returns 1 when the request is taken, which is not yet the step: read moved() next tick.'),
-  f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line. One shot a tick, this or fireAt. Returns 1 when the request is taken; read fired() next tick to learn whether it landed.'),
+  f('fire(target: i32): i32', 'Shoot a unit by id. Needs range and a clear line. One shot a tick, this or fireAt. Returns 1 when the request is taken; read fired() next tick to learn whether it landed, and fireMiss() why not.'),
   f('fireAt(x: i32, y: i32): i32', `Shoot the tree in a forest cell, as fire() shoots a unit: the same range, clear line (the tree's own cell does not block it), energy and damage, and fired() tells whether it landed. A tree has ${RULES.forestHp} hit points; at 0 it is open ground from the end of the tick. Aimed at a cell with no tree, the shot is not fired and costs nothing. One shot a tick, this or fire. Returns 1 when the request is taken.`),
   f('mine(dir: i32): i32', 'Mine the deposit in the next cell in that direction into cargo.'),
   f('transfer(target: i32, kind: i32, amount: i32): i32', 'Give to an adjacent unit: ORE or CRYSTAL from cargo (into its cargo, or a base\'s store). A base gives from its store.'),
@@ -109,7 +110,8 @@ export const BOT_IMPORTS = new Set([...BOT_API.map((a) => a.name), ...INTERNAL])
 
 export const BOT_CONSTANTS =
   'const N: i32 = 0; const E: i32 = 1; const S: i32 = 2; const W: i32 = 3; ' +
-  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const CRYSTAL: i32 = 5; const UNKNOWN: i32 = 4; const FOREST: i32 = 5; ';
+  'const BOT: i32 = 1; const BASE: i32 = 2; const WRECK: i32 = 3; const ORE: i32 = 4; const CRYSTAL: i32 = 5; const UNKNOWN: i32 = 4; const FOREST: i32 = 5; ' +
+  'const OUT_OF_RANGE: i32 = 1; const NO_LINE: i32 = 2; const LOW_CHARGE: i32 = 3; const TARGET_GONE: i32 = 4; ';
 
 export function declarations(api: ApiFn[]): string {
   const decl = api.map((a) => `@external("env","${a.name}") declare function ${a.name}(${a.params.join(', ')}): ${a.ret};`).join(' ');

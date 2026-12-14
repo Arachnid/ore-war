@@ -47,6 +47,9 @@ export interface Unit {
   believed: number;      // the program its own base last gave it; all that its owner is told
   /** What it did in the last tick it acted: 1 a move carried out, 2 a shot that landed. Programs read it with moved() and fired(). */
   did: number;
+  /** Why the shot it asked for in the last tick it acted did not land: MISS_* in src/sim/sim.ts, read by fireMiss().
+   *  Undefined when it landed or none was asked for. Not part of the state hash. */
+  miss?: number;
   flashTarget: number; flashCount: number; // the bot it is flashing and for how many ticks in a row
   cost: number;
   reflashUntil: number;
@@ -131,3 +134,6 @@ export type Command =
   | { t: 'touch'; faction: number; unitId: number; message: number[] }
   | { t: 'scrap'; faction: number; unitId: number };
 export interface CommandResult { ok: boolean; error?: string }
+
+/** What a faction's linked bots' shots at units came to, by design, since its agent last read it (see Match.combat). */
+export interface Combat { ordered: number; landed: number; damage: number; range: number; sight: number; charge: number; gone: number }

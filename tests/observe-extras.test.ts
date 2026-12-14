@@ -37,6 +37,16 @@ describe('observation report: events, radio and wrecks', () => {
     expect(text).toContain('Delivered wrecks you can study: 77');
   });
 
+  it('tallies its linked bots\' shots by design, with why those that did not land missed, once', async () => {
+    const { m, see } = await scene();
+    m.combat[0] = new Map([['guard', { ordered: 140, landed: 0, damage: 0, range: 138, sight: 0, charge: 2, gone: 0 }], ['raider', { ordered: 9, landed: 9, damage: 45, range: 0, sight: 0, charge: 0, gone: 0 }]]);
+    const text = see().text;
+    expect(text).toMatch(/Shots at units by your linked bots since the last wake-up[^\n]*\n/);
+    expect(text).toMatch(/guard\s+140\s+0\s+0\s+138 out of range, 2 too little charge/);
+    expect(text).toMatch(/raider\s+9\s+9\s+45/);
+    expect(see().text).not.toContain('Shots at units');
+  });
+
   it('reports each event once: the next wake-up starts from where the last one ended', async () => {
     const { m, step, see } = await scene();
     step(1);

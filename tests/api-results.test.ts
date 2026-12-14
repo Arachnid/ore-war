@@ -54,6 +54,32 @@ export function tick(): void {
   });
 });
 
+describe('fireMiss()', () => {
+  // Fires at a unit whose id is written into the program, and logs fireMiss().
+  const AT = (id: number) => `export function tick(): void { logi(now(), fireMiss()); fire(${id}); }`;
+  it('says why the last shot did not land: out of range, no clear line, too little charge, target gone; 0 when it landed', async () => {
+    const rows = open(20, 8); rows[1] = '.........#..........';
+    const m = world(rows);
+    const victim = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 10, 3);
+    const walled = m.spawn(1, await addDesign(m, 1, IDLE, { armour: 3 }), 10, 1);
+    const at = async (id: number, x: number, y: number, charge?: number) => m.spawn(0, await addDesign(m, 0, AT(id), { weapon: 1 }), x, y, charge);
+    const hits = await at(victim.id, 8, 3), far = await at(victim.id, 2, 3), blind = await at(walled.id, 8, 1), flat = await at(victim.id, 12, 3, 0), lost = await at(99999, 5, 6);
+    const recs = run(m, 3);
+    const last = (u: { id: number }) => logsOf(recs, u.id)[1]; // about the shot at tick 0, made on a full battery
+    expect(logsOf(recs, hits.id)[0]).toBe('0: 0'); // nothing asked yet
+    expect([last(hits), last(far), last(blind), last(flat), last(lost)]).toEqual(['1: 0', '1: 1', '1: 2', '1: 3', '1: 4']);
+    // The same shots, by design, for the agent's report: only bots in radio contact count.
+    m.combat = [];
+    for (const u of [hits, far, blind, flat, lost]) u.hp = 1000;
+    const before = victim.hp;
+    run(m, 1);
+    const shooters = [hits, far, blind, flat, lost], linked = shooters.filter((u) => u.linked);
+    const c = [...(m.combat[0] ?? new Map()).values()];
+    expect(c.reduce((n, x) => n + x.ordered, 0)).toBe(linked.length);
+    expect(c.reduce((n, x) => n + x.damage, 0)).toBe(linked.includes(hits) ? before - victim.hp : 0);
+  });
+});
+
 describe('pathDir', () => {
   it('answers -1 when already there and -2 when the ground it knows has no way', async () => {
     const rows = open(9, 8);
