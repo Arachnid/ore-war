@@ -87,6 +87,16 @@ describe('a match from creation to the gallery', () => {
     expect(replay.headers.get('cache-control')).toBe('no-store');
     expect(new TextDecoder().decode(await replay.arrayBuffer())).toContain('"k":"header"');
   });
+
+  it("lists each side's repository while the match is live, before its replay is saved", async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    await until(() => info(made.id), (m) => m.status === 'running', 'running');
+    const r = await get(`/api/matches/${made.id}/agents`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(((await r.json()) as { agents: unknown[] }).agents).toEqual([{ faction: 0, branch: `match/${made.id}`, start: TEST_COMMIT, commits: expect.any(Array) }]);
+  });
 });
 
 describe('watching', () => {

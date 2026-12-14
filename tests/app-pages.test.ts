@@ -574,9 +574,39 @@ describe('a match report', () => {
     expect(await page.locator('#replay').isHidden()).toBe(true);
     await page.goto(`${api.url}/m/${fakeId(108)}`);
     await page.waitForSelector('#sides li');
-    expect(await page.locator('#headline').innerText()).toBe('Running now');
+    expect(await page.locator('#headline').innerText()).toBe('red v blue'); // who plays whom, not "Running now"
+    expect(await page.title()).toBe('Ore Wars: red v blue');
+    expect(await page.locator('#kicker').innerText()).toMatch(/^running now · /i);
+    expect(await page.locator('#sides .place').count()).toBe(0); // no "–" for a place not yet decided
     expect(await page.locator('#watchbox').isVisible()).toBe(true); // followed live in the small viewer
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${fakeId(108)}?frame=small`);
+  });
+
+  it('shows a live match as it stands: the score in the side boxes, the clock, and the agents so far', async () => {
+    const id = fakeId(108);
+    api.running[0].factions[1].model = 'claude-sonnet-5-5';
+    api.agents = { agents: [{ faction: 0, branch: `match/${id}`, start: 's'.repeat(40), commits: [{ hash: 'a'.repeat(40), message: 'Raiders wait for the heavies\n\nbody', at: 1 }] }] };
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#sides li');
+    expect(await page.locator('#headline').innerText()).toBe('Claude Opus 5 5 v Claude Sonnet 5 5');
+    // What the small viewer tells the page as it follows the match (the fake API has no live socket to follow).
+    const frame = page.frame({ url: /frame=small/ })!;
+    const tell = (score: unknown) => frame.evaluate((sc) => parent.postMessage({ oreWar: 'live', score: sc }, location.origin), score);
+    await tell({ phase: 'running', tick: 2577, tickCap: 4000, sides: [
+      { alive: true, baseHp: 840, bots: 7, kills: 3, wakes: 5, usd: 0.15 },
+      { alive: false, baseHp: 0, bots: 1, kills: 1, wakes: 4, usd: null },
+    ] });
+    await expect.poll(() => page.locator('#sides .live').allInnerTexts()).toEqual(['Base 840 hp · 7 bots · 3 kills', 'Base destroyed · 1 bot · 1 kill']);
+    expect(await page.locator('#view-note').innerText()).toBe('Live · 4:17');
+    expect(await page.locator('#kicker').innerText()).toMatch(/2,577 \/ 4,000 ticks/i);
+    await expect.poll(() => page.locator('#crew-list > li').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim())))
+      .toEqual(['Claude Opus 5 5 5 wake-ups so far · $0.15 · latest commit “Raiders wait for the heavies”', 'Claude Sonnet 5 5 4 wake-ups so far']);
+    expect(await page.locator('#crew-more').isHidden()).toBe(true); // the full section waits for the replay
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-live-desktop.png') });
+    await page.setViewportSize({ width: 390, height: 844 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-match-live-mobile.png'), fullPage: true });
   });
 
   it('is the page at /m/<id> too; the viewer opens full screen and shrinks back, and a note\'s tick sends it there', async () => {
