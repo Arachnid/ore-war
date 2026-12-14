@@ -37,9 +37,12 @@ function resultRow(m: MatchInfo): HTMLElement {
   // The winners in bold: split the sentence at "beat" rather than build markup from names.
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
+  if (m.commentary?.tagline) line.append(h('span', { class: 'sub tagline' }, String(m.commentary.tagline)));
   line.append(h('span', { class: 'sub' }, resultDetail(m)));
+  const pic = m.posterUrl ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
+  if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(m.posterUrl))}")`;
   return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
-    h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line));
+    h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line, pic));
 }
 
 function failed(box: HTMLElement, what: string, e: unknown, again: () => void): void {
