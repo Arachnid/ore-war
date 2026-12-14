@@ -1,6 +1,7 @@
 // The runner service's wire contract: what POST /match takes and what GET /events sends.
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
 import type { Budgets, CommentaryBudgets } from '../config';
+import type { Form } from '../commentary/form';
 import type { PrepFile } from '../harness/prep-file';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
@@ -47,6 +48,8 @@ export interface CommentaryRequest {
   effort?: string;
   /** What the session may use. Left out: LIMITS.commentary.defaults. Each is clamped to LIMITS.commentary.max. */
   budgets?: Partial<CommentaryCaps>;
+  /** Each contestant's history, for the writers' room. Set by the site from its own records, never taken from a request. */
+  form?: Form[];
 }
 /** The budgets a request may set for its commentary. `maxUsd` acts only where the model has a list price. */
 export type CommentaryCaps = Pick<CommentaryBudgets, 'toolCalls' | 'outputTokens' | 'maxUsd'>;
@@ -105,6 +108,9 @@ export interface CommentaryStatus {
   finished?: boolean;
   /** Why it failed, or why it was cut short. Safe to show. */
   message?: string;
+  /** With `done` and shots: the spoken lines the writers' room put in the cut (0: none), and why it has none. */
+  lines?: number;
+  scriptMessage?: string;
 }
 
 /** Sent at every change of phase, after every wake-up, and after every round of a commentary. */

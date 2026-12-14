@@ -94,6 +94,9 @@ function toEvent(id: string | undefined, event: string | undefined, data: string
   return { ...fields, seq, type } as RunnerEvent;
 }
 
+/** JSON with everything past ASCII escaped, for a header (which carries bytes, not text); JSON.parse reads it back. */
+export const asciiJson = (v: unknown): string => JSON.stringify(v).replace(/[\u007f-\uffff]/g, (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, '0')}`);
+
 export class HttpRunnerClient implements RunnerClient {
   private booted = false;
   constructor(private readonly target: RunnerTarget) {}
@@ -113,7 +116,7 @@ export class HttpRunnerClient implements RunnerClient {
     await this.target.boot();
     this.booted = true;
     const response = await this.target.fetch(new Request(`${BASE}/commentary`, {
-      method: 'POST', headers: { 'content-type': 'application/gzip', 'x-commentary': JSON.stringify(c) }, body: replay,
+      method: 'POST', headers: { 'content-type': 'application/gzip', 'x-commentary': asciiJson(c) }, body: replay,
     }));
     if (!response.ok) throw new RunnerError(response.status, await errorText(response));
     return (await response.json()) as { id: string };
