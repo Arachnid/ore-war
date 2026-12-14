@@ -10,7 +10,7 @@ import { BadRequest, readLimitedJson } from './validate';
 interface Row { model: string; repo: string; label: string; vendor: string; tier: PlayerTier; enabled: number; note: string | null; created: number }
 
 const TIERS: readonly PlayerTier[] = ['frontier', 'mid', 'cheap'];
-/** A catalogue model ("vendor/name"). Custom endpoints ("custom-…") are never rated, so they are not players. */
+/** A model id: a catalogue one ("vendor/name") or one on a custom endpoint ("custom-{slug}/name"), which plays but is never rated. */
 const MODEL = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 const REPO = /^[a-z0-9-]{1,63}$/;
 export const MAX_PLAYERS = 100;
@@ -41,7 +41,7 @@ const note = (v: unknown): string | null => (v === null ? null : words(v, 'note'
 export function parseCreatePlayer(v: unknown): CreatePlayerBody {
   const b = object(v);
   only(b, ['model', 'label', 'vendor', 'tier', 'enabled', 'note']);
-  if (typeof b.model !== 'string' || !MODEL.test(b.model) || b.model.startsWith('custom-')) throw new BadRequest('model: an AI Gateway catalogue id, like "anthropic/claude-opus-5.5"');
+  if (typeof b.model !== 'string' || !MODEL.test(b.model)) throw new BadRequest('model: an AI Gateway catalogue id, like "anthropic/claude-opus-5.5", or a custom endpoint\'s, like "custom-lab/llama-4"');
   return {
     model: b.model, label: words(b.label, 'label', 60), vendor: words(b.vendor, 'vendor', 40), tier: tier(b.tier),
     enabled: b.enabled === undefined ? true : flag(b.enabled), note: b.note === undefined ? null : note(b.note),

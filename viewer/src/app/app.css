@@ -247,3 +247,4 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
   #done dd { margin-bottom: 8px; }
 }
 @media (prefers-reduced-motion: no-preference) { html { scroll-behavior: smooth; } }
+#m-edit { margin-top: 24px; }
