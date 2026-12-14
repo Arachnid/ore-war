@@ -6,6 +6,7 @@ import { $, h } from './dom';
 import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
+import { mapNamed } from './random-map';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
@@ -180,7 +181,7 @@ function feature(m: MatchInfo | null): void {
   if (cut) cutLink.href = cut;
   if (autoplay(m)) stage.hidden = false;
   void fetch(new URL('maps/index.json', document.baseURI)).then((res) => (res.ok ? res.json() as Promise<MapIndex> : null)).then((index) => {
-    const map = index?.maps.find((x) => x.name === m.map);
+    const map = mapNamed(index, String(m.map));
     if (!map) return;
     const canvas = $<HTMLCanvasElement>('motd-map');
     canvas.setAttribute('aria-label', describeMap(map));
