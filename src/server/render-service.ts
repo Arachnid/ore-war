@@ -104,9 +104,10 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
     const dir = mkdtempSync(join(tmpdir(), 'render-'));
     try {
       const files = await fetchCut(o.site, id, dir, o.fetcher);
-      const out = join(dir, 'cut.webm'), mp4 = join(dir, 'cut.mp4');
+      // The MP4 alone: it is what the site serves, and a WebM as well would cost the render a second encoding.
+      const mp4 = join(dir, 'cut.mp4');
       log(`render ${id}: ${size.width}x${size.height} at ${size.fps} fps${files.voice ? ', with voices' : ''}`);
-      await record({ ...files, out, mp4, ...size, dist: o.dist }, (line) => {
+      await record({ ...files, out: mp4, ...size, dist: o.dist }, (line) => {
         const m = /render: ([\d.]+) s of ([\d.]+) s/.exec(line);
         if (m) { job.ms = Math.round(Number(m[1]) * 1000); job.total = Math.round(Number(m[2]) * 1000); }
         log(`render ${id}: ${line}`);
