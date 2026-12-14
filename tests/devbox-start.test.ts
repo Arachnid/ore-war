@@ -96,7 +96,7 @@ describe('a dev box starting', () => {
       // match on a fresh machine: it carries on from the match's branch, losing neither.
       writeFileSync(join(work, 'pushed.ts'), 'pushed\n');
       git('-C', work, 'add', 'pushed.ts');
-      git('-C', work, 'commit', '-qm', 'pushed');
+      git('-C', work, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'pushed');
       git('-C', work, 'push', '-q', 'origin', 'match/2');
       writeFileSync(join(work, 'later.ts'), 'not pushed\n');
       second.box.kill('SIGTERM');
