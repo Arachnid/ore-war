@@ -343,7 +343,13 @@ describe('pages', () => {
     expect(await (await get('/matches')).text()).toBe('asset /matches');
     expect(await (await get('/?match=abcdefgh12345678')).text()).toBe('asset /');
     expect(await (await get('/index.html?match=abcdefgh12345678')).text()).toBe('asset /');
-    expect(await (await get('/new')).text()).toBe('asset /new');
+    // The admin's pages live under /admin, which Cloudflare Access guards; their old addresses move there.
+    expect(await (await get('/admin/new')).text()).toBe('asset /admin-new');
+    expect(await (await get('/admin/assets/admin-new-1a.js')).text()).toBe('asset /assets/admin-new-1a.js');
+    for (const [from, to] of [['/new', '/admin/new'], ['/admin-endpoints', '/admin/models']]) {
+      const moved = await app.fetch(new Request(`${BASE}${from}`, { redirect: 'manual' }));
+      expect([moved.status, new URL(moved.headers.get('location')!).pathname]).toEqual([301, to]);
+    }
     expect((await post('/api/matches/abcdefgh12345678', {})).status).toBe(405);
   });
 });
