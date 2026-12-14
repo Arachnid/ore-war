@@ -1,7 +1,7 @@
 // One match, from request to replay: a setup turn for a new dev-box player, then the match, then (if asked for) a commentary
 // on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
 // wherever they left off.
-import { spreadSites } from '../sim/map';
+import { shuffleSeats, spreadSites } from '../sim/map';
 import { randomUUID } from 'node:crypto';
 import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
@@ -35,6 +35,8 @@ export interface RunnerOptions {
   /** The AI Gateway every model call goes through. Without one only scripted factions can play. */
   gateway?: GatewayConfig | null;
   log?: (line: string) => void;
+  /** Deals the seats (which faction plays from which site): a float in [0, 1). Math.random unless a test fixes it. */
+  seats?: () => number;
   /** The prep session's budget. Default: the command line's. */
   prep?: Partial<typeof HARNESS.prep>;
   /** List prices by model name, dollars per million tokens. Default: the built-in table. */
@@ -251,7 +253,7 @@ export class Runner {
       return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     });
     const r = await runMatch({
-      map: match.map, seed: match.seed, factions, sites: spreadSites(match.map, factions.length), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
+      map: match.map, seed: match.seed, factions, sites: shuffleSeats(spreadSites(match.map, factions.length), this.o.seats ?? Math.random), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
       stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
       // Wake-ups and the end are stamped with the time, so the match page can place each commit an agent made.

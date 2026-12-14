@@ -54,6 +54,15 @@ export function loadMap(file: MapFile, factions: number): GameMap {
   };
 }
 
+/** The sites in a random order (Fisher-Yates with `rand`, a float in [0, 1)): which faction gets which seat. A hosted match
+ *  deals seats this way, so that nobody who names the map and the order of the sides can hand one side the better seat
+ *  (third balance review, 2026-12-14). The replay header records each faction's site, so replays are unaffected. */
+export function shuffleSeats(sites: number[], rand: () => number): number[] {
+  const out = [...sites];
+  for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(rand() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
+  return out;
+}
+
 /** Which of a map's sites a match of `factions` uses: all of them when they are as many, otherwise the ones farthest
  *  apart (the largest smallest distance between two of them, in a straight line; the first such set in order).
  *  Taking the first sites in the file put two factions side by side on a four-site map. */
