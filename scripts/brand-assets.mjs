@@ -28,9 +28,9 @@ function icon(size, rounded) {
 }
 out('viewer/public/favicon.svg', icon(64, true));
 
-// The horizontal logo, cropped to its ink: colour for light pages, white (the kit's inverse) for the dark viewer.
-out('viewer/public/brand/logo.svg', kit('horizontal-color').replace(/viewBox="[^"]*" width="\d+" height="\d+"/, 'viewBox="20 28 518 219"'));
-out('viewer/public/brand/logo-inverse.svg', `<svg xmlns="http://www.w3.org/2000/svg" viewBox="430 1540 3500 1280" role="img" aria-label="Ore Wars logo">${group(paths, '#fff')}</svg>\n`);
+// The one-line logo (fist and both words in a row), cropped to its ink plus room for its rough edge: the site's logo
+// wherever there is width for it, on the light pages and on the dark viewer bar alike.
+out('viewer/public/brand/logo.svg', kit('line-color').replace(/viewBox="[^"]*" width="\d+" height="\d+"/, 'viewBox="200 1650 3960 925"'));
 
 const browser = await chromium.launch();
 const page = await browser.newPage();

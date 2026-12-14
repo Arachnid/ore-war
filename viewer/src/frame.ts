@@ -79,7 +79,7 @@ export class Frame {
     // The bar: the site's name links home; the match; the view switch; Shrink when there is a page to shrink to.
     const brand = document.getElementById('brand');
     const home = el('a', { id: 'home', href: '/', title: 'Ore Wars: the standings', target: this.embedded ? '_top' : '_self' });
-    home.append(el('img', { src: '/brand/logo-inverse.svg', alt: 'Ore Wars', width: '96', height: '35' })); // the brand kit's white logo, for dark grounds
+    home.append(el('img', { src: '/brand/logo.svg', alt: 'Ore Wars', width: '111', height: '26' })); // the brand kit's one-line logo
     this.title.textContent = `${model.factions.map((f) => f.name).join(' v ')} · ${model.map.name}`;
     for (const b of [this.commentary, this.timeline]) {
       b.addEventListener('click', () => this.setMode(b.dataset.mode as Mode, true));
