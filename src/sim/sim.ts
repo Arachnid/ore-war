@@ -1118,8 +1118,8 @@ export class Match {
   /** Charge in the battery, in watt-ticks. */
   /** Set a bot's charge, in watt-ticks, to at most what its battery holds. */
   setCharge(u: Unit, wt: number): void { u.energy = this.perWt(Math.max(0, Math.min(wt, this.statsOf(u).battery))); }
-  /** How full a bot's battery is, as a whole percentage of what it holds. */
-  chargePct(u: Unit): number { return Math.floor(this.chargeOf(u) * 100 / this.statsOf(u).battery); }
+  /** How full a bot's battery is, as a whole percentage of what it holds, rounded up so that "at most flashMaxCharge" matches flashable(). */
+  chargePct(u: Unit): number { return Math.ceil(this.chargeOf(u) * 100 / this.statsOf(u).battery); }
   /** Whether a bot's battery is low enough for it to be flashed (rules.flashMaxCharge percent of what it holds). */
   flashable(v: Unit): boolean { return this.rules.flashMaxCharge >= 100 || this.chargeOf(v) * 100 <= this.statsOf(v).battery * this.rules.flashMaxCharge; }
   chargeOf(u: Unit): number { return Math.floor(Math.max(0, u.energy) / this.rules.stepsPerWt); }

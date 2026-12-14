@@ -530,7 +530,7 @@ describe('flashing', () => {
     m.setCharge(b, 150); // a quarter of its 600 Wt
     const said = logsOf(run(m, 1), a.id).filter((l) => l.startsWith('1: ')).map((l) => Number(l.slice(3)));
     expect(said.length).toBe(1);
-    expect(said[0]).toBe(Math.floor(m.chargeOf(b) * 100 / 600));
+    expect(said[0]).toBe(Math.ceil(m.chargeOf(b) * 100 / 600));
     expect(said[0]).toBeGreaterThanOrEqual(25);
     expect(said[0]).toBeLessThan(35);
   });
