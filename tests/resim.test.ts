@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
-import { RULES } from '../src/config';
+import { PARTS, RULES } from '../src/config';
 import { b64decode, type Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
 import { Resim } from '../src/replay/resim';
@@ -178,6 +178,16 @@ describe('re-simulation', () => {
     const s = new Resim(bad).verifyAll();
     expect(s.mismatches).toEqual([{ tick: replay.hashes[3].t, want: '0000000000000000', got: replay.hashes[3].h }]);
     expect(s.checked).toBe(replay.hashes.length);
+  });
+
+  it('plays by the part table in the replay header, not today\'s', () => {
+    expect(replay.header.parts).toEqual(PARTS); // recorded from the match it played
+    // The same match under other armour: every bot has other hit points, so the re-run no longer matches.
+    const parts = { ...PARTS, armour: { ...PARTS.armour, hp: PARTS.armour.hp.map((h) => h + 7) } };
+    const other: Replay = { ...replay, header: { ...replay.header, parts } };
+    const r = new Resim(other);
+    expect(r.match.parts.armour.hp).toEqual(parts.armour.hp);
+    expect(r.verifyAll().mismatches.length).toBeGreaterThan(0);
   });
 
   it('falls back to running from the start if a snapshot cannot be restored', () => {

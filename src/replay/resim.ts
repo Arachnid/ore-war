@@ -180,7 +180,7 @@ export class Resim {
    *  the harness registers each before the first command that names it, so this changes nothing. */
   private fresh(): void {
     const h = this.replay.header;
-    this.match = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules });
+    this.match = new Match({ map: loadMap(h.map, h.factions.length), seed: h.seed, factions: h.factions.map((f) => ({ name: f.name, site: f.site })), rules: h.rules, parts: h.parts });
     this.designs.forEach((d, i) => this.match.registerDesign({ faction: d.faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: this.wasm[i] }));
     this.views = this.tracking ? h.factions.map((_f, i) => new FactionView(i)) : [];
   }

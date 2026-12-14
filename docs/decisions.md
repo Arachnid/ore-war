@@ -2,6 +2,9 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: a match plays by its own part table
+**[call]** (crystal rework, first step) `Match` takes `parts` (a replay header's) and keeps it as `match.parts`; build costs, crystal and stats come from it, and the recorder writes it to the header. Re-simulation, verification and the commentary analyst pass the header's table, so a match recorded before part prices or stats change still re-runs and verifies as it was played (the header has always recorded `parts`). What changes if this is wrong: nothing for new matches; old replays would stop verifying after any price change.
+
 ## 2026-12-14: looks in a dev box come from orewar.json
 **[Nick]** Fix the look issues in the dev box. A repository player's rulebook (`looks(true)`) says looks live in orewar.json: a design entry's `look`, and `livery` and `baseLook`. save_design's answer carries the look's picture, which `orewar` writes to a file (`OREWAR_PICTURES`, else a temp folder) and names. set_livery there takes only the commit and applies orewar.json's livery and base look. The file is the record, so a design saved with no `look`, or a livery applied with no `baseLook`, gets the default look; the rulebook says so. set_look and edit_design stay off the record. Change: if agents want to try a look without committing, offer set_look as a preview that says it will not last.
 
@@ -815,6 +818,12 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 ## Spend on model pages (2026-12-14)
 
 - A model page shows what a match takes the model on average: model calls, prompt tokens (cached ones included) and output tokens, plus the cost per match over the matches whose price is known. It counts finished matches that are not void. Every model gets the same budget per wake-up, so this shows how each one uses it.
+## Agents choose when they are woken (2026-12-14)
+
+- Nick: "When ending its turn the agent should be able to specify when it next wants to be woken, and a set of triggers that should wake it early." end_turn now takes `next_wake` (ticks until the next wake-up, 10 to 2000) and `wake_on` (a list of triggers). Both stay as set until the agent changes them. Each faction keeps its own schedule (src/harness/wakes.ts), and the game pauses for whoever is woken.
+- Triggers: base_hit, enemy_near_base (an enemy bot within 10 cells of the base, in sight), enemy_seen (a first sighting by a bot), enemy_base_found, bot_lost, deposit_found, wreck_delivered, queue_empty, dm. A trigger wakes an agent no sooner than 10 ticks after its last wake-up, and the report then opens with "WOKEN EARLY:" and what happened.
+- The default is no triggers and a wake-up every 100 ticks, the same as before. An agent that never sets anything plays as it used to, and every early wake-up is one it asked for. The per-match token budget (next) is what makes waking often cost something.
+- Replays record `woken` (why a wake-up came early) and `next` (the plan it ended with) on each wake line. Progress and stop checks still happen every 100 ticks, whoever is woken.
 ### Game sound from a sound-effects model
 - **[Nick]** Sound made by an AI model built for sound effects, tried out before it goes in (Nick, 2026-12-14; he heard the set and said "these all sound good"). Not synthesised in the page, which was the first sample.
 - **Chosen:** ElevenLabs Sound Effects v3 through Cloudflare (`elevenlabs/eleven-text-to-sound-v3`, Unified Billing, no ElevenLabs key, $0.002 a second: the set cost about $0.20). 16 clips: four guns (one per faction, so a faction sounds like itself), a hit, a bot blast, a base falling, a base hit, a tree chop and fall, ore and crystal mining, a new bot, and a 20 s loop for each biome. Prompts in `scripts/sounds.txt`; `scripts/make-sounds.sh` makes them again. The raw clips differ by 40 dB in level, so each is trimmed and peaked at -1 dB (loops at -26 LUFS) and the mix sets the levels (`CLIPS` in `viewer/src/sound.ts`).
