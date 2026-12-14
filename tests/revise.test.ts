@@ -131,7 +131,7 @@ describe('a revision', () => {
       const before = await tools.call('simulate_match', { opponent: 'rival-1', ticks: 300 });
       said.push(before.text);
       said.push((await tools.call('simulate_match', { opponent: 'rival-9' })).text);
-      await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider'] });
+      await tools.call('set_base_program', { design: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'] });
       await tools.call('write_notes', { text: 'Revised: the foreman now runs the factory.' });
       await tools.call('end_turn', {});
     });
@@ -140,7 +140,7 @@ describe('a revision', () => {
     expect(said[0]).toBe(text);
     expect(said[1]).toMatch(/^Practice match 1 against rival-1, seed 1, starting at site 0\./);
     expect(said[2]).toBe('opponent must be "examples", "rush", "rival-1", "rival-2" or "mirror"');
-    expect(file).toMatchObject({ version: 1, model: 'idle', baseProgram: 'foreman', blueprints: ['miner', 'relay', 'raider'], notes: 'Revised: the foreman now runs the factory.' });
+    expect(file).toMatchObject({ version: 1, model: 'idle', baseProgram: 'foreman', blueprints: ['miner', 'relay', 'raider', 'heavy'], notes: 'Revised: the foreman now runs the factory.' });
     expect(file.skipped).toBeUndefined();
     // The library it started from is untouched: a revision is a new file.
     expect(idleLib.baseProgram).toBeNull();

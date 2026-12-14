@@ -120,7 +120,7 @@ describe('a one-shot match', () => {
     expect(fake.requests[0].tools.map((t) => t.name)).not.toContain('send_dm');
     expect(fake.requests[0].tools.map((t) => t.name)).toContain('queue_build');
     const results = fake.requests[1].messages[2].content.filter((b) => b.type === 'tool_result') as Extract<Block, { type: 'tool_result' }>[];
-    expect(results[0].text).toBe('base program is now "foreman". Blueprints: 0 miner, 1 relay, 2 raider, 3 fighter');
+    expect(results[0].text).toBe('base program is now "foreman". Blueprints: 0 miner, 1 relay, 2 raider, 3 heavy, 4 fighter');
     expect(results[1]).toMatchObject({ isError: true, text: '"send_dm" is not available in a one-shot match: nobody is woken again to receive it' });
     expect(systems[0]).toContain(`In your one wake-up you have ${HARNESS.oneShot.toolCalls} tool calls and about ${HARNESS.oneShot.outputTokens} output tokens`);
     expect(systems[0]).toContain('# One-shot play');

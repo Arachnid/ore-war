@@ -41,8 +41,8 @@ describe('practice in a dev box', () => {
     expect(prep.designs.find((d) => d.name === 'rusher')!.slots).toEqual(['miner', 'fighter']);
     expect(prep.designs.find((d) => d.name === 'base')!.slots).toBeUndefined();
     const lib = await Library.fromFile(prep);
-    expect(lib.designs.get('foreman')!.slots).toEqual(['miner', 'relay', 'raider']);
-    expect(lib.toFile('m').designs.find((d) => d.name === 'foreman')!.slots).toEqual(['miner', 'relay', 'raider']);
+    expect(lib.designs.get('foreman')!.slots).toEqual(['miner', 'relay', 'raider', 'heavy']);
+    expect(lib.toFile('m').designs.find((d) => d.name === 'foreman')!.slots).toEqual(['miner', 'relay', 'raider', 'heavy']);
     const tools = new ToolExecutor(lib);
     // Saved again with no slots it keeps them; [] clears them; a bot has none.
     const src = lib.designs.get('rusher')!.source;
