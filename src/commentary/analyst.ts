@@ -306,6 +306,7 @@ export class Analyst {
       case 'reflash': return `reflash #${c.unitId} with ${this.design(c.designId)}${extra(c)}`;
       case 'touch': return `touch-send [${clip(c.message.join(', '), 60)}] to #${c.unitId}`;
       case 'scrap': return `scrap #${c.unitId}`;
+      case 'concede': return 'concede the match';
       default: return json(c);
     }
   }
