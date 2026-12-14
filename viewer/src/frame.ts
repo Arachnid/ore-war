@@ -86,7 +86,6 @@ export class Frame {
   private chip = el('span', { id: 'small-chip' });
   private below = el('div', { id: 'below' });
   /** On a narrow or upright screen, the score over the map rather than on it. */
-  private above = el('div', { id: 'above' });
   /** The explorer's panels over the map, as drawers (Timeline view): the factions, minimap, unit panel and feed. */
   private overlay = el('div', { id: 'overlay' });
   private feedButton = el('button', { type: 'button', id: 'feed-toggle', title: 'The events of the match, newest first', 'aria-pressed': 'false' }, 'Feed');
@@ -134,13 +133,15 @@ export class Frame {
     this.smallControls.append(this.smallPlay, this.smallMute);
     stage.append(this.smallControls);
     stage.after(this.below);
-    stage.before(this.above);
 
     // The explorer's panels go over the map, so that it has the screen: the faction cards at the top, the minimap
     // at the bottom left, the unit panel on the right while a unit is chosen (or the help is asked for), the feed
     // on the right when asked for.
     for (const id of ['top', 'minimap', 'panel', 'feed', 'radio']) { const e = document.getElementById(id); if (e) this.overlay.append(e); }
     stage.append(this.overlay);
+    // The result goes under the cards, not over them.
+    const banner = document.getElementById('banner');
+    if (banner) document.getElementById('top')?.append(banner);
     document.body.classList.add('drawers');
     const set = (b: HTMLButtonElement, cls: string, on: boolean) => {
       document.body.classList.toggle(cls, on);
@@ -304,8 +305,8 @@ export class Frame {
     this.ctl.play();
   }
 
-  /** On a narrow or upright screen the map keeps its own shape and nothing covers it: the score goes above it, and
-   *  the quote cards, the caption and the cut's controls under it. Over the map otherwise. */
+  /** On a narrow or upright screen the map keeps its own shape and nothing covers it but the one-line score in its
+   *  top corners: the quote cards, the caption and the cut's controls go under it. Over the map otherwise. */
   private place(): void {
     const under = this.layout === 'full' && this.mode === 'commentary' && !!this.stacked?.matches;
     document.body.classList.toggle('stacked', under);
@@ -318,7 +319,6 @@ export class Frame {
         else if (!under && e.parentElement === to) stage.append(e);
       }
     };
-    move(['cut-score'], this.above);
     move(['cut-quote', 'cut-notes', 'cut-caption', 'cut-bar'], this.below);
     this.scene.resize();
     if (this.mode === 'commentary') this.director?.refresh();

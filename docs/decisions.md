@@ -34,6 +34,10 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 **[Nick]** Give the wrap-up a token cap (200K) and 10 minutes instead of 5. Until now the debrief and the setup turn were limited only by time.
 - **[call]** `HARNESS.devbox.extraTokens` 200,000 for each of the debrief and the setup turn, counted as the match budget is (budgetTokens: uncached prompt plus output) and apart from it; OpenCode's meter watch stops the turn there. Both prompts say the time and the tokens. `debriefMs` 600,000.
 
+## 2026-12-14: example attackers search; nothing in the examples hints at mirrored bases
+**[Nick]** Nothing the agents see should make them expect the enemy base opposite their own. The example attack code (`TARGET` in src/harness/examples.ts, used by the starter raider, fighter and heavy) no longer tries the point opposite home first: with no base known it searches. Comments that spoke of mirror maps, turned maps and corners are reworded, and simulate_match's `site` is "which of the map's two bases is yours", not "the corner you start in".
+- Rush v foreman on 12 random 2-player maps went from rush 2 (one on hit points) to rush 4, no draws. tests/rush.test.ts now plays random maps rather than mirror-image faultline, where the guess used to land.
+
 ## 2026-12-14: enemies are remembered where last seen
 **[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
 - **[call]** The simulator keeps, per faction, other factions' units as its base or linked bots last saw them (`FactionMemory.enemies`: place, hp, tick). A bot's row goes when the side sees its wreck (wrecks keep the bot's id) or sees it in its own colours (taken over); a base's when its site is in plain view and empty. A bot's last place being in view does not drop it: it is where it was last seen, which is usually at the edge of sight.
