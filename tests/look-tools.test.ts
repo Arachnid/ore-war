@@ -64,7 +64,7 @@ describe('save_design with a look', () => {
   it('tells a base program it has no look', async () => {
     const { lib, tools } = prep();
     const r = await tools.call('save_design', { name: 'hq', kind: 'base', source: IDLE, look: PLAIN() });
-    expect(r.text).toBe('saved base program "hq". Install it with set_base_program. look: a base program has none; set the look of your base with set_livery.');
+    expect(r.text.split('\nCheck')[0]).toBe('saved base program "hq". Install it with set_base_program. look: a base program has none; set the look of your base with set_livery.');
     expect(lib.designs.get('hq')!.look).toBeNull();
   });
   it('returns no picture when previews are off', async () => {

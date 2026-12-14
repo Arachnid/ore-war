@@ -2,6 +2,10 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: designs are checked when saved
+**[Nick]** Yes to warnings when a design is saved, and to looking for more such checks. `src/harness/lint.ts` reads the program text (comments left out) against the parts and the reply to save_design, edit_design and set_parts lists what it finds under "Check". It only warns. Bot checks: shooting without calling weaponRange() (test match 3's mistake), or with no weapon; mine() with no cargo; transmit() with no antenna; tow() with no hitch; touch packets read without checking touchFaction() or touchFrom(); a drive drawing at least 1.5 times what the plant makes (how many steps a full battery gives, then how often it steps); a gun whose plant pays for a shot only every 10 ticks or more; arrays, maps or strings on a level-1 cpu. Base check: a program that never builds (test match 4's mistake).
+**[call]** The same check found the examples' tree cutting assuming a gun reach of three cells; it now uses weaponRange() and returns at once for a bot with no gun.
+
 ## 2026-12-14: shots that do not land are reported, live and to the bot
 Nick asked how to make mistakes like Gemini's out-of-range defenders obvious. Two changes (a third, showing enemy parts, is Nick's call):
 - **[call]** Each wake-up report has a table of the shots at units its linked bots ordered since the last wake-up, by design: ordered, landed, damage, and why the rest did not land (out of range, no clear line, too little charge, target gone). Bots out of radio contact are not counted, as their owner could not know of them. The counts (`Match.combat`) are not part of a snapshot or of the state hash; the report reads and resets them.
