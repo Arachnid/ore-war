@@ -61,6 +61,8 @@ export class Frame {
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
   private chip = el('span', { id: 'small-chip' });
   private below = el('div', { id: 'below' });
+  /** On a narrow or upright screen, the score over the map rather than on it. */
+  private above = el('div', { id: 'above' });
   /** The explorer's panels over the map, as drawers (Timeline view): the factions, minimap, unit panel and feed. */
   private overlay = el('div', { id: 'overlay' });
   private feedButton = el('button', { type: 'button', id: 'feed-toggle', title: 'The events of the match, newest first', 'aria-pressed': 'false' }, 'Feed');
@@ -101,6 +103,7 @@ export class Frame {
     this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
     stage.append(this.hit);
     stage.after(this.below);
+    stage.before(this.above);
 
     // The explorer's panels go over the map, so that it has the screen: the faction cards at the top, the minimap
     // at the bottom left, the unit panel on the right while a unit is chosen (or the help is asked for), the feed
@@ -197,17 +200,22 @@ export class Frame {
     this.ctl.play();
   }
 
-  /** The caption and the cut's controls: under the map on a narrow or upright screen, over it otherwise. */
+  /** On a narrow or upright screen the map keeps its own shape and nothing covers it: the score goes above it, and
+   *  the quote cards, the caption and the cut's controls under it. Over the map otherwise. */
   private place(): void {
     const under = this.layout === 'full' && this.mode === 'commentary' && !!this.stacked?.matches;
     document.body.classList.toggle('stacked', under);
     const stage = document.getElementById('stage')!;
-    for (const id of ['cut-notes', 'cut-caption', 'cut-bar']) {
-      const e = document.getElementById(id);
-      if (!e) continue;
-      if (under && e.parentElement !== this.below) this.below.append(e);
-      else if (!under && e.parentElement === this.below) stage.append(e);
-    }
+    const move = (ids: string[], to: HTMLElement) => {
+      for (const id of ids) {
+        const e = document.getElementById(id);
+        if (!e) continue;
+        if (under && e.parentElement !== to) to.append(e);
+        else if (!under && e.parentElement === to) stage.append(e);
+      }
+    };
+    move(['cut-score'], this.above);
+    move(['cut-quote', 'cut-notes', 'cut-caption', 'cut-bar'], this.below);
     this.scene.resize();
     if (this.mode === 'commentary') this.director?.refresh();
   }
