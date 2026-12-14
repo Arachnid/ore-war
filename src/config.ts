@@ -13,7 +13,7 @@ export const RULES = {
   // 'range': the rules before 2026-12-14 (power = range, strength, mixThresholdPct, relayed links), kept so that older
   // replays, whose headers have no `radio`, play as they were recorded.
   radio: 'open' as 'open' | 'range',
-  txFlat: 75, // watt-ticks per transmission with open radio (a base pays nothing)
+  txFlat: 75, // watt-ticks per transmission with open radio (a base pays base.txOre ore instead)
   channels: 8,
   mixThresholdPct: 50, // 'range' radio: signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
@@ -24,7 +24,11 @@ export const RULES = {
   // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
   // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
   // startCrystal 0: crystal lies away from the bases, mostly on ground other factions want too, so it has to be won.
-  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 0 },
+  // txOre: ore a base pays for each word it transmits on open radio (third balance review, 2026-12-14, Nick agreed): a base
+  // needs no power, so free words let one line of base code jam a channel every tick for a whole match at no cost. At 1
+  // ore a word, ordinary orders stay cheap and jamming one channel all match costs about as much as twenty raiders.
+  // Replays recorded before it have no txOre and play with words free.
+  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 0, txOre: 1 },
   // The base's gun (2026-12-14, after hosted matches where raiders parked beside a base decided the game while every
   // new bot died at the factory door). Its program fires it with fire(id), as a bot does: `range` and `damage` as a
   // weapon's, no power, and then it reloads for `every` ticks (fire() is refused meanwhile). Weak on purpose: at most an
