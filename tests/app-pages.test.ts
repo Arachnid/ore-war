@@ -730,7 +730,7 @@ describe('gallery', () => {
 describe('new match form', () => {
   it('shows every map with a drawn preview and its facts', async () => {
     await openForm();
-    expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four']);
+    expect(await page.locator('#maps label.map b').allInnerTexts()).toEqual(['faultline', 'highlands', 'ridge-four', 'Random']);
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('faultline');
     const card = page.locator('#maps label.map').first();
     expect((await card.locator('dl').innerText()).replace(/\s+/g, ' ')).toMatch(/Size 64 × 44 cells Factions up to 2 Nearest bases 41 cells apart Ore [\d,]+ in \d+ deposits Crystal [\d,]+ in \d+ deposits/);
@@ -905,6 +905,9 @@ describe('new match form', () => {
     await page.keyboard.press('ArrowRight'); // radios: arrows move the choice
     expect(await page.locator('#maps input[name="map"]:checked').inputValue()).toBe('highlands');
     await page.keyboard.press('Tab');
+    // The random map's options come next, then the factions.
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('r-sides');
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Tab');
     expect(await page.evaluate(() => (document.activeElement as HTMLElement).dataset.f)).toBe('name');
     for (const sel of ['#tick-cap', '#spend-cap', '#seed', '[data-f="name"]', '[data-f="adapter"]', '[data-f="pick"]', '#c-pick']) {
       expect(await page.locator(sel).first().evaluate((el) => { const id = el.id; return !!id && !!document.querySelector(`label[for="${id}"]`); }), sel).toBe(true);
@@ -956,6 +959,38 @@ describe('new match form', () => {
       map: 'faultline', rules: { tickCap: RULES.tickCap }, factions: [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }],
       commentary: { model: 'openai/gpt-x', budgets: { maxUsd: 2.5 } },
     }]);
+  });
+
+  it('plays on a random map, made and shown from its options before it starts', async () => {
+    await openForm();
+    const card = page.locator('label.map.random');
+    expect(await card.locator('.pic').innerText()).toMatch(/Choose it to see it/);
+    await card.locator('input[type="radio"]').check();
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toMatch(/^random-2p-\d+$/);
+    expect(await card.locator('canvas').count()).toBe(1);
+    await page.locator('#r-sides').selectOption('3');
+    await expect.poll(() => page.locator('#r-style option[value="mirror"]').evaluate((o) => (o as HTMLOptionElement).disabled)).toBe(true);
+    await page.locator('#r-style').selectOption('caves');
+    await page.locator('#r-biome').selectOption('frost');
+    await page.locator('#r-seed').fill('17');
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toBe('random-3p-17-frost-caves');
+    expect(await card.locator('dl').innerText()).toMatch(/up to 3/);
+    await page.locator('#add-faction').click();
+    expect(await page.locator('#factions-note').innerText()).toMatch(/3 of up to 3 factions on random-3p-17-frost-caves/);
+    // A seed that will not do says so in the card, and the match cannot start on it.
+    await page.locator('#r-seed').fill('x');
+    await expect.poll(() => card.locator('.pic').innerText(), { timeout: 20_000 }).toMatch(/whole number/);
+    await page.locator('#start').click();
+    expect((await summary()).join(' ')).toMatch(/Choose a map/);
+    await page.locator('#r-new').click();
+    expect(await page.locator('#r-seed').inputValue()).toMatch(/^\d+$/);
+    await page.locator('#r-seed').fill('17');
+    await expect.poll(() => page.locator('#r-name').innerText(), { timeout: 20_000 }).toBe('random-3p-17-frost-caves');
+    await page.locator('#start').click();
+    await page.waitForSelector('#done:not([hidden])');
+    expect(api.posts[0].map).toBe('random-3p-17-frost-caves');
+    expect(api.posts[0].factions).toHaveLength(3);
+    expect(errors).toEqual([]);
   });
 
   it('sends every match as the admin, and says to sign in when Access has not', async () => {
