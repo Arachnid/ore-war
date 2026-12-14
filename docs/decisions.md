@@ -1033,3 +1033,12 @@ defender's side (per-bot keys handed over by touch survive capture), so this was
 agreed to a cost or a send-rate cap; a cost was chosen because a cap still leaves free jamming on some ticks and
 slows the one-order-per-bot schemes the secure end state needs. `RULES.base.txOre` 1: ordinary orders stay cheap,
 jamming one channel all match costs about 4,000 ore. Replays recorded before have no txOre and play with words free.
+
+## Hosted matches deal seats at random (2026-12-14)
+
+Third balance review, map fairness: a random map is deterministic from its name and faction i always took site i, so
+whoever wrote a match request with a named seed (random-2p-N) and a fixed order of sides could hand one model the
+better seat. Fixtures already pick a fresh seed, but nothing stopped a named one. The runner now shuffles which
+faction gets which site per match (`shuffleSeats`, Math.random; tests can fix it with RunnerOptions.seats). The
+replay header records each faction's site, so replays and re-runs are unaffected. Series and arena runs keep their
+own site rotation.
