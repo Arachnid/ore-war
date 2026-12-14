@@ -180,14 +180,12 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(record.skipped ? { skipped: record.skipped } : {}),
           ...(record.usage?.calls ? { usage: record.usage } : {}),
           ...(woken.length ? { woken } : {}),
-          ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every, on: [...side.tools.wakePlan.on] } }),
+          ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every } }),
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
         writer.push(scrub(line));
       }
-      // After every schedule woken now is reset, so that a message sent to one woken at the same tick still wakes it.
-      for (const { side } of reports) for (const dm of side.tools.dms) schedules[dm.to].dm(names[side.view.faction], tick);
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });
     }
     if (beat || due.length) setup.onProgress?.(tick, () => writer.bytes());

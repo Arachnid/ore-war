@@ -1,5 +1,5 @@
 // The setup form's values, checked the way the server will check them, and turned into the request it takes.
-import { HARNESS, RULES } from '../../../src/config';
+import { RULES } from '../../../src/config';
 import { PRICES } from '../../../src/harness/spend';
 import { SPEND_CAPS } from '../../../src/server/api';
 import { LIMITS as RUNNER } from '../../../src/server/protocol';
@@ -37,7 +37,9 @@ const whole = (s: string): number | null => (/^\d{1,10}$/.test(s.trim()) ? Numbe
 const isModel = (f: FactionForm) => f.adapter !== 'scripted';
 
 /** Everything wrong with the form, in the order the fields appear. Empty when it can be sent. */
-export function validate(form: MatchForm, maps: readonly { name: string; sites: readonly unknown[] }[]): FieldError[] {
+/** `maxSpendUsd`: the most the spend cap may be, where it is below LIMITS.maxSpendUsd (the gateway's cap per match). */
+export function validate(form: MatchForm, maps: readonly { name: string; sites: readonly unknown[] }[], o: { maxSpendUsd?: number } = {}): FieldError[] {
+  const maxSpend = Math.min(LIMITS.maxSpendUsd, o.maxSpendUsd ?? Infinity);
   const errors: FieldError[] = [];
   const bad = (field: string, message: string) => { errors.push({ field, message }); };
   const map = maps.find((m) => m.name === form.map);
@@ -65,7 +67,7 @@ export function validate(form: MatchForm, maps: readonly { name: string; sites: 
   if (ticks === null || ticks < LIMITS.minTicks || ticks > LIMITS.maxTicks) bad('tickCap', `The tick cap must be a whole number from ${LIMITS.minTicks} to ${LIMITS.maxTicks}.`);
   if (form.factions.some(isModel)) {
     const cap = /^\d{1,4}(\.\d{1,2})?$/.test(form.spendCapUsd.trim()) ? Number(form.spendCapUsd.trim()) : null;
-    if (cap === null || cap <= 0 || cap > LIMITS.maxSpendUsd) bad('spendCapUsd', `The spend cap must be an amount in dollars above 0 and no more than ${LIMITS.maxSpendUsd}, for example ${LIMITS.defaultSpendUsd}.`);
+    if (cap === null || cap <= 0 || cap > maxSpend) bad('spendCapUsd', `The spend cap must be an amount in dollars above 0 and no more than ${maxSpend}${maxSpend < LIMITS.maxSpendUsd ? ", the AI Gateway's own cap per match" : ''}, for example ${Math.min(LIMITS.defaultSpendUsd, maxSpend)}.`);
   }
   if (form.seed.trim()) {
     const seed = whole(form.seed);
@@ -101,39 +103,4 @@ export function buildRequest(form: MatchForm): MatchRequest {
     ...(form.factions.some(isModel) ? { spendCapUsd: Number(form.spendCapUsd.trim()) } : {}),
     ...(commentary ? { commentary } : {}),
   };
-}
-
-export interface Estimate {
-  /** Wake-ups each faction gets: one every `RULES.wakeInterval` ticks. */
-  wakes: number;
-  /** For each model with a list price: the most its output could cost over the match, prep included. */
-  output: { model: string; usd: number }[];
-  /** Models with no list price. */
-  unpriced: string[];
-}
-
-export function estimate(tickCap: number, models: readonly string[]): Estimate {
-  const wakes = Math.max(0, Math.ceil(tickCap / RULES.wakeInterval));
-  const tokens = wakes * HARNESS.outputTokensPerWake + HARNESS.prep.outputTokens;
-  const output: Estimate['output'] = [], unpriced: string[] = [];
-  for (const model of models) {
-    const price = PRICES[model];
-    if (price) output.push({ model, usd: (tokens * price.output) / 1e6 });
-    else if (model && !unpriced.includes(model)) unpriced.push(model);
-  }
-  return { wakes, output, unpriced };
-}
-
-/** The estimate in plain words, one sentence per entry. */
-export function estimateNote(tickCap: number, models: readonly string[]): string[] {
-  if (!models.length) return ['Scripted factions call no model, so this match costs nothing.'];
-  const e = estimate(tickCap, models);
-  const n = (v: number) => v.toLocaleString('en-US');
-  const lines = [
-    `Each model faction writes its programs before the match (up to ${n(HARNESS.prep.outputTokens)} tokens of output), then is woken every ${RULES.wakeInterval} ticks: ${n(e.wakes)} wake-ups at this tick cap, each up to ${n(HARNESS.toolCallsPerWake)} tool calls and ${n(HARNESS.outputTokensPerWake)} tokens of output.`,
-  ];
-  for (const o of e.output) lines.push(`${o.model}: at most about $${o.usd.toFixed(2)} of output at list price. What it reads (its report and context, up to ${n(HARNESS.contextTokens)} tokens a call, mostly at the cached rate) comes on top.`);
-  if (e.unpriced.length) lines.push(`No list price is built in for ${e.unpriced.join(', ')}, so its spend cannot be counted towards the cap; the tick cap is what limits it. The gateway's log shows what it really cost.`);
-  lines.push('The match stops at the next wake-up once the counted spend passes the cap, so the last wake-up can take it a little over.');
-  return lines;
 }

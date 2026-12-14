@@ -176,6 +176,13 @@ export const cutPath = (id: string, notes: boolean, voice = false): string => `/
  *  (The Worker's vars can change them; these are its defaults and what the setup form assumes.) */
 export const SPEND_CAPS = { defaultUsd: 5, maxUsd: 50 } as const;
 
+/** `GET` answers a GatewayCap (the admin only): the AI Gateway's own spend cap for one match, read from its policies,
+ *  so the New match form can hold its spend cap to it. */
+export const ADMIN_GATEWAY_CAP_PATH = '/api/admin/gateway-cap';
+/** `matchUsd`: the smallest enabled spend cap the gateway keeps per match (a policy whose actor names
+ *  `{metadata.match}`), or null for none, or when it could not be read (`error` says why). */
+export interface GatewayCap { matchUsd: number | null; error?: string }
+
 /** `GET` answers a Fleet (src/harness/repo.ts) from the model's repository's main branch: its designs, colours and a
  *  line of its notes. 404 for a model with no repository. */
 export const fleetPath = (model: string): string => `/api/models/fleet?name=${encodeURIComponent(model)}`;

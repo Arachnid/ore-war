@@ -2,7 +2,7 @@
 // as a simulator command that is also written to the replay.
 import { baseChecks, botChecks } from './lint';
 import { knownBox, knownRows, MAP_KEY } from './observe';
-import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, RULES, type Rules } from '../config';
+import { HARNESS, PART_NAMES, PARTS, designCrystal, designStats, powerBudget, RULES, type Rules, type Stats } from '../config';
 import { practiceMapFor } from './practice';
 import { describeSimulation, exampleSide, simulateMatch, type SimSide } from './simulate';
 import { runTest } from '../bench/testbench';
@@ -15,7 +15,7 @@ import type { DesignOrigin } from './prep-file';
 import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './captured';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import { ALWAYS_TEXT, DEFAULT_TRIGGERS, TRIGGERS, TRIGGER_NAMES, parsePlan, planText, type WakePlan } from './wakes';
+import { ALWAYS_TEXT, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -52,6 +52,15 @@ const err = (text: string): ToolResult => ({ text, isError: true });
 const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
+/** A bot design's power, in a sentence or two: what its drive leaves of its plant, and what that means for its gun. */
+export function powerLine(s: Stats, R: Rules = RULES): string {
+  if (!s.plant) return '';
+  const p = powerBudget(s, R), prog = Math.round(s.steps / R.stepsPerWt);
+  const move = !p.drive ? '' : p.spare >= 0 ? ` At full speed its drive takes ${p.drive} W of that, leaving ${p.spare} W.` : ` At full speed its drive takes ${p.drive} W, more than the plant makes: the battery pays the difference until it is empty, and then the bot slows.`;
+  const gun = !s.weaponEnergy ? '' : ` A full battery holds ${p.batteryShots} shot(s); after that it fires once every ${p.shotEvery} ticks standing still, ${p.shotEveryMoving ? `once every ${p.shotEveryMoving} while moving at full speed` : 'and not at all while moving at full speed'}.`;
+  return `Power: plant ${s.plant} W.${move}${gun} Its program takes up to ${prog} W more if it uses every step. `;
+}
+
 const ok = (text: string, png?: Uint8Array): ToolResult => ({ text, ...(png ? { png } : {}) });
 const obj = (properties: Record<string, unknown>, required: string[] = []) => ({ type: 'object', properties, required, additionalProperties: false });
 const STR = { type: 'string' }, INT = { type: 'integer' };
@@ -120,7 +129,7 @@ export interface WreckStudy { id: number; from: number; design: string }
 export class ToolExecutor {
   ended = false;
   /** When this faction wants its next wake-up, as end_turn last set it (a match sets it from its schedule at each wake-up). */
-  wakePlan: WakePlan = { every: RULES.wakeInterval, on: [...DEFAULT_TRIGGERS] };
+  wakePlan: WakePlan = { every: RULES.wakeInterval };
   /** Commands accepted during the current wake-up, in order. */
   commands: Command[] = [];
   dms: { to: number; text: string }[] = [];
@@ -245,7 +254,7 @@ export class ToolExecutor {
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
     return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, ${s.txRange ? 'radio' : 'no radio (antenna 0)'}, ${s.steps} steps per tick` +
-      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${kept}` + stale;
+      (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${powerLine(s)}${kept}` + stale;
   }
 
   // ---------- the tools ----------
@@ -620,8 +629,8 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}). wake_on: what wakes you sooner, a list from: ${TRIGGER_NAMES.map((t) => `${t} (${TRIGGERS[t]})`).join('; ')}. At first none ([] clears them). Both stay as you set them until you change them. ${ALWAYS_TEXT}`,
-          schema: obj({ next_wake: { type: 'integer' }, wake_on: { type: 'array', items: { type: 'string' } } }) },
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
+          schema: obj({ next_wake: { type: 'integer' } }) },
         run: (a) => {
           if (this.link && !this.link.oneShot) {
             const plan = parsePlan(a, this.wakePlan, this.link.match.rules.wakeInterval);
@@ -629,7 +638,7 @@ export class ToolExecutor {
             this.wakePlan = plan;
           }
           this.ended = true;
-          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}${this.wakePlan.on.includes('base_hit') ? '' : `, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now`}.` : 'turn ended');
+          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now.` : 'turn ended');
         },
       },
     ];

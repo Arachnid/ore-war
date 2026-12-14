@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
@@ -14,7 +14,7 @@ import { commentaryInfo } from './room';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
-import { CLIP, makePoster, posterStamp } from './studio';
+import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { MATCH_ID as ID, MOVED, canonicalUrl, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -253,12 +253,14 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   return new Response(object.body, { headers });
 }
 
-/** The match's poster (studio.ts). Its address carries the poster's stamp, so it can be kept a long while. */
-async function poster(env: Env, id: string): Promise<Response> {
+/** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
+ *  poster's stamp, so it can be kept a long while. */
+async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
-  const object = await env.REPLAYS.get(row.poster_key);
-  if (!object) return fail(404, 'the poster is gone');
+  const overview = new URL(request.url).searchParams.get('view') === 'overview';
+  const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
 
@@ -381,6 +383,13 @@ async function ratings(env: Env): Promise<Standings> {
   return RATE_SINGLE_MATCHES ? { ...s, rated: rateAll([...singles.filter(({ row }) => row.rated === 1).map(({ m }) => m), ...pairs]) } : s;
 }
 const RATINGS_CACHE = { 'cache-control': 'public, max-age=60' };
+
+/** `GET /api/admin/gateway-cap` (the admin only): the gateway's spend cap per match. Never fails: a cap that cannot be
+ *  read is null, with the reason. */
+async function gatewayCap(env: Env): Promise<Response> {
+  try { return json({ matchUsd: await new Endpoints(env).matchCap() } satisfies GatewayCap); }
+  catch (e) { return json({ matchUsd: null, error: e instanceof EndpointError ? e.message : 'the gateway could not be asked' } satisfies GatewayCap); }
+}
 
 /** `GET /api/admin/suggestions` (the admin only): pairs of enabled players worth a match next (src/server/suggest.ts),
  *  from every finished match's places and the rated table. */
@@ -523,6 +532,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (!ID.test(after[1])) return fail(404, 'no such match');
     return asAdmin(request, env, () => afterword(request, env, after[1]));
   }
+  if (path === ADMIN_GATEWAY_CAP_PATH) {
+    if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
+    return asAdmin(request, env, () => gatewayCap(env));
+  }
   if (path === ADMIN_SUGGESTIONS_PATH) {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
@@ -558,7 +571,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   if (action === '/video' && method === 'GET') return video(request, env, id);
-  if (action === '/poster' && method === 'GET') return poster(env, id);
+  if (action === '/poster' && method === 'GET') return poster(request, env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
   if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');

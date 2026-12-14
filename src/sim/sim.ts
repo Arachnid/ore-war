@@ -19,6 +19,8 @@ interface Acts {
   // A base program's orders. Slots are positions in its faction's blueprints; a firmware slot of -1 is "its own".
   build?: [slot: number, firmware: number, message: Uint8Array]; cancel?: number;
   reflash?: [unit: number, slot: number, firmware: number, message: Uint8Array]; scrap?: number;
+  /** wake(code): the base program asks for its agent */
+  wake?: number;
 }
 interface TouchPacket { from: number; faction: number; bytes: Uint8Array }
 
@@ -342,6 +344,8 @@ export class Match {
         const u = this.byId.get(id);
         return u && u.kind === 'bot' && u.faction === base.faction && this.adjacent(u, base) ? u : undefined;
       };
+      // Noted for the harness, which wakes the agent (src/harness/wakes.ts); nothing in the game changes.
+      if (x.wake !== undefined && f.alive) f.events.push({ tick: s.tick, type: 'wake', amount: x.wake });
       const firmware = (slot: number): { firmware?: number } | null => (slot < 0 ? {} : f.blueprints[slot] === undefined ? null : { firmware: f.blueprints[slot] });
       if (x.scrap !== undefined) {
         const u = docked(x.scrap);
@@ -1174,6 +1178,7 @@ export class Match {
       blueprintCrystal: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCrystal(this.designs[id].parts!, this.parts); },
       blueprintCost: (slot) => { const id = isBot ? undefined : s.factions[u.faction].blueprints[slot]; return id === undefined ? -1 : designCost(this.designs[id].parts!, this.parts); },
       queueLen: () => (isBot ? 0 : s.factions[u.faction].queue.length),
+      wake: (code) => (isBot ? 0 : once('wake', code | 0)),
       seenSlot: (i) => {
         const x = box.seen[i], v = x && x.kind === KIND.BOT && x.faction === u.faction ? this.byId.get(x.id) : undefined;
         return isBot || !v ? -1 : s.factions[u.faction].blueprints.indexOf(v.believed);

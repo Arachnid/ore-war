@@ -7,7 +7,8 @@
 //   POST /render {match, width?, height?, fps?}   202; 409 while one is being made
 //   GET  /health                                  {state, ms, total, error?}: idle | rendering | done | failed
 //   GET  /video                                   the MP4, once done
-//   POST /poster {match}                          200 image/jpeg: the match's poster (poster.ts), made there and then;
+//   POST /poster {match, view?}                   200 image/jpeg: the match's poster (poster.ts), made there and then;
+//                                                 view 'overview': the whole map at the first tick instead;
 //                                                 409 while a video is being made
 //
 // Nothing here runs model-written text: the cut is checked as `arena render` checks it, and clip names must be
@@ -18,7 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { replayDigest } from '../commentary/digest';
-import { POSTER, posterCut } from '../commentary/poster';
+import { OVERVIEW, overviewCut, POSTER, posterCut, type StillView } from '../commentary/poster';
 import { Previewer } from '../commentary/preview';
 import { render, type RenderOptions, type RenderResult } from '../commentary/render';
 import { parseReplay } from '../replay/reader';
@@ -45,13 +46,15 @@ async function viewerStill(dist: string | undefined, replay: Uint8Array, file: S
   try { return await p.still(file, 0, 'middle', 'jpeg'); } finally { await p.close(); }
 }
 
-/** A match's poster: the replay fetched from the site, its liveliest moment framed (poster.ts) and drawn. */
-export async function makePoster(site: string, id: string, still: NonNullable<RenderServiceOptions['still']>, get: typeof fetch = fetch): Promise<Uint8Array> {
+/** A match's poster: the replay fetched from the site, its liveliest moment framed (poster.ts) and drawn; or, with
+ *  view 'overview', the whole map as the match opens. */
+export async function makePoster(site: string, id: string, still: NonNullable<RenderServiceOptions['still']>, get: typeof fetch = fetch, view: StillView = 'poster'): Promise<Uint8Array> {
   const info = await (await okFrom(get, `${site}/api/matches/${id}`)).json() as MatchInfo;
   if (!info.replayUrl) throw new Refused(409, 'this match has no replay');
   const stored = new Uint8Array(await (await okFrom(get, `${site}${info.replayUrl}`)).arrayBuffer());
   const raw = stored[0] === 0x1f && stored[1] === 0x8b ? new Uint8Array(gunzipSync(stored)) : stored;
-  return still(stored, posterCut(parseReplay(raw), await replayDigest(raw)), POSTER);
+  const replay = parseReplay(raw), digest = await replayDigest(raw);
+  return view === 'overview' ? still(stored, overviewCut(replay, digest), OVERVIEW) : still(stored, posterCut(replay, digest), POSTER);
 }
 async function okFrom(get: typeof fetch, url: string): Promise<Response> {
   const res = await get(url);
@@ -135,12 +138,14 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
           try {
             if (job.state === 'rendering') throw new Refused(409, 'a video is being made');
             if (posing) throw new Refused(409, 'a poster is being made already');
-            let body: { match?: unknown };
+            let body: { match?: unknown; view?: unknown };
             try { body = JSON.parse(raw); } catch { throw new Refused(400, 'the body must be JSON'); }
             if (typeof body.match !== 'string' || !ID.test(body.match)) throw new Refused(400, 'match: must be a match id');
+            if (body.view !== undefined && body.view !== 'poster' && body.view !== 'overview') throw new Refused(400, 'view: must be poster or overview');
+            const view: StillView = body.view ?? 'poster';
             posing = true;
-            const jpeg = await makePoster(o.site, body.match, still, o.fetcher).finally(() => { posing = false; });
-            log(`poster ${body.match}: ${jpeg.length} bytes`);
+            const jpeg = await makePoster(o.site, body.match, still, o.fetcher, view).finally(() => { posing = false; });
+            log(`${view} ${body.match}: ${jpeg.length} bytes`);
             res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(jpeg.length) });
             res.end(jpeg);
           } catch (e) {

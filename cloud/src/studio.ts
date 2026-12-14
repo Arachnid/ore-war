@@ -23,6 +23,8 @@ export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
 export const rendererName = (id: string): string => `render:${id}`;
 /** Where a match's poster is kept: stamped, so that a new one has a new address. */
 export const posterKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.jpg`;
+/** Beside the poster: the whole map at the match's first tick, which the front page shows while the match loads. */
+export const overviewKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.overview.jpg');
 export const posterStamp = (key: string): string => /\/(\d+)\.jpg$/.exec(key)?.[1] ?? '0';
 /** How long a poster may take, the boot included. */
 const POSTER_WAIT_MS = 3 * 60_000;
@@ -205,10 +207,17 @@ export class Studio extends DurableObject<Env> {
     const r = this.renderer(id);
     try {
       await r.boot();
-      const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
-      if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const still = async (view: 'poster' | 'overview'): Promise<ArrayBuffer> => {
+        const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id, view }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
+        if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+        return res.arrayBuffer();
+      };
       const key = posterKeyOf(id, Date.now());
-      await this.env.REPLAYS.put(key, await res.arrayBuffer(), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      await this.env.REPLAYS.put(key, await still('poster'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      // The overview is a nicety: without it the front page shows the poster while the match loads.
+      try {
+        await this.env.REPLAYS.put(overviewKeyOf(key), await still('overview'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      } catch (e) { console.error(`studio ${id}: no overview: ${(e as Error).message}`); }
       await this.env.DB.prepare('UPDATE matches SET poster_key = ? WHERE id = ?').bind(key, id).run();
     } catch (e) {
       console.error(`studio ${id}: the poster was not made: ${(e as Error).message}`);
