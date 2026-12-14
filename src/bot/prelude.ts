@@ -1,7 +1,7 @@
 // The host API a bot program can call. One table drives the AssemblyScript declarations,
 // the import check at compile time, and the reference text shown to agents.
 
-import { RULES } from '../config';
+import { HARNESS, RULES } from '../config';
 
 export interface ApiFn { name: string; params: string[]; ret: 'i32' | 'void'; doc: string }
 
@@ -76,6 +76,7 @@ export const BOT_API: ApiFn[] = [
   f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
   f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),
   f('blueprintCrystal(slot: i32): i32', 'Base only. Crystal the design in a blueprint slot takes when its build starts, or -1 if there is none.'),
+  f('wake(code: i32): i32', `Base only. Wake your agent early, telling it the code (any number you choose). It is woken no sooner than ${HARNESS.wake.minGap} ticks after its last wake-up; calls before then are all shown to it at that wake-up. Each wake-up costs the agent tokens, and it does nothing in a match where nobody is woken again. One per tick. Returns 1 when the request is taken (0 for a bot).`),
   f('queueLen(): i32', 'Base only. Builds in the factory queue, counting the one under way.'),
   f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore and crystal are taken when the build starts, and the factory waits while the store is short of either. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
   f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore and crystal already taken come back. One per tick.'),

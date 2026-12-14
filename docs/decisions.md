@@ -852,6 +852,16 @@ The owner asked for: a two-player map, slowly regenerating fuel with contested f
 - Triggers: base_hit, enemy_near_base (an enemy bot within 10 cells of the base, in sight), enemy_seen (a first sighting by a bot), enemy_base_found, bot_lost, deposit_found, wreck_delivered, queue_empty, dm. A trigger wakes an agent no sooner than 10 ticks after its last wake-up, and the report then opens with "WOKEN EARLY:" and what happened.
 - The default is no triggers and a wake-up every 100 ticks, the same as before. An agent that never sets anything plays as it used to, and every early wake-up is one it asked for. The per-match token budget (next) is what makes waking often cost something.
 - Replays record `woken` (why a wake-up came early) and `next` (the plan it ended with) on each wake line. Progress and stop checks still happen every 100 ticks, whoever is woken.
+- Superseded the same day: `wake_on` and its triggers were replaced by the base program's `wake(code)` (see "The base program wakes its agent" below).
+
+### The base program wakes its agent; wake_on is gone (2026-12-14)
+- **[Nick]** First: "let the agent set a wakeup condition based on a radio filter: if it hears a word that matches when ANDed with a mask." Minutes later: "can we simplify the wake stuff a lot? What if we just let the base script wake the agent with an API call?"
+- **Chosen:** a base-only `wake(code: i32): i32` call. The agent is woken the tick after, but no sooner than `HARNESS.wake.minGap` (10) ticks after its last wake-up; calls before then wait and are shown together. The report opens "WOKEN EARLY: your base program called wake(7) at tick 412" (the first 5 calls listed, the rest counted). `end_turn` keeps only `next_wake`; `wake_on` and its nine triggers are removed, and passing `wake_on` gets an error that says where it went. The call is recorded as a faction event (`type: 'wake'`, the code in `amount`), so it is part of the simulation and replays as one.
+- **Kept:** a hit on the base still always wakes the agent, no sooner than 100 ticks after its last wake-up. It exists because Opus 5.5 once slept 700 ticks under fire, and it needs no base program.
+- **[call] Direct messages no longer wake anyone,** because a base program cannot see them; they are read at the next wake-up.
+- **[call] No extra cooldown on wake().** Each wake-up spends the agent's own token budget, so a base program that calls it too often spends its own agent's budget; the 10-tick gap stops a call every tick from waking it every tick.
+- **Why:** everything the triggers watched for (base hit points, enemies in `survey()`, a lost bot in `fleet()`, the queue, radio words) a base program can already see, and the agent can choose exactly what matters to it, in code, instead of from a fixed list. The radio-mask trigger asked for first is just a few lines of base program now (`if ((radioWord(i) & mask) == value) wake(1)`), so it was not merged.
+- Old replays keep `next.on`, the triggers then set; new ones record `next: { every }`.
 
 ## A token budget for the whole match (2026-12-14)
 

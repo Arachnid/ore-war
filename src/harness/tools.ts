@@ -15,7 +15,7 @@ import type { DesignOrigin } from './prep-file';
 import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './captured';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import { ALWAYS_TEXT, DEFAULT_TRIGGERS, TRIGGERS, TRIGGER_NAMES, parsePlan, planText, type WakePlan } from './wakes';
+import { ALWAYS_TEXT, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -129,7 +129,7 @@ export interface WreckStudy { id: number; from: number; design: string }
 export class ToolExecutor {
   ended = false;
   /** When this faction wants its next wake-up, as end_turn last set it (a match sets it from its schedule at each wake-up). */
-  wakePlan: WakePlan = { every: RULES.wakeInterval, on: [...DEFAULT_TRIGGERS] };
+  wakePlan: WakePlan = { every: RULES.wakeInterval };
   /** Commands accepted during the current wake-up, in order. */
   commands: Command[] = [];
   dms: { to: number; text: string }[] = [];
@@ -629,8 +629,8 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}). wake_on: what wakes you sooner, a list from: ${TRIGGER_NAMES.map((t) => `${t} (${TRIGGERS[t]})`).join('; ')}. At first none ([] clears them). Both stay as you set them until you change them. ${ALWAYS_TEXT}`,
-          schema: obj({ next_wake: { type: 'integer' }, wake_on: { type: 'array', items: { type: 'string' } } }) },
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
+          schema: obj({ next_wake: { type: 'integer' } }) },
         run: (a) => {
           if (this.link && !this.link.oneShot) {
             const plan = parsePlan(a, this.wakePlan, this.link.match.rules.wakeInterval);
@@ -638,7 +638,7 @@ export class ToolExecutor {
             this.wakePlan = plan;
           }
           this.ended = true;
-          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}${this.wakePlan.on.includes('base_hit') ? '' : `, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now`}.` : 'turn ended');
+          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now.` : 'turn ended');
         },
       },
     ];
