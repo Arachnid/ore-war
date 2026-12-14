@@ -12,7 +12,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, ticksLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, ticksLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, estimate, estimateNote, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -604,5 +604,11 @@ describe('when the next match starts', () => {
     expect(whenNext(Date.UTC(2026, 11, 14, 14, 0), now, 'UTC')).toBe('today 14:00');
     expect(whenNext(Date.UTC(2026, 11, 15, 9, 30), now, 'UTC')).toBe('tomorrow 09:30');
     expect(whenNext(Date.UTC(2026, 11, 17, 18, 5), now, 'UTC')).toBe('Thu 17 Dec 18:05');
+  });
+});
+
+describe('the match clock', () => {
+  it('says a moment in minutes and seconds of play, never ticks', () => {
+    expect([0, 9, 10, 600, 7250, -5].map(matchClock)).toEqual(['0:00', '0:00', '0:01', '1:00', '12:05', '0:00']);
   });
 });
