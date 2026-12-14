@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpenCodeHarness } from '../src/devbox/opencode';
+import { AGENTS, OpenCodeHarness, STEP_GRACE } from '../src/devbox/opencode';
 
 /** Just enough of `opencode serve` (its v1 session API) to drive: `reply` answers each prompt. */
 function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object } | 'fail'>) {
@@ -100,6 +100,49 @@ describe('OpenCode as the harness', () => {
     expect((await h.turn('b', new AbortController().signal)).usage).toEqual({ calls: 2, input: 200, output: 20, cacheRead: 100, cacheWrite: 1 });
     // A meter that makes no sense leaves OpenCode's own count.
     expect((await h.turn('c', new AbortController().signal)).usage).toEqual({ calls: 1, input: 15, output: 5, cacheRead: 10, cacheWrite: 2 });
+  });
+
+  it('prompts a wake-up and a turn outside the match as the box\'s two capped agents', async () => {
+    const fake = fakeOpenCode(async () => ({ parts: [step(1, 1)] }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/w', model: 'm' });
+    await h.turn('a', new AbortController().signal);
+    await h.turn('b', new AbortController().signal, 'extra');
+    await h.turn('c', new AbortController().signal, 'wake');
+    const agents = fake.seen.filter((s) => s.method === 'POST' && s.url.startsWith('/session/ses_1/message')).map((s) => s.body.agent);
+    expect(agents).toEqual([AGENTS.wake, AGENTS.extra, AGENTS.wake]);
+    expect(AGENTS).toEqual({ wake: 'orewar-wake', extra: 'orewar-extra' });
+  });
+
+  it('stops a turn that goes past its model steps, by the meter, and says so; a turn within them runs on', async () => {
+    let calls = 0;
+    const fake = fakeOpenCode(async (text, abort) => {
+      if (text === 'short') { calls += 2; return { parts: [step(1, 1), { type: 'text', text: 'done' }] }; }
+      // A model that will not stop: a call every few ms until the session is aborted.
+      const t = setInterval(() => calls++, 5);
+      await abort;
+      clearInterval(t);
+      return { parts: [{ type: 'text', text: 'still going' }], error: { name: 'MessageAbortedError' } };
+    });
+    open = fake.server;
+    const url = await fake.listen();
+    const real = fetch;
+    const fetcher = (async (input: RequestInfo | URL, init?: RequestInit) => String(input) === 'http://meter/'
+      ? Response.json({ calls, input: calls, output: calls, cacheRead: 0, cacheWrite: 0 }) : real(input, init)) as typeof fetch;
+    const h = new OpenCodeHarness({ url, directory: '/w', model: 'm', meter: 'http://meter/', fetch: fetcher, steps: { wake: 4, extra: 10 }, pollMs: 10 });
+    const short = await h.turn('short', new AbortController().signal);
+    expect(short.usage!.calls).toBe(2);
+    expect(JSON.stringify(short.transcript)).not.toContain('turn stopped');
+
+    const long = await h.turn('long', new AbortController().signal, 'wake');
+    expect(fake.seen.some((s) => s.url.startsWith('/session/ses_1/abort'))).toBe(true);
+    expect(long.error).toBeUndefined();
+    expect(long.usage!.calls).toBeGreaterThanOrEqual(4 + STEP_GRACE);
+    expect((long.transcript as any[]).at(-1)).toEqual({ role: 'system', content: [{ type: 'text', text: 'turn stopped: its 4 model steps are used' }] });
+
+    // Without a meter there is nothing to watch: OpenCode's own cap is all.
+    const blind = new OpenCodeHarness({ url, directory: '/w', model: 'm', steps: { wake: 1, extra: 1 }, pollMs: 10 });
+    expect(JSON.stringify((await blind.turn('short', new AbortController().signal)).transcript)).not.toContain('turn stopped');
   });
 
   it('reports a model error or a server failure as the turn\'s error', async () => {

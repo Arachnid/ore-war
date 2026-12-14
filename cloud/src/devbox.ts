@@ -15,6 +15,7 @@
 import { Container, type OutboundHandlerContext } from '@cloudflare/containers';
 import { COMMIT, checkPath, prepFromRepo, type RepoSnapshot } from '../../src/harness/repo';
 import type { PrepFile } from '../../src/harness/prep-file';
+import { HARNESS } from '../../src/config';
 import { AI_HOST, aiFetch, type CompletionUsage } from './ai';
 import type { Env } from './env';
 
@@ -98,7 +99,7 @@ export class DevBox extends Container<Env> {
     if (this.running) await this.stopAndWait();
     await this.startAndWaitForPorts({
       ports: BOX_PORT,
-      startOptions: { envVars: { OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model } },
+      startOptions: { envVars: { OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model, OREWAR_STEPS_WAKE: String(HARNESS.devbox.steps.wake), OREWAR_STEPS_EXTRA: String(HARNESS.devbox.steps.extra) } },
       cancellationOptions: { instanceGetTimeoutMS: 90_000, portReadyTimeoutMS: 120_000 },
     });
     return { first };

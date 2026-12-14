@@ -17,12 +17,20 @@ PORT=${OREWAR_BOX_PORT:-4096}
 MODEL=${OREWAR_MODEL:?the box needs OREWAR_MODEL}
 AI_URL=${OREWAR_AI_URL:-http://ai.internal/v1}
 export OPENCODE_CONFIG="${OREWAR_OPENCODE_CONFIG:-/tmp/orewar-opencode.json}"
-MODEL="$MODEL" AI_URL="$AI_URL" node -e '
+# Model steps per wake-up and per setup or debrief turn: the game's HARNESS.devbox.steps, sent by the Worker.
+STEPS_WAKE=${OREWAR_STEPS_WAKE:-15}
+STEPS_EXTRA=${OREWAR_STEPS_EXTRA:-40}
+MODEL="$MODEL" AI_URL="$AI_URL" STEPS_WAKE="$STEPS_WAKE" STEPS_EXTRA="$STEPS_EXTRA" node -e '
   const m = process.env.MODEL;
+  // The game prompts as one of these two: OpenCode'"'"'s usual agent with a cap on its model steps, so every model gets
+  // the same number of steps a turn. At the cap OpenCode takes the tools away and the model must answer.
+  const capped = (n, what) => ({ mode: "primary", description: what, steps: Number(n) });
   const cfg = { provider: { orewar: { npm: "@ai-sdk/openai-compatible", name: "Ore War", options: { baseURL: process.env.AI_URL, apiKey: "none" },
     models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 16000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
-    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny" } };
+    // A subagent (task) would be steps outside the cap. A repeated failing call asks to go on (doom_loop): nobody can.
+    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", task: "deny", doom_loop: "deny" },
+    agent: { "orewar-wake": capped(process.env.STEPS_WAKE, "One wake-up in a match"), "orewar-extra": capped(process.env.STEPS_EXTRA, "A setup or debrief turn") } };
   require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)

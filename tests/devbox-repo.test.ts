@@ -6,6 +6,7 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { HARNESS } from '../src/config';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { orewar } from '../src/devbox/orewar';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
@@ -211,5 +212,8 @@ describe('looks from the repository', () => {
     expect(repo).not.toContain('change it alone with set_look');
     expect(plain).toContain('change it alone with set_look');
     expect(plain).not.toContain('orewar.json');
+    // Every model in a dev box gets the same model steps, and is told how many.
+    expect(repo).toContain(`the same number of model steps: ${HARNESS.devbox.steps.wake} in a wake-up, ${HARNESS.devbox.steps.extra} in a setup or debrief turn`);
+    expect(plain).not.toContain('model steps');
   });
 });

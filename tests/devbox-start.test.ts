@@ -69,7 +69,10 @@ describe('a dev box starting', () => {
       expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');
       expect(cfg.provider.orewar.options.baseURL).toBe('http://ai.internal/v1');
       expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
-      expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow' });
+      expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', task: 'deny', doom_loop: 'deny' });
+      // The agents the game prompts as (src/devbox/opencode.ts AGENTS), each with its cap of model steps.
+      expect(cfg.agent['orewar-wake']).toMatchObject({ mode: 'primary', steps: 15 });
+      expect(cfg.agent['orewar-extra']).toMatchObject({ mode: 'primary', steps: 40 });
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
       writeFileSync(join(home, 'scratch.txt'), 'kept\n');

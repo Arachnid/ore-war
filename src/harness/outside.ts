@@ -13,9 +13,14 @@ import type { Usage } from './spend';
 export interface HarnessTurn { transcript?: unknown[]; usage?: Usage; error?: string }
 
 /** A harness session that lasts the whole match: one prompt per wake-up, in one conversation. */
+export type TurnKind = 'wake' | 'extra';
+
 export interface OutsideHarness {
-  /** Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly. */
-  turn(prompt: string, signal: AbortSignal): Promise<HarnessTurn>;
+  /**
+   * Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly.
+   * `kind`: a wake-up in the match, or a turn outside it (setup, debrief), which may take more steps.
+   */
+  turn(prompt: string, signal: AbortSignal, kind?: TurnKind): Promise<HarnessTurn>;
 }
 
 export interface OutsideAgentOptions {
@@ -55,7 +60,7 @@ export class OutsideAgent implements Agent {
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
     const prompt = !this.woken && this.o.system ? `${this.o.system}\n\n(These rules are also at \`orewar rules\`.)\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
-    try { r = await this.o.harness.turn(prompt, stop.signal); }
+    try { r = await this.o.harness.turn(prompt, stop.signal, 'wake'); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); }
     const calls = this.o.slot.calls;
@@ -82,7 +87,7 @@ export class OutsideAgent implements Agent {
     const onStop = () => ctl.abort('stopped');
     stop?.addEventListener('abort', onStop, { once: true });
     if (practice) this.o.slot.open(practice.tools, practice.limit);
-    try { return { ...(await this.o.harness.turn(prompt, ctl.signal)), late }; }
+    try { return { ...(await this.o.harness.turn(prompt, ctl.signal, 'extra')), late }; }
     catch (e) { return { error: String((e as Error)?.message ?? e).slice(0, 300), late }; }
     finally { clearTimeout(timer); stop?.removeEventListener('abort', onStop); if (practice) this.o.slot.close(); }
   }

@@ -205,8 +205,11 @@ export const HARNESS = {
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
   // An agent in a dev box (an outside harness): how long one wake-up may take, game commands, shell work and all; and
   // how long its debrief may take once the match is over (merging what it keeps into main, updating its notes); and
-  // how long a new player's setup turn may take before its first match (its prep).
-  devbox: { turnMs: 180_000, debriefMs: 300_000, setupMs: 600_000, endGraceMs: 3_000 },
+  // how long a new player's setup turn may take before its first match (its prep). steps: the model calls OpenCode may
+  // make for one wake-up, and for one setup or debrief turn; every model gets the same, so a model that takes many small
+  // steps does not think more per wake than one that takes a few big ones (in the first hosted matches Gemini 3.5 Flash
+  // took up to 35 a wake, the others at most 13). On its last step OpenCode takes its tools away and it must answer.
+  devbox: { turnMs: 180_000, debriefMs: 300_000, setupMs: 600_000, endGraceMs: 3_000, steps: { wake: 15, extra: 40 } },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
