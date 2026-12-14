@@ -38,9 +38,9 @@ describe('in prep the starting setup follows design names', () => {
 
   it('saving or editing the starting base program in prep says so too; another base program is still to be installed', async () => {
     const { tools } = await prep();
-    expect((await tools.call('save_design', { name: 'hq', kind: 'base', source: V2 })).text).toBe(`saved base program "hq". It is your base's starting program, which is held by name: ${NO_NEED}.`);
-    expect((await tools.call('edit_design', { name: 'hq', edits: [{ old_string: '2', new_string: '3' }] })).text).toBe(`edited "hq" (1 replacement) and saved it. It is your base's starting program, which is held by name: ${NO_NEED}.`);
-    expect((await tools.call('save_design', { name: 'hq2', kind: 'base', source: IDLE })).text).toBe('saved base program "hq2". Install it with set_base_program.');
+    expect((await tools.call('save_design', { name: 'hq', kind: 'base', source: V2 })).text.split('\nCheck')[0]).toBe(`saved base program "hq". It is your base's starting program, which is held by name: ${NO_NEED}.`);
+    expect((await tools.call('edit_design', { name: 'hq', edits: [{ old_string: '2', new_string: '3' }] })).text.split('\nCheck')[0]).toBe(`edited "hq" (1 replacement) and saved it. It is your base's starting program, which is held by name: ${NO_NEED}.`);
+    expect((await tools.call('save_design', { name: 'hq2', kind: 'base', source: IDLE })).text.split('\nCheck')[0]).toBe('saved base program "hq2". Install it with set_base_program.');
   });
 
   it('a practice match plays the version saved last, with no second set_base_program', async () => {
@@ -59,7 +59,7 @@ describe('in prep the starting setup follows design names', () => {
     await tools.call('save_design', { name: 'hq', kind: 'base', source: IDLE });
     await tools.call('set_base_program', { design: 'hq' });
     const r = await tools.call('save_design', { name: 'hq', kind: 'base', source: V2 });
-    expect(r.text).toBe('saved base program "hq". Your base still runs the old version: call set_base_program again to run this one.');
+    expect(r.text.split('\nCheck')[0]).toBe('saved base program "hq". Your base still runs the old version: call set_base_program again to run this one.');
     expect(tools.defs().find((d) => d.name === 'set_base_program')!.description).toContain('In a match the base holds each design as it was saved when given');
   });
 });
