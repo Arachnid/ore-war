@@ -23,7 +23,7 @@
 import { Rng } from './rng';
 import { BIOMES, type Biome, type MapFile } from './types';
 import {
-  CHARS, LAND, MIDDLE, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, addForests, addGates, addGroves, addWoods, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
   type Ctx, type PlacedDeposit,
 } from './mapgen-core';
 
@@ -116,7 +116,12 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   };
   const start = spacing();
   const keep = () => spacing() <= Math.max(MAX_SPACING, start);
-  const gates = addGates(c, sites, deposits, keep);
+  const mode = process.env.MAPGEN_FORESTS ?? 'now';
+  let gates = 0;
+  if (mode === 'now') gates = addGates(c, sites, deposits, keep);
+  if (mode === 'belts' || mode === 'both') gates += addBelts(c, sites, deposits, keep, { belts: Number(process.env.BELTS ?? 5), maxLen: Number(process.env.MAXLEN ?? 11), gain: 6, detour: 0.6, halves: [2, 3, 4, 5] });
+  if (mode === 'groves' || mode === 'both') gates += addGroves(c, sites, deposits, keep);
+  if (mode === 'woods') gates += addWoods(c, sites, deposits, keep, Number(process.env.WOODS ?? 7));
   addForests(c, all, deposits, profile.forest, gates, forestBias, keep);
   if (!checkMap(c, all, deposits)) return null;
   // Generate and test: the finished ground must space the sites evenly on foot.
