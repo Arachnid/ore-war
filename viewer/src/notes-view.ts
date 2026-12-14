@@ -16,7 +16,7 @@ import { PAD } from './timeline-view';
 /** A notes file longer than this is not read: the most a file within the bounds could hold is far less. */
 const MAX_CHARS = 4_000_000;
 const FAULTS_SHOWN = 8;
-const HIGHLIGHT = 0xffd23f;
+const HIGHLIGHT = 0xffc107;
 /** Cells kept clear around what a chosen note points at when the view moves to it. */
 const MARGIN = 4;
 

@@ -32,6 +32,8 @@ export interface MatchSetup {
   /** Starting site of each faction. */
   sites: number[];
   rules?: Partial<Rules>; budgets?: Partial<Budgets>;
+  /** Tokens each agent may spend in the match (HARNESS.matchTokens); 0 for no budget. Not in a one-shot match. */
+  matchTokens?: number;
   /** Strings that must never reach the replay (API keys). */
   secrets?: string[];
   recordImages?: boolean;
@@ -118,6 +120,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const wakes = setup.factions.map(() => 0), skippedBy = setup.factions.map(() => 0), firstFailed = setup.factions.map(() => false);
   // When each faction is next woken: its own rhythm, set at the end of each of its turns (src/harness/wakes.ts).
   const schedules = sides.map((_s, i) => new WakeSchedule(i, match.rules.wakeInterval));
+  const tokenBudget = oneShot ? 0 : setup.matchTokens ?? HARNESS.matchTokens;
   while (!match.finished()) {
     const tick = match.state.tick;
     // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
@@ -126,7 +129,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     if (beat) stopped = (tick > 0 && setup.shouldStop?.()) || undefined;
     if (stopped) break;
     // One-shot: nobody is woken after tick 0.
-    const due = sides.filter((_s, i) => match.state.factions[i].alive && (oneShot ? tick === 0 : schedules[i].due(tick)));
+    // An agent whose budget is spent is woken no more: its side plays on by its programs.
+    const spent = (i: number) => tokenBudget > 0 && usage[i].input + usage[i].output >= tokenBudget;
+    const due = sides.filter((_s, i) => match.state.factions[i].alive && (oneShot ? tick === 0 : schedules[i].due(tick) && !spent(i)));
     if (due.length) {
       applied.length = 0;
       const reports = await Promise.all(due.map(async (side) => {
@@ -134,7 +139,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         side.tools.beginWake();
         side.tools.wakePlan = sched.plan;
         const woken = sched.reasons(tick);
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken } });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: usage[fi].input + usage[fi].output, total: tokenBudget } } : {}) });
         // Each match starts with the base program chosen in prep.
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
         let record: WakeRecord;

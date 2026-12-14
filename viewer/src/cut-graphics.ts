@@ -24,8 +24,8 @@ const STYLE = `
   #cut-quote .from { margin-top: 10px; font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
   #cut-quote .from b { color: var(--c); }
   #cut-callouts { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
-  #cut-callouts .call { position: absolute; transform: translate(-50%, calc(-100% - 26px)); background: rgba(14, 16, 19, 0.92); border: 1px solid #ffd23f; color: #fff; border-radius: 3px; padding: 3px 9px; font-size: 14px; font-weight: 600; white-space: nowrap; }
-  #cut-callouts .call::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 22px; margin-left: -1px; background: #ffd23f; }
+  #cut-callouts .call { position: absolute; transform: translate(-50%, calc(-100% - 26px)); background: rgba(14, 16, 19, 0.92); border: 1px solid #ffc107; color: #fff; border-radius: 3px; padding: 3px 9px; font-size: 14px; font-weight: 600; white-space: nowrap; }
+  #cut-callouts .call::after { content: ''; position: absolute; left: 50%; top: 100%; width: 2px; height: 22px; margin-left: -1px; background: #ffc107; }
   #cut-score[hidden], #cut-lower[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
   body.record #cut-score { top: 18px; }
 `;
