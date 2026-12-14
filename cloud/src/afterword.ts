@@ -6,6 +6,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { CommentaryRequest, CommentaryStatus } from '../../src/server/protocol';
 import { LIMITS } from '../../src/server/protocol';
 import type { Env } from './env';
+import { produce } from './studio';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
 
 /** How often the runner is asked how the commentary stands. */
@@ -136,6 +137,7 @@ export class CommentaryJob extends DurableObject<Env> {
     if (outcome === 'done') {
       await this.env.DB.prepare('UPDATE matches SET commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ? WHERE id = ?')
         .bind('done', spend, error, keys.notes, keys.shots, j.id).run();
+      if (keys.shots) await produce(this.env, j.id, keys.shots);
     } else {
       const b = j.before;
       await this.env.DB.prepare(`UPDATE matches SET

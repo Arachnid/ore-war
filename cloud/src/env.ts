@@ -7,6 +7,7 @@ import type { AccessVars } from './admin';
 import type { EndpointsEnv } from './endpoints';
 import type { LimitVars } from './limits';
 import type { MatchRoom } from './room';
+import type { Studio } from './studio';
 
 export { limitsOf, type Limits } from './limits';
 
@@ -18,6 +19,8 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   RUNNER: DurableObjectNamespace;
   /** Commentaries on finished matches, one object per match (afterword.ts). */
   JOBS: DurableObjectNamespace<CommentaryJob>;
+  /** Voicing a commentary's lines, one object per match (studio.ts). */
+  STUDIO: DurableObjectNamespace<Studio>;
   ASSETS?: Fetcher;
 
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */

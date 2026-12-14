@@ -30,6 +30,7 @@ const DEVBOX = {
 
 /** The real room, with the stand-in repositories and boxes in place of Artifacts and the box Containers. */
 export { CommentaryJob } from '../src/afterword';
+export { Studio } from '../src/studio';
 
 export class MatchRoom extends RealRoom {
   constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
