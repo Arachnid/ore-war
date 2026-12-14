@@ -612,11 +612,17 @@ describe("a side's code", () => {
       '': { commit, path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, { name: 'NOTES.md', path: 'NOTES.md', type: 'file' }] },
       bots: { commit, path: 'bots', entries: [{ name: 'miner.ts', path: 'bots/miner.ts', type: 'file' }] },
       'bots/miner.ts': 'export function tick(): void {\n  // <img src=x onerror="window.__xss=1">\n}\n',
+      'NOTES.md': '# Plan\nMine first.\n',
     };
     await page.goto(`${api.url}/m/${id}/code/0/${commit}`);
     await page.waitForSelector('#tree li');
     expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
     expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
+    expect(await page.locator('#top nav a').allInnerTexts()).toEqual(['Standings', 'Matches', 'How it works']);
+    // The top folder opens the notes under its list, rather than stopping at the names; a file's row stays a plain row.
+    await expect.poll(() => page.locator('#file').innerText()).toContain('Mine first.');
+    expect(await page.locator('#opened a').getAttribute('href')).toBe(`/m/${id}/code/0/${commit}/NOTES.md`);
+    expect(await page.locator('#tree li.file').evaluate((li) => getComputedStyle(li).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
     await page.locator('#tree a', { hasText: 'bots/' }).click();
     await page.waitForURL(/\/bots$/);
     await page.waitForSelector('#tree li');

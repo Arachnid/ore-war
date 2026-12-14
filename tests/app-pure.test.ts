@@ -5,6 +5,8 @@ import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
+import { defaultFile } from '../viewer/src/app/code';
+import type { CodeTree } from '../src/server/api';
 import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
 import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
@@ -747,5 +749,19 @@ describe('the match story in paragraphs', () => {
     for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
     expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
     expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
+  });
+});
+
+describe('the file the top of a repository opens', () => {
+  const tree = (...files: string[]): CodeTree => ({ commit: 'c', path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, ...files.map((f) => ({ name: f, path: f, type: 'file' as const }))] });
+  const manifest = JSON.stringify({ version: 1, base: 'Hub', designs: [{ name: 'Miner', kind: 'bot', source: 'bots/miner.ts' }, { name: 'Hub', kind: 'base', source: './base/hub.ts' }] });
+  const read = (text: string | null) => async (p: string) => (p === 'orewar.json' ? text : null);
+  it('prefers the notes, then a readme, then the base program, then orewar.json', async () => {
+    expect(await defaultFile(tree('orewar.json', 'README.md', 'NOTES.md'), read(manifest))).toBe('NOTES.md');
+    expect(await defaultFile(tree('orewar.json', 'README.md'), read(manifest))).toBe('README.md');
+    expect(await defaultFile(tree('orewar.json'), read(manifest))).toBe('base/hub.ts');
+    expect(await defaultFile(tree('orewar.json'), read(JSON.stringify({ base: null, designs: [] })))).toBe('orewar.json');
+    expect(await defaultFile(tree('orewar.json'), read('{not json'))).toBe('orewar.json');
+    expect(await defaultFile(tree('other.ts'), read(manifest))).toBeNull();
   });
 });
