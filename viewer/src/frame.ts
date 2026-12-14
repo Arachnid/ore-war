@@ -34,6 +34,8 @@ export type FrameMessage =
 const SMALL_SPEED = 4;
 /** Narrow or upright screens put the caption and the cut's controls under the map instead of over it. */
 const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
+/** A phone, upright or on its side: each drawer covers most of the map (frame.css), so one is open at a time. */
+const PHONE = '(max-width: 700px), (max-height: 500px)';
 /** Where the listener's choice of sound is kept (sound.ts keeps it under the same name). */
 const SOUND_KEY = 'orewar.sound';
 const SPEAKER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
@@ -93,6 +95,7 @@ export class Frame {
   private radioButton = el('button', { type: 'button', id: 'radio-toggle', title: 'Every word sent on the radio, newest first, with who really sent it', 'aria-pressed': 'false' }, 'Radio');
   private helpButton = el('button', { type: 'button', id: 'help-toggle', title: 'How to look around (and what the marks mean)', 'aria-label': 'Help', 'aria-pressed': 'false' }, '?');
   private stacked = window.matchMedia?.(STACKED) ?? null;
+  private phone = window.matchMedia?.(PHONE) ?? null;
   /** In a page of this origin that can shrink it again. */
   readonly embedded: boolean;
 
@@ -149,17 +152,36 @@ export class Frame {
       b.setAttribute('aria-pressed', String(on));
       b.classList.toggle('on', on);
     };
+    // On a phone the drawers (Feed, Radio, Agents, Notes) each cover the map: opening one closes the others, or the
+    // one just asked for would open out of sight under another.
+    const only = (keep: 'feed' | 'radio' | 'agents' | 'notes') => {
+      if (!this.phone?.matches) return;
+      if (keep !== 'feed') set(this.feedButton, 'show-feed', false);
+      if (keep !== 'radio') set(this.radioButton, 'show-radio', false);
+      if (keep !== 'agents' && ctl.agent.open) ctl.hideAgent();
+      if (keep !== 'notes' && ctl.notes.open) ctl.showNotes(false);
+    };
     // The feed and the radio share the bottom corner: opening one closes the other.
     const toggle = (b: HTMLButtonElement, cls: string, other?: [HTMLButtonElement, string]) => b.addEventListener('click', () => {
       const on = !document.body.classList.contains(cls);
       set(b, cls, on);
       if (on && other) set(other[0], other[1], false);
+      if (on) only(cls === 'show-feed' ? 'feed' : 'radio');
     });
     toggle(this.feedButton, 'show-feed', [this.radioButton, 'show-radio']);
     toggle(this.radioButton, 'show-radio', [this.feedButton, 'show-feed']);
+    // Notes open with their file (controller.useNotes); on a phone that would hide the map, so they wait to be asked for.
+    let was = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+    ctl.onChange(() => {
+      const before = was, now = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+      was = now; // before acting: what follows calls back here
+      if (now.file !== before.file && now.notes && this.phone?.matches) ctl.showNotes(false);
+      else if (now.notes && !before.notes) only('notes');
+      else if (now.agent && !before.agent) only('agents');
+    });
     toggle(this.helpButton, 'show-help');
     document.getElementById('agents-toggle')?.before(this.feedButton, this.radioButton);
-    document.getElementById('transport')?.append(this.helpButton);
+    (document.getElementById('drawer-toggles') ?? document.getElementById('transport'))?.append(this.helpButton);
     const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
     this.ctl.onChange(chosen);
     chosen();

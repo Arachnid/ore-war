@@ -60,10 +60,12 @@ export interface DebriefLine {
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
   error?: string; late?: boolean;
 }
-/** A new dev-box player's setup turn, before its first match (like prep): written just after the header. `commit`:
+/** A new dev-box player's setup turn, before its first match (like prep), or a returning player's update turn: written just after the header. `commit`:
  *  where its match branch stood afterwards, the commit the match was played from (the header's repo.commit). */
 export interface SetupLine {
   k: 'setup'; faction: number; transcript: unknown[];
+  /** An update turn rather than a setup turn: a returning player shown the release notes up to this version. */
+  update?: number;
   usage?: { calls: number; input: number; cacheRead: number; cacheWrite: number; output: number };
   error?: string; late?: boolean; commit?: string;
 }

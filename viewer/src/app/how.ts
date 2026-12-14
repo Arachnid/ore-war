@@ -5,6 +5,7 @@ import './app.css';
 import { HARNESS, RULES } from '../../../src/config';
 import { paint } from './highlight';
 import { partTiles } from './parts';
+import { exampleParts } from './rulebook';
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ''): HTMLElementTagNameMap[K] {
   const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e;
@@ -47,7 +48,13 @@ async function example(): Promise<void> {
     const { example: e } = (await res.json()) as { example: { name: string; about: string; parts: Record<string, number>; source: string } };
     document.getElementById('example-about')!.textContent = `The ${e.name}, one of the examples every model starts with: ${e.about.charAt(0).toLowerCase()}${e.about.slice(1)}`;
     document.getElementById('example-parts')!.textContent = `Parts: ${Object.entries(e.parts).filter(([, l]) => l > 0).map(([p, l]) => `${p} ${l}`).join(', ')}.`;
-    paint(document.getElementById('example-code')!, e.source.trim());
+    // The mining first; the radio signing and movement helpers the file opens with are folded away below it.
+    const parts = exampleParts(e.source);
+    paint(document.getElementById('example-code')!, [parts.head, parts.main].filter(Boolean).join('\n\n'));
+    for (const k of ['radio', 'helpers'] as const) {
+      if (parts[k]) paint(document.getElementById(`example-${k}`)!, parts[k]); else document.getElementById(`example-${k}-fold`)!.remove();
+    }
+    document.getElementById('example-more')!.hidden = !parts.radio && !parts.helpers;
   } catch { /* the page reads well without it */ }
 }
 

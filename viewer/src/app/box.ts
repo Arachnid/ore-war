@@ -1,7 +1,8 @@
 // A match's box score and each side's figures over time (base hit points, stores, bots, bot value), read from the replay.
 import type { ReplayModel } from '../model';
 
-export interface BoxRow { name: string; model: string; colour: number; baseHp: number; bots: number; built: number; lost: number; ore: number }
+/** `ore`: in the base's store at the end, or for a side whose base fell, when it fell (`fell`). */
+export interface BoxRow { name: string; model: string; colour: number; baseHp: number; bots: number; built: number; lost: number; ore: number; fell: boolean }
 
 /** The figures the chart can show, in the order it offers them. */
 export const STATS = [
@@ -27,7 +28,16 @@ export interface Box {
 /** The figures at the last frame, counts of bots built and lost over the match, and at most `samples` readings of each figure. */
 export function boxScore(model: ReplayModel, samples = 240): Box {
   const last = Math.max(model.length - 1, 0);
-  const rows: BoxRow[] = model.length ? model.standing(last).map((s) => ({ name: s.name, model: s.model, colour: s.colour, baseHp: s.baseHp, bots: s.bots, built: 0, lost: 0, ore: s.ore, })) : [];
+  const rows: BoxRow[] = model.length ? model.standing(last).map((s) => ({ name: s.name, model: s.model, colour: s.colour, baseHp: s.baseHp, bots: s.bots, built: 0, lost: 0, ore: s.ore, fell: !s.alive })) : [];
+  // A fallen base's store is gone with it, so the last frame says 0: its ore is what it held when it fell, the last
+  // frame it was on the map, as the commentator's facts give it.
+  rows.forEach((row, i) => {
+    if (!row.fell) return;
+    for (let f = last; f >= 0; f--) {
+      const base = model.frame(f).units.find((u) => u[1] && u[2] === i);
+      if (base) { row.ore = base[7]; return; }
+    }
+  });
   for (const e of model.events) {
     const row = rows[e.faction ?? -1];
     if (!row) continue;

@@ -215,9 +215,11 @@ export const HARNESS = {
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   lastSeenInReport: 20, // other factions' units out of sight listed in a report, at their last known place; the rest are counted
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
-  // the report warns when the base has held at least `ore` ore for `ticks` ticks running: a stockpile left at the end is
-  // worth nothing (match tk8adwqkppibw92b: Opus 5.5 lost with 1,400 ore in store, its factory capped by its program)
-  stockpile: { ore: 500, ticks: 300 },
+  // a linked bot that has not moved for this many ticks shows the tick it stopped in the report's unit table (match
+  // wpeicxwy4iqndl3j: raiders still running an old program sat on one cell for 2,259 ticks)
+  stillInReport: 100,
+  // most shooters listed in the report's table of shots that hit the side
+  hurtInReport: 10,
   idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
   stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
@@ -258,7 +260,11 @@ export const HARNESS = {
   // its own token budget, counted as the match's is (budgetTokens) and apart from it (Nick, 2026-12-14). Nick, 15:22:
   // debrief 300k tokens, setup 1M and at least 10 minutes, both with warnings when low (Gemini 4 Hydrogen spent its
   // 200k debrief mid-work and never merged; its setup ran out of time reading the help). 15 minutes is my choice.
-  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000 },
+  // A returning player behind on release notes (src/harness/releases.ts) gets an update turn before its match instead:
+  // lighter than a setup turn, since it only adapts what it has (Nick, 2026-12-14: "a lighter setup phase"). It never
+  // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
+  // debrief's tokens, a little less time, room for a practice run or two.
+  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
