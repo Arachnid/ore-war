@@ -376,6 +376,14 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .hl-keyword { color: #ffc107; }
 .hl-type { color: #7cc4f0; }
 .hl-call { color: #f6d6a8; }
+.fold > summary { cursor: pointer; font: 600 15px var(--mono); padding: 10px 0; border-top: 1px solid var(--edge); }
+.fold:last-of-type { border-bottom: 1px solid var(--edge); margin-bottom: 20px; }
+/* The rulebook's sections (rules.ts): a row of links, held at the top while reading on a wide screen. */
+.toc { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0 0 8px; padding: 10px 0; border-bottom: 1px solid var(--edge); font-size: 15px; font-weight: 500; }
+@media (min-width: 901px) {
+  .toc { position: sticky; top: 0; z-index: 1; background: var(--bg); }
+  .rulebook h2 { scroll-margin-top: 64px; }
+}
 .rulebook { max-width: 78ch; }
 .rulebook h2 { font-size: 26px; }
 .rulebook li { margin: 6px 0; }
