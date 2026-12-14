@@ -41,7 +41,7 @@ beforeEach(async () => {
 afterAll(async () => { await browser?.close(); await api?.close(); });
 
 const rowsOf = (list: string) => page.locator(`${list} article.match`);
-const openForm = async () => { await page.goto(`${api.url}/new`); await page.waitForSelector('#maps input[name="map"]'); };
+const openForm = async () => { await page.goto(`${api.url}/admin/new`); await page.waitForSelector('#maps input[name="map"]'); };
 const faction = (n: number) => page.locator('fieldset.faction').nth(n - 1);
 const summary = () => page.locator('#errors-list li').allInnerTexts();
 
@@ -347,48 +347,10 @@ describe('the admin fixtures desk', () => {
     expect(errors).toEqual([]);
   });
 
-  it('schedules a match from the form, and says what is wrong before asking the server', async () => {
+  it('sends the admin to New match to schedule one', async () => {
     await open();
-    await page.locator('#schedule').click();
-    expect(await page.locator('#f-when-error').innerText()).toBe('Say when it starts.');
-    expect(await page.evaluate(() => document.activeElement?.id)).toBe('f-when');
-    expect(api.fixturePosts).toEqual([]);
-    const when = new Date(at(3, 18)), pad = (n: number) => String(n).padStart(2, '0');
-    await page.locator('#f-when').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
-    await page.locator('#f-ticks').fill('abc');
-    await page.locator('#sides input').first().fill('opus');
-    await page.locator('#schedule').click();
-    expect(await page.locator('#f-when-error').isHidden()).toBe(true);
-    expect(await page.locator('#f-ticks-error').innerText()).toContain('A whole number from');
-    expect(await page.locator('#sides-error').innerText()).toContain('the provider first');
-    await page.locator('#f-ticks').fill('3000');
-    await page.locator('#sides input').first().fill('anthropic/claude-opus-5.5');
-    await page.locator('#add-side').click();
-    await page.locator('#add-side').click();
-    expect(await page.locator('#sides input').count()).toBe(4);
-    await page.locator('#sides .side').nth(2).locator('button').click();
-    expect(await page.locator('#sides input').count()).toBe(3);
-    await page.locator('#schedule').click();
-    expect(await page.locator('#sides-error').innerText()).toBe('This map has room for 2 sides.');
-    await page.locator('#sides .side').nth(2).locator('button').click();
-    await page.locator('#f-commentary').fill('anthropic/claude-sonnet-5.5');
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#add-state').innerText()).toContain('Scheduled for');
-    expect(api.fixturePosts).toEqual([{
-      runAt: when.getTime(),
-      match: { map: 'faultline', factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'scripted' }], rules: { tickCap: 3000 }, commentary: { model: 'anthropic/claude-sonnet-5.5' } },
-    }]);
-    expect(await page.locator('.day .fx').innerText()).toContain('claude-opus-5.5 v scripted');
-    // The server's own refusal is shown as it is.
-    api.createError = 'rules.tickCap: at most 2000';
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#add-state').innerText()).toBe('Not scheduled. rules.tickCap: at most 2000');
-    // A sign-in that runs out while the desk is open shuts it.
-    api.createError = null; api.adminRefusal = { status: 401, error: 'sign in through Cloudflare Access to use the admin interface' };
-    await page.locator('#schedule').click();
-    await expect.poll(() => page.locator('#gate').isVisible()).toBe(true);
-    expect(await page.locator('#desk').isHidden()).toBe(true);
-    expect(errors).toEqual([]);
+    expect(await page.locator('#desk a[href="/admin/new"]').innerText()).toBe('Schedule a match');
+    expect(await page.locator('#add').count()).toBe(0);
   });
 });
 
@@ -553,7 +515,8 @@ describe('gallery', () => {
     expect(await rowsOf('#matches').nth(2).locator('.place').allInnerTexts()).toEqual(['2nd=', '4th', '1st', '2nd=']);
     expect(await rowsOf('#matches').nth(2).locator('.model').allInnerTexts()).toEqual(['claude-opus-5-5', 'scripted', 'claude-sonnet-5-5', 'scripted']);
     expect(await page.locator('#state').isHidden()).toBe(true);
-    expect(await page.locator('#top a.primary').getAttribute('href')).toBe('/new');
+    // Starting a match is the admin's: the public pages do not offer it.
+    expect(await page.locator('#top a.primary').count()).toBe(0);
     await page.screenshot({ path: join(root, 'out/app-gallery-desktop.png'), fullPage: true });
   });
 
@@ -625,16 +588,13 @@ describe('gallery', () => {
     expect(await page.evaluate(() => (window as any).__xss)).toBeUndefined();
   });
 
-  it('has an empty state that leads to a new match', async () => {
+  it('has an empty state', async () => {
     api.matches = []; api.running = [];
     await page.goto(`${api.url}/matches`);
-    await page.waitForSelector('#state a');
-    expect(await page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
+    await expect.poll(() => page.locator('#state').innerText()).toMatch(/No matches have finished yet/);
     expect(await rowsOf('#matches').count()).toBe(0);
     expect(await page.locator('#more').isHidden()).toBe(true);
-    await page.locator('#state a').click();
-    await page.waitForURL(`${api.url}/new`);
-    expect(await page.locator('h1').innerText()).toBe('New match');
+    expect(await page.locator('#state a').count()).toBe(0);
   });
 
   it('has an error state that can be retried', async () => {
@@ -706,7 +666,7 @@ describe('new match form', () => {
     expect(await f.locator('[data-f="model"]').inputValue()).toBe('anthropic/claude-sonnet-5.5');
     // no model key or code is asked for anywhere: the site's gateway pays, and the admin is signed in by Cloudflare Access
     expect(await page.locator('input[type="password"]').count()).toBe(0);
-    expect(await page.locator('#key-note').innerText()).toMatch(/paid for from its credits/);
+    expect(await page.locator('#key-note').innerText()).toMatch(/paid from this site's AI Gateway credits/);
   });
 
   it('explains what is wrong, by field, and sends nothing', async () => {
@@ -789,7 +749,7 @@ describe('new match form', () => {
     // the stop token is kept for this tab, under the match's id
     expect(await page.evaluate((k) => sessionStorage.getItem(k), `orewar.stop.${id}`)).toBe(token);
 
-    expect(page.url()).toBe(`${api.url}/new`);
+    expect(page.url()).toBe(`${api.url}/admin/new`);
     await page.screenshot({ path: join(root, 'out/app-new-started.png'), fullPage: true });
 
     // the helper the watch page will use works with what was kept: the token stops the match
@@ -878,27 +838,17 @@ describe('new match form', () => {
     }]);
   });
 
-  it('sends a match that spends AI credits as the admin, and says to sign in when Access has not', async () => {
+  it('sends every match as the admin, and says to sign in when Access has not', async () => {
     await openForm();
-    // The form opens with a model faction: it is the admin's to start, and the form says so.
-    expect(await page.locator('#access-field').isVisible()).toBe(true);
-    expect(await page.locator('#access-hint').innerText()).toMatch(/only its admin can start one\. Sign in at the admin page first/);
-    expect(await page.locator('#access-hint a').getAttribute('href')).toBe('/admin');
+    expect(await page.locator('.tabs a[aria-current="page"]').innerText()).toBe('New match');
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.paths).toEqual(['/api/admin/matches']);
-
-    // Scripted factions only: nothing to pay for, so it goes to the open address.
+    // Scripted factions too: the page is the admin's.
     await openForm();
     await faction(1).locator('[data-f="adapter"]').selectOption('scripted');
-    expect(await page.locator('#access-field').isHidden()).toBe(true);
-    await page.locator('#commentary-on').check();
-    expect(await page.locator('#access-field').isVisible()).toBe(true);
-    await page.locator('#commentary-on').uncheck();
-    expect(await page.locator('#access-field').isHidden()).toBe(true);
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])');
-    expect(api.paths).toEqual(['/api/admin/matches', '/api/matches']);
+    expect(api.paths).toEqual(['/api/admin/matches', '/api/admin/matches']);
 
     // Not signed in: Access sends the request to its sign-in page, and the form says what to do.
     await openForm();
@@ -909,6 +859,31 @@ describe('new match form', () => {
       expect((await summary()).join(' ')).toMatch(/The match was not started\. Only the admin can do this\. Sign in at \/admin first/);
       expect(api.paths).toHaveLength(2);
     } finally { api.signedOut = false; }
+  });
+
+  it('schedules the match instead, at a time it checks first, and it joins the fixtures', async () => {
+    await openForm();
+    expect(await page.locator('#when-fields').isHidden()).toBe(true);
+    expect(await page.locator('#start').innerText()).toBe('Start the match');
+    await page.locator('#when-later').check();
+    expect(await page.locator('#start').innerText()).toBe('Schedule the match');
+    expect(await page.evaluate(() => document.activeElement?.id)).toBe('when-at');
+    await page.locator('#start').click();
+    expect(await page.locator('#when-at-error').innerText()).toBe('Say when it starts.');
+    expect(api.fixturePosts).toEqual([]);
+    const when = new Date(Date.now() + 2 * 86_400_000), pad = (n: number) => String(n).padStart(2, '0');
+    when.setHours(18, 0, 0, 0);
+    await page.locator('#when-at').fill(`${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())}T18:00`);
+    await page.locator('#start').click();
+    await page.waitForSelector('#scheduled:not([hidden])');
+    expect(await page.locator('#scheduled-text').innerText()).toMatch(/^It starts /);
+    expect(api.posts).toEqual([]);
+    expect(api.fixturePosts).toHaveLength(1);
+    expect(api.fixturePosts[0].runAt).toBe(when.getTime());
+    expect(api.fixturePosts[0].match).toMatchObject({ map: 'faultline', factions: [{ name: 'red', adapter: 'devbox' }, { name: 'blue', adapter: 'scripted' }] });
+    await page.locator('#scheduled a.primary').click();
+    await page.waitForSelector('#desk:not([hidden])');
+    expect(await page.locator('.day .fx').count()).toBe(1);
   });
 
   it('logs no errors in either page', () => { expect(errors).toEqual([]); });

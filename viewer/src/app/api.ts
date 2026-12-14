@@ -12,7 +12,7 @@ export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: (id: string): string => `/series?id=${encodeURIComponent(id)}`, gallery: '/matches', report: (id: string): string => `/match?id=${encodeURIComponent(id)}`, model: (name: string): string => `/models?name=${encodeURIComponent(name)}`, newMatch: '/admin/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }

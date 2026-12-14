@@ -20,7 +20,8 @@ describe('page addresses', () => {
     expect(at('/index.html')).toBe('/');
     expect(at('/matches')).toBe('/matches');
   });
-  it('sends the old endpoint editor to the models page', () => {
+  it('sends the old endpoint editor and setup page to their admin addresses', () => {
     expect(MOVED['/admin-endpoints']).toBe('/admin/models');
+    expect(MOVED['/new']).toBe('/admin/new');
   });
 });

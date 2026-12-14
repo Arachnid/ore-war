@@ -8,7 +8,7 @@
 export const MATCH_ID = /^[a-z0-9]{16}$/;
 const ADMIN_PAGE = /^[a-z]+\/?$/;
 /** Old page addresses, moved: answered with a redirect. */
-export const MOVED: Readonly<Record<string, string>> = { '/admin-endpoints': '/admin/models' };
+export const MOVED: Readonly<Record<string, string>> = { '/admin-endpoints': '/admin/models', '/new': '/admin/new' };
 
 /** The path to serve for a page request. `viewer` and `home` are where the viewer and the standings are served from. */
 export function pagePath(path: string, query: URLSearchParams, viewer: string, home: string): string {
