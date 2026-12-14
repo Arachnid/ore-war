@@ -37,7 +37,7 @@ describe('viewer', () => {
   it('shows the factions and starts at the first tick', async () => {
     expect(await page.locator('#factions .faction').count()).toBe(4);
     expect(await page.locator('#factions').innerText()).toMatch(/red[\s\S]*blue[\s\S]*amber[\s\S]*green/);
-    expect(await page.locator('#factions .faction .kills').first().innerText()).toMatch(/kills\s*0\s*destroyed\s*0 ore/);
+    expect(await page.locator('#factions .faction .kills').first().innerText()).toMatch(/^kills\s*0 · 0 ore$/);
     expect(await page.locator('#tick').innerText()).toMatch(/^0\s*\/\s*599$/);
   });
 
