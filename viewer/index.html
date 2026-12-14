@@ -67,10 +67,13 @@
   #tl-menu h3 { margin: 4px 0 2px; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--dim); font-weight: 600; }
   #tl-menu label { display: flex; align-items: center; gap: 6px; white-space: nowrap; cursor: pointer; }
   #tl-menu label i { display: inline-block; width: 9px; height: 9px; border: 1px solid #000; }
-  #tick { min-width: 104px; text-align: right; }
-  #speeds, #views { display: flex; gap: 3px; }
-  #views { padding-left: 8px; border-left: 1px solid var(--edge); }
-  #views button i { display: inline-block; width: 8px; height: 8px; margin-right: 5px; background: var(--c); border: 1px solid #000; }
+  #tick { min-width: 104px; text-align: right; white-space: nowrap; flex: none; }
+  /* Speed and view are one control each, and the panels' toggles one group, so the row fits beside the timeline. */
+  #transport select { background: #2a3038; color: inherit; font: inherit; border: 1px solid var(--edge-hi); border-radius: 3px; height: 28px; padding: 0 4px; cursor: pointer; }
+  #transport select:hover { background: #343c47; }
+  #view { max-width: 200px; border-left: 5px solid var(--c, var(--accent)); text-overflow: ellipsis; }
+  #view option, #speed option { background: #12151a; }
+  #drawer-toggles { display: flex; gap: 3px; }
   #viewnote { position: absolute; top: 8px; left: 8px; max-width: min(520px, 60%); background: rgba(14, 16, 19, 0.88); border: 1px solid var(--edge-hi); border-left: 5px solid var(--c); border-radius: 3px; padding: 4px 10px; font-size: 12px; color: var(--dim); pointer-events: none; }
   #viewnote b { color: var(--text); }
   #viewnote[hidden] { display: none; }
@@ -184,10 +187,10 @@
     <div id="timeline"><canvas id="marks" aria-label="Events: click a mark to go there"></canvas><div id="tl-head"></div><input id="scrub" type="range" min="0" max="0" value="0" step="1" aria-label="Tick"><div id="tl-tip" hidden></div></div>
     <div id="tl-wrap"><button id="tl-filter" title="Choose which events the timeline marks">Events</button><div id="tl-menu" hidden></div></div>
     <div id="tick" class="mono">0 / 0</div>
-    <div id="speeds" role="group" aria-label="Speed"></div>
-    <div id="views" role="group" aria-label="Whose view the map shows (v)"></div>
+    <select id="speed" aria-label="Speed" title="How fast the match plays"></select>
+    <select id="view" aria-label="Whose view the map shows" title="Whose view the map shows: everything, or what one side knew (v steps through them)"></select>
     <button id="fit" title="Show the whole map">Fit</button>
-    <button id="agents-toggle" title="What the agents saw, thought and did (a)">Agents</button>
+    <div id="drawer-toggles" role="group" aria-label="Panels"><button id="agents-toggle" title="What the agents saw, thought and did (a)">Agents</button></div>
   </div>
   <footer id="hud">
     <canvas id="minimap" width="176" height="178" aria-label="Minimap"></canvas>

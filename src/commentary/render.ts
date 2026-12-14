@@ -372,11 +372,12 @@ async function stepFrames(viewers: Viewer[], fps: number, total: number, margin:
     // The cut starts on the first drawn frame after the faction views it needs are ready.
     await Promise.race([broken, page.waitForFunction('window.__arena.director.director.playing || window.__cut.done', undefined, { timeout: 30_000, polling: 50 })]);
     const pass = (ms: number) => Promise.race([broken, page.evaluate((ms) => new Promise<boolean>((ok) => {
-      const w = window as unknown as { __cut: { done: boolean }; __arena: { director: { pass(ms: number): void } } };
+      const w = window as unknown as { __cut: { done: boolean }; __arena: { director: { pass(ms: number): void; settle(): Promise<boolean> } } };
       if (w.__cut.done) return ok(true);
       w.__arena.director.pass(ms);
-      // The next drawn frame shows it: the director applies its state before the scene draws.
-      requestAnimationFrame(() => ok(false));
+      // The next drawn frame shows it: the director applies its state before the scene draws. On a shot seen as a
+      // faction saw it, the frame waits for that faction's view of its own tick, and is drawn again with it.
+      requestAnimationFrame(() => { void w.__arena.director.settle().then((waited) => (waited ? requestAnimationFrame(() => ok(false)) : ok(false))); });
     }), ms)]);
     // To the frame before this part, then on by one frame as the video does: what is heard is noted between the two.
     if (from > 1) await pass((from - 1) * step);

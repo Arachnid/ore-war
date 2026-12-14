@@ -4,11 +4,12 @@
 // cells marked on the map. Which notes are loaded, chosen and shown is the controller's state; this acts only
 // through the controller. Everything in a notes file was written by a model and is untrusted: it goes on the
 // page as text (textContent and text nodes), never as HTML. It builds its own elements, so the page needs none.
+import { shortModel } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
 import { parseNotes, type Note, type NotesFile } from '../../src/commentary/notes';
+import { matchClock } from '../../src/replay/bot-names';
 import { ZOOM_MIN, type Controller } from './controller';
 import type { ReplayModel } from './model';
-import { matchClock } from './app/format';
 import './notes.css';
 import { CELL, type Scene } from './scene';
 import { frameOfTick, frameToX } from './timeline';
@@ -30,8 +31,21 @@ function h(tag: string, attrs: Record<string, string> = {}, ...kids: Kid[]): HTM
 }
 const css = (colour: number) => '#' + colour.toString(16).padStart(6, '0');
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
-// In match time, as the story and the clock say it: "0:30–1:10".
+/** When a note is about, in match time. */
 const span = (n: Note) => (n.endTick !== undefined && n.endTick > n.tick ? `${matchClock(n.tick)}–${matchClock(n.endTick)}` : matchClock(n.tick));
+
+/** An evidence line as spectators read it: ticks ("tick 302", "ticks 300-310", "ticks 452, 603", "t151") in match
+ *  time, and units ("raider #31147") by the name `nameOf` gives them (it is told the word before the id), or as
+ *  written when it gives none. The file keeps its ticks and ids; this is for the page only. */
+export function plainEvidence(line: string, nameOf: (id: number, word: string | undefined) => string | null): string {
+  const clock = (t: string) => matchClock(Number(t));
+  return line
+    .replace(/\bticks (\d+(?:(?:,\s*|,?\s+and\s+)\d+)+)/gi, (_m, list: string) => list.replace(/\d+/g, clock))
+    .replace(/\bticks? (\d+)\s*(-|–|to)\s*(\d+)\b/gi, (_m, a: string, sep: string, b: string) => `${clock(a)}${sep === 'to' ? ' to ' : '–'}${clock(b)}`)
+    .replace(/\bticks? (\d+)\b/gi, (_m, t: string) => clock(t))
+    .replace(/\bt(\d+)\b/g, (_m, t: string) => clock(t))
+    .replace(/(?:\b([A-Za-z][\w-]*) )?#(\d+)\b/g, (m, word: string | undefined, id: string) => nameOf(Number(id), word) ?? m);
+}
 
 /** What the map marks for the chosen notes, as data: for tests and scripts. */
 export interface Highlighted { notes: number[]; units: number[]; cells: { x: number; y: number }[] }
@@ -197,7 +211,8 @@ export class NotesView {
    *  since the units move and the line widths go with the zoom. */
   private draw(): void {
     const g = this.scene.over, chosen = this.ctl.notes.chosen; // the scene clears it before each frame
-    if (!chosen.length) { if (this.marked.notes.length) this.marked = { notes: [], units: [], cells: [] }; return; }
+    // The small viewer (frame.ts) has too little room for them: its caption says what the shot is about.
+    if (!chosen.length || document.body.classList.contains('layout-small')) { if (this.marked.notes.length) this.marked = { notes: [], units: [], cells: [] }; return; }
     const px = 1 / (CELL * this.ctl.state.camera.zoom), map = this.model.map; // one screen pixel, in cells
     const units = new Set<number>(), cells = new Map<string, { x: number; y: number }>();
     for (const id of chosen) {
@@ -263,7 +278,7 @@ export class NotesView {
   /** The panel's contents and the timeline's marks for a file: built once, when it is loaded. */
   private build(file: NotesFile | null): void {
     if (!file) { this.body.replaceChildren(); this.row.replaceChildren(); this.by.textContent = ''; return; }
-    this.by.textContent = `by ${file.author}`;
+    this.by.textContent = `by ${shortModel(file.author)}`;
     this.by.title = file.author;
     const fixed = this.warnings.length
       ? h('details', { class: 'fixed' }, h('summary', {}, `${this.warnings.length} thing${this.warnings.length === 1 ? '' : 's'} in the file ${this.warnings.length === 1 ? 'was' : 'were'} put right`), h('ul', {}, ...this.warnings.map((w) => h('li', {}, w))))
@@ -281,6 +296,18 @@ export class NotesView {
     }));
   }
 
+  /** A unit named in an evidence line, by its spectator name: "Fighter Kilo", "Claude Opus's base". The word written
+   *  before its id goes with it when it says no more (unit, bot, base or its design); null for an id the replay lacks. */
+  private unitName(id: number, word: string | undefined): string | null {
+    const k = this.model.known(id);
+    if (!k) return null;
+    const name = k.kind === 'base' ? `${this.model.factions[k.faction]?.name ?? 'unknown'}'s base` : this.model.names.get(id) ? this.model.botName(id) : null;
+    if (!name) return null;
+    const w = word?.toLowerCase(), design = k.design.toLowerCase();
+    const said = word && !/^(unit|bot|base)s?$/.test(w!) && w !== design && w !== `${design}s` ? `${word} ` : '';
+    return said + name;
+  }
+
   /** One note in the panel. Its head is a button that chooses it. */
   private entry(n: Note): HTMLElement {
     const head = h('button', { class: 'head', title: 'Go to this note' },
@@ -293,14 +320,14 @@ export class NotesView {
       return h('span', { class: 'faction-name', ...(known ? { style: `--c:${css(known.colour)}` } : {}) }, known && h('i'), known ? known.name : `faction ${f}`);
     });
     const units = (n.units ?? []).map((u) => {
-      const b = h('button', { 'data-unit': String(u), title: `Select this unit (#${u})` }, this.model.botName(u));
+      const b = h('button', { 'data-unit': String(u), title: `Select this unit (#${u})` }, this.unitName(u, undefined) ?? this.model.botName(u));
       b.addEventListener('click', () => this.ctl.select(u));
       return b;
     });
     const cells = n.cells?.length ? h('span', { class: 'cells' }, `at ${n.cells.map((c) => `${c.x},${c.y}`).join(' · ')}`) : null;
     return h('li', { class: 'note', 'data-note': String(n.id), 'data-kind': n.kind },
       head, h('div', { class: 'text' }, n.text),
-      n.evidence?.length ? h('ul', { class: 'evidence', title: 'What this note rests on' }, ...n.evidence.map((e) => h('li', {}, e))) : null,
+      n.evidence?.length ? h('ul', { class: 'evidence', title: 'What this note rests on' }, ...n.evidence.map((e) => h('li', { title: e }, plainEvidence(e, (id, word) => this.unitName(id, word))))) : null,
       factions.length || units.length || cells ? h('div', { class: 'about' }, ...factions, ...units, cells) : null);
   }
 }

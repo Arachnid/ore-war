@@ -35,12 +35,13 @@ beforeAll(async () => {
     notes: [
       { id: 1, tick: 100, endTick: 200, kind: 'economy', title: 'The opening', text: 'Everyone builds and digs.', factions: [0, 1], confidence: 'inferred' },
       { id: 2, tick: 300, kind: 'tactic', title: 'One to watch', text: 'This bot is where the note says it is.', units: [bot.id], cells: [{ x: bot.x + 1, y: bot.y }, { x: bot.x + 2, y: bot.y }],
-        evidence: [`tick 300: unit ${bot.id} at ${bot.x}, ${bot.y}`, 'a second thing it rests on'], confidence: 'seen' },
+        evidence: [`tick 300: unit #${bot.id} at ${bot.x}, ${bot.y}`, `ticks 100-200: #${bot.id} and #999999 (t450)`, 'a second thing it rests on'], confidence: 'seen' },
       { id: 3, tick: 450, endTick: 460, kind: 'combat', title: 'Two at once', text: 'A note about two units.', units: [other.id, 999_999], confidence: 'guess' },
       { id: 4, tick: 500, kind: 'other', title: HOSTILE_TITLE, text: HOSTILE_TEXT, evidence: [HOSTILE_TITLE] },
     ],
   };
   served['good.json'] = JSON.stringify(good);
+  served['opus.json'] = JSON.stringify({ ...good, author: 'anthropic/claude-opus-5.5' });
   served['hostile.json'] = JSON.stringify({ ...good, author: HOSTILE_TITLE, summary: HOSTILE_TEXT });
   served['wrong.json'] = JSON.stringify({ ...good, replay: 'ab'.repeat(32) });
   served['broken.json'] = JSON.stringify({ ...good, version: 3, notes: [{ ...good.notes[0], kind: HOSTILE_TITLE }, { ...good.notes[1], title: 't'.repeat(81) }] });
@@ -116,12 +117,15 @@ describe('viewer: notes', () => {
     expect(await panel.locator('.summary').innerText()).toBe(good.summary);
     expect(await panel.locator('.note').count()).toBe(4);
     const second = panel.locator('.note[data-note="2"]');
-    expect(await second.locator('.t').innerText()).toBe('0:30');
+    expect(await second.locator('.t').innerText()).toBe('0:30'); // match time, not ticks
     expect(await second.locator('.kind').innerText()).toBe('tactic');
     expect(await second.locator('.confidence').innerText()).toBe('seen');
     expect(await second.locator('.title').innerText()).toBe('One to watch');
     expect(await second.locator('.text').innerText()).toBe('This bot is where the note says it is.');
-    expect(await second.locator('.evidence li').allInnerTexts()).toEqual(good.notes[1].evidence);
+    // Evidence in match time and by spectator names; the line as written in its tooltip, and the file untouched.
+    const name = await arena<string>(`a.model.botName(${bot.id})`);
+    expect(await second.locator('.evidence li').allInnerTexts()).toEqual([`0:30: ${name} at ${bot.x}, ${bot.y}`, `0:10–0:20: ${name} and #999999 (0:45)`, 'a second thing it rests on']);
+    expect(await second.locator('.evidence li').first().getAttribute('title')).toBe(good.notes[1].evidence![0]);
     // The unit by its spectator name, its id in the tooltip.
     expect(await second.locator(`[data-unit="${bot.id}"]`).innerText()).toMatch(/^(Miner|Fighter|Tug|Scout) [A-Z]/);
     expect(await second.locator(`[data-unit="${bot.id}"]`).getAttribute('title')).toContain(`#${bot.id}`);
@@ -279,6 +283,17 @@ describe('viewer: notes', () => {
     expect(await page.locator('#notes .note[data-note="2"] .now').isHidden()).toBe(true);
   });
 
+  it('in the small viewer, marks no rings on the map for a chosen note', async () => {
+    await open('good.json', '&frame=small');
+    await arena('a.notes.choose(2)');
+    await frame();
+    expect(await arena('a.notes.highlighted()')).toEqual({ notes: [], units: [], cells: [] });
+    await open('good.json'); // full screen: as before
+    await arena('a.notes.choose(2)');
+    await frame();
+    expect(await arena('a.notes.highlighted().notes')).toEqual([2]);
+  });
+
   it('refuses notes written for another replay, and says so', async () => {
     await open('wrong.json');
     expect(await arena('a.notes.status')).toBe('refused');
@@ -356,6 +371,11 @@ describe('viewer: notes', () => {
     expect(await page.locator('#timeline').evaluate((el) => el.classList.contains('with-notes'))).toBe(false);
   });
 
+  it('names a model author by its label', async () => {
+    await open('opus.json');
+    expect(await page.locator('#notes .by').innerText()).toBe('by Claude Opus 5.5');
+  });
+
   it('shows HTML in a note as the text it is, and runs none of it', async () => {
     await open('hostile.json');
     expect(await arena('a.notes.status')).toBe('loaded');
@@ -375,6 +395,40 @@ describe('viewer: notes', () => {
     expect(await page.locator('#notes img, #notes script, #notes b, #note-marks img, #notes-msg img, #notes [onmouseover], #notes [onerror]').count()).toBe(0);
     expect(await page.locator('img[src="x"]').count()).toBe(0);
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+  });
+
+  it('on a phone, opens with the notes closed and the map in view, and keeps one drawer open at a time', async () => {
+    for (const viewport of [{ width: 390, height: 664 }, { width: 750, height: 342 }]) { // an iPhone 13's stage, upright and on its side
+      await page.setViewportSize(viewport);
+      await open('good.json', '&t=300');
+      expect(await arena('a.notes.status')).toBe('loaded');
+      await frame();
+      expect(await page.locator('#notes').isHidden(), `${viewport.width}`).toBe(true);
+      expect(await arena('a.controller.notes.open')).toBe(false);
+      const notesButton = page.locator('#notes-toggle'), feed = page.locator('#feed-toggle'), radio = page.locator('#radio-toggle');
+      await notesButton.click();
+      await page.locator('#notes').waitFor({ state: 'visible' });
+      await feed.click();
+      await page.locator('#notes').waitFor({ state: 'hidden' });
+      expect(await page.locator('#feed').isVisible()).toBe(true);
+      await page.locator('#agents-toggle').click();
+      await page.locator('#agents').waitFor({ state: 'visible' });
+      await page.locator('#feed').waitFor({ state: 'hidden' });
+      expect(await feed.getAttribute('aria-pressed')).toBe('false');
+      await notesButton.click();
+      await page.locator('#notes').waitFor({ state: 'visible' });
+      expect(await arena('a.controller.agent.open')).toBe(false);
+      await radio.click();
+      await page.locator('#radio').waitFor({ state: 'visible' });
+      expect(await arena('a.controller.notes.open')).toBe(false);
+    }
+    // On a wider screen the notes open with their file, beside the feed, as before.
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await open('good.json');
+    expect(await page.locator('#notes').isVisible()).toBe(true);
+    await page.locator('#feed-toggle').click();
+    await page.locator('#feed').waitFor({ state: 'visible' });
+    expect(await page.locator('#notes').isVisible()).toBe(true);
   });
 
   it('logged no errors', () => { expect(errors).toEqual([]); });

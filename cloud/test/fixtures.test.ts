@@ -221,7 +221,7 @@ describe('one match at a time per model', () => {
     const [status, error] = await refusal(await call('POST', '/api/admin/fixtures', { runAt: now + 3_600_000 + span - 60_000, match: matchBody() }));
     expect(status).toBe(409);
     expect(error).toContain(`anthropic/claude-test has a match scheduled at ${new Date(now + 3_600_000).toISOString().slice(0, 16).replace('T', ' ')} UTC (fixture ${first.id})`);
-    expect(error).toContain('with the setup turn and debrief');
+    expect(error).toContain('with a setup or update turn and debrief');
     // Before it, overlapping its start, is refused too.
     expect((await call('POST', '/api/admin/fixtures', { runAt: now + 3_600_000 - span + 60_000, match: matchBody() })).status).toBe(409);
     // Clear of its window on either side, another model, or scripted factions: all fine.
@@ -239,7 +239,7 @@ describe('one match at a time per model', () => {
     const live = await create();
     const [status, error] = await refusal(await post('/api/admin/matches', matchBody({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'devbox', model: 'anthropic/claude-test' }] })));
     expect(status).toBe(409);
-    expect(error).toMatch(new RegExp(`^anthropic/claude-test is playing match ${live.id} \\(started .+ UTC\\), which may hold its dev box until .+ UTC with the setup turn and debrief; one model plays one match at a time$`));
+    expect(error).toMatch(new RegExp(`^anthropic/claude-test is playing match ${live.id} \\(started .+ UTC\\), which may hold its dev box until .+ UTC with a setup or update turn and debrief; one model plays one match at a time$`));
     expect((await call('POST', '/api/admin/fixtures', { runAt: now + 60_000, match: matchBody() })).status).toBe(409);
     await schedule(now + span + 60_000, matchBody()); // after the latest it could end
     await play(live.id);

@@ -5,6 +5,9 @@ import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
 import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
+import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
+import { defaultFile } from '../viewer/src/app/code';
+import type { CodeTree } from '../src/server/api';
 import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
 import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
@@ -12,7 +15,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -22,7 +25,7 @@ import { highlight, highlightLines, highlightable } from '../viewer/src/app/high
 import { ICONS, SAMPLE_BOTS } from '../viewer/src/app/icon-looks';
 import { iconFiles, trim } from '../viewer/vite.config';
 import { repairLook } from '../src/look/repair';
-import { blocks } from '../viewer/src/app/rulebook';
+import { blocks, exampleParts, slug } from '../viewer/src/app/rulebook';
 import { gameRules } from '../src/harness/prompt';
 import { PART_NAMES, RULES } from '../src/config';
 import { learnModelNames, modelLabel, plainSideName, sideNames, tidyModelId } from '../viewer/src/app/names';
@@ -41,6 +44,12 @@ describe('place labels', () => {
     expect(placeLabels([0, 1])).toEqual(['1st', '2nd']);
     expect(placeLabels([0, 0])).toEqual(['1st=', '1st=']);
     expect(placeLabels([1, 3, 0, 1])).toEqual(['2nd=', '4th', '1st', '2nd=']);
+  });
+  it('shows equal ratings in the standings as a shared place, and the next place after them', () => {
+    expect(standingPlaces([1200, 1138, 1100])).toEqual(['1', '2', '3']);
+    expect(standingPlaces([1138, 1138, 1138, 1020])).toEqual(['=1', '=1', '=1', '4']);
+    expect(standingPlaces([1300, 1138, 1138])).toEqual(['1', '=2', '=2']);
+    expect(standingPlaces([])).toEqual([]);
   });
   it('is empty for a faction with no place', () => {
     expect(placeLabels([undefined, null, -1, 1.5])).toEqual(['', '', '', '']);
@@ -63,7 +72,7 @@ describe('gallery figures', () => {
   });
   it('prints what a model spends per match', () => {
     expect([tokensText(950), tokensText(12_400), tokensText(1_430_000)]).toEqual(['950', '12k', '1.4M']);
-    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ work: '48 model calls · 2.1M in · 18k out', cost: '$1.23' });
+    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ calls: '48', tokens: '2.1M in · 18k out', cost: '$1.23' });
     // Only the matches whose cost is known count for the cost.
     expect(spendPerMatch({ matches: 3, calls: 3, input: 3, output: 3, usd: 2, priced: 1 })!.cost).toBe('$2.00');
     expect(spendPerMatch({ matches: 2, calls: 2, input: 2, output: 2, usd: 0, priced: 0 })!.cost).toBe('–');
@@ -398,9 +407,9 @@ describe('the box score', () => {
   let box: Box;
   it('reads the last frame and counts bots built and lost, not bases', () => {
     box = boxScore(model(frames));
-    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore }) => ({ name, baseHp, bots, built, lost, ore }))).toEqual([
-      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30 },
-      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 0 },
+    expect(box.rows.map(({ name, baseHp, bots, built, lost, ore, fell }) => ({ name, baseHp, bots, built, lost, ore, fell }))).toEqual([
+      { name: 'red', baseHp: 400, bots: 2, built: 2, lost: 0, ore: 30, fell: false },
+      { name: 'blue', baseHp: 0, bots: 0, built: 1, lost: 2, ore: 12, fell: true }, // its store when its base fell, not the 0 left after
     ]);
     expect(box.baseMax).toBe(400);
     expect(box.ticks).toEqual([0, 10, 20, 30, 40, 50, 60, 70, 80, 90]);
@@ -745,5 +754,65 @@ describe('the match story in paragraphs', () => {
     for (const p of parts) expect(p).toMatch(/^Sentence \d+ .*\.$/);
     expect(storyParagraphs('No full stop at all ' + 'x'.repeat(600))).toHaveLength(1);
     expect(storyParagraphs('He said "go!" Then "stop." And so on, ' + 'y'.repeat(560) + '.', 300).join(' ')).toContain('He said "go!" Then "stop."');
+  });
+});
+
+describe('the model pulldowns', () => {
+  const known = ['anthropic/claude-opus-5.5', 'anthropic/claude-haiku-5.5', 'openai/gpt-6-luna', 'deepseek-ai/deepseek-v4.1-flash-1017', 'minimax/m4', 'lab/x'];
+  const prices = { 'anthropic/claude-opus-5.5': { input: 4, output: 20 }, 'anthropic/claude-haiku-5.5': { input: 0.1, output: 0.5 }, 'deepseek-ai/deepseek-v4.1-flash-1017': { input: 0.3, output: 1.2 }, 'minimax/m4': { input: 0.8, output: 3.1 }, 'openai/gpt-6-luna': { input: 0.05, output: 0.4 } };
+  const players = [{ model: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5', tier: 'frontier' }, { model: 'anthropic/claude-haiku-5.5', label: 'Claude Haiku 5.5', tier: 'cheap' }].map((p) => ({ ...p, repo: p.model, vendor: 'v', enabled: true, note: null, description: null, created: 1 })) as Player[];
+  it("puts the test rotation first for a commentator, each model with its list price", () => {
+    const g = modelGroups(players, known, null, { commentator: true, prices });
+    expect(g.map((x) => x.label)).toEqual(['Cheap (test rotation)', 'Frontier', 'Other catalogue models']);
+    expect(g[0].options.map((o) => o.value)).toEqual([...TEST_ROTATION]);
+    expect(g[0].options[0].label).toBe('Claude Haiku 5.5 (anthropic/claude-haiku-5.5) · $0.10 in, $0.50 out per million tokens');
+    expect(g[0].options[1].label).toBe('openai/gpt-6-luna · $0.05 in, $0.40 out per million tokens');
+    expect(g[2].options.map((o) => o.label)).toEqual(['lab/x']); // no price, no hint; no model twice
+    // Before the players come, and for a faction: as before, no rotation group and no prices.
+    expect(modelGroups(null, known, null, { commentator: true, prices }).map((x) => x.label)).toEqual(['Cheap (test rotation)', 'Catalogue']);
+    expect(modelGroups(players, known, null, { prices }).map((x) => x.label)).toEqual(['Frontier', 'Cheap']);
+    expect(modelGroups(players, known, null, { prices })[0].options[0].label).toBe('Claude Opus 5.5 (anthropic/claude-opus-5.5)');
+  });
+  it('makes a faction name of a model label', () => {
+    expect(nameFromLabel('Claude Opus 5.5', 24)).toBe('Claude Opus 5 5');
+    expect(nameFromLabel('Llama 4 (lab)', 24)).toBe('Llama 4 lab');
+    expect(nameFromLabel('A very long model label indeed, really', 24)).toBe('A very long model label');
+    expect(nameFromLabel(undefined, 24)).toBeNull();
+    expect(nameFromLabel('...', 24)).toBeNull();
+  });
+});
+
+describe('the rulebook\'s anchors and the example\'s parts', () => {
+  it('makes an anchor of a heading', () => {
+    expect(slug('Reaching a bot in the field, and losing one')).toBe('reaching-a-bot-in-the-field-and-losing-one');
+    expect(slug('Sight and contact')).toBe('sight-and-contact');
+    expect(slug('!!')).toBe('section');
+  });
+  it('puts the program first and the radio and other helpers aside, losing no line', () => {
+    const src = [
+      '// Miner: mines.', '', '// Signing.', 'const KEY: u32 = 1;', 'function sign(p: u32): i32 {', '  return p as i32;', '}',
+      'let lastX = 0;', '// A step.', 'function go(x: i32): void {', '  move(x);', '}', 'const CALL = 12;', '', 'export function tick(): void {', '  go(sign(CALL));', '}', '',
+    ].join('\n');
+    const p = exampleParts(src);
+    expect(p.head).toBe('// Miner: mines.');
+    expect(p.radio).toBe('// Signing.\nconst KEY: u32 = 1;\nfunction sign(p: u32): i32 {\n  return p as i32;\n}');
+    expect(p.helpers).toBe('let lastX = 0;\n// A step.\nfunction go(x: i32): void {\n  move(x);\n}');
+    expect(p.main).toBe('const CALL = 12;\n\nexport function tick(): void {\n  go(sign(CALL));\n}');
+    // No exported program to put first: all of it is shown as it is.
+    expect(exampleParts('function a() {}\n')).toEqual({ head: '', main: 'function a() {}', radio: '', helpers: '' });
+  });
+});
+
+describe('the file the top of a repository opens', () => {
+  const tree = (...files: string[]): CodeTree => ({ commit: 'c', path: '', entries: [{ name: 'bots', path: 'bots', type: 'folder' }, ...files.map((f) => ({ name: f, path: f, type: 'file' as const }))] });
+  const manifest = JSON.stringify({ version: 1, base: 'Hub', designs: [{ name: 'Miner', kind: 'bot', source: 'bots/miner.ts' }, { name: 'Hub', kind: 'base', source: './base/hub.ts' }] });
+  const read = (text: string | null) => async (p: string) => (p === 'orewar.json' ? text : null);
+  it('prefers the notes, then a readme, then the base program, then orewar.json', async () => {
+    expect(await defaultFile(tree('orewar.json', 'README.md', 'NOTES.md'), read(manifest))).toBe('NOTES.md');
+    expect(await defaultFile(tree('orewar.json', 'README.md'), read(manifest))).toBe('README.md');
+    expect(await defaultFile(tree('orewar.json'), read(manifest))).toBe('base/hub.ts');
+    expect(await defaultFile(tree('orewar.json'), read(JSON.stringify({ base: null, designs: [] })))).toBe('orewar.json');
+    expect(await defaultFile(tree('orewar.json'), read('{not json'))).toBe('orewar.json');
+    expect(await defaultFile(tree('other.ts'), read(manifest))).toBeNull();
   });
 });

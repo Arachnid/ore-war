@@ -3,15 +3,15 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, h } from './dom';
-import { autoplayOf, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
+import { autoplayOf, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
 
-function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
+function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   return h('tr', {},
-    h('td', { class: 'pos' }, String(i + 1)),
+    h('td', { class: 'pos' }, place),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, modelName(String(m.model), players))),
     h('td', { class: 'num rating', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
@@ -20,10 +20,10 @@ function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement 
 }
 
 /** A model with no rated series yet: its tentative place and line. The uncertainty is on its page (and on hover). */
-function unrankedRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
+function unrankedRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   const model = String(m.model);
   return h('tr', {},
-    h('td', { class: 'pos' }, String(i + 1)),
+    h('td', { class: 'pos' }, place),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players))),
     h('td', { class: 'num rating tentative', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
@@ -68,7 +68,9 @@ async function standings(): Promise<void> {
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
     const [page, players] = await Promise.all([listRatings(), publicPlayers().catch((): Player[] => [])]);
-    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, i, players)));
+    // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
+    const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
+    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players)));
     const rated = page.models.length > 0, tentative = page.unranked.length > 0;
     table.hidden = note.hidden = !rated;
     // While nothing is rated, the tentative table is the standings: no empty box above it.
@@ -77,7 +79,7 @@ async function standings(): Promise<void> {
     $('unranked-title').textContent = rated ? 'Unranked' : 'Provisional standings';
     const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
     const idle = players.filter((p) => !listed.has(p.model)).map((p) => p.model);
-    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, i, players)));
+    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, waits[i], players)));
     $('unranked-table').hidden = $('unranked-note').hidden = !tentative;
     $('idle').hidden = idle.length === 0;
     $('idle-names').replaceChildren(...idleLine(idle, players));
@@ -183,14 +185,17 @@ function feature(m: MatchInfo | null): void {
   const box = $('motd'), stage = $('motd-stage');
   box.hidden = !m;
   if (!m) { stopPlaying(); return; }
-  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl, !!m.commentary.voiceUrl) : null;
-  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
-  $<HTMLAnchorElement>('motd-watch').href = href;
-  link.href = pic.href = ROUTES.report(String(m.id));
+  // The site's two words for watching: Highlights (the commentary's cut) and Full match (the timeline). The match's
+  // page plays the cut when there is one; at a moment (`?t=`) it opens on the timeline.
+  const href = ROUTES.report(String(m.id)), cut = !!m.commentary?.shotsUrl;
+  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), watch = $<HTMLAnchorElement>('motd-watch'), full = $<HTMLAnchorElement>('motd-full');
+  watch.href = href;
+  watch.textContent = cut ? 'Highlights' : 'Full match';
+  link.href = pic.href = href;
   link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
   $('motd-detail').textContent = resultDetail(m);
-  cutLink.hidden = !cut;
-  if (cut) cutLink.href = cut;
+  full.hidden = !cut;
+  full.href = `${href}?t=0`;
   if (autoplay(m)) stage.hidden = false;
   still(m, pic, stage);
 }
