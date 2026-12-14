@@ -151,7 +151,7 @@ export class Frame {
     toggle(this.helpButton, 'show-help');
     document.getElementById('agents-toggle')?.before(this.feedButton);
     document.getElementById('transport')?.append(this.helpButton);
-    const chosen = () => document.body.classList.toggle('chosen', this.ctl.state.selected !== null);
+    const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
     this.ctl.onChange(chosen);
     chosen();
 
@@ -164,7 +164,7 @@ export class Frame {
       else if (m.oreWar === 'goto') { this.setMode('timeline', true); this.ctl.pause(); this.ctl.goTo(m.tick); }
     });
     window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null) this.post({ oreWar: 'shrink' });
+      if (e.key === 'Escape' && this.embedded && this.layout === 'full' && this.ctl.state.selected === null && this.ctl.state.deposit === null) this.post({ oreWar: 'shrink' });
     });
     this.stacked?.addEventListener?.('change', () => this.place());
     // Whether the sound was held back as the press began: the voices take any press to unlock themselves (cut-voice.ts),
