@@ -71,8 +71,12 @@ describe('viewer: a cut\'s graphics', () => {
     // The scoreboard: one side a faction, with the numbers of the tick on screen.
     const tick = await arena<number>('d.director.state.tick');
     const standing = await arena<{ name: string; baseHp: number; ore: number; crystal: number; bots: number; kills: number; destroyed: number; taken: number }[]>(`a.model.standing(${tick})`);
-    const sides = await page.$$eval('#cut-score .side', (els) => els.map((e) => ({ name: e.querySelector('.name')!.textContent, stats: e.querySelector('.stats')!.textContent })));
-    expect(sides).toEqual(standing.map((f) => ({ name: f.name, stats: `base ${f.baseHp}ore ${f.ore}crystal ${f.crystal}bots ${f.bots}kills ${f.kills}destroyed ${f.destroyed}${f.taken ? `taken ${f.taken}` : ''}` })));
+    // Each stat an icon and its number, labelled; the base's health is the bar alone.
+    const sides = await page.$$eval('#cut-score .side', (els) => els.map((e) => ({ name: e.querySelector('.name')!.textContent, stats: [...e.querySelectorAll('.stats .stat')].map((s) => s.getAttribute('aria-label')), icons: e.querySelectorAll('.stats svg').length })));
+    expect(sides).toEqual(standing.map((f) => {
+      const stats = [`ore ${f.ore}`, `crystal ${f.crystal}`, `bots ${f.bots}`, `kills ${f.kills}`, `ore value destroyed ${f.destroyed}`, ...(f.taken ? [`bots taken over ${f.taken}`] : [])];
+      return { name: f.name, stats, icons: stats.length };
+    }));
     expect(await page.locator('#cut-score').isVisible()).toBe(true);
 
     // The faction card and the quote card: blue's name, model and colour; the quote as text.

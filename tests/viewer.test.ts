@@ -38,7 +38,10 @@ describe('viewer', () => {
   it('shows the factions and starts at the first tick', async () => {
     expect(await page.locator('#factions .faction').count()).toBe(4);
     expect(await page.locator('#factions').innerText()).toMatch(/red[\s\S]*blue[\s\S]*amber[\s\S]*green/);
-    expect(await page.locator('#factions .faction .kills').first().innerText()).toMatch(/^kills\s*0 · 0 ore$/);
+    // Stats are icons with numbers, each saying what it is.
+    expect(await page.locator('#factions .faction .kills .stat').first().getAttribute('aria-label')).toBe('kills 0');
+    expect(await page.locator('#factions .faction').first().locator('.stats .stat').evaluateAll((els) => els.map((e) => e.getAttribute('data-stat')))).toEqual(['ore', 'crystal', 'bots']);
+    expect(await page.locator('#factions .faction .stat svg').count()).toBeGreaterThan(0);
     expect(await page.locator('#factions .faction .model').count()).toBe(0); // no model ids beside the names
     expect(await page.locator('#tick').innerText()).toMatch(/^0\s*\/\s*599$/);
   });

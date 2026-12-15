@@ -157,14 +157,14 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
 @media (max-width: 700px), (max-height: 500px) {
   body.drawers #top { left: 4px; right: 4px; top: 4px; transform: none; width: auto; max-width: none; flex-direction: column; align-items: stretch; pointer-events: none; }
   body.drawers #top #factions { justify-content: space-between; align-items: flex-start; gap: 4px 8px; }
-  body.drawers #top .faction { pointer-events: auto; position: relative; flex: 0 1 auto; min-width: 0; max-width: calc(50% - 4px); padding: 3px 7px 4px; border-left-width: 4px; }
+  body.drawers #top .faction { pointer-events: auto; position: relative; flex: 1 1 40%; min-width: 0; max-width: calc(50% - 4px); padding: 3px 7px 4px; border-left-width: 4px; }
   body.drawers .faction .row { gap: 6px; }
   body.drawers .faction .name { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   body.drawers .faction .model, body.drawers .faction .kills, body.drawers .faction .stats { display: none; }
-  body.drawers .faction .brief { display: inline; flex-shrink: 0; color: var(--dim); font-size: 11.5px; }
+  body.drawers .faction .brief { display: inline-flex; margin-left: auto; flex-shrink: 0; color: var(--dim); font-size: 11.5px; }
   body.drawers .faction .brief b { color: var(--text); font-weight: 600; }
   body.drawers .faction .place { margin-left: 0; }
-  body.drawers .faction .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; margin: 0; border-radius: 0; }
+  body.drawers .faction .bar { position: absolute; left: 0; right: 0; bottom: 0; height: 3px; margin: 0; border-radius: 0; }
   body.drawers #minimap { display: none; }
   body.drawers #top #banner { align-self: center; max-width: 100%; margin-top: 4px; padding: 3px 10px; font-size: 12px; white-space: normal; text-align: center; }
   body #cut-score { left: 6px !important; right: 6px; top: 6px !important; transform: none !important; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 4px 8px; }
@@ -172,7 +172,9 @@ body.drawers #timeline { order: -1; flex: 1 1 100%; }
   body #cut-score .name { font-size: 13px; min-width: 0; max-width: none; }
   body #cut-score .hp { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; margin: 0; border-radius: 0; }
   body #cut-score .stats { flex-wrap: nowrap; flex-shrink: 0; gap: 0 6px; font-size: 11.5px; max-width: none; }
-  body #cut-score .stats > :not(:nth-child(1)):not(:nth-child(4)) { display: none; }
+  body #cut-score .stats > .stat:not([data-stat="bots"]):not([data-stat="kills"]) { display: none; }
+  body #cut-score .side { flex: 1 1 40%; justify-content: space-between; } /* two to a row, one in each corner */
+  body #cut-score .hp { height: 3px; }
   /* Under the one-line scoreboard. */
   body #cut-eyes { top: 36px; padding: 2px 10px 3px; border-top-width: 3px; max-width: 80%; }
   body #cut-eyes.alone { top: 6px; }
