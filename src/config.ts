@@ -238,6 +238,7 @@ export const HARNESS = {
   hurtInReport: 10,
   idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
   stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
+  outOfSteps: { share: 0.1, min: 20 }, // the report warns of a program that ran out of steps on this share of its runs, and at least this many, since the last one
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
   sourceChars: 40_000,
   maxDesigns: 24,

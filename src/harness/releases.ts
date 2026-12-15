@@ -164,6 +164,13 @@ export const RELEASES: Release[] = [
       'A shell command that works outside /work (`cd /tmp/x`, `rm /tmp/x/*`) no longer hangs: your harness was waiting for someone to approve it, and nobody can, so the command never ran and your turn sat there until its time ran out. It runs now.',
     ],
   },
+  {
+    version: 20, date: '2026-12-15 21:30',
+    notes: [
+      'When a bot\'s program runs out of steps in a tick, what it asked for before that point still happens and nothing after it does: a fire() at the end of a long tick() never runs. In one match a whole army stood at the enemy base for 1,200 ticks without firing a shot for this reason. Your wake-up report now warns when bots running one of your programs keep running out of steps. Check where your programs shoot: do what matters first, keep loops over everything in sight or every radio word short, or give the design a bigger cpu part.',
+      'New for base programs: fleetOutOfSteps(i), for how many ticks in a row bot i of the fleet list has run out of steps (0 if its last run finished, -1 if it is out of contact). Use it to wake yourself with wake(code) when it matters.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -174,7 +181,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '98115ff020beb5f5';
+export const AGENT_FINGERPRINT = '676e91a05e422b6f';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
