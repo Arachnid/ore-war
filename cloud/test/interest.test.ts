@@ -83,7 +83,8 @@ describe('the interest score', () => {
       .bind(JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'a/red', place: 0 }, { name: 'Blue', adapter: 'devbox', model: 'b/blue', place: 1 }]), 'SECRET PITCH', '{"pitch":"SECRET PITCH"}', made.id).run();
     const form = await buildForm(E, [{ name: 'Red', model: 'a/red' }, { name: 'Blue', model: 'b/blue' }] as MatchFaction[], Date.now() + 1000, 'zzzzzzzzzzzzzzzz');
     expect(form.length).toBeGreaterThan(0);
-    expect(JSON.stringify(form)).not.toMatch(/SECRET|99/);
+    // Not a bare /99/: a random match id or a timestamp can hold those digits (7rmhsm3995486d7d did).
+    expect(JSON.stringify(form)).not.toMatch(/SECRET|interest|:99\b/);
   });
 });
 
