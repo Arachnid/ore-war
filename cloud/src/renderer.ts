@@ -1,5 +1,5 @@
-// The render service as a Container-backed Durable Object: one per match, named `render:<id>`, booted by the
-// match's studio (studio.ts) once its cut is voiced, destroyed when the video is taken. Its image is
+// The render service as a Container-backed Durable Object: one per slot of the render queue (or per match, named
+// `render:<id>`, for posters), booted by the match's studio (studio.ts) for each job, destroyed when the video is taken. Its image is
 // Dockerfile.render (Chromium, ffmpeg, a viewer build). It has no internet: it fetches the match's files from the
 // site at http://site.internal, which the handler below answers from the Worker's own API, for those files only.
 import { Container } from '@cloudflare/containers';
@@ -33,11 +33,14 @@ export class RendererContainer extends Container<Env> implements RenderTarget {
   }
 
   async boot(): Promise<void> {
+    // A renderer is named for a slot of the render queue and boots once a job, so the deadline is this job's
+    // alone: one left from an earlier job would destroy the Container in the middle of this one.
+    this.deleteSchedules('deadline');
     await this.schedule(RENDER_LIFE_S, 'deadline');
     await this.startAndWaitForPorts({ ports: RENDER_PORT, cancellationOptions: { instanceGetTimeoutMS: 120_000, portReadyTimeoutMS: 120_000 } });
   }
 
-  async halt(): Promise<void> { await this.destroy(); }
+  async halt(): Promise<void> { this.deleteSchedules('deadline'); await this.destroy(); }
 
   /** Scheduled at boot. */
   async deadline(): Promise<void> {
