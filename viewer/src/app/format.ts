@@ -128,10 +128,31 @@ export function commentaryComing(m: Pick<MatchInfo, 'commentary'>): boolean {
   return !!m.commentary && m.commentary.state !== 'failed';
 }
 
-/** The match to lead the front page with: the newest finished one whose commentary left a cut. None without one:
- *  the front page only ever features a commentated match. */
-export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
-  return matches.find((m) => hasCommentary(m) && !m.void) ?? null;
+/** How the front page weighs a match for the feature: its interest score halves every this many hours of age, so a
+ *  match a day and a half older needs twice the interest to lead. */
+export const FEATURE_HALF_LIFE_HOURS = 36;
+/** The interest assumed for a match not scored yet: about the middle of what matches score. */
+export const FEATURE_UNSCORED = 45;
+
+/** How strongly a match bids to lead the front page: its interest, faded by its age. */
+export function featureWeight(m: Pick<MatchInfo, 'interest' | 'created' | 'finished'>, now: number): number {
+  const score = typeof m.interest?.score === 'number' && Number.isFinite(m.interest.score) ? m.interest.score : FEATURE_UNSCORED;
+  const at = matchDate(m)?.getTime() ?? now;
+  const hours = Math.max(0, now - at) / 3_600_000;
+  return Math.max(score, 1) * 0.5 ** (hours / FEATURE_HALF_LIFE_HOURS);
+}
+
+/** The match to lead the front page with: of the finished, not void ones whose commentary left a cut, the one with
+ *  the most interest for its age (featureWeight), the newest on a tie. None without one: the front page only ever
+ *  features a commentated match. `matches` come newest first. */
+export function matchOfTheDay(matches: readonly MatchInfo[], now = Date.now()): MatchInfo | null {
+  let best: MatchInfo | null = null, bestWeight = -1;
+  for (const m of matches) {
+    if (!hasCommentary(m) || m.void) continue;
+    const w = featureWeight(m, now);
+    if (w > bestWeight) { best = m; bestWeight = w; }
+  }
+  return best;
 }
 
 /** What the homepage plays, muted, for the match of the day: the viewer's small frame (the cut, muted, or the match

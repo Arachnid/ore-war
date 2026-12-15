@@ -142,7 +142,7 @@ describe('home', () => {
     expect(await page.locator('#motd').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
     expect(await page.locator('#results .badge').count()).toBe(0);
-    expect(api.requests).toContain('GET /api/matches?scripted=no&void=no&commentary=yes&limit=5');
+    expect(api.requests).toContain('GET /api/matches?scripted=no&void=no&commentary=yes&limit=40');
     // An older match with a commentary is featured over newer ones without; a scheduled match with one is next.
     api.matches[1].commentary = withCut(fakeId(106));
     api.fixtures.push(fixture(961, soon + 60_000, 'anthropic/claude-opus-5.5'));
