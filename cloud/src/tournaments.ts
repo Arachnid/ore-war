@@ -82,9 +82,19 @@ function winnerOf(m: MRow): string | null {
   const f = factionsOf(m), best = f.filter((x) => x.place === 0);
   return best.length === 1 ? best[0].model : null;
 }
-async function labelsOf(env: Env): Promise<Map<string, string>> {
-  return new Map((await env.DB.prepare('SELECT model, label FROM players').all<{ model: string; label: string }>()).results.map((p) => [p.model, p.label]));
+/** Each model's label: its player's, else (a model no longer listed) the faction name it played under. */
+async function labelsOf(env: Env, matches: Map<string, MRow> = new Map()): Promise<Map<string, string>> {
+  const labels = new Map((await env.DB.prepare('SELECT model, label FROM players').all<{ model: string; label: string }>()).results.map((p) => [p.model, p.label]));
+  for (const m of matches.values()) {
+    for (const f of JSON.parse(m.factions) as { model?: string | null; name?: string }[]) if (f.model && f.name && !labels.has(f.model)) labels.set(f.model, f.name);
+  }
+  return labels;
 }
+
+const matchesAndLabels = async (env: Env, ts: Tournament[]): Promise<[Map<string, MRow>, Map<string, string>]> => {
+  const matches = await matchesOf(env, ts);
+  return [matches, await labelsOf(env, matches)];
+};
 
 /** What each game's match shows on the pages. */
 function factsOf(matches: Map<string, MRow>): MatchFacts {
@@ -240,7 +250,7 @@ async function create(request: Request, env: Env, now: number): Promise<Response
   ];
   await env.DB.batch(statements);
   const [t] = await load(env, 'id = ?', id);
-  return json(viewWith(t, now, await matchesOf(env, [t]), await labelsOf(env)), 201);
+  return json(viewWith(t, now, ...(await matchesAndLabels(env, [t]))), 201);
 }
 
 // ---- Admin actions ----------------------------------------------------------------------------------------------
@@ -279,7 +289,7 @@ async function act(request: Request, env: Env, id: string, action: string, now: 
     return fail(404, 'not found');
   }
   const [after] = await load(env, 'id = ?', id);
-  return json(viewWith(after, now, await matchesOf(env, [after]), await labelsOf(env)));
+  return json(viewWith(after, now, ...(await matchesAndLabels(env, [after]))));
 }
 
 // ---- The API ----------------------------------------------------------------------------------------------------
@@ -298,14 +308,14 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
     if (path === `${TOURNAMENTS_PATH}/model`) {
       const model = url.searchParams.get('name') ?? '';
       const ts = (await load(env, "status != 'cancelled'")).filter((t) => t.config.entrants.includes(model));
-      const matches = await matchesOf(env, ts), values = valuesOf(matches), labels = await labelsOf(env);
+      const matches = await matchesOf(env, ts), values = valuesOf(matches), labels = await labelsOf(env, matches);
       return json({ tournaments: ts.map((t) => modelEntry(t, model, now, values)), labels: labelsFor(ts, labels) } satisfies ModelTournamentsPage);
     }
     const one = /^\/api\/tournaments\/([^/]+)\/([^/]+)$/.exec(path);
     if (!one || !SERIES_SLUG.test(one[1]) || !MONTH_KEY.test(one[2])) return fail(404, 'no such tournament');
     const [t] = await load(env, "series = ? AND month = ? AND status != 'cancelled'", one[1], one[2]);
     if (!t) return fail(404, 'no such tournament');
-    return json(viewWith(t, now, await matchesOf(env, [t]), await labelsOf(env)));
+    return json(viewWith(t, now, ...(await matchesAndLabels(env, [t]))));
   }
   const admin = await accessGate(request, env);
   if ('status' in admin) return fail(admin.status, admin.error);
@@ -313,7 +323,7 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
     if (method === 'POST') return create(request, env, now);
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
     const ts = await load(env);
-    const matches = await matchesOf(env, ts), labels = await labelsOf(env);
+    const matches = await matchesOf(env, ts), labels = await labelsOf(env, matches);
     const series = (await env.DB.prepare('SELECT * FROM tournament_series ORDER BY name').all<SRow>()).results.map(({ slug, name, description }) => ({ slug, name, description }));
     return json({ tournaments: ts.map((t) => viewWith(t, now, matches, labels)), series });
   }

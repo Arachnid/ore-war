@@ -17,6 +17,8 @@ const FEATURE_CANDIDATES = 40;
 
 /** The standings: the table and the match of the day's card both use them. Asked for again when the table retries. */
 let ratings = listRatings(), ratingsUsed = false;
+/** The tournaments, asked for once: they lend the standings their crowns and the on-air bar its next game. */
+const tournamentsOnce = listTournaments().then((t) => t.tournaments).catch((): TournamentSummary[] => []);
 
 type Wins = Map<string, TournamentSummary[]>;
 /** A model's name in the standings, with a crown chip for each tournament it won. */
@@ -89,7 +91,7 @@ async function standings(): Promise<void> {
     // The players only lend names and fill in those that have not played: without them the ids stand.
     // Tournaments only add crowns: without them the table stands.
     const [page, players, tournaments] = await Promise.all([ratingsUsed ? (ratings = listRatings()) : ((ratingsUsed = true), ratings), publicPlayers().catch((): Player[] => []),
-      listTournaments().then((t) => t.tournaments).catch((): TournamentSummary[] => [])]);
+      tournamentsOnce]);
     const wins = winsByModel(tournaments);
     // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
     const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
@@ -124,14 +126,23 @@ function onAir(m: MatchInfo | undefined): void {
 async function nextUp(): Promise<void> {
   const bar = $<HTMLAnchorElement>('onair');
   try {
-    const [fixtures] = await Promise.all([upcomingFixtures(), loadModelNames()]);
+    const [fixtures, tournaments] = await Promise.all([upcomingFixtures(), tournamentsOnce, loadModelNames()]);
     const f = fixtures.find((x) => x.public && x.status === 'scheduled' && !!x.commentary);
-    if (!f || !bar.hidden) return;
-    bar.href = ROUTES.gallery;
+    // Else a tournament under way: its next game, which is queued only when its turn comes.
+    const t = f ? undefined : tournaments.filter((x) => x.status === 'running' && x.next).sort((a, b) => a.next!.at - b.next!.at)[0];
+    if ((!f && !t) || !bar.hidden) return;
     bar.classList.add('next');
     $('onair-tag').textContent = 'NEXT';
-    $('onair-who').textContent = f.factions.map((x) => modelLabel(x.model)).join(' v ');
-    $('onair-where').textContent = `${whenNext(f.runAt, Date.now())} · ${String(f.map)}`;
+    if (f) {
+      bar.href = f.tournament?.path ?? ROUTES.gallery;
+      $('onair-who').textContent = f.factions.map((x) => modelLabel(x.model)).join(' v ');
+      $('onair-where').textContent = f.tournament ? `${f.tournament.name} · ${f.tournament.label} · ${whenNext(f.runAt, Date.now())}` : `${whenNext(f.runAt, Date.now())} · ${String(f.map)}`;
+    } else {
+      const n = t!.next!;
+      bar.href = t!.path;
+      $('onair-who').textContent = n.a !== null && n.b !== null ? `${modelLabel(n.a)} v ${modelLabel(n.b)}` : t!.name;
+      $('onair-where').textContent = `${n.a !== null ? `${t!.name} · ` : ''}${n.label} · ${whenNext(n.at, Date.now())}`;
+    }
     bar.hidden = false;
   } catch { /* nothing next to say */ }
 }

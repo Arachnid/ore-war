@@ -126,3 +126,40 @@ export function estimateLines(e: Estimate): string[] {
   if (e.match || c?.likely) lines.push('Likely figures come from the matches and commentaries played so far, at list prices.');
   return lines;
 }
+
+/** A tournament's cost: its games to play, priced as an average pairing of its entrants, and its commentaries. */
+export interface TournamentEstimate {
+  swiss: { games: number; likely: Range; most: number };
+  playoff: { games: number; likely: Range; most: number };
+  /** `games`: commentaries likely written; `upTo`: the most there can be. */
+  commentary: { games: number; upTo: number; likely: Range; most: number };
+  /** Room for void matches played again: `games` at the likely rate, within `share` of the rest. */
+  margin: { share: number; games: number; likely: Range; most: number };
+  total: { likely: Range; most: number };
+  unpriced: string[];
+}
+/** The share of Swiss matches guessed to reach the Seam tier and so get a commentary under that plan. */
+export const SEAM_SHARE = 0.5;
+export const VOID_MARGIN = 0.1;
+
+export function estimateTournament(o: { models: readonly string[]; swiss: number; playoff: number; commentary: 'playoffs' | 'seam' | 'all' | 'none'; commentaryMaxUsd: number; prices?: Record<string, Price> }): TournamentEstimate {
+  const e = estimate({ models: o.models, prices: o.prices, commentary: { model: 'anthropic/claude-opus-5.5', maxUsd: o.commentaryMaxUsd } });
+  const priced = e.sides.filter((s) => s.likely);
+  // An average game: two average sides. At most: the two dearest sides both spend their whole budgets.
+  const side = priced.length ? { low: priced.reduce((a, s) => a + s.likely!.low, 0) / priced.length, high: priced.reduce((a, s) => a + s.likely!.high, 0) / priced.length } : { low: 0, high: 0 };
+  const dearest = priced.map((s) => s.most!).sort((a, b) => b - a);
+  const gameMost = (dearest[0] ?? 0) + (dearest[1] ?? dearest[0] ?? 0);
+  const games = (n: number) => ({ games: n, likely: { low: 2 * side.low * n, high: 2 * side.high * n }, most: gameMost * n });
+  const swiss = games(o.swiss), playoff = games(o.playoff);
+  const upTo = o.commentary === 'none' ? 0 : o.commentary === 'playoffs' ? o.playoff : o.playoff + o.swiss;
+  const likelyN = o.commentary === 'seam' ? o.playoff + Math.round(o.swiss * SEAM_SHARE) : upTo;
+  const one = e.commentary?.likely ?? { low: 0, high: 0 };
+  const commentary = { games: likelyN, upTo, likely: { low: one.low * likelyN, high: one.high * likelyN }, most: (e.commentary?.most ?? 0) * upTo };
+  const all = o.swiss + o.playoff, voids = Math.ceil(all * VOID_MARGIN);
+  const margin = { share: VOID_MARGIN, ...games(voids) };
+  const total = {
+    likely: { low: swiss.likely.low + playoff.likely.low + commentary.likely.low + margin.likely.low, high: swiss.likely.high + playoff.likely.high + commentary.likely.high + margin.likely.high },
+    most: swiss.most + playoff.most + commentary.most + margin.most,
+  };
+  return { swiss, playoff, commentary, margin, total, unpriced: e.unpriced };
+}
