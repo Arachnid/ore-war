@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, UPRIGHT_KEEP, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -227,8 +227,10 @@ describe('resolveCamera', () => {
   });
   it('fits the whole map, or a rectangle of it, to the view', () => {
     expect(resolveCamera({ fit: 'map' }, view, map)).toEqual({ x: 20, y: 10, zoom: 0.96 });
-    // a tall view: the width decides
-    expect(resolveCamera({ fit: 'map' }, { width: 480, height: 960, cell: 24 }, map).zoom).toBeCloseTo(0.48);
+    // a tall view: the width decides, less a sliver off each side so the map fills more of the height (UPRIGHT_KEEP)
+    expect(resolveCamera({ fit: 'map' }, { width: 480, height: 960, cell: 24 }, map).zoom).toBeCloseTo((480 / (40 * UPRIGHT_KEEP * 24)) * 0.96);
+    // but never so far that the height runs off: a map as tall as the view is fitted whole
+    expect(resolveCamera({ fit: 'map' }, { width: 480, height: 960, cell: 24 }, { width: 20, height: 40 }).zoom).toBeCloseTo(0.96);
     // a viewport with its own rule for what fits (the viewer's map is seen at a tilt) is asked, and held to the limits
     const asked: number[][] = [], own = { ...view, fit: (cols: number, rows: number) => { asked.push([cols, rows]); return 0.7; } };
     expect(resolveCamera({ fit: 'map' }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });

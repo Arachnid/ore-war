@@ -15,7 +15,7 @@ import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harne
 import type { Replay } from '../replay/format';
 import { formText, type Form } from './form';
 import type { Note, NotesFile } from './notes';
-import { SPECTATOR_RULE, botTable, engineFault } from './spectator';
+import { SPECTATOR_RULE, botTable, engineFault, tally, type Tally } from './spectator';
 import { matchClock, nameBots, type BotNamer } from '../replay/bot-names';
 import { LINE_TIMING, SHOT_LIMITS, cutMs, lineMs, playMs, spoken, type CastMember, type Line, type ShotsFile } from './shots';
 
@@ -154,7 +154,7 @@ function camera(sh: ShotsFile['shots'][number], namer: BotNamer): string {
 }
 
 /** Check a script against the cut, the cast and the notes. Gives the lines that pass, per shot, and a message for each that does not. */
-export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, cast: CastMember[], units: ReadonlySet<number> = new Set(), ticks?: number): { lines: Line[][]; faults: string[] } {
+export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, cast: CastMember[], units: ReadonlySet<number> = new Set(), ticks?: number, counts?: Tally): { lines: Line[][]; faults: string[] } {
   const lines: Line[][] = shots.shots.map(() => []), faults: string[] = [];
   const byId = new Map(notes.notes.map((n) => [n.id, n])), cold = coldOpen(shots);
   const raw = (input as { lines?: unknown })?.lines;
@@ -168,7 +168,7 @@ export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, 
     if (!Number.isInteger(d.speaker) || d.speaker! < 0 || d.speaker! >= cast.length) why.push(`speaker must be 0 to ${cast.length - 1}`);
     if (typeof d.text !== 'string' || !spoken(d.text)) why.push('text must say something');
     else if (d.text.length > SHOT_LIMITS.line) why.push(`text is ${d.text.length} characters; at most ${SHOT_LIMITS.line}`);
-    else { const words = engineFault('text', d.text, units, ticks); if (words) why.push(words); }
+    else { const words = engineFault('text', d.text, units, ticks, counts); if (words) why.push(words); }
     const ids = Array.isArray(d.notes) ? d.notes : null;
     if (!ids || !ids.every((n) => Number.isInteger(n))) why.push('notes must be a list of note ids');
     else for (const id of ids) {
@@ -189,6 +189,7 @@ export async function writeLines(o: WritersOptions): Promise<WritersResult> {
   const system = writersPrompt({ replay: o.replay, notes: o.notes, shots: o.shots, cast, instructions: o.instructions, form: o.form });
   const usage = noUsage(), price = o.price ?? PRICES[o.model], transcript: Msg[] = [];
   const ids = new Set(o.replay.ticks.flatMap((t) => t.units.map((u) => u[0])));
+  const counts = tally(o.replay);
   const messages: Msg[] = [{ role: 'user', content: [{ type: 'text', text: 'Here is the cut. Write the script and hand it in with write_script.' }] }];
   transcript.push(...messages);
   let best: { lines: Line[][]; faults: string[] } | null = null, error: string | undefined;
@@ -207,7 +208,7 @@ export async function writeLines(o: WritersOptions): Promise<WritersResult> {
       if (attempt === 0) { const m: Msg = { role: 'user', content: [{ type: 'text', text: 'Hand in the script with write_script.' }] }; messages.push(m); transcript.push(m); continue; }
       break;
     }
-    const checked = call.input === null ? { lines: o.shots.shots.map(() => []), faults: [`the arguments were not valid JSON: ${clip(call.badJson ?? '', 200)}`] } : checkScript(call.input, o.shots, o.notes, cast, ids, Math.max(0, o.replay.ticks.length - 1));
+    const checked = call.input === null ? { lines: o.shots.shots.map(() => []), faults: [`the arguments were not valid JSON: ${clip(call.badJson ?? '', 200)}`] } : checkScript(call.input, o.shots, o.notes, cast, ids, Math.max(0, o.replay.ticks.length - 1), counts);
     // The mended script, unless it lost lines to faults the first did not have (a shorter script that only made room is the point).
     if (!best || count(checked.lines) >= count(best.lines) || checked.faults.length <= best.faults.length) best = checked;
     error = undefined;

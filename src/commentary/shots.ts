@@ -343,6 +343,9 @@ export const WHOLE_MAP_SHOTS = 2;
 
 /** The viewer's camera: the map position at the centre of the view, in cells (a cell's centre is at +0.5), and the zoom. */
 export interface CameraAt { x: number; y: number; zoom: number }
+/** How much of the map's width a whole-map shot on an upright view must keep in the picture: the rest, a sliver off
+ *  each side, is given up so the map fills more of the tall frame (the bases stand well in from the edges). */
+export const UPRIGHT_KEEP = 0.78;
 /** The part of the map a fitted view leaves as margin, as the viewer's own Fit does. */
 const FIT_MARGIN = 0.96;
 
@@ -373,7 +376,13 @@ export function resolveCamera(camera: ShotCamera, viewport: { width: number; hei
     return { x: keep(x, map.width), y: keep(y, map.height), zoom };
   };
   if ('fit' in camera) {
-    if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
+    if (camera.fit === 'map') {
+      // An upright view is taller than any map turned to it, so a map fitted whole leaves bands of void above and
+      // below it: there, trim a little off whichever side runs across the view to fill more of the height.
+      const upright = viewport.height > viewport.width * 1.15;
+      const zoom = upright ? Math.max(fit(map.width * UPRIGHT_KEEP, map.height), fit(map.width, map.height * UPRIGHT_KEEP)) : fit(map.width, map.height);
+      return { x: map.width / 2, y: map.height / 2, zoom };
+    }
     const r = camera.fit;
     return { x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: fit(r.width, r.height) }; // a region asked for is on the map already
   }
