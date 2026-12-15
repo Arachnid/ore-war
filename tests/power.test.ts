@@ -31,8 +31,8 @@ describe('the numbers', () => {
   it('the rulebook states it in watts and watt-ticks, and nothing in it or the API speaks of fuel', () => {
     const p = systemPrompt({ mode: 'prep', budgets: HARNESS });
     expect(p).toContain('Every bot has a power plant and a battery, and nothing else powers it: there is no fuel');
-    expect(p).toContain(`watts ${PLANT.join('/')}`);
-    expect(p).toContain(`capacity ${BATTERY.join('/')}`);
+    expect(p).toContain(`watts ${PLANT.slice(PARTS.plant.min).join('/')}`);       // the table lists only the levels a design can choose
+    expect(p).toContain(`capacity ${BATTERY.slice(PARTS.battery.min).join('/')}`);
     expect(p).toContain('With nothing in the battery a bot does not think at all');
     expect(p.replace('there is no fuel', '')).not.toMatch(/fuel|refuel|solar|\btank\b|dry bot/i);
     const names = BOT_API.map((f) => f.name);

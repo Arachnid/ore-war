@@ -15,7 +15,7 @@ import { runPrep } from '../src/harness/prep';
 import { compileProgram } from '../src/bot/compile';
 import { LANGUAGE_NOTES, systemPrompt } from '../src/harness/prompt';
 import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
-import { ToolExecutor } from '../src/harness/tools';
+import { argProblem, ToolExecutor } from '../src/harness/tools';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { MapFile } from '../src/sim/types';
@@ -164,6 +164,16 @@ describe('tools', () => {
     expect((await tools.call('queue_build', { design: 'miner', extra: 1 })).text).toMatch(/unknown argument/);
     expect((await tools.call('queue_build', 'miner')).text).toMatch(/JSON object/);
     expect(tools.commands).toEqual([]);
+  });
+
+  it('names the arguments a command takes when one is missing or unknown, the unknown one first', async () => {
+    const { tools } = await linked();
+    expect((await tools.call('set_base_program', {})).text).toBe('missing argument "design". set_base_program takes design (required), blueprints ["a","b","c"]');
+    // A misspelt argument is why the required one is missing: it is named first.
+    expect((await tools.call('set_base_program', { desing: 'base' })).text).toBe('unknown argument "desing". set_base_program takes design (required), blueprints ["a","b","c"]');
+    expect((await tools.call('list_designs', { all: true })).text).toBe('unknown argument "all". list_designs takes no arguments');
+    expect(argProblem(tools.defs().find((d) => d.name === 'set_base_program')!, { design: 'base', blueprints: 'a,b' }, '--')).toBe('blueprints must be a list of at most 16 names: --blueprints a,b,c');
+    expect(argProblem(tools.defs().find((d) => d.name === 'end_turn')!, { next_wak: 5 }, '--')).toBe('unknown argument "next_wak". end_turn takes --next_wake');
   });
 
   it('queue_build rejects unknown designs and queues known ones with their message', async () => {

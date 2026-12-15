@@ -117,6 +117,18 @@ describe('radio health', () => {
     step(4);
     expect(part('radio')).toMatch(/Of \d+ words your base and linked bots heard, \d+ were garbled: two or more words sent on one channel in one tick, heard XORed together \(bearing -1\); \d+ of them on a channel and in a tick your own side was sending\./);
   });
+
+  // A base never hears itself, and players took its silent radio_log to mean their base program never ran (trace
+  // review, 2026-12-15): the report counts what it sent.
+  it('says how many words the base sent, which its own radio_log never shows', async () => {
+    const { m, step, part, base } = await scene();
+    const prog = await addDesign(m, 0, 'export function tick(): void { transmit(2, 7); }', {}, 'base');
+    expect(m.apply([{ t: 'baseProgram', faction: 0, designId: prog }])[0].ok).toBe(true);
+    base.ore = 3;
+    step(5);
+    expect(m.state.factions[0].heard).toEqual([]);
+    expect(part('radio')).toBe('Radio: 0 word(s) heard by your base since the last wake-up. Your base sent 3 word(s), which radio_log does not show: no unit hears its own.');
+  });
 });
 
 describe('failed wake-ups and still bots', () => {

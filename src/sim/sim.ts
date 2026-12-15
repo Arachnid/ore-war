@@ -563,6 +563,7 @@ export class Match {
       const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
       if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; }
       this.draw(u, this.perWt(cost));
+      if (u.kind === 'base') (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 }).baseSent++;
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
     }
@@ -654,7 +655,7 @@ export class Match {
         if (!got.length) continue;
         this.radioIn.set(u.id, got);
         if (u.kind === 'base' || u.linked) {
-          const rh = (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0 });
+          const rh = (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 });
           for (const g of got) {
             rh.heard++;
             const on = txs.filter((x) => x.ch === g.ch);

@@ -40,6 +40,9 @@ export interface Practice {
   /** In a debrief: the finished match as this faction may see it (src/harness/record.ts), which match_record,
    *  unit_history and match_events answer from. */
   record?: MatchRecord;
+  /** A dev box's turn outside a match (setup, update, debrief): the next match starts from orewar.json at the head of
+   *  its match branch (src/harness/repo.ts), not from this library, so answers about the starting setup say that. */
+  repo?: boolean;
 }
 /** `png`: a picture to show with the text, to a model that takes images. */
 /** `files`: for the agent's repository, where it has one (`orewar` writes them there). */
@@ -57,6 +60,9 @@ const answer = (text: string): ToolResult => (text.startsWith('error: ') ? err(t
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
+/** Where a dev box's next match takes its starting setup from (Practice.repo). DeepSeek and Muse took the library's
+ *  answers for the next match's setup (trace review, 2026-12-15). */
+const FROM_MANIFEST = 'a match starts from the "base" and "blueprints" that orewar.json names at the head of your match branch';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 /** A bot design's power, in a sentence or two: what its drive leaves of its plant, and what that means for its gun. */
 export function powerLine(s: Stats, R: Rules = RULES): string {
@@ -103,6 +109,40 @@ function page(source: string, fromLine: unknown, room: number): string | ToolRes
   if (text.length > room) text = text.slice(0, room) + ` … (line ${start} is too long to show in full)`;
   if (start === 1 && end === lines.length) return text;
   return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
+}
+
+/** The answer to a call of a tool there is not, listing those there are. A bot flashes, a faction cannot: models
+ *  called "flash" (2026-12-15). */
+export function unknownTool(name: string, tools: string[]): string {
+  const flash = /flash/.test(name) && !tools.includes(name) ? ' Flashing is done by a bot\'s program (flash()), not by a command.' : '';
+  return `unknown tool "${name}".${flash} Tools: ${tools.join(', ')}`;
+}
+
+type ArgProp = { type?: string | string[]; items?: { type?: string }; maxItems?: number };
+interface ArgSchema { properties?: Record<string, ArgProp>; required?: string[] }
+
+/** An argument that takes a list of names (a design's blueprint slots, set_base_program's blueprints). */
+const isNameList = (p: ArgProp | undefined): boolean => p?.type === 'array' && p.items?.type === 'string';
+
+/**
+ * Why a call's arguments do not fit its tool, or null if they do: not an object, an argument it does not take, a
+ * required one left out, or a list of names that is not a list. Unknown arguments are named first: a misspelt one is
+ * usually why a required one is missing. Every answer names the arguments the tool takes, as `orewar` takes them with
+ * `flag` '--' (the dev box's door) or as JSON names with ''. Models wasted about 60 calls on bare "missing argument"
+ * answers in the bracket of 2026-12-15, guessing at names.
+ */
+export function argProblem(def: ToolDef, input: unknown, flag = ''): string | null {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return 'arguments must be a JSON object';
+  const s = def.schema as ArgSchema, props = s.properties ?? {}, required = new Set(s.required ?? []);
+  const list = flag ? (k: string) => `${flag}${k} a,b,c` : (k: string) => `${k} ["a","b","c"]`;
+  const names = Object.keys(props).map((k) => (isNameList(props[k]) ? list(k) : `${flag}${k}`) + (required.has(k) ? ' (required)' : ''));
+  const takes = `${def.name} takes ${names.join(', ') || 'no arguments'}`;
+  const a = input as Args;
+  for (const k of Object.keys(a)) if (!(k in props)) return `unknown argument "${k}". ${takes}`;
+  for (const k of required) if (a[k] === undefined) return `missing argument "${k}". ${takes}`;
+  // A list of names given as anything else (most often one string, "a,b"): the format is the help it needs.
+  for (const [k, v] of Object.entries(a)) if (isNameList(props[k]) && !Array.isArray(v)) return `${k} must be a list of ${props[k].maxItems ? `at most ${props[k].maxItems} ` : ''}names: ${list(k)}`;
+  return null;
 }
 
 /** The most edits one edit_design call takes. */
@@ -187,16 +227,14 @@ export class ToolExecutor {
 
   private async dispatch(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const tool = this.tools.find((t) => t.def.name === name);
-    if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
+    if (!tool) return err(unknownTool(name, this.defs().map((d) => d.name)));
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
     if (tool.fallen && !this.practice.fallen?.length) return err(`"${name}" is only available in a debrief after your side destroyed an enemy base`);
     if (tool.record && !this.practice.record) return err(`"${name}" is only available in a debrief, once the match is over`);
     if (this.link && !this.inMatch(tool)) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
-    if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
-    const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
-    for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
-    for (const k of Object.keys(input)) if (!(k in schema.properties)) return err(`unknown argument "${k}"`);
+    const bad = argProblem(tool.def, input);
+    if (bad) return err(bad);
     try { return await tool.run(input as Args, trusted); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
   }
 
@@ -269,7 +307,8 @@ export class ToolExecutor {
   /** What is said of a base program just saved or changed, if the base has it: in prep nothing more is needed, in a match it has to be installed again. */
   private installed(d: SavedDesign): string {
     if (this.lib.baseProgram !== d.name) return '';
-    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
+    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.'
+      : this.practice.repo ? ` It is your base program in orewar.json as this turn began; ${FROM_MANIFEST}.` : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
   }
 
   /** Design checks (src/harness/lint.ts) as a paragraph to add to a reply, or ''. */
@@ -282,9 +321,23 @@ export class ToolExecutor {
   private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
+      : this.practice.repo ? ` "${d.name}" was one of your blueprints in orewar.json as this turn began; ${FROM_MANIFEST}.`
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
     return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, ${s.txRange ? 'radio' : 'no radio (antenna 0)'}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${powerLine(s)}${kept}` + stale;
+  }
+
+  /**
+   * A save_design answer of more than one line, ending with what was saved in one line: an agent reading only its last
+   * lines (`| tail`) saw the look's picture lines, not the result (MiMo, 2026-12-15).
+   */
+  private resultLast(text: string, d: SavedDesign, origin?: DesignOrigin): string {
+    if (!text.includes('\n')) return text;
+    const saved = `saved ${d.parts ? '' : 'base program '}"${d.name}"${origin ? ` at ${origin.commit.slice(0, 7)}` : ''}`;
+    if (!this.link) return `${text}\n${saved}.`;
+    if (!d.parts) return `${text}\n${saved}: ${this.lib.baseProgram === d.name ? 'your base runs the old version until set_base_program' : 'install it with set_base_program'}.`;
+    const held = this.lib.blueprints.includes(d.name) ? '; your base\'s blueprint keeps the old one until set_base_program' : '';
+    return `${text}\n${saved}: builds queued from now on use it; bots already built or queued keep their version${held}.`;
   }
 
   // ---------- the tools ----------
@@ -301,9 +354,9 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin, a.slots);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : '') + this.checks(d));
+          if (!d.parts) return ok(this.resultLast(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : '') + this.checks(d), d, t?.origin));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
-          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`) + this.checks(d), 'png' in look ? look.png : undefined);
+          return ok(this.resultLast(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`) + this.checks(d), d, t?.origin), 'png' in look ? look.png : undefined);
         },
       },
       {
@@ -359,7 +412,8 @@ export class ToolExecutor {
       {
         def: { name: 'list_designs', description: 'List your saved designs and tests.', schema: obj({}) },
         run: () => ok([...this.lib.designs.values()].map((d) => `${d.name} (${d.kind}${d.parts ? `, ${d.cost} ore, parts ${JSON.stringify(d.parts)}` : ''})`).join('\n') +
-          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
+          `\n${this.practice.repo && !this.link ? 'base program in orewar.json as this turn began' : 'base program at match start'}: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}` +
+          (this.practice.repo && !this.link ? `\n(${FROM_MANIFEST}: edit those, commit and push to change it)` : '')),
       },
       {
         def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test. A long source comes a page at a time: pass from_line for the next page.', schema: obj({ name: STR, from_line: INT }, ['name']) },
@@ -389,7 +443,7 @@ export class ToolExecutor {
         prepOnly: true, simulation: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, which of the map's two bases is yours.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base, and a new miner whenever no ore has come in for a while) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? RULES.tickCap, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, which of the map's two bases is yours.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -456,7 +510,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. A base design saved with slots names the design it expects at each number, and blueprints that do not match are refused. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has${this.link ? ', each at its newest saved version' : ''}. A base design saved with slots names the design it expects at each number, and blueprints that do not match are refused. In a match the base holds each design as it was saved when given: after saving a new version, call this again (blueprints can be left out). During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a, t) => {
           const d = this.design(a.design, 'base');
@@ -466,22 +520,31 @@ export class ToolExecutor {
             if (!Array.isArray(a.blueprints) || a.blueprints.length > RULES.blueprintMax) return err(`blueprints must be a list of at most ${RULES.blueprintMax} saved bot designs`);
             prints = [];
             for (const name of a.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
+          } else if (this.link && this.lib.blueprints.length) {
+            // Left out in a match: the same blueprints, each at its newest saved version. Agents saved a new version,
+            // called this again as save_design told them, and believed the base built it while it kept the old one
+            // (review #8, 2026-12-15). The ids go into the command, so the game itself, and old replays, are unchanged.
+            prints = [];
+            for (const name of this.lib.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
           }
           const slotted = slotProblem(d, prints ? prints.map((b) => b.name) : this.lib.blueprints);
           if (slotted && !t?.unchecked) return err(`not set: ${slotted}`);
+          // Outside a match a dev box's choice here would play nowhere: say where it is made instead.
+          if (this.practice.repo && !this.link) return ok(`nothing set: "${d.name}"${prints ? ` with those blueprints` : ''} would be accepted, but ${FROM_MANIFEST}. Set them there, commit and push.`);
           if (this.link) {
             const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d), ...(prints ? { blueprints: prints.map((b) => this.idOf(b)) } : {}) });
             if (bad) return bad;
           }
           this.lib.baseProgram = d.name;
           if (prints) this.lib.blueprints = prints.map((b) => b.name);
-          const held = this.lib.blueprints;
+          // In a match, the versions the base holds (src/harness/tools.ts programLabel), so an old one shows.
+          const held = this.link ? this.link.match.state.factions[this.link.faction].blueprints.map((id) => this.programLabel(id)) : this.lib.blueprints;
           return ok(`base program is now "${d.name}". Blueprints: ${held.length ? held.map((n, i) => `${i} ${n}`).join(', ') : 'none (its program cannot build or reflash)'}`);
         },
       },
       {
         matchOnly: true,
-        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
+        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. Bots are built as the design was saved when queued; saving it again later does not change them. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
           schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES, firmware: STR }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'bot');
@@ -520,14 +583,14 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'touch_send', description: `Have your base send a touch packet to one of your bots that is next to your base. data: bytes 0..255, at most ${RULES.touchBytes}. The bot's program finds it in its touch inbox the next time it runs (the next tick, or the first tick after a reflash), with your base's id and your faction as the sender, and can read it on that tick only. The bot's program and memory are untouched: this gives new orders to a program written to take them. It is in addition to anything your base program sends, and each call is its own packet.`, schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
+        def: { name: 'touch_send', description: `Have your base send a touch packet to one of your bots that is next to your base. data: bytes 0..255, at most ${RULES.touchBytes}. The bot's program finds it in its touch inbox the next time it runs: on tick T, the next tick played, where T is the tick of this wake-up; or, for a bot waiting out a reflash, on the first tick its new program runs, with your base's id and your faction as the sender, and can read it on that tick only. The bot's program and memory are untouched: this gives new orders to a program written to take them. It is in addition to anything your base program sends, and each call is its own packet.`, schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const u = this.dockedBot(a.unit);
           if (!u) return err(NOT_DOCKED);
           const data = bytesArg(a, 'data');
           if (typeof data === 'string') return err(data);
-          return this.send({ t: 'touch', faction: this.link!.faction, unitId: u.id, message: data! }) ?? ok(`your base will hand unit ${u.id} these ${data!.length} bytes the next time its program runs`);
+          return this.send({ t: 'touch', faction: this.link!.faction, unitId: u.id, message: data! }) ?? ok(`your base will hand unit ${u.id} these ${data!.length} bytes the next time its program runs: ${this.touchWhen(u)}`);
         },
       },
       {
@@ -544,7 +607,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north (-1: several words sent together, XORed). The base hears every channel; it does not know who sent a word.`,
+        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north (-1: several words sent together, XORed). The base hears every channel; it does not know who sent a word. No unit hears its own transmissions: radio_log never shows what your base sent.`,
           schema: obj({ since: INT, channel: INT, limit: INT }) },
         run: (a) => {
           for (const k of ['since', 'channel', 'limit']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
@@ -669,9 +732,10 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }, ['confirm']) },
+        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }) },
         run: (a) => {
-          if (a.confirm !== 'concede') return err('to resign, call concede with confirm: "concede"');
+          // Not a required argument, so that a call without it gets this answer, which says what to pass.
+          if (a.confirm !== 'concede') return err('not conceded: to resign, pass --confirm concede (in JSON, "confirm": "concede")');
           const { faction } = this.link!;
           const refused = this.send({ t: 'concede', faction });
           if (refused) return refused;
@@ -680,7 +744,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. Call it last and alone, once everything else has answered: what comes with it or after it in the same reply may be lost. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
           schema: obj({ next_wake: { type: 'integer' } }) },
         run: (a) => {
           if (this.link && !this.link.oneShot) {
@@ -696,6 +760,14 @@ export class ToolExecutor {
   }
 
   /** One of this faction's bots, by id, if it is next to the base. */
+  /** When a bot reads a packet handed to it now: the next tick played, or the first tick of a program still waiting
+   *  out a reflash. "The next time its program runs" alone led an agent to misplace its packet by a wake-up (trace
+   *  review, 2026-12-15). */
+  private touchWhen(u: Unit): string {
+    const t = this.link!.match.state.tick;
+    return u.reflashUntil > t ? `tick ${u.reflashUntil}, when its reflash is done` : `tick ${t}, the next tick played`;
+  }
+
   private dockedBot(id: unknown): Unit | undefined {
     const u = this.link!.match.unit(id as number);
     return u && u.faction === this.link!.faction && u.kind === 'bot' && this.docked(u.id) ? u : undefined;
