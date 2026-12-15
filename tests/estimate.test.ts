@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HARNESS } from '../src/config';
-import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, dollars, estimate, estimateLines, estimateTotal, fittingCap, range, marksCache, spentAll } from '../src/harness/estimate';
+import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, dollars, estimate, estimateLines, estimateTotal, estimateTournament, SEAM_SHARE, VOID_MARGIN, fittingCap, range, marksCache, spentAll } from '../src/harness/estimate';
 import { PRICES, budgetTokens, usd } from '../src/harness/spend';
 
 const OPUS = 'anthropic/claude-opus-5.5', HAIKU = 'anthropic/claude-haiku-5.5', KIMI = 'moonshotai/kimi-k3.1-pro';
@@ -103,5 +103,33 @@ describe('a spend cap that fits the token budgets', () => {
     const capped = estimateTotal(estimate({ models: [OPUS, OPUS], spendCapUsd: 3 }))!;
     expect([capped.likely.high, capped.most]).toEqual([3, 3]);
     expect([dollars(1.234), dollars(12.6), range({ low: 0.5, high: 14 })]).toEqual(['$1.23', '$13', '$0.50 to $14']);
+  });
+});
+
+describe("a tournament's cost", () => {
+  const side = (m: string) => estimate({ models: [m] }).sides[0];
+  it('prices each game as an average pairing, at most the two dearest sides, with room for voids', () => {
+    const e = estimateTournament({ models: [OPUS, HAIKU, KIMI, 'lab/unpriced'], swiss: 6, playoff: 3, commentary: 'playoffs', commentaryMaxUsd: 5 });
+    const avg = (side(OPUS).likely!.low + side(HAIKU).likely!.low + side(KIMI).likely!.low) / 3;
+    expect(e.swiss.games).toBe(6);
+    expect(e.swiss.likely.low).toBeCloseTo(2 * avg * 6);
+    const [a, b] = [side(OPUS).most!, side(HAIKU).most!, side(KIMI).most!].sort((x, y) => y - x);
+    expect(e.playoff.most).toBeCloseTo((a + b) * 3);
+    expect(e.unpriced).toEqual(['lab/unpriced']);
+    // Commentary on the playoffs only; voids: 10% of the 9 games, rounded up.
+    expect([e.commentary.games, e.commentary.upTo, e.commentary.most]).toEqual([3, 3, 15]);
+    expect(e.margin).toMatchObject({ share: VOID_MARGIN, games: 1 });
+    expect(e.total.most).toBeCloseTo(e.swiss.most + e.playoff.most + e.commentary.most + e.margin.most);
+    expect(e.total.likely.high).toBeCloseTo(e.swiss.likely.high + e.playoff.likely.high + e.commentary.likely.high + e.margin.likely.high);
+  });
+  it('counts commentaries by the plan', () => {
+    const n = (commentary: 'playoffs' | 'seam' | 'all' | 'none') => {
+      const c = estimateTournament({ models: [OPUS, HAIKU], swiss: 10, playoff: 1, commentary, commentaryMaxUsd: 5 }).commentary;
+      return [c.games, c.upTo];
+    };
+    expect(n('none')).toEqual([0, 0]);
+    expect(n('playoffs')).toEqual([1, 1]);
+    expect(n('seam')).toEqual([1 + Math.round(10 * SEAM_SHARE), 11]);
+    expect(n('all')).toEqual([11, 11]);
   });
 });

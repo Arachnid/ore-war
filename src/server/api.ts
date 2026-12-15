@@ -270,6 +270,8 @@ export interface TournamentView extends TournamentSummary {
   labels: Record<string, string>;
 }
 export interface TournamentsPage { tournaments: TournamentSummary[]; series: TournamentSeries[] }
+/** `GET /api/admin/tournaments`: every tournament, cancelled ones too, whole. */
+export interface AdminTournamentsPage { tournaments: TournamentView[]; series: TournamentSeries[] }
 /** `GET /api/tournaments/model?name=`: every tournament a model entered, newest first, with its place and record. */
 export interface ModelTournament {
   tournament: TournamentSummary;

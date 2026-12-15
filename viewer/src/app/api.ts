@@ -11,8 +11,8 @@ export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, Fixtur
 
 import { tidyModelId } from './names';
 import { TOURNAMENTS_PAGE, matchPagePath, modelPagePath, seriesPagePath, tournamentPagePath } from '../../../src/pages';
-import { TOURNAMENTS_PATH, modelTournamentsPath, tournamentApiPath, type ModelTournamentsPage, type TournamentView, type TournamentsPage } from '../../../src/server/api';
-export type { ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
+import { ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, modelTournamentsPath, tournamentApiPath, type AdminTournamentsPage, type CreateTournamentBody, type EarlierPage, type ModelTournamentsPage, type TournamentAction, type TournamentView, type TournamentsPage } from '../../../src/server/api';
+export type { AdminTournamentsPage, CreateTournamentBody, EarlierMatch, TournamentAction, TournamentSeries, ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
 
 export const API = '/api';
 
@@ -244,4 +244,20 @@ export async function modelTournaments(model: string, doFetch: Fetch = theFetch)
   const page = await json<ModelTournamentsPage>(doFetch, modelTournamentsPath(model), { headers: { accept: 'application/json' } });
   if (!page || !Array.isArray(page.tournaments)) throw new ApiError('The server sent an answer this page could not read.', 200);
   return page;
+}
+
+// The admin's tournament calls (behind Cloudflare Access, as the fixtures are).
+export async function adminTournaments(doFetch: Fetch = theFetch): Promise<AdminTournamentsPage> {
+  const page = await json<AdminTournamentsPage>(doFetch, ADMIN_TOURNAMENTS_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.tournaments) || !Array.isArray(page.series)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
+}
+export const createTournament = (body: CreateTournamentBody, doFetch: Fetch = theFetch): Promise<TournamentView> =>
+  json<TournamentView>(doFetch, ADMIN_TOURNAMENTS_PATH, sendJson('POST', body));
+export const tournamentAction = (id: string, action: TournamentAction, body: { model: string; reason: string } | Record<string, never> = {}, doFetch: Fetch = theFetch): Promise<TournamentView> =>
+  json<TournamentView>(doFetch, `${ADMIN_TOURNAMENTS_PATH}/${encodeURIComponent(id)}/${action}`, sendJson('POST', body));
+/** Finished public matches between two of `models` since `since`: the ones a new tournament may count. */
+export async function earlierMatches(models: readonly string[], since: number, doFetch: Fetch = theFetch): Promise<EarlierPage['matches']> {
+  const page = await json<EarlierPage>(doFetch, `${ADMIN_TOURNAMENTS_PATH}/earlier?models=${models.map(encodeURIComponent).join(',')}&since=${since}`, { headers: { accept: 'application/json' } });
+  return Array.isArray(page?.matches) ? page.matches : [];
 }

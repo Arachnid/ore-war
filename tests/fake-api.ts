@@ -7,7 +7,7 @@ import type { AddressInfo } from 'node:net';
 import { extname, join, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { movedTo, pagePath } from '../cloud/src/routes';
-import type { AgentsPage, CodeDiff, CodeTree, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
+import type { AgentsPage, CreateTournamentBody, EarlierMatch, CodeDiff, CodeTree, CreateFixtureBody, CreatePlayerBody, Fixture, FixturesPage, CreateMatchResponse, GalleryPage, MatchInfo, Player, PlayersPage } from '../src/server/api';
 import type { NotesFile } from '../src/commentary/notes';
 import type { Fleet } from '../src/harness/repo';
 import type { Suggestion, SuggestionsPage } from '../src/server/suggest';
@@ -15,7 +15,7 @@ import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, ModelSpend, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
-import type { Game, Tournament } from '../src/server/tournament';
+import { monthOf, slugOf, tournamentName, type Game, type Tournament } from '../src/server/tournament';
 import { labelsFor, modelEntry, summaryOf, viewOf, type MatchFacts } from '../src/server/tournament-view';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
@@ -184,6 +184,8 @@ export interface FakeApi {
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
   /** The tournaments (GET /api/tournaments and the rest), made with the format's own logic. */
   tournaments: Tournament[];
+  /** What GET /api/admin/tournaments/earlier answers, and every tournament made and action asked for, in order. */
+  earlier: EarlierMatch[]; tournamentPosts: CreateTournamentBody[]; tournamentActions: string[];
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
@@ -227,7 +229,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), tournaments: cannedTournaments(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), tournaments: cannedTournaments(), earlier: [], tournamentPosts: [], tournamentActions: [], publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -285,6 +287,39 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         commentated: (tentative ? cannedSingles(tentative) : []).map((c) => c.match).filter((id) => api.matches.some((m) => m.id === id && m.status === 'done' && !!m.commentary?.shotsUrl)),
       };
       return send(res, 200, page);
+    }
+    if (path.startsWith('/api/admin/tournaments')) {
+      if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });
+      const now = Date.now(), values = new Map<string, Map<string, number>>(), labels = new Map([...cannedPlayers(), ...api.publicPlayers].map((p) => [p.model, p.label]));
+      const view = (t: Tournament) => viewOf(t, now, values, new Map(), labels);
+      if (path === '/api/admin/tournaments' && method === 'GET') {
+        const series = [...new Map(api.tournaments.map((t) => [t.series.slug, t.series])).values()].sort((a, b) => a.name.localeCompare(b.name));
+        return send(res, 200, { tournaments: api.tournaments.map(view), series });
+      }
+      if (path === '/api/admin/tournaments' && method === 'POST') {
+        const body = JSON.parse(await read(req)) as CreateTournamentBody;
+        api.tournamentPosts.push(body);
+        if (api.createError) return send(res, 400, { error: api.createError });
+        const series = 'slug' in body.series ? api.tournaments.find((t) => t.series.slug === (body.series as { slug: string }).slug)!.series : { slug: slugOf(body.series.name), name: body.series.name, description: body.series.description ?? null };
+        const month = monthOf(body.startAt, body.schedule.timeZone);
+        const t: Tournament = { id: `t${api.tournaments.length + 1}`, series, month, name: tournamentName(series.name, month), status: 'scheduled', startAt: body.startAt, created: now, finished: null, winner: null, withdrawn: [], games: [],
+          config: { entrants: body.entrants, rounds: body.rounds, playoff: body.playoff, commentary: body.commentary, schedule: body.schedule, match: { map: 'random-2p', tickCap: null, spendCapUsd: null }, earlier: body.earlier ?? null } };
+        api.tournaments.push(t);
+        return send(res, 201, view(t));
+      }
+      if (path === '/api/admin/tournaments/earlier' && method === 'GET') {
+        const models = (url.searchParams.get('models') ?? '').split(',');
+        return send(res, 200, { matches: api.earlier.filter((m) => models.includes(m.a) && models.includes(m.b)) });
+      }
+      const act = /^\/api\/admin\/tournaments\/([^/]+)\/([a-z]+)$/.exec(path);
+      const t = act && api.tournaments.find((x) => x.id === act[1]);
+      if (!t || method !== 'POST') return send(res, 404, { error: 'no such tournament' });
+      const got = await read(req);
+      api.tournamentActions.push(`${act![2]} ${t.id}${got && got !== '{}' ? ` ${got}` : ''}`);
+      if (act![2] === 'pause') t.status = 'paused';
+      if (act![2] === 'resume') t.status = 'running';
+      if (act![2] === 'cancel') t.status = 'cancelled';
+      return send(res, 200, view(t));
     }
     if (path.startsWith('/api/tournaments') && method === 'GET') {
       const now = Date.now(), values = new Map<string, Map<string, number>>(), shown = api.tournaments.filter((t) => t.status !== 'cancelled');

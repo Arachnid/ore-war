@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.tournaments = cannedTournaments(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null; api.admin = false; api.videoPosts.length = 0;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.tournaments = cannedTournaments(); api.earlier = []; api.tournamentPosts.length = 0; api.tournamentActions.length = 0; api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null; api.admin = false; api.videoPosts.length = 0;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -134,7 +134,7 @@ describe('home', () => {
     const soon = Date.now() + 3_600_000;
     const fixture = (n: number, runAt: number, commentary: string | null): import('../src/server/api').Fixture => ({ id: fakeId(n), created: 1, runAt, status: 'scheduled', map: 'faultline', tickCap: null, public: true, matchId: null, error: null, commentary, factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }, { name: 'blue', adapter: 'devbox', model: 'z-ai/glm-5.3' }] });
     // No commentary anywhere: no match of the day, nothing on air, no next match, though the results are listed.
-    api.fixtures = [fixture(960, soon, null)];
+    api.fixtures = [fixture(960, soon, null)]; api.tournaments = [];
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#results a');
     await expect.poll(() => api.requests.some((r) => r.includes('/api/fixtures'))).toBe(true);
@@ -238,8 +238,21 @@ describe('home', () => {
     expect(await page.locator('#motd-play > *').count()).toBe(0);
   });
 
+  it("puts a tournament's next game on the bar when nothing is on air", async () => {
+    api.running = []; api.fixtures = [];
+    const [open] = cannedTournaments();
+    // Its live game over, the replay is next.
+    api.tournaments = [{ ...open, games: open.games.map((g) => g.status === 'live' ? { ...g, status: 'done' as const, winner: g.a } : g) }];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#onair:not([hidden])');
+    expect(await page.locator('#onair-tag').innerText()).toBe('NEXT');
+    expect(await page.locator('#onair-who').innerText()).toBe('GPT-6 Luna v Llama 4');
+    expect(await page.locator('#onair-where').innerText()).toMatch(/^Open Weights Cup Dec 2026 · Round 2 · today \d\d:\d\d$/);
+    expect(await page.locator('#onair').getAttribute('href')).toBe('/tournaments/open-weights-cup/2026-12');
+  });
+
   it('says so when nothing is rated, nothing is on air and nothing has finished', async () => {
-    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = [];
+    api.ratings = []; api.matches = []; api.running = []; api.unranked = []; api.publicPlayers = []; api.tournaments = [];
     await page.goto(`${api.url}/`);
     await expect.poll(() => page.locator('#standings-state').innerText()).toBe('No rated matches yet.');
     expect(await page.locator('#unranked-box').isHidden()).toBe(true);
@@ -1053,6 +1066,8 @@ describe('the admin fixtures desk', () => {
     await page.goto(`${api.url}/admin`);
     await page.waitForSelector('#desk:not([hidden])');
   }
+  // The canned tournament under way adds its slots to the desk: only the tests about tournaments keep it.
+  beforeEach(() => { api.tournaments = []; });
 
   it('holds no secret: it opens when the server lets it, and says why when the server does not', async () => {
     await open();
@@ -1107,6 +1122,24 @@ describe('the admin fixtures desk', () => {
     expect(errors).toEqual([]);
   });
 
+  it("shows a tournament's games: its queued fixture without a cancel button, and the games still to be queued", async () => {
+    api.tournaments = cannedTournaments();
+    api.fixtures = [fixture(1, { runAt: Date.now() + 60_000, tournament: { name: 'Open Weights Cup Dec 2026', path: '/tournaments/open-weights-cup/2026-12', label: 'Round 2' } }), fixture(2)];
+    await open();
+    const cards = page.locator('#days .fx');
+    const texts = await cards.evaluateAll((els) => els.map((e) => [e.className, (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()]));
+    const queued = texts.find(([, t]) => t.includes('claude-opus-5.5'))!;
+    expect(queued).toEqual(['fx t', expect.stringMatching(/^Open Weights Cup Dec 2026 · Round 2 \d\d:\d\d (AM |PM )?claude-opus-5.5 v claude-sonnet-5.5/i)]);
+    const mine = cards.filter({ hasText: 'claude-opus-5.5' }).filter({ hasText: /round 2/i });
+    expect(await mine.locator('button').count()).toBe(0);
+    expect(await mine.locator('a.tt').getAttribute('href')).toBe('/tournaments/open-weights-cup/2026-12');
+    // The replay waiting for a slot, then the final's placeholder, each at an expected time.
+    const slots = texts.filter(([c, t]) => c !== 'fx' && !t.includes('claude-')).map(([c, t]) => [c, t.replace(/~\d\d:\d\d( AM| PM)?/i, '~T')]);
+    expect(slots).toEqual([['fx t', expect.stringMatching(/^Open Weights Cup Dec 2026 · Round 2 ~T GPT-6 Luna v Llama 4 \(lab\) waiting for a slot$/i)], ['fx t ph', expect.stringMatching(/^Open Weights Cup Dec 2026 · Final ~T 1st v 2nd placeholder$/i)]]);
+    expect(await page.locator('#days .fx:not(.t) button').count()).toBe(1);
+    expect(errors).toEqual([]);
+  });
+
   it("gives the admin, and only the admin, New match on every page and a finished match's commentary on its page", async () => {
     const id = fakeId(107);
     // Anyone else: Access answers the question with its sign-in redirect, and no admin button shows.
@@ -1153,6 +1186,88 @@ describe('the admin fixtures desk', () => {
     await open();
     expect(await page.locator('#desk a[href="/admin/new"]').innerText()).toBe('Schedule a match');
     expect(await page.locator('#add').count()).toBe(0);
+  });
+});
+
+describe('the admin tournaments page', () => {
+  const open = async (hash = '') => { await page.goto(`${api.url}/admin/tournaments${hash}`); await page.waitForSelector('#desk:not([hidden])'); };
+
+  it('lists the open ones with their actions, and those over', async () => {
+    await open();
+    await page.waitForSelector('#open .t-card');
+    const card = page.locator('#open .t-card');
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(/● Round 2 Public page Open Weights Cup Dec 2026 Matches 2 of 5 · 1 void, replayed Estimate \$.+ likely · at most \$\d+ Next Round 2, playing now Pause Withdraw a model… Cancel tournament/i);
+    expect(await page.locator('#over li').innerText()).toMatch(/won by claude sonnet 5.5/i);
+    await card.getByRole('button', { name: 'Pause' }).click();
+    await expect.poll(() => api.tournamentActions).toEqual(['pause t2']);
+    await page.locator('#open .t-card').getByRole('button', { name: 'Resume' }).click();
+    await expect.poll(() => api.tournamentActions.length).toBe(2);
+    // Withdrawing asks which model and why, inline.
+    await page.locator('#open .t-card').getByRole('button', { name: 'Withdraw a model…' }).click();
+    await page.locator('form.withdraw select').selectOption('openai/gpt-6-luna');
+    await page.locator('form.withdraw input').fill('too slow');
+    await page.locator('form.withdraw button').click();
+    await expect.poll(() => api.tournamentActions[2]).toBe('withdraw t2 {"model":"openai/gpt-6-luna","reason":"too slow"}');
+    // Cancelling cannot be undone: it takes a second press.
+    const cancel = page.locator('#open .t-card').getByRole('button', { name: 'Cancel tournament' });
+    await cancel.click();
+    expect(api.tournamentActions).toHaveLength(3);
+    await page.locator('#open .t-card').getByRole('button', { name: 'Press again to cancel it' }).click();
+    await expect.poll(() => api.tournamentActions[3]).toBe('cancel t2');
+    await expect.poll(() => page.locator('#open .t-card').count()).toBe(0);
+    expect(errors).toEqual([]);
+  });
+
+  it('makes one: its name from the series and month, the models, earlier matches to count, the plan and the cost', async () => {
+    api.earlier = [{ id: fakeId(101), finished: Date.now() - 3_600_000, map: 'random-2p-3', a: 'anthropic/claude-opus-5.5', b: 'openai/gpt-5.5', winner: 'openai/gpt-5.5' }];
+    await open('#new');
+    expect(await page.locator('#title').innerText()).toBe('New tournament');
+    await page.locator('#series').selectOption('frontier-cup');
+    await page.locator('#start-date').fill('2027-01-04');
+    expect(await page.locator('#t-name').innerText()).toBe('Frontier Cup Jan 2027');
+    expect(await page.locator('#t-path').innerText()).toBe('/tournaments/frontier-cup/2027-01');
+    await page.locator('[data-pick="all"]').click();
+    expect(await page.locator('#models-legend').innerText()).toMatch(/4 chosen/i);
+    expect(await page.locator('#rounds').inputValue()).toBe('2');
+    await page.locator('#early').check();
+    await page.waitForSelector('#early-cards .pick');
+    expect(await page.locator('#early-found').innerText()).toBe('1 found among these models. 0 left out.');
+    expect(await page.locator('#plan').innerText()).toMatch(/^Plan: 3 Swiss games \(and 1 counted\), 3 in the playoffs, finishing about /);
+    expect(await page.locator('#cost-total-row').innerText()).toMatch(/Total\s+7\s+\$\d+ to \$\d+\s+\$\d+/);
+    expect(await page.locator('#cost-notes').innerText()).toContain('No list price is built in for Llama 4 (lab)');
+    await page.locator('#gap').selectOption('30');
+    await page.locator('#window-from').fill('08:00');
+    await page.locator('#window-to').fill('23:00');
+    await page.locator('#commentary').selectOption('seam');
+    await page.locator('#submit').click();
+    await expect.poll(() => api.tournamentPosts.length).toBe(1);
+    const body = api.tournamentPosts[0];
+    expect(body).toMatchObject({ series: { slug: 'frontier-cup' }, entrants: ['anthropic/claude-opus-5.5', 'openai/gpt-5.5', 'anthropic/claude-sonnet-5.5', 'custom-lab/llama-4'], rounds: 2, playoff: 4, commentary: 'seam',
+      schedule: { concurrent: 2, gapMinutes: 30, window: { from: '08:00', to: '23:00' } }, earlier: { matchIds: [fakeId(101)] } });
+    expect(new Date(body.startAt).getHours()).toBe(9);
+    await expect.poll(() => page.locator('#state').innerText()).toBe('Scheduled the Frontier Cup Jan 2027.');
+    expect(await page.locator('#new').isHidden()).toBe(true);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-admin-tournaments.png'), fullPage: true });
+  });
+
+  it("shows the server's refusal, and starts a new series by name", async () => {
+    api.createError = 'entrants: z-ai/glm-5.3 is not an enabled player';
+    await open('#new');
+    await page.locator('#series').selectOption('__new');
+    await page.locator('#series-name').fill('Spring Open');
+    expect(await page.locator('#t-name').innerText()).toMatch(/^Spring Open \w{3} \d{4}$/);
+    await page.locator('[data-pick="frontier"]').click();
+    await page.locator('#submit').click();
+    await expect.poll(() => page.locator('#form-error').innerText()).toBe('Entrants: z-ai/glm-5.3 is not an enabled player');
+    expect(api.tournamentPosts[0]).toMatchObject({ series: { name: 'Spring Open', description: null }, entrants: ['anthropic/claude-opus-5.5', 'openai/gpt-5.5'], earlier: null });
+  });
+
+  it('fits a phone', async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    await open('#new');
+    await page.locator('[data-pick="all"]').click();
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
 });
 
@@ -1848,6 +1963,7 @@ describe('new match form', () => {
     expect(api.fixturePosts).toHaveLength(1);
     expect(api.fixturePosts[0].runAt).toBe(when.getTime());
     expect(api.fixturePosts[0].match).toMatchObject({ map: expect.stringMatching(/^random-2p-\d+$/), factions: [{ adapter: 'devbox', model: 'anthropic/claude-sonnet-5.5' }, { adapter: 'devbox', model: 'anthropic/claude-opus-5.5' }] });
+    api.tournaments = [];
     await page.locator('#scheduled a.primary').click();
     await page.waitForSelector('#desk:not([hidden])');
     expect(await page.locator('.day .fx').count()).toBe(1);

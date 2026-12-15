@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="robots" content="noindex">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#d4651d">
+<title>Ore Wars: tournaments (admin)</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the tournaments</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><img src="/brand/logo.svg" alt="Ore Wars" width="171" height="40"></a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/tournaments">Tournaments</a>
+    <a class="button primary" href="/admin/new">New match</a>
+  </nav>
+</header>
+<main id="main">
+  <p class="kicker">Admin</p>
+  <h1 id="title">Tournaments</h1>
+  <nav class="tabs" aria-label="Admin"><a href="/admin">Fixtures</a><a href="/admin/new">New match</a><a href="/admin/tournaments" aria-current="page">Tournaments</a><a href="/admin/models">Models</a></nav>
+
+  <div id="gate" class="state bad" hidden><p id="gate-text" role="alert"></p><button type="button" id="gate-retry">Sign in again</button></div>
+
+  <div id="desk" hidden>
+    <div id="state" class="state" aria-live="polite" hidden></div>
+    <div id="list-box">
+      <p class="row"><a class="button primary" id="new-button" href="#new">New tournament</a></p>
+      <div id="open" class="t-cards"></div>
+      <p class="hint">Pause stops new matches starting; ones under way finish. Withdraw drops a model's unplayed games and gives its opponents the win. A tournament cannot be edited once made: cancel it and make it again.</p>
+      <section id="over-box" aria-labelledby="over-title" hidden>
+        <h2 id="over-title">Finished and cancelled</h2>
+        <ul id="over" class="results"></ul>
+      </section>
+    </div>
+
+    <form id="new" class="t-form" hidden novalidate autocomplete="off">
+      <fieldset>
+        <legend>Name</legend>
+        <div class="grid">
+          <div class="field">
+            <label for="series">Series</label>
+            <select id="series"></select>
+            <div id="new-series" hidden>
+              <label for="series-name" class="sub-label">Name</label><input type="text" id="series-name" maxlength="60" placeholder="Frontier Cup">
+              <label for="series-about" class="sub-label">One line on it</label><input type="text" id="series-about" maxlength="200" placeholder="the biggest models from each lab">
+            </div>
+          </div>
+          <div class="field">
+            <label for="start-date">Starts</label>
+            <div class="pair-inputs"><input type="date" id="start-date"><input type="time" id="start-time" value="09:00" aria-label="Start time"></div>
+            <p class="hint" id="tz-hint"></p>
+          </div>
+          <div class="field">
+            <span class="label">Its name</span>
+            <p class="t-name" id="t-name"></p>
+            <p class="hint mono" id="t-path"></p>
+          </div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend id="models-legend">Models</legend>
+        <div class="row picks"><span class="hint">Choose:</span><button type="button" class="small" data-pick="frontier">Frontier</button><button type="button" class="small" data-pick="value">Mid and low cost</button><button type="button" class="small" data-pick="all">All</button><button type="button" class="small" data-pick="none">None</button></div>
+        <div id="models" class="pick-cards"></div>
+        <p class="hint">Per side, per match: the likely cost at list prices. Disabled models are not listed.</p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Format</legend>
+        <div class="grid">
+          <div class="field"><label for="rounds">Swiss rounds</label><input type="number" id="rounds" min="1" max="9" value="3"><p class="hint" id="rounds-hint"></p></div>
+          <div class="field"><label for="playoff">Playoffs</label>
+            <select id="playoff"><option value="0">None: the Swiss leader wins</option><option value="2">Final only (top 2)</option><option value="4" selected>Top 4: semi-finals, final</option><option value="8">Top 8: quarter-finals on</option></select>
+            <p class="hint">Seeds 1 v 4, 2 v 3. Losing semi-finalists share 3rd.</p></div>
+          <div class="field"><span class="label">Ranking</span><p>Wins, then head-to-head, then enemy bot value destroyed or captured. Void matches replay with the same pairing.</p></div>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Earlier matches</legend>
+        <label class="check"><input type="checkbox" id="early"> <span><b>Count matches already played between entrants as Swiss games</b><span class="hint" style="display:block">Finished, public and not void. Each counts as a game of the first rounds.</span></span></label>
+        <div id="early-box" hidden>
+          <div class="grid">
+            <div class="field"><label for="since">Played since</label><input type="date" id="since"><p class="hint">Defaults to the last rules change agents were told about.</p></div>
+            <p id="early-found" class="field" aria-live="polite"></p>
+          </div>
+          <div id="early-cards" class="pick-cards"></div>
+          <p class="hint">Untick a match to leave it out; that pairing can then be played as a new Swiss game.</p>
+        </div>
+      </fieldset>
+
+      <fieldset>
+        <legend>Schedule</legend>
+        <div class="grid">
+          <div class="field"><label for="concurrent">Matches at once</label><select id="concurrent"><option>1</option><option selected>2</option><option>3</option><option>4</option></select><p class="hint">A model still plays one match at a time.</p></div>
+          <div class="field"><label for="gap">Time between starts</label><select id="gap"><option value="0">As soon as a slot frees</option><option value="30">30 minutes</option><option value="60">1 hour</option><option value="120">2 hours</option></select></div>
+          <div class="field"><span class="label">Daily window</span><div class="pair-inputs"><input type="time" id="window-from" aria-label="Window opens"><span>to</span><input type="time" id="window-to" aria-label="Window closes"></div><p class="hint">No match starts outside it. Leave blank for any time.</p></div>
+          <div class="field"><label for="commentary">Commentary</label><select id="commentary"><option value="playoffs">Playoffs only</option><option value="seam">Playoffs, plus Swiss at Seam or richer</option><option value="all">Every match</option><option value="none">None</option></select></div>
+        </div>
+        <p id="plan"></p>
+      </fieldset>
+
+      <fieldset>
+        <legend>Cost</legend>
+        <div class="scroll"><table class="standings costs">
+          <thead><tr><th scope="col">Item</th><th scope="col" class="num">Matches</th><th scope="col" class="num">Likely</th><th scope="col" class="num">At most</th></tr></thead>
+          <tbody id="cost-rows"></tbody>
+          <tfoot id="cost-total-row"></tfoot>
+        </table></div>
+        <ul id="cost-notes" class="cost-notes"></ul>
+      </fieldset>
+
+      <p id="form-error" class="error" role="alert" hidden></p>
+      <div class="actions launch">
+        <p id="cost-total" class="cost-total" aria-live="polite"></p>
+        <a class="button" href="#">Back</a>
+        <button type="submit" class="primary" id="submit">Schedule tournament</button>
+      </div>
+    </form>
+  </div>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript.</p></noscript>
+<script type="module" src="/src/app/admin-tournaments.ts"></script>
+</body>
+</html>

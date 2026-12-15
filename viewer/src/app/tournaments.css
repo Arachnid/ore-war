@@ -86,3 +86,36 @@ table.t-table { border-collapse: collapse; width: 100%; min-width: 640px; }
 a.t-tag.small:hover { background: var(--card); }
 .crowns-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 10px 0 14px; }
 .t-table .mono.small { font-size: 12px; margin-top: 2px; }
+
+/* The admin's tournaments page. */
+.t-card.admin .top { justify-content: space-between; }
+.t-card.admin .name { font-size: 24px; }
+.t-card.admin:hover { background: var(--well); }
+.facts-table { border-collapse: collapse; width: 100%; font-size: 15px; margin-bottom: 12px; }
+.facts-table td { padding: 6px 0; border-bottom: 1px solid var(--edge); }
+.facts-table .num { text-align: right; font-family: var(--mono); font-size: 14px; }
+button.danger { color: var(--bad); border-color: var(--bad); }
+form.withdraw { display: flex; flex-wrap: wrap; gap: 8px; width: 100%; }
+form.withdraw select, form.withdraw input { flex: 1 1 160px; width: auto; }
+.t-form input[type="date"], .t-form input[type="time"], .t-form input[type="number"] { font: inherit; color: var(--text); background: var(--well); border: 1px solid var(--edge-hi); border-radius: 0; min-height: 44px; padding: 8px 12px; width: 100%; }
+.pair-inputs { display: flex; gap: 8px; align-items: center; }
+.pair-inputs input[type="time"] { max-width: 140px; }
+.sub-label { margin-top: 10px; font-weight: 500; }
+.t-name { font: 900 24px/1.2 var(--display); margin: 6px 0 0; }
+.picks { gap: 8px; align-items: center; margin-bottom: 12px; }
+.pick-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px; }
+.pick { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--edge); background: var(--well); padding: 10px 12px; font-weight: 500; cursor: pointer; margin: 0; }
+.pick.on { border-color: var(--text); box-shadow: inset 4px 0 0 var(--accent); }
+.pick input { width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--text); flex: none; }
+.pick > span { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; }
+.pick small { font: 12px var(--mono); color: var(--dim); font-weight: 400; }
+.pick .w { font-weight: 600; }
+#early-box { margin: 12px 0 0 30px; }
+#plan { margin: 14px 0 0; }
+
+/* Tournament slots on the fixtures desk: an amber edge, linking to the tournament; dashed while still a placeholder. */
+.fx.t { border-left-color: var(--accent); }
+.fx .tt, .results .tt { display: block; font: 600 11px/1.4 var(--mono); letter-spacing: 0.04em; text-transform: uppercase; color: var(--dim); }
+.fx a.tt { text-decoration: none; }
+.fx a.tt:hover { text-decoration: underline; color: var(--text); }
+.fx.ph { background: transparent; border: 1px dashed var(--text); border-left: 4px solid var(--accent); }

@@ -10,6 +10,16 @@ export function fixtureTitle(f: Pick<Fixture, 'factions'>): string {
 export interface Day { key: string; fixtures: Fixture[] }
 const dayKey = (ms: number): string => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 
+/** Things in time order, by local day. */
+export function groupByDay<T>(items: readonly T[], at: (x: T) => number): { key: string; items: T[] }[] {
+  const days: { key: string; items: T[] }[] = [];
+  for (const x of [...items].sort((a, b) => at(a) - at(b))) {
+    const key = dayKey(at(x)), last = days[days.length - 1];
+    if (last?.key === key) last.items.push(x); else days.push({ key, items: [x] });
+  }
+  return days;
+}
+
 /** The fixtures still to come, by local day, soonest first. */
 export function byDay(fixtures: readonly Fixture[]): Day[] {
   const days: Day[] = [];
