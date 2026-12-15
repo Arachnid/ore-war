@@ -17,7 +17,7 @@ import { championOf, sideOutcome, standingText } from '../viewer/src/app/versus'
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { commentaryComing, hasCommentary, wrappingUp, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { commentaryComing, hasCommentary, wrappingUp, matchClock, whenNext, matchDate, matchOfTheDay, featureWeight, FEATURE_HALF_LIFE_HOURS, FEATURE_UNSCORED, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -345,11 +345,36 @@ describe('the standings request', () => {
 
 describe('the match of the day', () => {
   const m = (id: string, status: string, shotsUrl: string | null) => ({ id, status, commentary: shotsUrl === null ? null : { shotsUrl } }) as unknown as MatchInfo;
-  it('is the newest finished match with a cut, and none when no match has one', () => {
+  it('is a finished match with a cut, and none when no match has one', () => {
     expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', '/s'), m('d', 'done', '/s')])?.id).toBe('c');
     expect(matchOfTheDay([m('a', 'failed', null), m('b', 'done', null), m('c', 'done', null)])).toBeNull();
     expect(matchOfTheDay([m('a', 'failed', '/s')])).toBeNull();
     expect(matchOfTheDay([])).toBeNull();
+  });
+  it('weighs interest against age instead of always taking the newest', () => {
+    const now = Date.UTC(2026, 11, 15, 12);
+    const hoursAgo = (h: number) => now - h * 3_600_000;
+    const s = (id: string, score: number | null, finished: number) => ({ ...m(id, 'done', '/s'), finished, created: finished - 600_000, interest: score === null ? null : { score, tagline: null, story: null, author: null } }) as MatchInfo;
+    // A dull fresh match gives way to a much richer one from earlier today.
+    expect(matchOfTheDay([s('new', 30, hoursAgo(1)), s('rich', 74, hoursAgo(10))], now)?.id).toBe('rich');
+    // But a rich match from days ago gives way to a fair fresh one.
+    expect(matchOfTheDay([s('new', 50, hoursAgo(1)), s('old', 90, hoursAgo(96))], now)?.id).toBe('new');
+    // Equal interest: the newer wins, ties included.
+    expect(matchOfTheDay([s('a', 60, hoursAgo(2)), s('b', 60, hoursAgo(5))], now)?.id).toBe('a');
+    expect(matchOfTheDay([s('a', 60, hoursAgo(2)), s('b', 60, hoursAgo(2))], now)?.id).toBe('a');
+    // Not scored yet counts as middling, not as nothing.
+    expect(matchOfTheDay([s('unscored', null, hoursAgo(1)), s('dull', 20, hoursAgo(3))], now)?.id).toBe('unscored');
+    // No dates at all: the list's own order (newest first) decides.
+    expect(matchOfTheDay([m('x', 'done', '/s'), m('y', 'done', '/s')], now)?.id).toBe('x');
+  });
+  it('fades interest by half every half-life, and never below a sliver', () => {
+    const now = 1_000_000_000_000, hl = FEATURE_HALF_LIFE_HOURS * 3_600_000;
+    const at = (score: number | null, ago: number) => ({ created: now - ago, finished: now - ago, interest: score === null ? null : { score, tagline: null, story: null, author: null } });
+    expect(featureWeight(at(80, 0), now)).toBe(80);
+    expect(featureWeight(at(80, hl), now)).toBeCloseTo(40);
+    expect(featureWeight(at(null, 0), now)).toBe(FEATURE_UNSCORED);
+    expect(featureWeight(at(0, 0), now)).toBeGreaterThan(0);
+    expect(featureWeight(at(80, -hl), now)).toBe(80); // a clock ahead of ours is not a bonus
   });
   it('is never a void match', () => {
     const v = { ...m('v', 'done', '/s'), void: 'Void: x.' } as MatchInfo;
