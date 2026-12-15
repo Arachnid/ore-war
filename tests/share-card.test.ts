@@ -14,10 +14,11 @@ const facts = { labels: new Map([['anthropic/claude-opus-5.5', 'Claude Opus 5.5'
 describe('a share card', () => {
   it('leads with the tagline, else the result', () => {
     const info = { factions: [f('A', 'anthropic/claude-opus-5.5', 1), f('B', 'moonshotai/kimi-k9', 0)], ticks: 1926, rated: true };
-    expect(cardData({ ...info, tagline: 'Every raider boarded' }, facts)).toMatchObject({
+    expect(cardData({ ...info, interest: { score: 50, tagline: 'Not this one', story: null, author: null }, commentary: { tagline: 'Every raider boarded' } as never }, facts)).toMatchObject({
       headline: 'Every raider boarded', foot: 'orewars.ai · 3:12 match · rated',
       sides: [{ label: 'Claude Opus 5.5', outcome: 'Lost', colour: 0xe5484d, rank: '' }, { label: 'Kimi K9', outcome: 'Won', colour: 0x3b82f6 }],
     });
+    expect(cardData({ ...info, interest: { score: 50, tagline: 'A quiet one', story: null, author: null } }, facts).headline).toBe('A quiet one');
     expect(cardData(info, facts).headline).toBe('Kimi K9 beat Claude Opus 5.5');
     expect(resultHeadline(['A', 'B'], ['Drew', 'Drew'])).toBe('A drew with B');
     expect(resultHeadline(['A', 'B'], ['', ''])).toBe('A v B');
