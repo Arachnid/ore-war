@@ -33,6 +33,8 @@ export interface OpenCodeOptions {
   onRestart?: (why: string) => void;
   /** HEALTH, for tests. */
   health?: Partial<typeof HEALTH>;
+  /** REJOIN, for tests. */
+  rejoin?: Partial<typeof REJOIN>;
   /** For tests. */
   fetch?: typeof fetch;
 }
@@ -46,6 +48,16 @@ export interface OpenCodeOptions {
 export const HEALTH = { everyMs: 30_000, timeoutMs: 10_000, fails: 3, restarts: 2, abortMs: 30_000 };
 /** How long a restart may take: stopping the box (up to 2 min to save its disk) and starting it again. */
 const RESTART_WAIT_MS = 6 * 60_000;
+
+/**
+ * When the turn's request to the box drops before OpenCode answers it ("fetch failed": a deploy of the hosted app cuts
+ * every open connection), the agent is usually still at work in the box. Rather than fail the wake-up, the turn asks
+ * the box every `pollMs` whether the session is still busy, and waits for it to finish, as if the request had stayed
+ * open. If the prompt never reached the box, it is sent again, `resends` times at most. Gives up when the box has not
+ * answered for `giveUpMs` (health checks, when on, restart a box long before that). Match r42o9ylvv7w5zu1b lost Grok
+ * 4.7's wake-up at tick 868 this way, to deploy a32e20b.
+ */
+export const REJOIN = { pollMs: 2000, giveUpMs: 5 * 60_000, resends: 2 };
 
 /** Told to the agent when its box was restarted in the middle of its turn. `lost`: its conversation did not survive. */
 export function restartedText(why: string, lost: boolean): string {
@@ -93,7 +105,7 @@ export class OpenCodeHarness implements OutsideHarness {
     const headers: Record<string, string> = { 'content-type': 'application/json' };
     if (this.o.password) headers.authorization = `Basic ${Buffer.from(`opencode:${this.o.password}`).toString('base64')}`;
     const res = await this.http(url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }), ...(signal ? { signal } : {}) });
-    if (!res.ok) throw new Error(`OpenCode ${method} ${path.split('?')[0]} answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+    if (!res.ok) throw Object.assign(new Error(`OpenCode ${method} ${path.split('?')[0]} answered ${res.status}: ${(await res.text()).slice(0, 200)}`), { status: res.status });
     return (await res.json()) as T;
   }
 
@@ -114,11 +126,31 @@ export class OpenCodeHarness implements OutsideHarness {
     const letGo = () => setTimeout(() => cut.abort(), this.health.abortMs);
     signal.addEventListener('abort', letGo, { once: true });
     const health = this.watchHealth(() => cut.abort());
+    const rejoined: { why: string; ms: number; resent: boolean }[] = [];
     try {
-      for (let tries = 0, text = prompt; ;) {
+      for (let tries = 0, resends = 0, text = prompt, seen = before; ;) {
         let reply: Message | null = null;
         try { reply = await this.call<Message | null>('POST', `/session/${this.session}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text }] }, cut.signal); }
-        catch (e) { if (!health.down()) throw e; }
+        catch (e) {
+          if (health.down()) { /* restarted below */ }
+          // OpenCode's own answer (an HTTP error) is the turn's answer; only a dropped connection is waited out.
+          else if (cut.signal.aborted || signal.aborted || spent || (e as { status?: number }).status) throw e;
+          else {
+            // The request dropped, but the box may well still be at work on it: wait for that instead (REJOIN).
+            const began = Date.now();
+            let back: { reply: Message | null; arrived: boolean } | null = null;
+            try { back = await this.rejoin(seen, cut.signal, e as Error); }
+            catch (e2) { if (!health.down()) throw e2; }
+            if (back) {
+              rejoined.push({ why: (e as Error).message, ms: Date.now() - began, resent: !back.arrived });
+              if (!back.arrived) {
+                if (resends++ >= this.rejoinOptions.resends) throw e;
+                continue;
+              }
+              reply = back.reply;
+            }
+          }
+        }
         const down = health.down();
         if (down) {
           cut = new AbortController();
@@ -127,10 +159,12 @@ export class OpenCodeHarness implements OutsideHarness {
           if (signal.aborted || spent) break;
           text = restartedText(down, r.lost) + (r.lost ? `\n\n${prompt}` : '');
           health.resume();
+          seen = await this.messageIds();
           continue;
         }
         if (signal.aborted || spent || reply?.info?.finish !== 'length' || reply.info.error || tries++ >= CUT_RETRIES) break;
         text = CUT_OFF;
+        seen = await this.messageIds();
       }
     }
     catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
@@ -149,11 +183,40 @@ export class OpenCodeHarness implements OutsideHarness {
     const compacted = fresh.some((m) => m.info.summary === true || m.parts.some((p) => p.type === 'compaction'));
     const context = conversationSize(fresh);
     if (health.restarts.length) transcript.push(...health.restarts.map((r) => ({ role: 'system', content: [{ type: 'text', text: `dev box restarted: ${r.why} (down ${Math.round(r.ms / 1000)} s)` }] })));
+    if (rejoined.length) transcript.push(...rejoined.map((r) => ({ role: 'system', content: [{ type: 'text', text: `connection to the dev box dropped (${r.why}); ${r.resent ? 'the report had not arrived, so it was sent again' : `the turn went on in the box and was waited for (${Math.round(r.ms / 1000)} s)`}` }] })));
     const downMs = health.restarts.reduce((a, r) => a + r.ms, 0);
     return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}), ...(context ? { context } : {}), ...(downMs ? { downMs } : {}) };
   }
 
   private get health(): typeof HEALTH { return { ...HEALTH, ...this.o.health }; }
+  private get rejoinOptions(): typeof REJOIN { return { ...REJOIN, ...this.o.rejoin }; }
+
+  private async messageIds(): Promise<Set<string>> {
+    return new Set((await this.call<Message[]>('GET', `/session/${this.session}/message`)).map((m) => m.info.id));
+  }
+
+  /**
+   * After the turn's request dropped (`lost`), waits until the box's session is no longer busy (GET /session/status
+   * lists only the busy ones), then answers its last reply. `arrived` is false when no message came in after `seen`:
+   * the prompt never reached the box. Throws `lost` when the box does not answer for REJOIN.giveUpMs, and stops when
+   * `cut` is aborted.
+   */
+  private async rejoin(seen: Set<string>, cut: AbortSignal, lost: Error): Promise<{ reply: Message | null; arrived: boolean }> {
+    const o = this.rejoinOptions;
+    let answered = Date.now();
+    for (;;) {
+      if (cut.aborted) throw lost;
+      try {
+        const status = await this.call<Record<string, { type?: string }>>('GET', '/session/status', undefined, AbortSignal.any([cut, AbortSignal.timeout(this.health.timeoutMs)]));
+        answered = Date.now();
+        if (!status?.[this.session!] || status[this.session!].type === 'idle') {
+          const fresh = (await this.call<Message[]>('GET', `/session/${this.session}/message`, undefined, cut)).filter((m) => !seen.has(m.info.id));
+          return { reply: fresh.filter((m) => m.info.role === 'assistant').at(-1) ?? null, arrived: fresh.length > 0 };
+        }
+      } catch { if (cut.aborted || Date.now() - answered >= o.giveUpMs) throw lost; }
+      await new Promise((ok) => setTimeout(ok, o.pollMs));
+    }
+  }
 
   /**
    * Health checks while a turn runs (HEALTH). `down()` says why the box is taken for down once it is, and `cutOff` is

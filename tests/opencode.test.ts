@@ -265,3 +265,81 @@ describe('the fetch a turn goes through', () => {
     await expect(asked).rejects.toThrow();
   });
 });
+
+describe('a dropped connection to the box', () => {
+  /**
+   * An OpenCode whose turn request is dropped (the socket destroyed, as a deploy does) while the turn goes on in the box
+   * for `workMs`. With `arrives` false the first prompt is dropped before the box records it.
+   */
+  function droppingBox(workMs: number, arrives = true) {
+    const seen: { method: string; path: string; body?: any }[] = [];
+    const messages: { info: { id: string; role: string }; parts: unknown[] }[] = [];
+    let busyUntil = 0, posts = 0;
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const path = req.url!.split('?')[0], body = raw ? JSON.parse(raw) : undefined;
+        seen.push({ method: req.method!, path, body });
+        const send = (v: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+        if (req.method === 'POST' && path === '/session') return send({ id: 'ses_1' });
+        if (req.method === 'GET' && path === '/session/ses_1/message') return send(messages);
+        if (req.method === 'GET' && path === '/session/status') return send(Date.now() < busyUntil ? { ses_1: { type: 'busy' } } : {});
+        if (path.endsWith('/abort')) return send(true);
+        if (req.method === 'POST' && path === '/session/ses_1/message') {
+          if (++posts === 1) {
+            if (arrives) {
+              const n = messages.length;
+              messages.push({ info: { id: `u${n}`, role: 'user' }, parts: [] });
+              busyUntil = Date.now() + workMs;
+              setTimeout(() => messages.push({ info: { id: `a${n}`, role: 'assistant' }, parts: [{ type: 'text', text: 'finished in the box' }] }), workMs);
+            }
+            return req.socket.destroy();
+          }
+          const m = { info: { id: `a${messages.length}`, role: 'assistant' }, parts: [{ type: 'text', text: 'second try' }] };
+          messages.push({ info: { id: `u${messages.length}`, role: 'user' }, parts: [] }, m);
+          return send(m);
+        }
+        send({}, 404);
+      });
+    });
+    open = server;
+    return { seen, listen: () => new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))) };
+  }
+  const quick = { pollMs: 20, giveUpMs: 300, resends: 2 };
+
+  it('waits for the turn the box is still working on, instead of failing the wake-up', async () => {
+    const box = droppingBox(150);
+    const h = new OpenCodeHarness({ url: await box.listen(), directory: '/work', model: 'm', rejoin: quick });
+    const r = await h.turn('wake up', new AbortController().signal);
+    expect(r.error).toBeUndefined();
+    expect(box.seen.filter((x) => x.method === 'POST' && x.path === '/session/ses_1/message')).toHaveLength(1);
+    expect(box.seen.filter((x) => x.path === '/session/status').length).toBeGreaterThan(1);
+    const said = JSON.stringify(r.transcript);
+    expect(said).toContain('finished in the box');
+    expect(said).toMatch(/connection to the dev box dropped \(.*\); the turn went on in the box and was waited for/);
+  });
+
+  it('sends the report again when it never reached the box', async () => {
+    const box = droppingBox(0, false);
+    const h = new OpenCodeHarness({ url: await box.listen(), directory: '/work', model: 'm', rejoin: quick });
+    const r = await h.turn('wake up', new AbortController().signal);
+    expect(r.error).toBeUndefined();
+    const prompts = box.seen.filter((x) => x.method === 'POST' && x.path === '/session/ses_1/message').map((x) => x.body.parts[0].text);
+    expect(prompts).toEqual(['wake up', 'wake up']);
+    expect(JSON.stringify(r.transcript)).toContain('second try');
+  });
+
+  it('fails the wake-up when the box does not answer at all', async () => {
+    const server = http.createServer((req) => req.socket.destroy());
+    open = server;
+    await new Promise<void>((ok) => server.listen(0, '127.0.0.1', ok));
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+    let n = 0;
+    // Session setup works; everything after it is dropped.
+    const fetch = (async (u: string, init?: RequestInit) => (++n <= 2 ? new Response(n === 1 ? '{"id":"ses_1"}' : '[]', { status: 200 }) : globalThis.fetch(u, init))) as typeof globalThis.fetch;
+    const h = new OpenCodeHarness({ url, directory: '/work', model: 'm', rejoin: quick, fetch });
+    // It gives up after REJOIN.giveUpMs; reading the transcript then fails too, as it always did for a box that is gone.
+    await expect(h.turn('wake up', new AbortController().signal)).rejects.toThrow(/fetch failed/);
+  });
+});

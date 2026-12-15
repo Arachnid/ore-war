@@ -110,9 +110,25 @@ export function usageOf(completion: unknown): CompletionUsage | null {
   return { input, output: n(u.completion_tokens), cacheRead, cacheWrite };
 }
 
+/**
+ * How long one model call may take before it is answered 504, which OpenCode, like most clients, tries again. Neither
+ * the binding nor the gateway always gives up on a provider that never answers: DeepSeek's call at 20:21Z on 15 Dec
+ * hung for 17 minutes in match orp7k33riwi647ob until the match was stopped. In the gateway's log of 8,146 dev-box
+ * calls (13-15 Dec), the slowest that succeeded took 625 s (MiniMax M4, MiMo, Qwen; p99 166 s), and the providers'
+ * own timeouts answered 503 at 600-628 s. So nothing that would have succeeded is cut off here.
+ */
+export const AI_CALL_MS = 11 * 60_000;
+
 /** `counted`, if given, hears of each answer the binding gives, with its usage: a dev box's calls are metered here,
  *  where they are made, rather than by the box's harness, which loses a call it is stopped in the middle of. */
-export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch, counted?: (usage: CompletionUsage | null) => Promise<void>): Promise<Response> {
+export async function aiFetch(request: Request, env: AiEnv, fetcher: typeof fetch = fetch, counted?: (usage: CompletionUsage | null) => Promise<void>, ms = AI_CALL_MS): Promise<Response> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<Response>((ok) => { timer = setTimeout(() => ok(answer(504, `the model did not answer within ${Math.round(ms / 1000)} s`)), ms); });
+  try { return await Promise.race([aiCall(request, env, fetcher, counted), late]); }
+  finally { clearTimeout(timer); }
+}
+
+async function aiCall(request: Request, env: AiEnv, fetcher: typeof fetch, counted?: (usage: CompletionUsage | null) => Promise<void>): Promise<Response> {
   const url = new URL(request.url);
   if (url.pathname !== '/v1/chat/completions') return answer(404, 'only /v1/chat/completions is served here');
   if (request.method !== 'POST') return answer(405, 'use POST');
