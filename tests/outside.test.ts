@@ -180,16 +180,27 @@ describe('agents outside the process', () => {
     expect(tools.names).toEqual(['end']);
   });
 
-  it('stops a turn that runs out of time, without counting it lost', async () => {
+  it('stops a turn that runs out of time, without counting it lost once the model has answered', async () => {
     const slot = door.slot();
     const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30, harness: harness(async (_p, signal) => {
       await new Promise((ok) => signal.addEventListener('abort', ok));
-      return { error: 'aborted' };
+      return { error: 'aborted', usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
     }) });
     const w = await agent.wake(obs, fakeTools());
     expect(w.skipped).toBeUndefined();
     expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
     expect(slot.isOpen).toBe(false);
+  });
+
+  it('counts a turn lost when the clock runs out before the model has answered once', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return { error: 'aborted', usage: { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } };
+    }) });
+    const w = await agent.wake(obs, fakeTools());
+    expect(w.skipped).toBe('no reply from the model within 0 s');
+    expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
   });
 
   it('counts a turn lost when the harness fails before doing anything', async () => {

@@ -51,7 +51,7 @@ export function limitsOf(env: LimitVars = {}): Limits {
   return {
     maxConcurrent: num(env.MAX_CONCURRENT_MATCHES, 4),
     maxTickCap: Math.min(num(env.MAX_TICK_CAP, LIMITS.tickCap), LIMITS.tickCap), // the runner's ceiling; a var can only lower it
-    wallClockMs: num(env.WALL_CLOCK_LIMIT_S, 5400) * 1000,
+    wallClockMs: num(env.WALL_CLOCK_LIMIT_S, 7200) * 1000,
     stopGraceMs: num(env.STOP_GRACE_S, 180) * 1000,
     defaultSpendCapUsd: num(env.DEFAULT_SPEND_CAP_USD, SPEND_CAPS.defaultUsd),
     maxSpendCapUsd: num(env.MAX_SPEND_CAP_USD, SPEND_CAPS.maxUsd),
