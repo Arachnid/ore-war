@@ -1,4 +1,5 @@
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
@@ -9,9 +10,11 @@ import { EXAMPLE_LIVERY } from '../src/look/examples';
 import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
+import { Library } from '../src/harness/library';
 import { runMatch } from '../src/harness/match';
 import { newRuleLines, OutsideAgent, rulesPreface, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
 import { ScriptedAgent } from '../src/harness/scripted';
+import { ToolExecutor } from '../src/harness/tools';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { MapFile } from '../src/sim/types';
@@ -480,6 +483,47 @@ describe('the orewar command line', () => {
     expect(lines.join()).toMatch(/unknown faction token/);
     expect(await orewar(['help'], { OREWAR_GAME_URL: 'http://127.0.0.1:1' }, (t) => lines.push(t))).toBe(2);
     expect(lines.at(-1)).toMatch(/cannot reach the game/);
+  });
+
+  it('reads a --source that is the path of a .ts file from the file, and says so in help', async () => {
+    const slot = door.slot();
+    const got: unknown[] = [];
+    slot.open({ ended: false, defs: () => [{ name: 'run_test', description: 'Run a test.', schema: { type: 'object', properties: { name: { type: 'string' }, source: { type: 'string' } }, required: ['name', 'source'] } }],
+      call: async (_n: string, input: unknown) => { got.push(input); return { text: 'PASSED' }; } }, 9);
+    const dir = mkdtempSync(join(tmpdir(), 'orewar-src-'));
+    writeFileSync(join(dir, 'test.ts'), 'export function run(): void {}\n');
+    const run = (...a: string[]) => orewar(['run_test', ...a], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token }, () => {}, dir);
+    expect(await run('--name', 't', '--source', 'test.ts')).toBe(0);
+    expect(await run('--name', 't', '--source', 'missing.ts')).toBe(0); // no such file: sent as written
+    expect(await run('--name', 't', '--source', 'export function run(): void {}')).toBe(0);
+    expect(got).toEqual([
+      { name: 't', source: 'export function run(): void {}\n' },
+      { name: 't', source: 'missing.ts' },
+      { name: 't', source: 'export function run(): void {}' },
+    ]);
+    slot.close();
+    expect((await sh(slot, 'help', 'run_test')).out).toContain('--source <string> (required)\n      or the path of a .ts file, which orewar reads');
+  });
+
+  it('prints where a picture went before the answer, so that the answer\'s result is its last line', async () => {
+    const slot = door.slot();
+    slot.open({ ended: false, defs: () => [], call: async () => ({ text: 'Look saved.\nsaved "w".', png: new Uint8Array([1, 2]) }) }, 9);
+    const lines: string[] = [];
+    await orewar(['save_design', '--name', 'w'], { OREWAR_GAME_URL: url, OREWAR_TOKEN: slot.token, OREWAR_PICTURES: mkdtempSync(join(tmpdir(), 'orewar-pic-')) }, (t) => lines.push(t));
+    expect(lines[0]).toMatch(/^Picture: .*\.png \(open it to see the look\)$/);
+    expect(lines.join('\n').split('\n').at(-1)).toBe('saved "w".');
+    slot.close();
+  });
+
+  it('answers a command there is not with the commands of the dev box, and says a bot flashes, not a command', async () => {
+    const slot = door.slot();
+    slot.repo = () => { throw new Error('not read'); };
+    slot.open(new ToolExecutor(new Library()), 9);
+    const r = await sh(slot, 'flash', '--unit', '3');
+    expect(r.code).toBe(1);
+    expect(r.out).toMatch(/^unknown tool "flash"\. Flashing is done by a bot's program \(flash\(\)\), not by a command\. Tools: save_design, /);
+    expect(r.out).not.toMatch(/edit_design|set_parts|set_look/);
+    slot.close();
   });
 
   it('the door refuses what is not a call', async () => {

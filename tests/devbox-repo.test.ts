@@ -97,6 +97,7 @@ describe('designs from the repository', () => {
         expect(ok.code, ok.out).toBe(0);
         saved = git(work, 'rev-parse', 'HEAD');
         expect(ok.out).toContain(`bots/scout.ts at ${saved.slice(0, 12)}: saved`);
+        expect(ok.out.split('\n').at(-1)).toBe(`saved "scout" at ${saved.slice(0, 7)}: builds queued from now on use it; bots already built or queued keep their version.`);
         expect(git(remote, 'rev-parse', branch)).toBe(saved); // pushed, so the branch keeps it
         // The game takes the commit it is given, not text: a design is read whole from the repository.
         expect((await sh(slot, work, branch, 'save_design', '{"name":"scout","commit":"' + saved + '","source":"x"}')).out).toMatch(/takes only name and commit/);

@@ -72,12 +72,14 @@ describe('save_design with a look', () => {
     const { tools } = prep();
     const r = await save(tools, { look: PLAIN() });
     expect(r.png).toBeUndefined();
-    expect(r.text).toMatch(/Look saved\.$/);
+    expect(r.text).toMatch(/Look saved\.\nsaved "w"\.$/);
   });
   it('shows the faction\'s own team colour in a match', async () => {
     const lib = new Library(), m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }] });
     const r = await save(new ToolExecutor(lib, { match: m, faction: 0 }), { look: PLAIN() });
-    expect(r.text).toMatch(/Team colour shown: red\.$/);
+    expect(r.text).toMatch(/Team colour shown: red\.\n/);
+    // The result comes last, in one line, for an agent that reads only the end.
+    expect(r.text.split('\n').at(-1)).toBe('saved "w": builds queued from now on use it; bots already built or queued keep their version.');
   });
 });
 
