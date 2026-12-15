@@ -17,7 +17,7 @@ import { championOf, sideOutcome, standingText } from '../viewer/src/app/versus'
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { commentaryComing, hasCommentary, wrappingUp, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -360,6 +360,15 @@ describe('the match of the day', () => {
     expect([hasCommentary(m('a', 'done', '/s')), hasCommentary(m('b', 'done', null)), hasCommentary(m('c', 'running', '/s'))]).toEqual([true, false, false]);
     const live = (state: string | null) => ({ commentary: state === null ? null : { state } }) as unknown as MatchInfo;
     expect([commentaryComing(live('running')), commentaryComing(live('done')), commentaryComing(live('failed')), commentaryComing(live(null))]).toEqual([true, true, false, false]);
+  });
+  it('tells a match whose game is over (debriefs or commentary to come) from one still being played', () => {
+    const at = (status: string, places: (number | null)[], replayUrl: string | null = '/r', extra = {}) =>
+      ({ status, replayUrl, void: null, factions: places.map((place) => ({ place })), ...extra }) as unknown as MatchInfo;
+    expect([
+      wrappingUp(at('running', [0, 1])), wrappingUp(at('commentary', [1, 0])), wrappingUp(at('commentary', [0, 0])),
+      wrappingUp(at('running', [null, null])), wrappingUp(at('running', [0, null])), wrappingUp(at('commentary', [0, 1], null)),
+      wrappingUp(at('done', [0, 1])), wrappingUp(at('prep', [0, 1])), wrappingUp(at('running', [null, null], '/r', { void: 'Void: x.' })),
+    ]).toEqual([true, true, true, false, false, false, false, false, true]);
   });
 });
 
