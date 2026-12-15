@@ -17,10 +17,11 @@ COPY package.json package-lock.json tsconfig.json ./
 RUN npm install --prefix /opt/esbuild --no-audit --no-fund "esbuild@$(node -p "require('./package-lock.json').packages['node_modules/esbuild'].version")" \
  && mkdir /out && cd /out \
  && npm install --no-audit --no-fund --ignore-scripts "assemblyscript@$(node -p "require('/app/package-lock.json').packages['node_modules/assemblyscript'].version")" \
+      "pngjs@$(node -p "require('/app/package-lock.json').packages['node_modules/pngjs'].version")" \
  && npm cache clean --force
 COPY src ./src
 RUN /opt/esbuild/node_modules/.bin/esbuild src/devbox/orewar.ts src/devbox/init.ts src/devbox/types.ts --bundle --platform=node \
-      --format=esm --target=node22 --outdir=/out --out-extension:.js=.mjs --external:assemblyscript \
+      --format=esm --target=node22 --outdir=/out --out-extension:.js=.mjs --external:assemblyscript --external:pngjs \
       "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
  && cp src/bot/asc-worker.mjs /out/
 
