@@ -20,7 +20,9 @@ export async function scoreMatch(env: Env, id: string, fetcher: typeof fetch = f
   const signals = interestSignals(replay);
   const C = HARNESS.interest;
   let answer: ReturnType<typeof readPitch> = null, spent: number | null | undefined;
-  try {
+  // A match no model played (a scripted test) has no agents' words to pitch: the signals alone score it.
+  const agents = replay.header.factions.some((f) => f.model && f.model !== 'scripted');
+  if (agents) try {
     const body = { model: C.model, max_tokens: C.maxTokens, messages: [{ role: 'system', content: PITCH_SYSTEM }, { role: 'user', content: pitchInput(replay, signals, C.perSide, C.chars) }] };
     const res = await aiFetch(new Request(`${AI_URL}/chat/completions`, {
       method: 'POST', body: JSON.stringify(body),

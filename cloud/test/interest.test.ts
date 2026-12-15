@@ -16,14 +16,15 @@ const row = (id: string) => E.DB.prepare('SELECT * FROM matches WHERE id = ?').b
 const SCRIPTED = [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }];
 
 /** The example match (test/resim), cut short: its header, the first ticks and an end line, as the runner would stream them. */
-function realLines(): unknown[] {
+function realLines(models?: string[]): unknown[] {
   const r = parseReplay(b64decode(E.TEST_REPLAY_B64));
+  if (models) r.header.factions = r.header.factions.map((f, i) => ({ ...f, model: models[i] ?? f.model }));
   const ticks = r.ticks.slice(0, 60);
   return [r.header, ...ticks.map((t) => ({ ...t, k: 'tick' })), { k: 'end', tick: ticks[ticks.length - 1].t, ranking: [0, 1], places: [0, 1] }];
 }
 const SPEND = [{ name: 'Red', model: 'scripted', usd: 0 }, { name: 'Blue', model: 'scripted', usd: 0 }];
-async function playReal(id: string): Promise<void> {
-  const lines = realLines();
+async function playReal(id: string, models?: string[]): Promise<void> {
+  const lines = realLines(models);
   await push(id, [
     { type: 'status', phase: 'running', tick: 0, tickCap: 300, spend: SPEND, spendUsd: 0 },
     ...lines.map((l) => ({ type: 'lines', lines: [l] })),
@@ -46,7 +47,7 @@ describe('the interest score', () => {
 
   it('asks a cheap model for a pitch and averages its score with the signals', async () => {
     const made = await create({ factions: SCRIPTED });
-    await playReal(made.id);
+    await playReal(made.id, ['a/red', 'b/blue']);
     const asked: { url: string; body: Record<string, unknown>; meta: string | null }[] = [];
     const fetcher = (async (url: string, init: RequestInit) => {
       asked.push({ url, body: JSON.parse(init.body as string), meta: new Headers(init.headers).get('cf-aig-metadata') });
@@ -66,6 +67,13 @@ describe('the interest score', () => {
     const failed = (await scoreMatch(env, made.id, (async () => new Response('down', { status: 500 })) as unknown as typeof fetch))!;
     expect(failed).toMatchObject({ score: failed.signalScore, pitch: null });
     expect(await scoreMatch(E, 'nosuchmatch00000')).toBeNull();
+
+    // A match no model played is scored by its signals, with no call.
+    const scripted = await create({ factions: SCRIPTED });
+    await playReal(scripted.id);
+    asked.length = 0;
+    const plain = (await scoreMatch(env, scripted.id, fetcher))!;
+    expect([asked.length, plain.pitch, plain.score]).toEqual([0, null, plain.signalScore]);
   });
 
   it('never reaches a commentator: not in its form guide, not in what its runner is sent', async () => {
