@@ -46,6 +46,12 @@ body.stacked #cut-bar span { min-width: 0; }
 /* The map keeps its shape (a little wider than tall) and the room left over goes to the words under it. */
 body.stacked #stage { flex: none; aspect-ratio: 4 / 3; max-height: 62vh; }
 body.stacked #below { flex: 1 1 auto; overflow-y: auto; }
+/* Held upright, the map takes the height the phone gives it (the cut turns a wide map to run up the screen, shots.ts
+   uprightTurn), and the words and controls under it take only the room they need. */
+@media (orientation: portrait) {
+  body.stacked #stage { flex: 1 1 auto; aspect-ratio: auto; max-height: none; min-height: 45vh; }
+  body.stacked #below { flex: 0 1 auto; max-height: 45vh; }
+}
 body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
 body.stacked #cut-lower .name { font-size: 22px; }
 body.stacked #cut-quote { padding: 10px 12px; border-left-width: 5px; }

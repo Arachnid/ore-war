@@ -148,7 +148,7 @@ describe('the studio', () => {
     expect(await info(id)).toMatchObject({ commentary: { production: 'none', video: 'rendering', videoUrl: null } });
     expect(await deliver(id)).toBe('ack');
     expect(await slots()).toEqual([{ slot: 0, match: id }, { slot: 1, match: null }]);
-    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":1280,"height":720,"fps":30}`] });
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":720,"height":1280,"fps":30}`] });
     expect((await get(`/api/matches/${id}/video`)).status).toBe(404);
     expect((await get(`/api/matches/${id}/subtitles`)).status).toBe(404);
     // Still going: asked again later.

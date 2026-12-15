@@ -325,6 +325,16 @@ function cameraOf(c: unknown, where: string, errors: string[], extras: (o: Field
 
 // ---- the camera ----
 
+/**
+ * How far to turn every shot's camera for this view, in degrees: a quarter turn when the view stands upright (a phone
+ * held the way people hold one, or an upright video) and the map lies wide, so the map's long side runs up the
+ * screen and fills it, rather than a thin strip across the middle; else none. The cut's own angles are kept, turned
+ * with it.
+ */
+export function uprightTurn(view: { width: number; height: number }, map: { width: number; height: number }): number {
+  return view.height > view.width * 1.15 && map.width > map.height * 1.15 ? 90 : 0;
+}
+
 /** How near an edge of the map a camera on a cell or a unit may look, as a share of the ground in view: at a quarter,
  *  at most a quarter of the picture is past the edge (a follow on a bot at the very edge was half void). */
 export const EDGE_SLACK = 0.25;

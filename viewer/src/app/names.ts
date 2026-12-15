@@ -30,5 +30,12 @@ export function loadModelNames(doFetch: typeof fetch = fetch): Promise<void> {
 
 /** What to call each side of a match, by the shared rule (src/model-name.ts) with the labels learnt here. */
 export function sideNames(factions: readonly { name: string; model?: string | null }[]): string[] {
-  return sharedSideNames(factions, modelLabel);
+  return sharedSideNames(factions, (model) => {
+    if (!model || model === 'scripted' || labels.has(model)) return modelLabel(model);
+    // No label learnt (a recording made away from the site): a side already named for its model keeps that name,
+    // which the match got from the labels when it started ("MiMo V2.6 Pro", not the tidied id "Mimo V2.6 Pro").
+    const own = factions.find((f) => f.model === model)?.name ?? '', tidy = tidyModelId(model);
+    return own && !COLOUR.test(own.trim()) && plainSideName(own, tidy) ? null : tidy;
+  });
 }
+const COLOUR = /^(red|blue|green|amber|yellow|purple|orange|[a-d])$/i;

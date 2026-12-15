@@ -34,6 +34,33 @@ const STYLE = `
   #cut-eyes .key { font-size: 12px; color: var(--dim); white-space: nowrap; }
   #cut-score[hidden], #cut-lower[hidden], #cut-eyes[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
   body.record #cut-score { top: 18px; }
+  /* Upright and wide enough to lay cards over the map (an upright video; a phone has its own layout, frame.css): the
+     cards take the width. */
+  @media (orientation: portrait) and (min-width: 600px) {
+    #cut-score { width: 94%; justify-content: center; }
+    #cut-score .side { min-width: 0; flex: 1 1 0; }
+    #cut-quote { width: 90%; top: 22%; }
+    #cut-quote.below-eyes { top: 30%; }
+    #cut-lower { left: 4%; max-width: 86%; bottom: 16%; }
+    #cut-eyes { max-width: 90%; }
+    #cut-eyes .who { white-space: normal; text-align: center; overflow-wrap: anywhere; }
+    #cut-eyes { width: max-content; }
+  }
+  /* An upright recording is watched at the width of a phone: about half its own size, so the type is larger. */
+  @media (orientation: portrait) and (min-width: 600px) {
+    body.record #cut-score { top: 28px; }
+    body.record #cut-score .name { font-size: 24px; max-width: none; }
+    body.record #cut-score .hp { height: 12px; }
+    body.record #cut-score .stats { font-size: 18px; max-width: none; gap: 0 16px; }
+    body.record #cut-quote blockquote { font-size: 34px; }
+    body.record #cut-quote .from { font-size: 20px; }
+    body.record #cut-lower .name { font-size: 46px; }
+    body.record #cut-lower .model { font-size: 22px; }
+    body.record #cut-eyes { top: 170px; }
+    body.record #cut-eyes .who { font-size: 26px; }
+    body.record #cut-eyes .key { font-size: 18px; white-space: normal; }
+    body.record #cut-callouts .call { font-size: 22px; padding: 4px 12px; }
+  }
 `;
 
 const hex = (n: number) => `#${n.toString(16).padStart(6, '0')}`;

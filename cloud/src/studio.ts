@@ -19,8 +19,9 @@ const BATCH = 4, TRIES = 3, RETRY_MS = 15_000;
 /** The longest a render may take before the Container is destroyed regardless, and how often it is asked how it goes. */
 export const RENDER_LIFE_S = 90 * 60;
 const RENDER_POLL_MS = 20_000;
-/** The video's size: what the render service is asked for. */
-export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
+/** The video's size: what the render service is asked for. Upright, for phones held the way people hold them (Nick's
+ *  trial, 2026-12-15): as many pixels as 1280x720, so it takes as long to make; the viewer turns a wide map to fit. */
+export const VIDEO = { width: 720, height: 1280, fps: 30 } as const;
 /** The renderer Container for a match's poster; videos are made on the render queue's slots (renders.ts). */
 export const rendererName = (id: string): string => `render:${id}`;
 export const slotRendererName = (slot: number): string => `render-slot:${slot}`;

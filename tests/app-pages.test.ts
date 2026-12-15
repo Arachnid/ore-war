@@ -204,7 +204,10 @@ describe('home', () => {
     await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
     await page.waitForURL(`${api.url}/m/${id}`);
 
+    // A video plays there only for a match with no replay to play (the video is upright, for phones).
     api.matches[0].commentary = withCut(id, { videoUrl: `/api/matches/${id}/video.mp4` });
+    const replayUrl = api.matches[0].replayUrl;
+    api.matches[0].replayUrl = null as never;
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -219,6 +222,7 @@ describe('home', () => {
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
     expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+    api.matches[0].replayUrl = replayUrl;
 
     // A match with no overview shows its poster instead.
     await page.route(/view=overview/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));

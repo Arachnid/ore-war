@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -197,6 +197,15 @@ describe('a shot\'s angle', () => {
     // on a title card the first shot's angle is already up, not yet turning
     const titled = new Director({ version: 1, replay: SHA, author: 'hand', title: 'T', shots: [shot({ angle: { yaw: 20, turn: 40 } })] });
     expect(titled.at(0)).toMatchObject({ phase: 'title', yaw: 20, tilt: 58 });
+  });
+});
+
+describe('uprightTurn', () => {
+  it('turns a wide map a quarter for an upright view, and nothing else', () => {
+    expect(uprightTurn({ width: 720, height: 1280 }, { width: 64, height: 40 })).toBe(90);
+    expect(uprightTurn({ width: 1280, height: 720 }, { width: 64, height: 40 })).toBe(0);
+    expect(uprightTurn({ width: 720, height: 1280 }, { width: 40, height: 64 })).toBe(0); // already tall
+    expect(uprightTurn({ width: 700, height: 760 }, { width: 64, height: 40 })).toBe(0); // near square
   });
 });
 

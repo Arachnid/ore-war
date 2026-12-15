@@ -8,7 +8,7 @@
 // The elements and their styles are made here, so the page itself does not change.
 import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
-import { Director, playSpeed, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { Director, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
@@ -41,6 +41,14 @@ const STYLE = `
   body.record #viewnote, body.record #resim, body.record #agents, body.record #live { display: none !important; }
   body.record #map { cursor: none; }
   body.record #cut-caption { bottom: 28px; font-size: 20px; }
+  @media (orientation: portrait) and (min-width: 600px) {
+    body.record #cut-caption { bottom: 8%; font-size: 32px; max-width: 90%; }
+    body.record #cut-title h1 { font-size: 60px; }
+    body.record #cut-title .logo { height: 80px; }
+    body.record #cut-title .versus { font-size: 34px; }
+    body.record #cut-title .versus i { font-size: 22px; }
+    body.record #cut-title .by { font-size: 22px; }
+  }
 `;
 /** A tab that was hidden comes back to where the cut was, not to where the clock says: no frame counts for more. */
 const MAX_FRAME_MS = 250;
@@ -302,9 +310,10 @@ export class DirectorView {
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
     }
     // The angle first: how much of the map fits the view depends on where the camera stands.
-    const had = ctl.state.camera;
-    if (Math.abs(had.yaw - s.yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(s.yaw, s.tilt);
-    const { width, height } = this.scene.screen, map = this.model.map;
+    // An upright view of a wide map turns a quarter, so the map runs up the screen (uprightTurn).
+    const had = ctl.state.camera, { width, height } = this.scene.screen, map = this.model.map;
+    const yaw = ((s.yaw + uprightTurn({ width, height }, map)) % 360 + 540) % 360 - 180;
+    if (Math.abs(had.yaw - yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(yaw, s.tilt);
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
     const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
