@@ -144,7 +144,7 @@ function outageThen(lost: number, prompts: string[] = []): Agent {
 describe('pausing for provider outages', () => {
   const clock = () => { let t = 0; return { now: () => t, sleep: async (ms: number) => { t += ms; } }; };
 
-  it('holds the game at the tick and wakes the side again, telling it why, without counting a failure', async () => {
+  it('holds the game at the tick and wakes the side again with the same report, without counting a failure', async () => {
     const c = clock(), prompts: string[] = [];
     const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 400 }, pause: { ms: 60 * 60_000, backoffMs: [30_000, 60_000], ...c },
       factions: [scripted('a'), scripted('b', () => outageThen(3, prompts))] });
@@ -154,9 +154,7 @@ describe('pausing for provider outages', () => {
     expect(r.retries).toEqual([0, 3]);
     expect(r.pausedMs).toEqual([0, 30_000 + 60_000 + 60_000]);
     expect(r.stopped).toBeUndefined();
-    expect(prompts[0]).not.toMatch(/was lost/);
-    expect(prompts[1]).toMatch(/^\(Your last wake-up, at tick 0, was lost: your model's provider did not answer\. The game waited for you and has not moved since; 1 minute passed\./);
-    expect(prompts[3]).toMatch(/3 minutes passed/);
+    expect(prompts.slice(0, 4).every((p) => p === prompts[0])).toBe(true); // the same report each time
     const wakes = parseReplay(r.replay).wakes.filter((w) => w.faction === 1);
     expect(wakes[0]).toMatchObject({ tick: 0, paused: { ms: 150_000, tries: 3 } });
     expect(wakes[0].skipped).toBeUndefined();

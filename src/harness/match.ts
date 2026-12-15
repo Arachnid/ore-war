@@ -71,7 +71,7 @@ export interface MatchSetup {
   clock?: () => number;
   /** Pause for outages: a wake-up lost to what looks like an outage of the model's provider (WakeRecord.outage) is not
    *  counted as failed. The game holds at that tick, and after a wait (`backoffMs`, one per try, the last repeated)
-   *  the side is woken again, with a line saying why, until it answers or it has been held up `ms` in all over the
+   *  the side is woken again with the same report, until it answers or it has been held up `ms` in all over the
    *  match. Then the match ends there, `stopped` 'provider-outage': void, before more is spent on it. Left out, or
    *  `ms` 0: a lost wake-up is counted as failed at once, as before. */
   pause?: OutagePause;
@@ -84,9 +84,6 @@ export interface OutagePause {
   now?: () => number;
 }
 
-/** What a side's report opens with when it is woken again after an outage. */
-export const outageNote = (tick: number, minutes: number): string =>
-  `(Your last wake-up, at tick ${tick}, was lost: your model's provider did not answer. The game waited for you and has not moved since; ${minutes < 1 ? 'under a minute' : `${minutes} minute${minutes === 1 ? '' : 's'}`} passed. This is that wake-up again.)\n\n`;
 export interface MatchResult {
   replay: Uint8Array;
   /** Faction numbers, best first; factions that drew are in faction order. */
@@ -196,10 +193,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         const since = (setup.clock ?? Date.now)();
         let steps: AgentActivity['steps'] = [], logged = side.tools.log.length, held: string | undefined;
         const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps, ...(held ? { paused: held } : {}) }));
-        const wakeOnce = async (preface: string) => {
-          const seen = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
+        const wakeOnce = async () => {
+          const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
             program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
-          const obs = preface ? { ...seen, text: preface + seen.text } : seen;
           const notesBefore = side.lib.notes;
           let record: WakeRecord;
           tell('working');
@@ -211,7 +207,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         };
         const heldBefore = pausedMs[fi], triesBefore = retries[fi];
         let triedAt = now();
-        let { obs, record } = await wakeOnce('');
+        let { obs, record } = await wakeOnce();
         // An outage: the game holds here and the side is woken again in a while, for as long as its pause lasts.
         for (let k = 0; pause && record.skipped && record.outage; k++) {
           pausedMs[fi] += now() - triedAt;
@@ -226,7 +222,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           held = undefined;
           side.tools.beginWake(); logged = side.tools.log.length; retries[fi]++;
           triedAt = now();
-          ({ obs, record } = await wakeOnce(outageNote(tick, Math.round(pausedMs[fi] / 60_000))));
+          ({ obs, record } = await wakeOnce());
         }
         tell('done');
         const tries = retries[fi] - triesBefore;
