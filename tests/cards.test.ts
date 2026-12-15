@@ -41,6 +41,7 @@ describe('cut cards in spectator words', () => {
     expect(quoteByline('GPT-6 Luna', 'openai/gpt-6-luna', 'first wake-up')).toEqual(['GPT-6 Luna', 'first wake-up']);
     expect(quoteByline('Red Horde', 'z-ai/glm-5.3', '')).toEqual(['Red Horde', 'GLM 5.3']);
     expect(quoteByline('Blue', 'scripted', 'program raider')).toEqual(['Blue', 'program raider']);
+    expect(quoteByline('MiniMax M4', 'minimax/m4', 'MiniMax wake-up at 0:43')).toEqual(['MiniMax M4', 'wake-up at 0:43']);
     expect(modelMaker('some-lab/x')).toBe('Some Lab');
     expect(modelMaker('plain')).toBeNull();
   });
