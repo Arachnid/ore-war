@@ -312,6 +312,8 @@ export class DirectorView {
     // The angle first: how much of the map fits the view depends on where the camera stands.
     // An upright view of a wide map turns a quarter, so the map runs up the screen (uprightTurn).
     const had = ctl.state.camera, { width, height } = this.scene.screen, map = this.model.map;
+    // An upright recording is watched at a phone's width, about half its size: the names over the units grow to match.
+    this.scene.labelScale = this.record && height > width * 1.15 && width >= 600 ? 1.6 : 1;
     const yaw = ((s.yaw + uprightTurn({ width, height }, map)) % 360 + 540) % 360 - 180;
     if (Math.abs(had.yaw - yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(yaw, s.tilt);
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;

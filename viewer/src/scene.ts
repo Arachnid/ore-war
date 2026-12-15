@@ -926,12 +926,16 @@ export class Scene {
     this.labels(big);
   }
 
+  /** How large the names, bars and badges over the units are drawn: 1, or more for a picture seen smaller than it is
+   *  drawn (an upright recording, watched at a phone's width: director-view.ts). */
+  labelScale = 1;
+
   /** Bars, badges and numbers, on the flat canvas over the map: each where its unit is on the screen. */
   private labels(big: number): void {
     const g = this.hud, ratio = g.canvas.width / this.screen.width, { camera, selected } = this.ctl.state;
     g.setTransform(ratio, 0, 0, ratio, 0, 0);
     g.clearRect(0, 0, this.screen.width, this.screen.height);
-    const k = Math.max(0.6, Math.min(1.6, camera.zoom)) * big, showLabels = camera.zoom >= 1.1;
+    const k = Math.max(0.6, Math.min(1.6, camera.zoom)) * big * this.labelScale, showLabels = camera.zoom >= 1.1;
     g.font = `700 ${Math.round(7 * k)}px ui-monospace, Menlo, Consolas, monospace`;
     g.textAlign = 'center'; g.textBaseline = 'top'; g.lineJoin = 'round';
     const text = (s: string, x: number, y: number, fill: string) => { g.lineWidth = 3; g.strokeStyle = '#000'; g.strokeText(s, x, y); g.fillStyle = fill; g.fillText(s, x, y); };

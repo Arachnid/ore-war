@@ -1,6 +1,7 @@
 // The controls around the map. Reads the model, and acts only through the controller.
 // Names, logs and program sources in a replay were written by models: they are put on
 // the page as text, never as HTML.
+import { statItem } from './icons';
 import { COLOURS } from '../../src/palette';
 import { matchClock } from '../../src/replay/bot-names';
 import { placeLabel, placesOf, standingsText } from '../../src/replay/format';
@@ -163,15 +164,15 @@ export class Ui {
   private factions(): void {
     const tick = this.ctl.state.tick, baseHp = this.model.replay.header.rules.base.hp;
     const chips = this.model.standing(tick).map((f, i) => {
-      const kills = h('span', { class: 'kills', title: `Enemy bots ${f.name} has shot down, and the ore they had cost: the tiebreak at the tick cap` }, 'kills ', h('b', {}, String(f.kills)), ` · ${f.destroyed} ore`);
+      const kills = h('span', { class: 'kills', title: `Enemy bots ${f.name} has shot down, and the ore they had cost: the tiebreak at the tick cap` }, statItem('kills', 'kills', f.kills), statItem('destroyed', 'ore value destroyed', f.destroyed), ...(f.taken ? [statItem('taken', 'bots taken over', f.taken)] : []));
       const chip = h('button', { class: 'faction' + (f.alive ? '' : ' out'), style: `--c:${css(f.colour)}`, title: `Go to ${f.name}'s base` },
         h('div', { class: 'row' }, h('span', { class: 'name' }, f.name), kills,
           // The one-line card of a small screen (frame.css) shows this in place of the row of stats.
-          h('span', { class: 'brief' }, ...(f.alive ? ['base ', h('b', {}, String(f.baseHp)), ' · bots ', h('b', {}, String(f.bots))] : [f.bots ? `out · bots ${f.bots}` : 'out'])),
+          h('span', { class: 'brief' }, ...(f.alive ? [] : ['out ']), statItem('bots', 'bots', f.bots), statItem('kills', 'kills', f.kills)),
           h('span', { class: 'place' }, this.place(i) ?? '')),
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(0, Math.min(100, (100 * f.baseHp) / baseHp))}%;background:${css(f.colour)}` })),
         f.alive
-          ? h('div', { class: 'row stats' }, h('span', {}, 'base ', h('b', {}, String(f.baseHp))), h('span', {}, 'ore ', h('b', {}, String(f.ore))), h('span', {}, 'crystal ', h('b', {}, String(f.crystal))), h('span', {}, 'bots ', h('b', {}, String(f.bots))))
+          ? h('div', { class: 'row stats' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('bots', 'bots', f.bots))
           : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`));
       chip.addEventListener('click', () => {
         const base = this.model.units(this.ctl.state.tick).find((u) => u.kind === 'base' && u.faction === i);
