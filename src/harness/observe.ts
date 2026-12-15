@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { Combat, EnemyRow, FactoryTicks, Hurt, OwnRow, RadioHealth, Remembered, RememberedWreck } from '../sim/types';
+import type { Combat, EnemyRow, FactionEvent, FactoryTicks, Hurt, OreFlow, OwnRow, RadioHealth, Remembered, RememberedWreck } from '../sim/types';
 import { KIND, nearestFirst, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
@@ -30,18 +30,22 @@ export interface Observation {
   tokensLeft?: number;
   /** The match's whole token budget, when it has one: what a harness measures its low-budget warnings against. */
   tokenBudget?: number;
+  /** Real time (ms) the agent may still take in this match, when it has a time budget: the most this wake-up may last. */
+  msLeft?: number;
+  /** The match's whole time budget (ms), when it has one: what its low-time warnings are measured against. */
+  msBudget?: number;
 }
 
 /** Shares of the match's token budget below which the agent is warned, once each, partway through a wake-up. */
 export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
-/** A side's running counts kept by the match (Match.combat, hurt, factory, radioHealth), copied. */
-export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; radio: RadioHealth }
-export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0 } });
+/** A side's running counts kept by the match (Match.combat, hurt, factory, oreFlow, radioHealth), copied. */
+export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth }
+export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, ore: { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 } });
 const countsOf = (m: Match, fi: number): Counts => ({
   combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
-  factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
+  factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, ore: { ...(m.oreFlow[fi] ?? emptyCounts().ore) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
 });
 /** What was added to `now` since `then`, field by field. */
 function minus<T extends object>(now: T, then: T | undefined): T {
@@ -164,18 +168,48 @@ export class FactionView {
 /** A token count, short: 950, 12k, 1.4M. */
 const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${+(n / 1_000_000).toFixed(2)}M`);
 
-/** The report's budget line: what is left, what the last wake-up cost and how many more like it that is, and a
- *  warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a wake-up cost:
- *  most cost 4k to 25k, while a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget. */
-export function budgetText(b: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }): string {
-  const left = Math.max(0, b.total - b.used);
-  const out = [`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`];
-  if (b.last && b.last.tokens > 0) {
-    const more = Math.floor(left / b.last.tokens);
-    out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+/** A length of real time, short: 45 s, 4 min 10 s, 30 min. */
+export const duration = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60), r = s % 60;
+  return m === 0 ? `${s} s` : r === 0 ? `${m} min` : `${m} min ${r} s`;
+};
+
+/** What the match's token budget has been spent on so far, and what the last wake-up took. */
+export interface TokenBudget { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }
+/** What the match's time budget (ms of real time) has been spent on so far, and what the last wake-up took. */
+export interface ClockBudget { used: number; total: number; last?: { tick: number; ms: number } }
+
+/** Below which share of a budget the report and the warnings say it is running low. */
+const lowShare = (left: number, total: number): number | undefined =>
+  left < total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : left < total * BUDGET_WARNINGS[0] ? BUDGET_WARNINGS[0] : undefined;
+
+/** The report's budget lines: for tokens and for time, what is left, what the last wake-up cost and how many more like
+ *  it that is, and a warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a
+ *  wake-up cost: most cost 4k to 25k tokens, while a few with 10 to 25 model calls cost 100k to 300k each and spent most
+ *  of the budget. Either may be left out; with neither, nothing. */
+export function budgetText(b?: TokenBudget, c?: ClockBudget): string {
+  const out: string[] = [];
+  if (b) {
+    const left = Math.max(0, b.total - b.used);
+    out.push(`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`);
+    if (b.last && b.last.tokens > 0) {
+      const more = Math.floor(left / b.last.tokens);
+      out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+    }
+    const low = lowShare(left, b.total);
+    if (low !== undefined) out.push(`RUNNING LOW on tokens: under ${Math.round(low * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
   }
-  if (left < b.total * BUDGET_WARNINGS[0]) out.push(`RUNNING LOW: under ${Math.round((left < b.total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : BUDGET_WARNINGS[0]) * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
-  out.push('When it is spent your turn stops, even mid-work, you are woken no more, and your side plays on by its programs.');
+  if (c) {
+    const left = Math.max(0, c.total - c.used);
+    out.push(`Time budget: ${duration(left)} of ${duration(c.total)} left for this match: the real time your wake-ups take, model calls, shell work and simulate_match alike. The game is paused while you are awake, so this time costs you no ticks.`);
+    if (c.last && c.last.ms >= 1000) {
+      const more = Math.floor(left / c.last.ms);
+      out.push(`Your last wake-up (tick ${c.last.tick}) took ${duration(c.last.ms)}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it.`);
+    }
+    const low = lowShare(left, c.total);
+    if (low !== undefined) out.push(`RUNNING LOW on time: under ${Math.round(low * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
+  }
+  if (out.length) out.push(`When ${b && c ? 'either' : 'it'} is spent your turn stops where it is, even mid-command, you are woken no more, and your side plays on by its programs.`);
   return out.join(' ');
 }
 
@@ -194,7 +228,9 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   wake?: { plan: WakePlan; woken: string[] };
   /** The match's token budget: how much the agent has spent of it so far, and what its last wake-up cost (left out
    *  before the first, or when that one cost nothing). */
-  budget?: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } };
+  budget?: TokenBudget;
+  /** The match's time budget, likewise: real time taken so far, and what its last wake-up took. */
+  clock?: ClockBudget;
   /** How the report names the program of a unit, by design id (in a match: its version, and whether a newer one is
    *  saved). Left out, the design's name. */
   program?: (designId: number) => string;
@@ -221,13 +257,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   if (view.failed.length) put('failed', `YOUR LAST ${view.failed.length > 1 ? `${view.failed.length} WAKE-UPS` : 'WAKE-UP'} FAILED (at tick${view.failed.length > 1 ? 's' : ''} ${view.failed.join(', ')}): your model did not answer, so nothing was done then. This report covers everything since tick ${view.lastWake}.`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
-  if (opts.budget) put('budget', budgetText(opts.budget));
+  if (opts.budget || opts.clock) put('budget', budgetText(opts.budget, opts.clock));
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
     put('base', `Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${base.programDesign >= 0 ? program(base.programDesign) : 'none'}`);
     put('queue', f.queue.length
-      ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`])])
+      ? `Factory queue (one bot at a time, in order; a build's ore and crystal are paid in full when it starts, and given back if it is cancelled; it then builds ${m.rules.buildRate} ore of its cost a tick):\n` + table([['#', 'design', 'status'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, queueStatus(q, i === 0, base, s.tick, m.rules.buildRate)])])
       : 'Factory queue: empty');
   }
 
@@ -324,7 +360,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     for (const e of f.events) if (e.tick >= view.lastWake && e.type === 'built') { const n = m.designs[e.designId!]?.name ?? '?'; built.set(n, (built.get(n) ?? 0) + 1); }
     const all = ft.building + ft.empty + ft.ore + ft.crystal + ft.blocked;
     const why = [[ft.empty, 'queue empty'], [ft.ore, 'waiting for ore'], [ft.crystal, 'waiting for crystal'], [ft.blocked, 'bot finished but no free cell beside the base to put it']].filter(([n]) => n).map(([n, w]) => `${w} ${n}`);
-    put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.`);
+    // Where the store's ore came from and went: agents worked their income out by subtracting reports (review of
+    // 2026-12-15).
+    const o = minus(counts.ore, was.ore);
+    const list = (xs: [number, string][]) => xs.filter(([n]) => n).map(([n, w]) => `${w} ${n}`).join(', ');
+    const oreIn = o.unloaded + o.salvaged + o.refunded, oreOut = o.builds + o.radio + o.loaded;
+    const flow = ` Ore since the last wake-up: in ${oreIn}${oreIn ? ` (${list([[o.unloaded, 'unloaded by bots'], [o.salvaged, 'from scrapped bots and wrecks'], [o.refunded, 'back from cancelled builds']])})` : ''}, out ${oreOut}${oreOut ? ` (${list([[o.builds, 'paid for builds'], [o.radio, 'radio words'], [o.loaded, 'handed to bots']])})` : ''}.`;
+    put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.${flow}`);
   }
   const warn = view.warnings(m, program);
   if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
@@ -340,8 +382,11 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const perCh = new Map<number, number>();
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   const rh = minus(counts.radio, was.radio);
+  // A base never hears itself, so its own words are missing from radio_log; players read that as their base program not
+  // running (trace review, 2026-12-15). Say how many it sent.
   put('radio', `Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.') +
+    (rh?.baseSent ? ` Your base sent ${rh.baseSent} word(s), which radio_log does not show: no unit hears its own.` : '') +
     (rh?.garbled ? ` Of ${rh.heard} words your base and linked bots heard, ${rh.garbled} were garbled: two or more words sent on one channel in one tick, heard XORed together (bearing -1)${rh.ownTx ? `; ${rh.ownTx} of them on a channel and in a tick your own side was sending` : ''}.` : ''));
   // What its programs logged where its side could hear: the base always, a bot while in radio contact.
   const logs = f.logs.filter((l) => l.tick >= view.lastWake);
@@ -357,11 +402,15 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const notesWere = view.notesShown;
   if (opts.notesOnce && lib.notes && notesWere?.text === lib.notes) put('notes', `Your notes: unchanged since tick ${notesWere.tick} (shown in full in that wake-up, or written by you in it).`);
   else {
-    put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
+    // Notes from a NOTES.md longer than notes may be were cut silently until 2026-12-15, and models could not tell
+    // write_notes from NOTES.md (trace review): say so while they stand as cut.
+    const cut = lib.notesCut && lib.notesCut.text === lib.notes ? ` (from NOTES.md, ${lib.notesCut.length.toLocaleString('en-US')} characters, cut to the first ${HARNESS.notesChars.toLocaleString('en-US')})` : '';
+    put('notes', `Your notes${cut}:\n${lib.notes || '(empty)'}`);
     view.notesShown = { text: lib.notes, tick: s.tick };
   }
 
-  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used) } : {}) };
+  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used), tokenBudget: opts.budget.total } : {}),
+    ...(opts.clock ? { msLeft: Math.max(0, opts.clock.total - opts.clock.used), msBudget: opts.clock.total } : {}) };
   if (opts.image) obs.png = drawMap(m, view, seen);
   const shown = view.inbox, since = view.lastWake, knownBefore = view.knownAtWake;
   view.knownAtWake = box?.cells ?? 0;
@@ -372,12 +421,24 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   return obs;
 }
 
+/** One build in the queue, for the report. Review of 2026-12-15: every build not started read "waiting for 200 ore"
+ *  even with the ore in store, and "76/200" read as ticks or as stuck; agents cancelled and queued again. */
+function queueStatus(q: { started: boolean; progress: number; cost: number; crystal: number }, head: boolean, base: { ore: number; crystal: number }, tick: number, rate: number): string {
+  const price = `${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`;
+  if (q.started) return q.progress >= q.cost ? 'finished, waiting for a free cell beside the base' : `building (paid): ${q.progress} of ${q.cost} built, done about tick ${tick + Math.ceil((q.cost - q.progress) / rate)}`;
+  if (!head) return `queued (${price})`;
+  const short = [q.cost > base.ore ? `${q.cost} ore, has ${base.ore}` : '', q.crystal > base.crystal ? `${q.crystal} crystal, has ${base.crystal}` : ''].filter(Boolean);
+  return short.length ? `waiting for ${q.cost > base.ore && q.crystal > base.crystal ? 'ore and crystal' : q.cost > base.ore ? 'ore' : 'crystal'} (needs ${short.join('; needs ')})` : `queued (${price})`;
+}
+
 /** A lost bot, for the report: its design, and what destroyed it when shots did (only shots that hit it on its last
- *  tick count; a bot taken over by flashing is not shot). */
-function lostLine(m: Match, view: FactionView, e: { id?: number; x?: number; y?: number }, studied?: (partsDesign: number) => string | undefined): string {
+ *  tick count), or that it was taken over by flashing. Review of 2026-12-15: a flashed bot read "lost at (x,y)", and
+ *  agents took it for shot down and lost matches on it. */
+function lostLine(m: Match, view: FactionView, e: FactionEvent, studied?: (partsDesign: number) => string | undefined): string {
   const design = view.designOf.get(e.id!) ?? '?';
   const by = m.lostTo.get(e.id!);
   const name = (i: number) => `${m.state.factions[i]?.name ?? '?'} (faction ${i})`;
+  if (e.flashed) return `unit ${e.id} (${design}) taken over at (${e.x},${e.y}): flashed by ${e.faction === undefined ? 'another faction (the flasher was not in sight)' : name(e.faction)}; it now runs their program`;
   if (!by?.length) return `unit ${e.id} (${design}) lost at (${e.x},${e.y})`;
   const shooters = new Map<number, { faction: number; hits: number; damage: number; perHit: number }>();
   for (const b of by) { const x = shooters.get(b.id) ?? { faction: b.faction, hits: 0, damage: 0, perHit: 0 }; x.hits++; x.damage += b.damage; x.perHit = b.damage; shooters.set(b.id, x); }

@@ -103,3 +103,15 @@ describe('the match record, read plainly', () => {
     expect(text).toMatch(/: budget: ran out of steps in that tick$/m);
   });
 });
+
+describe('bots flashed away in the match record', () => {
+  it('counts a bot taken over by another side\'s flashing apart from those destroyed, by its design', () => {
+    const [id, parts] = bots(replay, 0)[0];
+    const t = replay.ticks.findIndex((x) => x.units.some((u) => u[ID] === id));
+    const ticks = replay.ticks.map((x, i) => (i === t ? { ...x, ev: [...x.ev, { type: 'flashed', id, faction: 1, from: 0, designId: 0, x: 0, y: 0 }] } : x));
+    const text = new MatchRecord({ ...replay, ticks }, 0).summary();
+    const name = replay.designs.find((d) => d.id === parts)!.name;
+    expect(text).toMatch(new RegExp(`"${name.slice(0, 20).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}[^\\n]*: built \\d+, destroyed \\d+, taken over 1, shots`));
+    expect(text).toMatch(/1 of yours were flashed by an enemy/);
+  });
+});
