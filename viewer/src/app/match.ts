@@ -10,7 +10,7 @@ import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, 
 import { subtitlesPath } from '../../../src/server/api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
-import { commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
+import { commentaryComing, hasCommentary, unrankedWords, wrappingUp, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 import { shareButton } from './share';
 import { adminBox, isAdmin } from './admin-tools';
@@ -101,11 +101,11 @@ const wrapUpWords = (m: MatchInfo): string => m.status === 'commentary' ? 'Over;
 function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   lastChanges = changes;
   const date = matchDate(m), words = resultWords(m.factions).text, live = isLive(m);
-  const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
+  const headline = m.void ? unrankedWords(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
   document.title = `Ore Wars: ${headline}`;
   const ticks = score ? { ticks: score.tick, tickCap: score.tickCap } : m;
   const kicker = $('kicker');
-  kicker.textContent = [live ? STATUS[m.status] ?? '' : wrappingUp(m) ? wrapUpWords(m) : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  kicker.textContent = [live ? STATUS[m.status] ?? '' : wrappingUp(m) ? wrapUpWords(m) : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : m.status === 'done' ? 'unranked' : ''].filter(Boolean).join(' · ');
   // A match with a commentary (or a live one that will have one) says so first.
   if (hasCommentary(m) || ((live || wrappingUp(m)) && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
   // How rich it is, when it reaches a tier, first of all.

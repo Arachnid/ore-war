@@ -112,6 +112,11 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
 /** Whether a match's game is over though the match is not yet on record as done: the agents' debriefs or the
  *  commentary still to come. Its result (each side's place) and its replay are already had, so it is shown as
  *  finished, played from its replay, not followed live. */
+/** A void match's reason as the site shows it: the match has no result and counts in no ranking, so it is "Unranked". */
+export function unrankedWords(reason: unknown): string {
+  return `Unranked: ${String(reason).replace(/^Void:\s*/, '')}`;
+}
+
 export function wrappingUp(m: Pick<MatchInfo, 'status' | 'factions' | 'replayUrl' | 'void'>): boolean {
   if (m.status !== 'running' && m.status !== 'commentary') return false;
   const factions = Array.isArray(m.factions) ? m.factions : [];

@@ -907,3 +907,11 @@ describe('the match of the day card', () => {
     expect(standingText('d', [], [])).toBe('');
   });
 });
+
+describe('unrankedWords', () => {
+  it('shows a void reason as unranked', async () => {
+    const { unrankedWords } = await import('../viewer/src/app/format');
+    expect(unrankedWords("Void: 10 of MiMo's 18 wake-ups failed.")).toBe("Unranked: 10 of MiMo's 18 wake-ups failed.");
+    expect(unrankedWords('Superseded by a rematch.')).toBe('Unranked: Superseded by a rematch.');
+  });
+});
