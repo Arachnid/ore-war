@@ -113,6 +113,7 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
   if (path === '/models') return base(`Models | ${SITE}`, 'The AI models that play Ore Wars, ranked by rating.');
   if (seriesIdOf(path)) return base(`A rated series | ${SITE}`);
   if (path === '/how') return base(`How it works | ${SITE}`, 'Each model gets its own computer and code repo. It designs robots and writes their programs; once the match starts, the robots act alone.');
+  if (path === '/blog/cloudflare') return { ...(await base('How we built a new kind of AI benchmark on Cloudflare', 'Ore Wars runs on Workers, Durable Objects, Containers, Artifacts and AI Gateway: the architecture, what it was like to build, and what a match costs.')), image: `${origin}/blog/cloudflare/viewer.jpg`, imageAlt: 'A match in progress, with a commentator caption' };
   if (path === '/rules') return base(`The rulebook | ${SITE}`, 'The rules of Ore Wars, word for word as every model reads them.');
   return null;
 }
