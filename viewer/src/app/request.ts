@@ -4,6 +4,7 @@ import { PRICES } from '../../../src/harness/spend';
 import { SPEND_CAPS } from '../../../src/server/api';
 import { LIMITS as RUNNER } from '../../../src/server/protocol';
 import type { Adapter, CommentaryRequest, FactionRequest, MatchRequest } from './api';
+import { RICHNESS } from './format';
 
 /** One faction as typed: every field as the text in its input. */
 export interface FactionForm { name: string; adapter: Adapter; model: string; vision: boolean }
@@ -32,6 +33,30 @@ import { MODEL_ID } from '../../../src/harness/adapters/gateway';
 const FEATURED = ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5'];
 /** The catalogue names with a built-in list price: the featured ones, then the rest of the catalogue in order. */
 export const KNOWN_MODELS = [...FEATURED.filter((m) => PRICES[m]), ...Object.keys(PRICES).filter((m) => m.includes('/') && !FEATURED.includes(m)).sort()];
+
+/** Every commentary is written by Opus (Nick, 2026-12-15). */
+export const COMMENTATOR_MODEL = 'anthropic/claude-opus-5.5';
+
+/** The New match page's commentary slider, left to right: none, then only the richest matches, then poorer ones too,
+ *  then every match. A tier's commentary is written once the finished match scores at least its `minInterest`. */
+export interface CommentaryStop { label: string; on: boolean; minInterest: number; text: string }
+export const COMMENTARY_STOPS: readonly CommentaryStop[] = [
+  { label: 'None', on: false, minInterest: 0, text: 'No commentary.' },
+  ...RICHNESS.map((r) => ({ label: r.short, on: true, minInterest: r.min, text: `Only if the match is a ${r.name.toLowerCase()} or richer (interest ${r.min} or more).` })),
+  { label: 'Always', on: true, minInterest: 0, text: 'Whatever the match is like.' },
+];
+
+/** The commentary a slider stop asks for, at the commentary's usual spending limit. */
+export function commentaryAt(stop: number): CommentaryForm {
+  const s = COMMENTARY_STOPS[Math.max(0, Math.min(COMMENTARY_STOPS.length - 1, Math.round(stop)))] ?? COMMENTARY_STOPS[0];
+  return { on: s.on, model: COMMENTATOR_MODEL, maxUsd: String(LIMITS.commentaryUsd), minInterest: String(s.minInterest) };
+}
+
+/** A side's name from its model: the model's label (nameFromLabel), else the last part of its id, else `fallback`. */
+export function sideName(model: string, label: string | undefined, fallback: string): string {
+  const from = (label ?? model.split('/').pop() ?? '').replace(/[^A-Za-z0-9 _-]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, LIMITS.nameChars).trim();
+  return /^[A-Za-z0-9]/.test(from) ? from : fallback;
+}
 
 const whole = (s: string): number | null => (/^\d{1,10}$/.test(s.trim()) ? Number(s.trim()) : null);
 const isModel = (f: FactionForm) => f.adapter !== 'scripted';

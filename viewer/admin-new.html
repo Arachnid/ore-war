@@ -40,7 +40,11 @@
   <form id="setup" method="post" action="/api/matches" novalidate autocomplete="off">
     <fieldset id="map-field" aria-describedby="map-error">
       <legend>Map</legend>
-      <div id="maps" class="maps" role="radiogroup" aria-label="Map"><p class="note" id="maps-loading">Loading maps…</p></div>
+      <div class="row maps-bar">
+        <p class="hint" id="maps-hint">Random maps with a site for each side. Pick one, or roll a fresh set.</p>
+        <button type="button" class="small" id="reroll">Reroll the maps</button>
+      </div>
+      <div id="maps" class="maps" role="radiogroup" aria-label="Map"></div>
       <ul class="legend" aria-hidden="true">
         <li><i style="--c:#59616b"></i>rock</li><li><i style="--c:#1f4f7a"></i>water</li><li><i style="--c:#d98a3d"></i>ore</li><li><i style="--c:#4cc3d9"></i>crystal</li><li><i style="--c:#e5484d"></i>base sites</li>
       </ul>
@@ -48,41 +52,35 @@
     </fieldset>
 
     <fieldset id="factions-field" aria-describedby="factions-note factions-error">
-      <legend>Factions</legend>
+      <legend>Models</legend>
       <div id="factions"></div>
       <div class="row">
-        <button type="button" id="add-faction">Add a faction</button>
+        <button type="button" id="add-faction">Add a side</button>
         <span class="note" id="factions-note" role="status"></span>
       </div>
       <p class="error" id="factions-error" hidden></p>
-      <p class="keynote" id="key-note">Models are paid from this site's AI Gateway credits. The spend cap below stops a match that costs too much.</p>
+      <p class="keynote" id="key-note">Each model plays from its own repository and dev box, kept between matches; add models on the Models page. They are paid from this site's AI Gateway credits.</p>
     </fieldset>
 
     <fieldset id="commentary-field">
       <legend>Commentary</legend>
-      <label class="check" for="commentary-on"><input type="checkbox" id="commentary-on" aria-describedby="commentary-hint">Write a commentary when the match ends</label>
-      <p class="hint" id="commentary-hint">A commentator model studies the finished replay, writes notes on what it finds, and makes a cut of the match: a few minutes of its best moments with captions. Both are shown on the match's page. Its model is called through the same gateway as the factions', and its cost is counted apart from their spend cap.</p>
-      <div class="grid" id="commentary-fields" hidden>
-        <div class="field">
-          <label for="c-pick">Model</label>
-          <select id="c-pick" aria-describedby="c-model-hint c-model-error"></select>
-          <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-label="Commentator model id" placeholder="vendor/model" aria-describedby="c-model-hint c-model-error" hidden>
-          <p class="hint" id="c-model-hint">The cheap models test matches rotate through come first. Any catalogue model, with its list price; "Other" takes any id.</p>
-          <p class="error" id="c-model-error" hidden></p>
-        </div>
-        <div class="field">
-          <label for="c-max-usd">Spending limit, US dollars</label>
-          <input type="text" inputmode="decimal" id="c-max-usd" value="5" aria-describedby="c-max-usd-hint c-max-usd-error">
-          <p class="hint" id="c-max-usd-hint">The commentary stops, keeping what it has written, once it has cost this much at list prices. At most 15.</p>
-          <p class="error" id="c-max-usd-error" hidden></p>
-        </div>
-        <div class="field">
-          <label for="c-min-interest">Only if the match is this interesting</label>
-          <input type="range" id="c-min-interest" min="0" max="100" step="5" value="0" aria-describedby="c-min-interest-value c-min-interest-hint">
-          <output id="c-min-interest-value" for="c-min-interest">Always</output>
-          <p class="hint" id="c-min-interest-hint">Every finished match gets an interest score from 0 to 100: lead changes, fighting, tricks and how it ended, plus a cheap model's read of the agents' own words (about $0.01). Above 0, the commentary is written only if the match scores at least this. Of the first model matches, the best scored 50 to 77 and the dullest 16 to 30.</p>
-        </div>
-      </div>
+      <label for="c-tier">When Opus writes a commentary</label>
+      <input type="range" id="c-tier" min="0" max="4" step="1" value="3" list="c-tiers" aria-describedby="c-tier-value c-tier-hint">
+      <ol class="ticks" id="c-tiers-shown" aria-hidden="true"><li>None</li><li>Lode</li><li>Vein</li><li>Seam</li><li>Always</li></ol>
+      <datalist id="c-tiers"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option><option value="4"></option></datalist>
+      <output id="c-tier-value" for="c-tier"></output>
+      <p class="hint" id="c-tier-hint">Every finished match is scored for how rich it is to watch: lead changes, fighting, tricks and how it ended. A commentary (notes, a cut of the best moments and its video) is written only for a match that reaches the tier chosen here.</p>
+    </fieldset>
+
+    <fieldset>
+      <legend>Cost</legend>
+      <table class="standings costs" id="costs">
+        <caption class="sr">What this match may cost</caption>
+        <thead><tr><th scope="col"></th><th scope="col" class="num">Likely</th><th scope="col" class="num">At most</th></tr></thead>
+        <tbody id="cost-rows"></tbody>
+        <tfoot id="cost-total-row"></tfoot>
+      </table>
+      <ul id="estimate" class="cost-notes" aria-live="polite"></ul>
     </fieldset>
 
     <fieldset>
@@ -97,17 +95,16 @@
         <div class="field">
           <label for="spend-cap">Spend cap, US dollars</label>
           <input type="text" inputmode="decimal" id="spend-cap" name="spendCapUsd" value="5" aria-describedby="spend-cap-hint spend-cap-error">
-          <p class="hint" id="spend-cap-hint">All factions together, at list prices. At most 50.</p>
+          <p class="hint" id="spend-cap-hint">All sides together, at list prices. At most 50.</p>
           <p class="error" id="spend-cap-error" hidden></p>
         </div>
         <div class="field">
           <label for="seed">Match seed</label>
           <input type="text" inputmode="numeric" id="seed" name="seed" value="" aria-describedby="seed-hint seed-error">
-          <p class="hint" id="seed-hint">Random play in the match; the map has its own seed above. Leave empty for a random one.</p>
+          <p class="hint" id="seed-hint">Random play in the match; the map has its own seed. Leave empty for a random one.</p>
           <p class="error" id="seed-error" hidden></p>
         </div>
       </div>
-      <ul id="estimate" aria-label="What this match may cost" aria-live="polite"></ul>
     </fieldset>
 
     <fieldset id="when-field">
@@ -124,7 +121,8 @@
       </div>
     </fieldset>
 
-    <div class="actions">
+    <div class="actions launch">
+      <p id="cost-total" class="cost-total" aria-live="polite"></p>
       <button type="submit" class="primary" id="start">Start the match</button>
       <span class="note" id="progress" role="status"></span>
     </div>
