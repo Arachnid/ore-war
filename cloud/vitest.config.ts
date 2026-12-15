@@ -25,6 +25,8 @@ export default defineConfig(async () => {
           compatibilityDate: '2026-11-01',
           d1Databases: ['DB'],
           r2Buckets: ['REPLAYS'],
+          // The render queue: tests hand batches to the consumer themselves (renders.test.ts), so nothing consumes it.
+          queueProducers: { RENDERS: { queueName: 'ore-war-renders' } },
           durableObjects: {
             ROOM: { className: 'MatchRoom', useSQLite: true },
             RUNNER: { className: 'FakeRunner', useSQLite: true },

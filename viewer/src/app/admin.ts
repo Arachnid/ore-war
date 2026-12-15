@@ -5,7 +5,7 @@
 import './fonts';
 import './app.css';
 import { interestText } from './format';
-import { ROUTES, cancelFixture, commentateMatch, listFixtures, listMatches, listPlayers, matchIdIn, type Fixture, type MatchInfo } from './api';
+import { ROUTES, cancelFixture, commentateMatch, remakeVideo, listFixtures, listMatches, listPlayers, matchIdIn, type Fixture, type MatchInfo } from './api';
 import { OTHER, defaultModel, modelGroups, pickFor } from './model-choice';
 import { commentaryState, matchTitle } from './fixtures';
 import { $, h } from './dom';
@@ -105,11 +105,18 @@ function finishedRow(m: MatchInfo): HTMLElement {
   const go = h('button', { type: 'button', class: 'small', 'aria-label': `Write a commentary on ${title}, ${m.map}` }, c ? 'Again' : 'Commentate');
   go.disabled = c?.state === 'running';
   go.addEventListener('click', () => { void commentate(String(m.id), go, (t) => { status.textContent = t; }).then((ok) => { if (ok) go.disabled = true; }); });
+  // A cut's video, made again on the render queue: after a failed render, or a change to how videos look.
+  const video = h('button', { type: 'button', class: 'small', 'aria-label': `Make the video of ${title} again` }, 'Video');
+  video.hidden = c?.state !== 'done' || c.video === 'rendering';
+  video.addEventListener('click', () => {
+    video.disabled = true; status.textContent = 'Queuing the video…';
+    remakeVideo(String(m.id)).then(() => { status.textContent = 'Video queued. It starts when a renderer is free.'; }, (e) => { video.disabled = false; status.textContent = `Not queued. ${refused(e) ?? ''}`; });
+  });
   return h('li', { 'data-id': String(m.id) }, h('div', { class: 'plain' },
     h('time', { class: 'when', datetime: new Date(m.finished ?? m.created).toISOString() }, whenText.format(m.finished ?? m.created)),
     h('span', {}, h('a', { href: ROUTES.report(String(m.id)), class: 'inline' }, title), h('span', { class: 'sub' }, `${m.map} · ${Number(m.ticks).toLocaleString('en-US')} ticks`),
       ...(m.interest ? [h('span', { class: 'sub interest' }, interestText(m.interest))] : []), status),
-    go));
+    video, go));
 }
 
 async function loadFinished(more = false): Promise<void> {

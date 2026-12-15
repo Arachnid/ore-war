@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { ROUTES, commentateMatch, remakeVideo, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { liveScore } from '../viewer/src/frame';
 import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
@@ -555,6 +555,11 @@ describe('a commentary on a finished match, from the admin page', () => {
     expect(answer).toEqual({ ok: true, model: 'anthropic/claude-opus-5.5' });
     expect(seen[0][0]).toBe('/api/admin/matches/86yu24nhpfchwrhc/commentary');
     expect(JSON.parse(String(seen[0][1]!.body))).toEqual({ model: 'anthropic/claude-opus-5.5' });
+  });
+  it('asks for a match\'s video again at its video address', async () => {
+    const seen: string[] = [];
+    expect(await remakeVideo('86yu24nhpfchwrhc', async (url, init) => { seen.push(`${init?.method} ${url}`); return new Response('{"ok":true}', { status: 202 }); })).toEqual({ ok: true });
+    expect(seen).toEqual(['POST /api/admin/matches/86yu24nhpfchwrhc/video']);
   });
 });
 

@@ -1,11 +1,27 @@
 // The studio (studio.ts): a commentary's spoken lines voiced a few at a time, the clips kept in R2 and served,
 // the voiced cut saved and the row pointed at it; a speech service that keeps failing ends it, and the cut stands.
-import { runDurableObjectAlarm } from 'cloudflare:test';
+import { createExecutionContext, createMessageBatch, getQueueResult, runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShotsFile } from '../../src/commentary/shots';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
 import { BASE, E, app, get, info, post } from './helpers';
-import { rendererName } from '../src/studio';
+import { rendererName, slotRendererName } from '../src/studio';
+import { consumeRenders, RENDER_TRIES, type RenderJob } from '../src/renders';
+
+/** Hand one job to the render queue's consumer, as the queue would on its `attempts`th try; what it did with it. */
+async function deliver(id: string, attempts = 1): Promise<'ack' | 'retry'> {
+  const stamp = (await E.STUDIO.get(E.STUDIO.idFromName(id)).status())!.stamp;
+  const batch = createMessageBatch<RenderJob>('ore-war-renders', [{ id: `m-${id}-${attempts}`, timestamp: Date.now(), attempts, body: { id, stamp } }]);
+  const ctx = createExecutionContext();
+  await consumeRenders(batch, E, 60_000);
+  const result = await getQueueResult(batch, ctx);
+  return result.retryMessages.length ? 'retry' : 'ack';
+}
+const slots = async () => (await E.DB.prepare('SELECT slot, match FROM render_slots ORDER BY slot').all<{ slot: number; match: string | null }>()).results;
+afterEach(async () => {
+  await E.DB.prepare('UPDATE render_slots SET match = NULL, until = 0').run();
+  for (const slot of [0, 1]) await E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(slot))).reset();
+});
 
 /** `frames` MPEG-1 layer III frames, 128 kbit/s at 44.1 kHz: 26.1 ms each. */
 function mp3(frames: number): Uint8Array {
@@ -122,12 +138,16 @@ describe('the studio', () => {
   });
 
   it('makes the video of a cut with nothing to say, keeps it and serves it, then stops the renderer', async () => {
-    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (_id: string) => E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
     const id = 'studio0000000005', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
     expect(await studio(id).start(id, key)).toEqual({ lines: 0 });
     await runDurableObjectAlarm(studio(id));
-    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":1280,"height":720,"fps":30}`] });
+    // On the render queue: nothing is started until the queue hands the job a slot.
+    expect(await studio(id).status()).toMatchObject({ state: 'queued' });
     expect(await info(id)).toMatchObject({ commentary: { production: 'none', video: 'rendering', videoUrl: null } });
+    expect(await deliver(id)).toBe('ack');
+    expect(await slots()).toEqual([{ slot: 0, match: id }, { slot: 1, match: null }]);
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":1280,"height":720,"fps":30}`] });
     expect((await get(`/api/matches/${id}/video`)).status).toBe(404);
     // Still going: asked again later.
     await runDurableObjectAlarm(studio(id));
@@ -137,6 +157,7 @@ describe('the studio', () => {
     await runDurableObjectAlarm(studio(id));
     expect(await renderer(id).look()).toMatchObject({ halted: 1 });
     expect(await studio(id).status()).toMatchObject({ state: 'done', video: 'done' });
+    expect(await slots()).toEqual([{ slot: 0, match: null }, { slot: 1, match: null }]);
     expect(await info(id)).toMatchObject({ commentary: { video: 'done', videoError: null, videoUrl: `/api/matches/${id}/video` } });
     const whole = await get(`/api/matches/${id}/video`);
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), [...new Uint8Array(await whole.arrayBuffer())]]).toEqual([200, 'video/mp4', 'bytes', bytes]);
@@ -146,10 +167,11 @@ describe('the studio', () => {
   });
 
   it('says why a video failed, and the cut stands', async () => {
-    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (_id: string) => E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
     const id = 'studio0000000006', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
     await studio(id).start(id, key);
     await runDurableObjectAlarm(studio(id));
+    await deliver(id);
     await renderer(id).breakIt('Chromium crashed');
     await runDurableObjectAlarm(studio(id));
     expect(await info(id)).toMatchObject({ commentary: { shotsUrl: `/api/matches/${id}/shots`, video: 'failed', videoError: 'the video failed: Chromium crashed', videoUrl: null } });
@@ -184,5 +206,57 @@ describe('the studio', () => {
     expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(409);
     expect((await post(`/api/admin/matches/nosuchmatch00000/poster`, {})).status).toBe(404);
     expect((await post(`/api/admin/matches/${id}/poster`, {}, { 'cf-access-jwt-assertion': 'forged' })).status).toBe(401);
+  });
+
+  it('waits on the queue while every renderer is busy, and takes the first slot given back', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id));
+    const ids3 = ['studio0000000011', 'studio0000000012', 'studio0000000013'];
+    for (const id of ids3) { await studio(id).start(id, await matchWith(id, { ...FILE, shots: [FILE.shots[1]] })); await runDurableObjectAlarm(studio(id)); }
+    expect(await deliver(ids3[0])).toBe('ack');
+    expect(await deliver(ids3[1])).toBe('ack');
+    // Both slots held: the third goes back on the queue, still waiting, and is not failed.
+    expect(await deliver(ids3[2])).toBe('retry');
+    expect(await studio(ids3[2]).status()).toMatchObject({ state: 'queued' });
+    expect(await info(ids3[2])).toMatchObject({ commentary: { video: 'rendering', videoError: null } });
+    // The first finishes: its slot is free, and the third starts on it.
+    const first = E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
+    await first.finish([1, 2, 3]);
+    await runDurableObjectAlarm(studio(ids3[0]));
+    expect(await deliver(ids3[2], 2)).toBe('ack');
+    expect(await slots()).toEqual([{ slot: 0, match: ids3[2] }, { slot: 1, match: ids3[1] }]);
+    expect(await studio(ids3[2]).status()).toMatchObject({ state: 'rendering', slot: 0 });
+    // A stale job (a newer commentary replaced it, or it is already made) is dropped and holds nothing.
+    expect(await deliver(ids3[0], 3)).toBe('ack');
+    expect((await slots())[0].match).toBe(ids3[2]);
+  });
+
+  it('puts a render that will not start back on the queue; on the last try the video fails', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
+    const id = 'studio0000000014';
+    await studio(id).start(id, await matchWith(id, { ...FILE, shots: [FILE.shots[1]] }));
+    await runDurableObjectAlarm(studio(id));
+    await renderer.refuse('Maximum number of running container instances exceeded');
+    expect(await deliver(id)).toBe('retry');
+    expect(await studio(id).status()).toMatchObject({ state: 'queued' });
+    expect(await slots()).toEqual([{ slot: 0, match: null }, { slot: 1, match: null }]);
+    expect(await deliver(id, RENDER_TRIES)).toBe('ack');
+    expect(await info(id)).toMatchObject({ commentary: { video: 'failed', videoError: 'the video could not be started: Maximum number of running container instances exceeded' } });
+    await renderer.refuse(null);
+  });
+
+  it('lets the admin make a video again, on the queue', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id));
+    const id = 'studio0000000015', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
+    // A match whose studio has never run (its cut came before videos): queued all the same.
+    expect((await post(`/api/admin/matches/${id}/video`, {})).status).toBe(202);
+    expect(await studio(id).status()).toMatchObject({ id, shotsKey: key, state: 'queued' });
+    // Not twice at once.
+    expect((await post(`/api/admin/matches/${id}/video`, {})).status).toBe(409);
+    expect((await post(`/api/admin/matches/nosuchmatch00000/video`, {})).status).toBe(404);
+    expect((await post(`/api/admin/matches/${id}/video`, {}, { 'cf-access-jwt-assertion': 'forged' })).status).toBe(401);
+    const bare = 'studio0000000016';
+    ids.push(bare);
+    await E.DB.prepare(`INSERT INTO matches (id, created, finished, status, map, seed, factions, stop_token_hash) VALUES (?, 1, 2, 'done', 'faultline', 1, '[]', 'x')`).bind(bare).run();
+    expect((await post(`/api/admin/matches/${bare}/video`, {})).status).toBe(409);
   });
 });

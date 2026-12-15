@@ -897,7 +897,7 @@ describe('the admin fixtures desk', () => {
     await expect.poll(() => page.locator('#finished li').count()).toBe(3);
     const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
     expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
-    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Again$/);
+    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Video Again$/);
     expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // The commentator comes from the listed models, the rest of the catalogue after them.
     expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');

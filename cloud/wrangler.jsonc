@@ -75,7 +75,8 @@
       "image": "../Dockerfile.render",
       "image_build_context": "..",
       "instance_type": "standard-4",
-      "max_instances": 2,
+      // Two slots on the render queue (render_slots, renders.ts) make videos; the third is for posters.
+      "max_instances": 3,
       "rollout_active_grace_period": 5700
     }
   ],
@@ -87,6 +88,12 @@
     { "binding": "DB", "database_name": "ore-war", "database_id": "515c0ee5-ae94-4b0e-a3d8-2a374bd2effb", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
+  // The render queue (renders.ts): videos to make, started one free renderer at a time. A job with no renderer free
+  // goes back on the queue for two minutes; max_retries matches RENDER_TRIES.
+  "queues": {
+    "producers": [{ "binding": "RENDERS", "queue": "ore-war-renders" }],
+    "consumers": [{ "queue": "ore-war-renders", "max_batch_size": 1, "max_batch_timeout": 1, "max_retries": 100, "max_concurrency": 1 }]
+  },
   // Model calls: the runner's Container reaches this binding through the Worker (src/ai.ts), so it holds no token.
   "ai": { "binding": "AI" },
 
