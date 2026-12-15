@@ -10,6 +10,10 @@ export interface WakeRecord {
   transcript: unknown[];
   /** Set when the wake-up was lost to a failed model call or a broken agent. */
   skipped?: string;
+  /** With `skipped`: it was lost before the model answered at all, to what looks like an outage of the model's
+   *  provider (no reply, a 5xx or 429, a dropped connection) rather than a request that would fail again. A match
+   *  that pauses for outages (MatchSetup.pause) holds the game and wakes the side again. */
+  outage?: boolean;
   calls: number;
   tokens: { input: number; output: number };
   /** Tokens of every model call this wake-up made. Absent for agents that call no model. */

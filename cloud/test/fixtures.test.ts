@@ -246,6 +246,16 @@ describe('one match at a time per model', () => {
     await create(); // over: free again
   });
 
+  it('keeps a model whose match has run past its span (paused for a provider outage) from starting another, without blocking fixtures booked ahead', async () => {
+    const now = Date.now();
+    const live = await create();
+    await E.DB.prepare('UPDATE matches SET created = ? WHERE id = ?').bind(now - span - 60_000, live.id).run();
+    const [status] = await refusal(await post('/api/admin/matches', matchBody()));
+    expect(status).toBe(409);
+    await schedule(now + 120_000, matchBody());
+    await play(live.id);
+  });
+
   it('refuses to start a match now that would run into a fixture of its model', async () => {
     const fixture = await schedule(Date.now() + 1_800_000, matchBody());
     const [status, error] = await refusal(await post('/api/admin/matches', matchBody()));

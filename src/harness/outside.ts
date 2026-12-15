@@ -89,6 +89,13 @@ export function budgetWarning(left: number, total: number, share: number, spentT
   return `[TOKEN BUDGET LOW: about ${n(left)} of ${n(total)} tokens left for this match (under ${Math.round(share * 100)}%); this wake-up has spent ${n(spentThisWake)} so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]`;
 }
 
+/**
+ * A failure that trying again will not mend: the model's maker or the gateway refused the request itself (HTTP 4xx
+ * other than 408 and 429, or the gateway's 7003 "user input error"). Anything else that loses a wake-up before the
+ * model has answered (5xx, 429, timeouts, a dropped connection, no reply at all) is taken for an outage.
+ */
+export const permanent = (error: string): boolean => /\(HTTP 4(?!08|29)\d\d\)|\banswered 4(?!08|29)\d\d\b|\b7003\b/.test(error);
+
 /** The same warning for the match's time budget (ms of real time). */
 export function clockWarning(left: number, total: number, share: number, tookThisWake: number): string {
   return `[TIME BUDGET LOW: about ${duration(left)} of ${duration(total)} left for this match (under ${Math.round(share * 100)}%); this wake-up has taken ${duration(tookThisWake)} so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]`;
@@ -158,11 +165,16 @@ export class OutsideAgent implements Agent {
     const waited = Math.round((why.reason === 'silent' ? this.o.silentMs! : limitMs) / 1000);
     const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}`
       : silent ? `no reply from the model within ${waited} s` : undefined;
+    // Lost before the model answered at all, and not to a request it would refuse again nor to the match's time budget
+    // running out: most likely its provider is down or overloaded, and the same wake-up may work in a while (match.ts
+    // pauses the match for it).
+    const budgetOut = why.reason === 'time' && obs.msLeft !== undefined;
+    const outage = !!skipped && !r.usage?.calls && !budgetOut && (silent || !permanent(r.error ?? ''));
     const stopLine = why.reason === 'silent' ? `turn stopped: no reply from the model within ${waited} s`
       : why.reason === 'time' ? (obs.msLeft !== undefined ? 'turn stopped: the time budget for this match is spent' : `turn stopped: ${waited} s are up`) : undefined;
     const transcript = [...(r.transcript ?? []), ...(stopLine ? [{ role: 'system', content: [{ type: 'text', text: stopLine }] }] : [])];
     return {
-      transcript, ...(skipped ? { skipped } : {}), calls,
+      transcript, ...(skipped ? { skipped } : {}), ...(outage ? { outage: true } : {}), calls,
       tokens: { input: r.usage?.input ?? 0, output: r.usage?.output ?? 0 },
       ...(r.usage ? { usage: r.usage } : {}),
       ...(r.compacted ? { compacted: true } : {}),

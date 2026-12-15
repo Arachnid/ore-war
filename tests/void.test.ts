@@ -92,7 +92,7 @@ async function brokenBox() {
 
 describe('the runner', () => {
   it('ends a dev-box match at once when a side\'s harness fails at tick 0, calls it void, and writes no debrief or commentary', async () => {
-    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    const s = await serve(0, { keepAliveSeconds: 1, outage: { ms: 0, backoffMs: [] } }, '127.0.0.1');
     closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
     const box = await brokenBox();
     const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
@@ -108,5 +108,76 @@ describe('the runner', () => {
     const replay = parseReplay(s.runner.replay()!);
     expect(replay.debriefs ?? []).toEqual([]);
     expect(box.prompts()).toBe(1);
+  });
+
+  it('holds the game while a side\'s provider is down, then ends the match as void once the pause is spent', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1, outage: { ms: 400, backoffMs: [50] } }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const box = await brokenBox();
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const res = await fetch(`http://127.0.0.1:${s.port}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 300 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: 'box-token-0123456789abcdef', setup, branch: 'match/m1' } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    const last = s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent;
+    expect(last.result).toMatchObject({ ticks: 1, stopped: 'provider-outage' });
+    expect(last.result?.void).toMatch(/^Void: red's model provider was down; the match waited 1 min for it, then stopped\.$/);
+    expect(last.result?.pausedMs?.[0]).toBeGreaterThan(0);
+    expect(box.prompts()).toBeGreaterThan(2); // woken again while it waited
+    expect(parseReplay(s.runner.replay()!).end).toMatchObject({ tick: 1, stopped: 'provider-outage' });
+  });
+});
+
+/** An agent whose first `lost` wake-ups are lost to an outage, and that then plays the scripted baseline. */
+function outageThen(lost: number, prompts: string[] = []): Agent {
+  const inner = new ScriptedAgent();
+  let n = 0;
+  return { model: 'flaky', wake: async (obs, tools) => {
+    prompts.push(obs.text);
+    if (n++ < lost) return { transcript: [], skipped: 'no reply from the model within 300 s', outage: true, calls: 0, tokens: { input: 0, output: 0 } };
+    return inner.wake(obs, tools);
+  } };
+}
+
+describe('pausing for provider outages', () => {
+  const clock = () => { let t = 0; return { now: () => t, sleep: async (ms: number) => { await new Promise((ok) => setTimeout(ok, 0)); t += ms; } }; }; // other sides finish their turns first, as they would
+
+  it('holds the game at the tick and wakes the side again with the same report, without counting a failure', async () => {
+    const c = clock(), prompts: string[] = [];
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 400 }, pause: { ms: 60 * 60_000, backoffMs: [30_000, 60_000], ...c }, clock: c.now, matchMs: 100_000, // the 150 s held is not charged to its time
+      factions: [scripted('a'), scripted('b', () => outageThen(3, prompts))] });
+    expect(r.ticks).toBe(400);
+    expect(r.skippedBy).toEqual([0, 0]);
+    expect(r.wakes).toEqual([4, 4]);
+    expect(r.retries).toEqual([0, 3]);
+    expect(r.pausedMs).toEqual([0, 30_000 + 60_000 + 60_000]);
+    expect(r.stopped).toBeUndefined();
+    expect(prompts.slice(0, 4).every((p) => p === prompts[0])).toBe(true); // the same report each time
+    const wakes = parseReplay(r.replay).wakes.filter((w) => w.faction === 1);
+    expect(wakes[0]).toMatchObject({ tick: 0, paused: { ms: 150_000, tries: 3 } });
+    expect(wakes[0].skipped).toBeUndefined();
+    expect(wakes[1].paused).toBeUndefined();
+  });
+
+  it('ends the match as void once a side has been held up longer than the pause allows', async () => {
+    const c = clock();
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 400 }, pause: { ms: 100_000, backoffMs: [30_000], ...c },
+      factions: [scripted('a'), scripted('b', () => outageThen(99))] });
+    expect([r.ticks, r.stopped, r.outage]).toEqual([1, 'provider-outage', 1]);
+    expect(r.retries[1]).toBe(3);
+    expect(voidReason(['a', 'b'], r.wakes, r.skippedBy, r.firstFailed, { faction: 1, ms: r.pausedMs[1] })).toBe("Void: b's model provider was down; the match waited 2 min for it, then stopped.");
+    expect(counts({ rateable: true, done: true, stopped: 'provider-outage', places: [0, 1] })).toBe(false);
+  });
+
+  it('counts a lost wake-up as failed at once when the match does not pause, or the failure is not an outage', async () => {
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 200 },
+      factions: [scripted('a'), scripted('b', () => outageThen(1))] });
+    expect([r.skippedBy, r.retries]).toEqual([[0, 1], [0, 0]]);
+    const c = clock();
+    const p = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 200 }, pause: { ms: 60_000, backoffMs: [1000], ...c },
+      factions: [scripted('a'), scripted('b', () => flaky((n) => n === 1))] });
+    expect([p.skippedBy, p.retries]).toEqual([[0, 1], [0, 0]]);
   });
 });

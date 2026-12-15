@@ -93,7 +93,7 @@ export function rateable(factions: { model?: string | null }[], isPublic: boolea
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine), and it is
  *  not void (see voidReason). */
 export function counts(m: { rateable: boolean; done: boolean; stopped?: string | null; void?: string | null; places: (number | null)[] | null }): boolean {
-  return m.rateable && m.done && m.stopped !== 'stop-requested' && m.stopped !== 'harness-failed' && !m.void && !!m.places?.length && m.places.every((p) => typeof p === 'number');
+  return m.rateable && m.done && m.stopped !== 'stop-requested' && m.stopped !== 'harness-failed' && m.stopped !== 'provider-outage' && !m.void && !!m.places?.length && m.places.every((p) => typeof p === 'number');
 }
 
 /** A side's harness may fail on this share of its wake-ups before the match is void. */
@@ -101,9 +101,10 @@ export const VOID_SKIPPED_SHARE = 0.25;
 /** Why a match is void, or null when it stands. A match is void when a side was not really in it: its first wake-up
  *  failed, or more than VOID_SKIPPED_SHARE of them did (the model or its harness could not be used). Such a match has
  *  no result: it is not rated, and the site shows it as void rather than as a win, loss or draw. */
-export function voidReason(names: string[], wakes: number[], skippedBy: number[], firstFailed: boolean[]): string | null {
+export function voidReason(names: string[], wakes: number[], skippedBy: number[], firstFailed: boolean[], outage?: { faction: number; ms: number }): string | null {
   const why: string[] = [];
   names.forEach((name, i) => {
+    if (outage?.faction === i) return void why.push(`${name}'s model provider was down; the match waited ${Math.max(1, Math.round(outage.ms / 60_000))} min for it, then stopped`);
     if (!wakes[i]) return;
     if (firstFailed[i]) why.push(`${name}'s first wake-up failed`);
     else if (skippedBy[i] / wakes[i] > VOID_SKIPPED_SHARE) why.push(`${skippedBy[i]} of ${name}'s ${wakes[i]} wake-ups failed`);

@@ -64,6 +64,7 @@ export function busyFor(a: AgentActivity, now: number): number { return Math.max
 
 /** The words for what an agent is doing now: its newest step, in a few words. */
 export function doingNow(a: AgentActivity): string {
+  if (a.paused) return 'its model provider is down, so the game is paused';
   const s = a.steps[a.steps.length - 1];
   if (!s) return 'reading its report';
   if (s.kind === 'think') return 'thinking';
@@ -169,7 +170,8 @@ export class ActivityView {
         ? h('span', {}, 'at work for ', time, ` · woken at ${matchClock(a.tick)} · ${a.commands} of ${a.budget} game commands`)
         : h('span', {}, `turn over (${a.commands} game commands); waiting on the others`));
     const steps = a.state === 'working' ? a.steps : [];
-    const list = steps.length ? h('ol', {}, ...steps.map(stepItem))
+    const list = a.paused ? h('div', { class: 'empty' }, `Its model provider did not answer (${clip(a.paused, 120)}). The game is paused until it does; it will be woken again shortly.`)
+      : steps.length ? h('ol', {}, ...steps.map(stepItem))
       : a.state === 'working' ? h('div', { class: 'empty' }, 'Woken: reading its report. Its first steps show here as it takes them.') : null;
     return h('article', { class: `agent ${a.state}`, style: `--c:${css(f?.colour ?? 0x9ca3af)}`, 'data-faction': String(a.faction) }, head, list);
   }

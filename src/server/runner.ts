@@ -18,7 +18,7 @@ import { RepoError } from '../harness/repo';
 import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../harness/outside';
 import { AGENT_VERSION, releaseNotesText, releasesSince, type Release } from '../harness/releases';
 import { Library, type PrepFile } from '../harness/library';
-import { runMatch, type FactionSetup, type FallenBase } from '../harness/match';
+import { runMatch, type FactionSetup, type FallenBase, type OutagePause } from '../harness/match';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
 import { MatchRecord } from '../harness/record';
@@ -53,6 +53,8 @@ export interface RunnerOptions {
   setupMs?: number;
   /** How long a returning dev-box player's update turn may take. Default: HARNESS.devbox.updateMs. */
   updateMs?: number;
+  /** How a match waits out an outage of a side's model provider. Default: HARNESS.devbox.outage. */
+  outage?: OutagePause;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -276,6 +278,8 @@ export class Runner {
       map: match.map, seed: match.seed, factions, sites: shuffleSeats(spreadSites(match.map, factions.length), this.o.seats ?? Math.random), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
       stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
+      // A model side whose provider is down holds the game rather than lose its wake-ups, up to a limit (outage.ms).
+      pause: this.o.outage ?? HARNESS.devbox.outage,
       // Wake-ups and the end are stamped with the time, so the match page can place each commit an agent made.
       clock: Date.now,
       // Setup turns come just after the header: they happened before the match, and the header names what they made.
@@ -295,9 +299,10 @@ export class Runner {
     this.flush();
     this.tick = r.ticks;
     this.finalReplay = r.replay;
-    const stopped: StopReason | undefined = r.stopped === 'harness-failed' ? 'harness-failed' : why && r.stopped ? why : undefined;
-    const voided = voidReason(match.factions.map((f) => f.name), r.wakes, r.skippedBy, r.firstFailed);
-    const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(stopped ? { stopped } : {}), ...(voided ? { void: voided } : {}) };
+    const stopped: StopReason | undefined = r.stopped === 'harness-failed' || r.stopped === 'provider-outage' ? r.stopped : why && r.stopped ? why : undefined;
+    const voided = voidReason(match.factions.map((f) => f.name), r.wakes, r.skippedBy, r.firstFailed, r.outage === undefined ? undefined : { faction: r.outage, ms: r.pausedMs[r.outage] });
+    if (r.pausedMs.some((ms) => ms > 0)) this.log(`match ${this.id}: held for provider outages: ${r.pausedMs.map((ms, i) => `${match.factions[i].name} ${Math.round(ms / 1000)} s (${r.retries[i]} retries)`).join(', ')}`);
+    const result: MatchSummary = { ticks: r.ticks, ranking: r.ranking, places: r.places, skippedWakeUps: r.skipped, ...(stopped ? { stopped } : {}), ...(voided ? { void: voided } : {}), ...(r.pausedMs.some((ms) => ms > 0) ? { pausedMs: r.pausedMs.map(Math.round) } : {}) };
     // A void match has no result to learn from or to talk about: no debrief, no commentary.
     if (!voided) await this.debrief(match, result, r.fallen);
     this.forget();

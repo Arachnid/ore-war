@@ -235,6 +235,7 @@ describe('the words', () => {
     expect(busyFor(base, 12_000)).toBe(5_000); // a clock behind the runner's still shows what the runner said
     expect(busyFor(base, 52_000)).toBe(42_000);
     expect(doingNow(base)).toBe('reading its report');
+    expect(doingNow({ ...base, paused: 'no reply from the model within 300 s' })).toBe('its model provider is down, so the game is paused');
     expect(doingNow({ ...base, steps: [{ kind: 'think', text: 'x' }] })).toBe('thinking');
     expect(doingNow({ ...base, steps: [{ kind: 'say', text: 'x' }] })).toBe('writing');
     expect(doingNow({ ...base, steps: [{ kind: 'tool', tool: 'bash', text: 'orewar status\nmore', state: 'running' }] })).toBe('running orewar status');

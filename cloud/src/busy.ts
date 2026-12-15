@@ -4,7 +4,7 @@
 import type { MatchRequest } from '../../src/server/protocol';
 import { repoName } from './devbox';
 import type { Env, Limits } from './env';
-import { devBoxAllowanceMs } from './room';
+import { devBoxAllowanceMs, outageAllowanceMs } from './room';
 
 /** Room for the boxes to boot and the room to finish after the deadline. */
 export const SPAN_SLACK_MS = 300_000;
@@ -46,12 +46,15 @@ export async function findClash(env: Env, limits: Limits, request: Pick<MatchReq
     return undefined;
   };
 
-  // Running matches: a box is held until the match is over, and no longer than its span (older rows are leftovers).
+  // Running matches: a box is held until the match is over. Booking ahead, a match is taken to be over by the end of
+  // its span; starting now, one still running blocks for as long as it may be paused for a provider's outage on top
+  // (HARNESS.devbox.outage), so that a fixture falling due waits for it. Older rows are leftovers.
+  const held = span + (start <= Date.now() ? outageAllowanceMs(request) : 0);
   const live = await env.DB.prepare("SELECT id, created, factions FROM matches WHERE status = 'running' AND created > ?")
-    .bind(start - span).all<{ id: string; created: number; factions: string }>();
+    .bind(start - held).all<{ id: string; created: number; factions: string }>();
   for (const row of live.results) {
     const model = mine(JSON.parse(row.factions) as { adapter: string; model: string | null }[]);
-    if (model) clashes.push({ model, kind: 'match', id: row.id, from: row.created, until: row.created + span });
+    if (model) clashes.push({ model, kind: 'match', id: row.id, from: row.created, until: row.created + held });
   }
 
   if (o.fixtures !== false) {

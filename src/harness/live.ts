@@ -26,6 +26,9 @@ export interface AgentActivity {
   commands: number; budget: number;
   /** The newest steps, oldest first: at most LIVE.steps. */
   steps: LiveStep[];
+  /** Set while the game is held for an outage of its model's provider (MatchSetup.pause): what lost the wake-up. It
+   *  is woken again after a wait. */
+  paused?: string;
 }
 
 export const LIVE = {

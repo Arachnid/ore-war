@@ -72,7 +72,21 @@ export interface MatchSetup {
   /** The wall clock (ms since 1970), to stamp each wake-up line and the end line with when it was written (`at`), so
    *  that a commit an agent made can be placed in the match. Left out (as in tests and the arena), no stamps. */
   clock?: () => number;
+  /** Pause for outages: a wake-up lost to what looks like an outage of the model's provider (WakeRecord.outage) is not
+   *  counted as failed. The game holds at that tick, and after a wait (`backoffMs`, one per try, the last repeated)
+   *  the side is woken again with the same report, until it answers or the game has been held `ms` in all over
+   *  the match (all sides together). Then the match ends there, `stopped` 'provider-outage': void, before more is spent on it. Left out, or
+   *  `ms` 0: a lost wake-up is counted as failed at once, as before. */
+  pause?: OutagePause;
 }
+export interface OutagePause {
+  ms: number; backoffMs: readonly number[];
+  /** For tests. Default: setTimeout. */
+  sleep?: (ms: number) => Promise<void>;
+  /** For tests. Default: Date.now. */
+  now?: () => number;
+}
+
 export interface MatchResult {
   replay: Uint8Array;
   /** Faction numbers, best first; factions that drew are in faction order. */
@@ -82,8 +96,12 @@ export interface MatchResult {
   ticks: number; skipped: number; /** tokens used, per faction */ usage: Usage[];
   /** Per faction: wake-ups it was given, and how many of them failed (the agent or its harness could not be used). */
   wakes: number[]; skippedBy: number[]; /** per faction: its first wake-up failed */ firstFailed: boolean[];
-  /** Why the match was stopped early, if `shouldStop` ended it. */
+  /** Why the match was stopped early, if `shouldStop` ended it ('provider-outage': see MatchSetup.pause). */
   stopped?: string;
+  /** Per faction: how long the game was held for its provider's outages (ms), and how many wake-ups were tried again. */
+  pausedMs: number[]; retries: number[];
+  /** The faction whose outage outlasted the pause, when that ended the match. */
+  outage?: number;
   /** Bases destroyed by other factions' shots (not those that conceded): whose, when, by whom, and the base program
    *  they ran as they fell (null for none). For the debrief, which hands that program to whoever destroyed it. */
   fallen: FallenBase[] }
@@ -137,7 +155,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
 
   sides.forEach((s, i) => rec.style(i, s.lib.livery, s.lib.baseLook));
 
-  let skipped = 0, started = false, stopped: string | undefined;
+  let skipped = 0, started = false, stopped: string | undefined, outage: number | undefined;
+  const pause = setup.pause && setup.pause.ms > 0 && !oneShot ? setup.pause : undefined;
+  const pauseNow = pause?.now ?? Date.now;
+  const sleep = pause?.sleep ?? ((ms: number) => new Promise<void>((ok) => setTimeout(ok, ms)));
+  const pausedMs = setup.factions.map(() => 0), retries = setup.factions.map(() => 0);
   const usage = setup.factions.map(() => noUsage());
   const wakes = setup.factions.map(() => 0), skippedBy = setup.factions.map(() => 0), firstFailed = setup.factions.map(() => false);
   // When each faction is next woken: its own rhythm, set at the end of each of its turns (src/harness/wakes.ts).
@@ -175,24 +197,48 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // otherwise say "program: none" (8 of 10 sides in the matches of 2026-12-14 installed it again, and one wrote
         // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
-          ...(timeBudget > 0 ? { clock: { used: took[fi], total: timeBudget, ...(lastWake[fi] ? { last: { tick: lastWake[fi]!.tick, ms: lastWake[fi]!.ms } } : {}) } } : {}),
-          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
-        let record: WakeRecord;
-        const notesBefore = side.lib.notes;
-        const since = now(), logged = side.tools.log.length;
-        let steps: AgentActivity['steps'] = [];
-        const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps }));
-        tell('working');
-        try { record = await side.agent.wake(obs, side.tools, setup.onActivity ? (s) => { steps = newest(s); tell('working'); } : undefined); }
-        catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
-        // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
-        if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
+        const since = now();
+        let steps: AgentActivity['steps'] = [], logged = side.tools.log.length, held: string | undefined;
+        const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps, ...(held ? { paused: held } : {}) }));
+        const wakeOnce = async () => {
+          const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
+            ...(timeBudget > 0 ? { clock: { used: took[fi], total: timeBudget, ...(lastWake[fi] ? { last: { tick: lastWake[fi]!.tick, ms: lastWake[fi]!.ms } } : {}) } } : {}),
+            program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
+          const notesBefore = side.lib.notes;
+          let record: WakeRecord;
+          tell('working');
+          try { record = await side.agent.wake(obs, side.tools, setup.onActivity ? (s) => { steps = newest(s); tell('working'); } : undefined); }
+          catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
+          // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
+          if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
+          return { obs, record };
+        };
+        const heldBefore = pausedMs[fi], triesBefore = retries[fi];
+        let triedAt = pauseNow(), tryStart = since;
+        let { obs, record } = await wakeOnce();
+        // An outage: the game holds here and the side is woken again in a while, for as long as its pause lasts.
+        for (let k = 0; pause && record.skipped && record.outage; k++) {
+          pausedMs[fi] += pauseNow() - triedAt;
+          const wait = pause.backoffMs[Math.min(k, pause.backoffMs.length - 1)] ?? 0;
+          const why = setup.shouldStop?.();
+          if (why || pausedMs.reduce((a, b) => a + b, 0) + wait >= pause.ms) { if (why) stopped ||= why; else if (outage === undefined) outage = fi; break; }
+          side.view.undeliver();
+          held = record.skipped; steps = []; tell('working');
+          const slept = pauseNow();
+          await sleep(wait);
+          pausedMs[fi] += pauseNow() - slept;
+          held = undefined;
+          side.tools.beginWake(); logged = side.tools.log.length; retries[fi]++;
+          triedAt = pauseNow(); tryStart = now();
+          ({ obs, record } = await wakeOnce());
+        }
         tell('done');
-        return { side, obs, record, woken, ms: Math.max(0, now() - since) };
+        const tries = retries[fi] - triesBefore;
+        // Only the try that played counts against its time budget: the game was held for the rest.
+        return { side, obs, record, woken, ms: Math.max(0, now() - tryStart), ...(tries ? { paused: { ms: Math.round(pausedMs[fi] - heldBefore), tries } } : {}) };
       }));
       started = true;
-      for (const { side, obs, record, woken, ms } of reports) {
+      for (const { side, obs, record, woken, ms, paused } of reports) {
         const fi = side.view.faction;
         wakes[fi]++;
         schedules[fi].woke(tick, side.tools.wakePlan);
@@ -208,6 +254,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(record.skipped ? { skipped: record.skipped } : {}),
           ...(record.usage?.calls ? { usage: record.usage } : {}),
           ...(woken.length ? { woken } : {}),
+          ...(paused ? { paused } : {}),
           ...(oneShot ? {} : { next: { every: side.tools.wakePlan.every } }),
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
@@ -224,7 +271,9 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     if (!oneShot) for (const sched of schedules) sched.afterTick(match);
     const wait = setup.onTick?.(match.state.tick);
     if (wait) await wait;
-    // After the first tick, so that the replay has one to verify.
+    // After a tick, so that the replay has one to verify.
+    if (outage !== undefined) { stopped = 'provider-outage'; break; }
+    if (stopped) break; // asked to stop while a side was paused
     if (match.state.tick === 1 && setup.stopOnFailedStart && skippedBy.some((n) => n > 0)) { stopped = 'harness-failed'; break; }
   }
   rec.end(stopped, setup.clock?.());
@@ -233,7 +282,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     const d = match.designs[f.fell.designId];
     return [{ faction: i, name: f.name, tick: f.fell.tick, by: [...f.fell.by], program: d ? { name: d.name, kind: d.kind, parts: d.parts, source: d.source } : null }];
   });
-  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, fallen, ...(stopped ? { stopped } : {}) };
+  return { replay: writer.bytes(), ranking: match.ranking(), places: match.placings(), ticks: match.state.tick, skipped, usage, wakes, skippedBy, firstFailed, fallen, pausedMs, retries, ...(stopped ? { stopped } : {}), ...(outage !== undefined ? { outage } : {}) };
 }
 
 export interface SeriesSetup extends Omit<MatchSetup, 'sites'> { matches?: number; onMatch?: (index: number, result: MatchResult, sites: number[]) => void }
