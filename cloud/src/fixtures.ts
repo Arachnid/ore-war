@@ -5,6 +5,7 @@ import { type ApiError, type Fixture, type FixtureStatus, type FixturesPage } fr
 import type { MatchRequest } from '../../src/server/protocol';
 import { freshMap } from '../../src/server/map-pick';
 import { accessGate } from './admin';
+import { fixtureTournaments } from './tournaments';
 import { clashMessage, findClash } from './busy';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
@@ -16,7 +17,7 @@ export type StartMatch = (match: Request_, isPublic: boolean) => Promise<{ ok: t
 
 interface Row {
   id: string; created: number; run_at: number; status: FixtureStatus; request: string; public: number;
-  claimed: number | null; match_id: string | null; error: string | null;
+  claimed: number | null; match_id: string | null; error: string | null; tournament_game?: string | null;
 }
 
 /** The most fixtures that may wait at once, how far ahead one may be set, and how many one cron run starts. */
@@ -31,12 +32,13 @@ const json = (body: unknown, status = 200): Response => Response.json(body, { st
 const fail = (status: number, error: string, headers: Record<string, string> = {}): Response =>
   Response.json({ error } satisfies ApiError, { status, headers: { 'cache-control': 'no-store', ...headers } });
 
-function fixtureOf(row: Row): Fixture {
+function fixtureOf(row: Row, games: Map<string, { name: string; path: string; label: string }> = new Map()): Fixture {
   const match = JSON.parse(row.request) as Request_;
   return {
     id: row.id, created: row.created, runAt: row.run_at, status: row.status, map: match.map, tickCap: match.rules?.tickCap ?? null,
     factions: match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
     commentary: match.commentary?.model ?? null, public: row.public === 1, matchId: row.match_id, error: row.error,
+    tournament: row.tournament_game ? games.get(row.tournament_game) ?? null : null,
   };
 }
 
@@ -69,6 +71,8 @@ async function schedule(request: Request, env: Env): Promise<Response> {
 
 async function cancel(env: Env, id: string): Promise<Response> {
   if (!MATCH_ID.test(id)) return fail(404, 'no such fixture');
+  const game = await env.DB.prepare('SELECT tournament_game FROM fixtures WHERE id = ?').bind(id).first<{ tournament_game: string | null }>();
+  if (game?.tournament_game) return fail(409, 'this fixture plays a tournament game: pause, withdraw from or cancel the tournament instead');
   const done = await env.DB.prepare("UPDATE fixtures SET status = 'cancelled' WHERE id = ? AND status = 'scheduled'").bind(id).run();
   if (done.meta.changes === 1) return new Response(null, { status: 204 });
   const row = await env.DB.prepare('SELECT status FROM fixtures WHERE id = ?').bind(id).first<{ status: FixtureStatus }>();
@@ -80,7 +84,9 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
   const method = request.method;
   if (path === '/api/fixtures') {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
-    const page: FixturesPage = { fixtures: (await upcoming(env)).results.filter((r) => r.public === 1).map(fixtureOf) };
+    const rows = (await upcoming(env)).results.filter((r) => r.public === 1);
+    const games = await fixtureTournaments(env, rows.map((r) => r.tournament_game).filter((x): x is string => !!x));
+    const page: FixturesPage = { fixtures: rows.map((r) => fixtureOf(r, games)) };
     return json(page);
   }
   const admin = await accessGate(request, env);
@@ -89,7 +95,9 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
     if (method === 'POST') return schedule(request, env);
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET, POST' });
     const past = await env.DB.prepare("SELECT * FROM fixtures WHERE status NOT IN ('scheduled', 'starting') ORDER BY run_at DESC, id DESC LIMIT ?").bind(RECENT).all<Row>();
-    const page: FixturesPage = { fixtures: [...(await upcoming(env)).results, ...past.results].map(fixtureOf) };
+    const rows = [...(await upcoming(env)).results, ...past.results];
+    const games = await fixtureTournaments(env, rows.map((r) => r.tournament_game).filter((x): x is string => !!x));
+    const page: FixturesPage = { fixtures: rows.map((r) => fixtureOf(r, games)) };
     return json(page);
   }
   const one = /^\/api\/admin\/fixtures\/([^/]+)$/.exec(path);

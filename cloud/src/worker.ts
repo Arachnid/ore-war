@@ -11,6 +11,7 @@ import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSi
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
+import { runTournaments, tournamentsApi } from './tournaments';
 import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
@@ -660,6 +661,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/models/fleet') return method === 'GET' ? fleet(env, new URL(request.url).searchParams.get('name') ?? '') : fail(405, 'method not allowed');
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
+  if (path === '/api/tournaments' || path.startsWith('/api/tournaments/') || path === '/api/admin/tournaments' || path.startsWith('/api/admin/tournaments/')) return tournamentsApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
   if (path === '/api/oembed') return method === 'GET' ? oembed(env, request) : fail(405, 'method not allowed', { allow: 'GET' });
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
@@ -744,6 +746,13 @@ export default {
     await consumeRenders(batch as MessageBatch<RenderJob>, env, RENDER_LIFE_S * 1000 + 10 * 60_000);
   },
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
+    // Tournaments first: a game queued now is a fixture the run below starts.
+    try {
+      const ran = await runTournaments(env, Date.now());
+      if (ran.queued.length || ran.finished.length) console.log(`tournaments: queued ${ran.queued.length}, finished ${ran.finished.length}`);
+    } catch (e) {
+      console.error(`tournaments: ${e instanceof Error ? e.message : String(e)}`);
+    }
     try {
       const ran = await runFixtures(env);
       if (ran.started.length || ran.failed.length || ran.waiting) console.log(`fixtures: started ${ran.started.length}, failed ${ran.failed.length}, waiting ${ran.waiting}`);

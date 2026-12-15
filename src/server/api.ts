@@ -2,6 +2,7 @@
 // and what the app pages and the viewer's live mode expect. Types and constants only, with nothing from Node or
 // Workers, like protocol.ts beside it, so every side imports this file and there is one description of the wire.
 import type { AdapterName, ErrorReply, FactionSpend, MatchRequest, RunnerEvent } from './protocol';
+import type { CommentaryPlan, Game, PlayoffSize, ScheduleSettings, Slot, StandingRow, TournamentStatus, Withdrawal } from './tournament';
 
 /** `POST /api/matches` body: a MatchRequest plus `public` (default true: listed in the gallery when finished). */
 export type CreateMatchBody = MatchRequest & { public?: boolean };
@@ -116,6 +117,8 @@ export interface Fixture {
   matchId: string | null;
   /** Why it did not start. */
   error: string | null;
+  /** The tournament game it plays, if any: the tournament's name and page, and the game's round. */
+  tournament?: { name: string; path: string; label: string } | null;
 }
 /** `GET /api/fixtures`: the scheduled matches still to come, soonest first (anyone may read it).
  *  `GET /api/admin/fixtures`: those, then the latest that started, failed or were cancelled. */
@@ -224,3 +227,81 @@ export interface CreatePlayerBody { model: string; label: string; vendor: string
 export type UpdatePlayerBody = Partial<Omit<CreatePlayerBody, 'model'>>;
 export const PLAYERS_PATH = '/api/players';
 export const ADMIN_PLAYERS_PATH = '/api/admin/players';
+
+// Tournaments (src/server/tournament.ts holds the format and the pure logic).
+export type { CommentaryPlan, Game, PlayoffSize, ScheduleSettings, Slot, StandingRow, TournamentStatus, Withdrawal } from './tournament';
+
+export interface TournamentSeries { slug: string; name: string; description: string | null }
+/** A game as the pages show it: the game, and what is known of its match. */
+export interface TournamentGame extends Game {
+  /** "Round 2", "Semi-final", "Counted from before". */
+  label: string;
+  match: { status: MatchStatus; commentary: boolean; tagline: string | null; void: string | null } | null;
+}
+/** One model's place: 1 best; `shared` for a place two hold (both losing semi-finalists are 3rd). Null: not decided. */
+export interface TournamentPlace { model: string; place: number | null; shared: boolean }
+/** A tournament in lists: `GET /api/tournaments`. */
+export interface TournamentSummary {
+  id: string; series: TournamentSeries; month: string; name: string;
+  /** Its page: /tournaments/<series>/<month>. */
+  path: string;
+  status: TournamentStatus;
+  startAt: number; finished: number | null;
+  entrants: string[];
+  winner: string | null; runnerUp: string | null;
+  /** Games decided, and all it is expected to play (byes and dropped games left out). */
+  played: number; total: number;
+  /** The next game to come, known or a placeholder. */
+  next: Slot | null;
+  rounds: number; playoff: PlayoffSize;
+}
+/** `GET /api/tournaments/<series>/<month>`: the whole of one. `labels`: each entrant's name on the site. */
+export interface TournamentView extends TournamentSummary {
+  created: number;
+  commentary: CommentaryPlan;
+  schedule: ScheduleSettings;
+  match: { map: string; tickCap: number | null; spendCapUsd: number | null };
+  earlier: { since: number; matchIds: string[] } | null;
+  withdrawn: Withdrawal[];
+  standings: StandingRow[];
+  places: TournamentPlace[];
+  games: TournamentGame[];
+  upcoming: Slot[];
+  labels: Record<string, string>;
+}
+export interface TournamentsPage { tournaments: TournamentSummary[]; series: TournamentSeries[] }
+/** `GET /api/tournaments/model?name=`: every tournament a model entered, newest first, with its place and record. */
+export interface ModelTournament {
+  tournament: TournamentSummary;
+  place: number | null; shared: boolean;
+  /** Its Swiss record and its place in the Swiss standings. */
+  swiss: { wins: number; draws: number; losses: number; rank: number };
+  /** Its playoff games in order: who it met and whether it won. */
+  playoff: { label: string; opponent: string; won: boolean | null }[];
+  withdrawn: boolean;
+}
+export interface ModelTournamentsPage { tournaments: ModelTournament[]; labels: Record<string, string> }
+
+/** `POST /api/admin/tournaments`: a new tournament (201 with its TournamentView). A series is named by `slug` (one
+ *  that exists) or by `name` (made when new, with `description`). */
+export interface CreateTournamentBody {
+  series: { slug: string } | { name: string; description?: string | null };
+  startAt: number;
+  entrants: string[];
+  rounds: number;
+  playoff: PlayoffSize;
+  commentary: CommentaryPlan;
+  schedule: ScheduleSettings;
+  match?: { tickCap?: number | null; spendCapUsd?: number | null };
+  earlier?: { since: number; matchIds: string[] } | null;
+}
+/** `POST /api/admin/tournaments/<id>/<action>`: pause, resume, cancel, or withdraw (body `{ model, reason }`). */
+export type TournamentAction = 'pause' | 'resume' | 'cancel' | 'withdraw';
+/** `GET /api/admin/tournaments/earlier?models=a,b&since=<ms>`: finished public matches, not void, played only between
+ *  the given models since then, newest first: what may be counted as Swiss games. */
+export interface EarlierMatch { id: string; finished: number; map: string; a: string; b: string; winner: string | null }
+export interface EarlierPage { matches: EarlierMatch[] }
+export const TOURNAMENTS_PATH = '/api/tournaments';
+export const ADMIN_TOURNAMENTS_PATH = '/api/admin/tournaments';
+export const tournamentApiPath = (series: string, month: string): string => `${TOURNAMENTS_PATH}/${series}/${month}`;
+export const modelTournamentsPath = (model: string): string => `${TOURNAMENTS_PATH}/model?name=${encodeURIComponent(model)}`;

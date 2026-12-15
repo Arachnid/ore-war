@@ -6,6 +6,7 @@ import { HARNESS } from '../../src/config';
 import { PRICES, usd } from '../../src/harness/spend';
 import { INTEREST_SYSTEM, combine, interestSignals, interestInput, readInterest, type Interest } from '../../src/commentary/interest';
 import { parseReplay } from '../../src/replay/reader';
+import { valueTally } from '../../src/replay/tally';
 import { sideNames, tidyModelId } from '../../src/model-name';
 import { AI_URL, aiFetch, usageOf } from './ai';
 import type { Env } from './env';
@@ -45,7 +46,8 @@ export async function scoreMatch(env: Env, id: string, fetcher: typeof fetch = f
     console.error(`interest ${id}: no model answer: ${String((e as Error)?.message ?? e).slice(0, 200)}`);
   }
   const interest = combine(signals, answer, answer ? C.model : undefined, answer ? spent : undefined);
-  await env.DB.prepare('UPDATE matches SET interest = ?, pitch = NULL, auto_tagline = ?, auto_story = ?, interest_json = ? WHERE id = ?')
-    .bind(interest.score, interest.tagline ?? null, interest.story ?? null, JSON.stringify(interest), id).run();
+  // What each side destroyed and captured: the tournament tiebreak (src/server/tournament.ts).
+  await env.DB.prepare('UPDATE matches SET interest = ?, pitch = NULL, auto_tagline = ?, auto_story = ?, interest_json = ?, tally = ? WHERE id = ?')
+    .bind(interest.score, interest.tagline ?? null, interest.story ?? null, JSON.stringify(interest), JSON.stringify(valueTally(replay)), id).run();
   return interest;
 }
