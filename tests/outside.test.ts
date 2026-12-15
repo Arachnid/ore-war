@@ -428,6 +428,21 @@ describe('the orewar command line', () => {
     expect(() => parseArgs(['--n'], schema)).toThrow(/needs a value/);
   });
 
+  it('prints the example designs\' source, which the rules list without it, with no game to ask', async () => {
+    const lines: string[] = [];
+    const run = (...a: string[]) => orewar(['examples', ...a], { OREWAR_GAME_URL: 'http://127.0.0.1:1' }, (t) => lines.push(t));
+    expect(await run()).toBe(0);
+    expect(lines.at(-1)).toMatch(/^usage: orewar examples <name>/);
+    expect(lines.at(-1)).toMatch(/\n  foreman +base +Base program/);
+    expect(await run('foreman')).toBe(0);
+    expect(lines.at(-1)).toMatch(/^\/\/ foreman \(base\) blueprint slots \["miner"/);
+    expect(lines.at(-1)).toContain('export function tick');
+    expect(await run('miner')).toBe(0);
+    expect(lines.at(-1)).toMatch(/^\/\/ miner \(bot\) parts \{"drive":1/);
+    expect(await run('nope')).toBe(2);
+    expect(lines.at(-1)).toMatch(/^no example "nope"/);
+  });
+
   it('says what went wrong without running anything', async () => {
     const slot = door.slot();
     expect((await sh(slot, 'ping', 'oops')).code).toBe(2);

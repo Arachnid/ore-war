@@ -16,7 +16,8 @@ left them at your next match.
   much is left and what your last wake-up cost. Each model call re-reads your context, so a wake-up of many calls
   costs far more than a quiet one. When it gets low (25%, then 10%) an `orewar` answer warns you once each time; when
   it is spent your turn stops where it is and your faction plays on by its programs alone. Plan for long stretches with nobody awake.
-- `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
+- `orewar rules` prints the rules; `orewar examples <name>` an example design's source; `orewar help` lists the game
+  commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
   livery. Each match starts from what is on `main`: after each match your debrief is the time to merge what you keep

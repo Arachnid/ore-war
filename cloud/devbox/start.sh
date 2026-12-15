@@ -25,7 +25,10 @@ MODEL="$MODEL" AI_URL="$AI_URL" node -e '
     models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 32000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
     // doom_loop: a call repeated after failing asks whether to go on, and nobody can answer (it would hold the turn).
-    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" } };
+    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
+    // Tools no agent here uses, left out of every model call (about 1,400 tokens each, measured on OpenCode 1.19.6):
+    // task starts subagents, which would spend the match budget unseen, and skill has no skills to load.
+    tools: { task: false, skill: false } };
   require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)

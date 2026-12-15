@@ -1083,4 +1083,4 @@ Nick agreed to two changes. The budget line now gives the last wake-up's cost, i
 it are left, and says RUNNING LOW under 25% (`budgetText` in src/harness/observe.ts). During a wake-up, the first
 `orewar` answer after the budget falls under 25% and again under 10% ends with a warning (`OutsideAgent.wake` watches
 the harness's `onSpent` and sets the door's footer; a threshold already passed at the report is not repeated).
-Release 12 tells players.
+Release 13 tells players.
