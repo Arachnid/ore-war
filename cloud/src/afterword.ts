@@ -6,7 +6,7 @@ import { DurableObject } from 'cloudflare:workers';
 import type { CommentaryRequest, CommentaryStatus } from '../../src/server/protocol';
 import { LIMITS } from '../../src/server/protocol';
 import type { Env } from './env';
-import { produce } from './studio';
+import { makePoster, produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
 import { buildForm } from './form';
@@ -156,6 +156,8 @@ export class CommentaryJob extends DurableObject<Env> {
       await this.env.DB.prepare('UPDATE matches SET commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ?, tagline = ? WHERE id = ?')
         .bind('done', spend, error, keys.notes, keys.shots, tagline, j.id).run();
       if (keys.shots) await produce(this.env, j.id, keys.shots);
+      // The share card leads with the tagline: made again now there is one.
+      if (tagline) await makePoster(this.env, j.id);
     } else {
       const b = j.before;
       await this.env.DB.prepare(`UPDATE matches SET

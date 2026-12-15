@@ -1,37 +1,41 @@
-// A match's share card (src/commentary/share-card.ts): who to name and how, the page quoting names as text, and the
-// card drawn by Chromium at the poster's size.
+// A match's share card (src/commentary/share-card.ts, viewer/card.html): the fight card's data for a match, and the
+// card drawn by Chromium from the viewer build at the poster's size.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { cardAssets, cardHtml, cardLines, cardSides, drawCard } from '../src/commentary/share-card';
+import { cardData, drawCard, resultHeadline } from '../src/commentary/share-card';
 import { POSTER } from '../src/commentary/poster';
+import { viewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
-const side = (label: string, place: number | null) => ({ label, colour: '#e5484d', place });
+const f = (name: string, model: string | null, place: number | null) => ({ name, adapter: 'devbox' as const, model, place });
+const facts = { labels: new Map([['anthropic/claude-opus-5.5', 'Claude Opus 5.5']]), fleets: new Map(), ratings: null };
 
 describe('a share card', () => {
-  it('names the winners over the rest; a draw "drew with"; a match with no result "v"', () => {
-    expect(cardLines([side('A', 1), side('B', 0)])).toEqual({ top: [side('B', 0)], word: 'beat', bottom: [side('A', 1)] });
-    expect(cardLines([side('A', 0), side('B', 0)]).word).toBe('drew with');
-    expect(cardLines([side('A', null), side('B', null)]).word).toBe('v');
+  it('leads with the tagline, else the result', () => {
+    const info = { factions: [f('A', 'anthropic/claude-opus-5.5', 1), f('B', 'moonshotai/kimi-k9', 0)], ticks: 1926, rated: true };
+    expect(cardData({ ...info, tagline: 'Every raider boarded' }, facts)).toMatchObject({
+      headline: 'Every raider boarded', foot: 'orewars.ai · 3:12 match · rated',
+      sides: [{ label: 'Claude Opus 5.5', outcome: 'Lost', colour: 0xe5484d, rank: '' }, { label: 'Kimi K9', outcome: 'Won', colour: 0x3b82f6 }],
+    });
+    expect(cardData(info, facts).headline).toBe('Kimi K9 beat Claude Opus 5.5');
+    expect(resultHeadline(['A', 'B'], ['Drew', 'Drew'])).toBe('A drew with B');
+    expect(resultHeadline(['A', 'B'], ['', ''])).toBe('A v B');
   });
-  it('labels sides by the players\' labels, else the tidied id; scripted by its own name; in faction colours', () => {
-    const sides = cardSides([{ name: 'Red', model: 'anthropic/claude-opus-5.5', place: 0 }, { name: 'Blue', model: 'scripted', place: 1 }, { name: 'X', model: 'moonshotai/kimi-k9', place: 2 }], new Map([['anthropic/claude-opus-5.5', 'Opus']]));
-    expect(sides.map((s) => s.label)).toEqual(['Opus', 'Blue', 'Kimi K9']);
-    expect(sides[0].colour).toBe('#e5484d');
+  it('places a side in the standings and names a scripted side by its own name', () => {
+    const rating = (model: string, r: number) => ({ model, rating: r, spread: 0, matches: 1, mu: 0, sigma: 0 });
+    const d = cardData({ factions: [f('A', 'anthropic/claude-opus-5.5', 0), f('Blue', 'scripted', 1)], ticks: 600, rated: false },
+      { ...facts, ratings: { models: [rating('x', 1500), rating('anthropic/claude-opus-5.5', 1400)], unranked: [] } as never });
+    expect(d.sides.map((s) => [s.label, s.rank])).toEqual([['Claude Opus 5.5', '#2 · 1400'], ['Blue', '']]);
+    expect(d.foot).toBe('orewars.ai · 1:00 match');
   });
-  it('quotes names as text', () => {
-    const html = cardHtml({ poster: new Uint8Array([1]), sides: [side('<b>evil</b>', 0), side('B', 1)], foot: 'orewars.ai' }, { logoSvg: '<svg/>', display: new Uint8Array([1]), mono: new Uint8Array([1]) });
-    expect(html).toContain('&lt;b&gt;evil&lt;/b&gt;');
-    expect(html).not.toContain('<b>evil');
-  });
-  it('is drawn as a JPEG of the poster\'s size, fetching nothing', async () => {
+  it('is drawn from the viewer build as a JPEG of the poster\'s size', async () => {
+    const dist = viewerDist();
     const poster = new Uint8Array(readFileSync(join(root, 'viewer/public/brand/icon-192.png')));
-    const jpeg = await drawCard(cardHtml({ poster, sides: [side('A very long model name indeed, longer than the card', 0), side('B', 1)], foot: 'orewars.ai · a 3-minute match' }, cardAssets(root)));
+    const data = cardData({ factions: [f('A', 'anthropic/claude-opus-5.5', 0), f('B', 'a-very/long-model-name-that-goes-on-and-on', 1)], ticks: 1200, rated: true }, facts);
+    const jpeg = Buffer.from(await drawCard(dist, poster, data));
     expect([jpeg[0], jpeg[1]]).toEqual([0xff, 0xd8]);
-    // The JPEG's frame header holds its size.
-    const at = Buffer.from(jpeg).indexOf(Buffer.from([0xff, 0xc0]));
-    const b = Buffer.from(jpeg);
-    expect({ height: b.readUInt16BE(at + 5), width: b.readUInt16BE(at + 7) }).toEqual({ width: POSTER.width, height: POSTER.height });
-  }, 60_000);
+    const at = jpeg.indexOf(Buffer.from([0xff, 0xc0]));
+    expect({ height: jpeg.readUInt16BE(at + 5), width: jpeg.readUInt16BE(at + 7) }).toEqual({ width: POSTER.width, height: POSTER.height });
+  }, 120_000);
 });
