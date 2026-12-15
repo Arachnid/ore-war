@@ -389,7 +389,7 @@ export class ToolExecutor {
         prepOnly: true, simulation: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, which of the map's two bases is yours.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base, and a new miner whenever no ore has come in for a while) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? RULES.tickCap, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, which of the map's two bases is yours.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -527,14 +527,14 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'touch_send', description: `Have your base send a touch packet to one of your bots that is next to your base. data: bytes 0..255, at most ${RULES.touchBytes}. The bot's program finds it in its touch inbox the next time it runs (the next tick, or the first tick after a reflash), with your base's id and your faction as the sender, and can read it on that tick only. The bot's program and memory are untouched: this gives new orders to a program written to take them. It is in addition to anything your base program sends, and each call is its own packet.`, schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
+        def: { name: 'touch_send', description: `Have your base send a touch packet to one of your bots that is next to your base. data: bytes 0..255, at most ${RULES.touchBytes}. The bot's program finds it in its touch inbox the next time it runs: on tick T, the next tick played, where T is the tick of this wake-up; or, for a bot waiting out a reflash, on the first tick its new program runs, with your base's id and your faction as the sender, and can read it on that tick only. The bot's program and memory are untouched: this gives new orders to a program written to take them. It is in addition to anything your base program sends, and each call is its own packet.`, schema: obj({ unit: INT, data: BYTES }, ['unit', 'data']) },
         run: (a) => {
           if (!Number.isInteger(a.unit)) return err('unit must be a unit id');
           const u = this.dockedBot(a.unit);
           if (!u) return err(NOT_DOCKED);
           const data = bytesArg(a, 'data');
           if (typeof data === 'string') return err(data);
-          return this.send({ t: 'touch', faction: this.link!.faction, unitId: u.id, message: data! }) ?? ok(`your base will hand unit ${u.id} these ${data!.length} bytes the next time its program runs`);
+          return this.send({ t: 'touch', faction: this.link!.faction, unitId: u.id, message: data! }) ?? ok(`your base will hand unit ${u.id} these ${data!.length} bytes the next time its program runs: ${this.touchWhen(u)}`);
         },
       },
       {
@@ -703,6 +703,14 @@ export class ToolExecutor {
   }
 
   /** One of this faction's bots, by id, if it is next to the base. */
+  /** When a bot reads a packet handed to it now: the next tick played, or the first tick of a program still waiting
+   *  out a reflash. "The next time its program runs" alone led an agent to misplace its packet by a wake-up (trace
+   *  review, 2026-12-15). */
+  private touchWhen(u: Unit): string {
+    const t = this.link!.match.state.tick;
+    return u.reflashUntil > t ? `tick ${u.reflashUntil}, when its reflash is done` : `tick ${t}, the next tick played`;
+  }
+
   private dockedBot(id: unknown): Unit | undefined {
     const u = this.link!.match.unit(id as number);
     return u && u.faction === this.link!.faction && u.kind === 'bot' && this.docked(u.id) ? u : undefined;

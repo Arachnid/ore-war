@@ -10,6 +10,8 @@
 // fingerprint. Every player behind the new version gets an update turn before its next match, which costs tokens:
 // bundle small changes made close together into one release.
 
+import { HARNESS } from '../config';
+
 export interface Release {
   version: number;
   /** When it went out (UTC), as `YYYY-MM-DD HH:MM`. */
@@ -116,8 +118,13 @@ export const RELEASES: Release[] = [
     ],
   },
   {
-    version: 16, date: '2026-12-15 14:58',
+    version: 16, date: '2026-12-15 15:30',
     notes: [
+      `Each match now has a time budget, like the token budget: ${Math.round(HARNESS.matchMs / 60_000)} minutes of real time across all your wake-ups (model calls, shell work, simulate_match). The old hidden per-wake-up limit is gone. The game is paused while you are awake, so time costs no ticks. Reports show time left and your last wake-up's length; \`orewar\` answers warn under 25% and 10%. When it is spent you are woken no more. Correct any notes that say the game runs during your turn.`,
+      'The limit of 12 game commands per wake-up is gone: use as many as you need (a safety cap of 200 stops runaway loops). Your match\'s token and time budgets are what limit you.',
+      'simulate_match now plays as long as your matches (4000 ticks) by default, not 6000.',
+      'The parts table in the rules now lists only the levels you can choose, e.g. "drive: level 1/2/3: ore 10/25/45". It used to start every column at level 0, so it showed four prices for three levels. A design costs the sum of its parts\' ore at the chosen levels: the example miner is 70 ore. Costs are unchanged.',
+      'Clearer docs; nothing in the game changed. pathDir() to a base or deposit leads beside it, then points into it (it does not answer -2). The tick order in the rules now includes the factory and base-program orders. touch_send names the tick the bot reads the packet. moved() is 0 after a tick that asked for no move. fleet() drops scrapped bots and bots lost in contact. The one-of-each-per-tick limit is for programs, not your commands. The "rush" practice opponent also replaces lost miners.',
       'In a match, set_base_program with blueprints left out now gives the base the newest saved version of each blueprint it holds, and its answer names each version (e.g. `0 miner v2`). seenSlot and fleetSlot count a bot only for the exact version the base holds: bots built from an older one read -1 until reflashed.',
     ],
   },
@@ -131,7 +138,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'ef8cb58d21d2eb4c';
+export const AGENT_FINGERPRINT = 'b818956c764ccd45';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
