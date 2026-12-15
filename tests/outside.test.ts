@@ -232,6 +232,44 @@ describe('agents outside the process', () => {
     expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
   });
 
+  it('in a match with a time budget, a wake-up may last what is left of it, and no longer', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return { usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
+    }) });
+    const t0 = Date.now();
+    const w = await agent.wake({ text: 'report', msLeft: 40, msBudget: 1_800_000 } as never, fakeTools());
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(w.skipped).toBeUndefined();
+    expect(JSON.stringify(w.transcript)).toMatch(/the time budget for this match is spent/);
+  });
+
+  it('stops a wake-up whose model has said nothing by silentMs, and counts it lost', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, silentMs: 30, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return {};
+    }) });
+    const w = await agent.wake({ text: 'report', msLeft: 1_800_000, msBudget: 1_800_000 } as never, fakeTools());
+    expect(w.skipped).toBe('no reply from the model within 0 s');
+    expect(JSON.stringify(w.transcript)).toMatch(/no reply from the model within 0 s/);
+  });
+
+  it('lets a wake-up run past silentMs once its model has answered', async () => {
+    const slot = door.slot();
+    let aborted = false;
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, silentMs: 20, harness: { turn: async (_p, signal, _t, onSpent) => {
+      onSpent!(500);
+      await new Promise((ok) => setTimeout(ok, 80));
+      aborted = signal.aborted;
+      return { usage: { calls: 1, input: 500, cacheRead: 0, cacheWrite: 0, output: 0 } };
+    } } });
+    const w = await agent.wake({ text: 'report', msLeft: 1_800_000, msBudget: 1_800_000 } as never, fakeTools());
+    expect(aborted).toBe(false);
+    expect(w.skipped).toBeUndefined();
+  });
+
   it('counts a turn lost when the harness fails before doing anything', async () => {
     const slot = door.slot();
     const failing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => ({ error: 'model said no' })) });
@@ -394,6 +432,23 @@ describe('a match wake-up whose token budget runs low', () => {
     expect(outs[3]).toMatch(/^did ping\n\n\[TOKEN BUDGET LOW: about 80,000 of 1,000,000 tokens left for this match \(under 10%\)/);
     expect(outs[4]).toBe('did ping');
     expect(slot.footer).toBeNull();
+  });
+
+  it('warns the same way when the match time budget runs low', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => {
+      outs.push((await sh(slot, 'ping')).out);
+      await new Promise((ok) => setTimeout(ok, 120)); // 300 ms left of 1 s at the start: under 25% after 50 ms
+      outs.push((await sh(slot, 'ping')).out);
+      outs.push((await sh(slot, 'ping')).out);
+      return {};
+    } } });
+    await agent.wake({ text: 'report', msLeft: 300, msBudget: 1_000, tokensLeft: 900_000, tokenBudget: 1_000_000 } as never, fakeTools());
+    expect(outs[0]).toBe('did ping');
+    expect(outs[1]).toMatch(/^did ping\n\n\[TIME BUDGET LOW: about \d+ s of 1 s left for this match \(under 25%\); this wake-up has taken \d+ s so far\./);
+    expect(outs[1]).not.toContain('TOKEN BUDGET');
+    expect(outs[2]).toBe('did ping');
   });
 
   it('does not repeat what the report already said, and says nothing without a budget', async () => {

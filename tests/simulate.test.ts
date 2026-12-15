@@ -170,7 +170,7 @@ describe('simulateMatch', () => {
     const lib = await Library.withExamples();
     const idle = side(lib, { base: null, blueprints: [] });
     expect(report(simulateMatch([idle, idle], { map: SMALL, ticks: HARNESS.simulate.maxTicks + 5000 })).ticks).toBe(HARNESS.simulate.maxTicks);
-    expect(report(simulateMatch([idle, idle], { map: SMALL })).ticks).toBe(HARNESS.simulate.defaultTicks);
+    expect(report(simulateMatch([idle, idle], { map: SMALL })).ticks).toBe(RULES.tickCap);
     expect(report(simulateMatch([idle, idle], { map: SMALL, ticks: 0 })).ticks).toBe(1);
   });
 
@@ -182,6 +182,11 @@ describe('simulateMatch', () => {
     const t = new ToolExecutor(lib, undefined, { rules: { tickCap: 700 } });
     expect(t.defs().find((d) => d.name === 'simulate_match')!.description).toContain('default 700 (the length of your matches)');
     expect((await t.call('simulate_match', { opponent: 'mirror' })).text).toContain('The match ran 700 ticks.');
+  });
+
+  it('is as long as a standard match when nothing sets a length (the dev box: review #12)', () => {
+    const def = new ToolExecutor(new Library()).defs().find((d) => d.name === 'simulate_match')!;
+    expect(def.description).toContain(`default ${RULES.tickCap} (the length of your matches)`);
   });
 
   it('counts bots scrapped by a base, bots taken by flashing and what is hauled in', async () => {

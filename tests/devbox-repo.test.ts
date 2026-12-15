@@ -217,7 +217,7 @@ describe('looks from the repository', () => {
     expect(plain).toContain('edit_design changes part of a saved source');
     expect(repo).toContain('a signing key made for your repository alone');
     expect(plain).toContain('including the same signing key');
-    expect(repo).toContain('game commands. Your shell, your files and git are not counted');
+    expect(repo).toContain('a wake-up. Your shell, your files and git are never counted');
     const setup = systemPrompt({ mode: 'prep', budgets, repo: true });
     expect(setup).toContain('# This turn: your setup');
     expect(setup).not.toContain('one preparation session');
