@@ -71,6 +71,8 @@ export class DirectorView {
   private captionsButton = document.createElement('button');
   /** The listener's choice: captions shown (the default) or not. Kept for the next visit. A recording always has them. */
   private captionsOn = readCaptions();
+  /** A recording draws the captions unless told not to (`&captions=0`). */
+  recordCaptions = true;
   private shownPlay = '';
   private scrub = document.createElement('input');
   private label = document.createElement('span');
@@ -324,7 +326,7 @@ export class DirectorView {
       }
       this.caption.append(document.createTextNode(s.caption));
     }
-    this.caption.hidden = !s.caption || (!this.captionsOn && !this.record);
+    this.caption.hidden = !s.caption || (this.record ? !this.recordCaptions : !this.captionsOn);
     const play = s.playing ? 'pause' : s.done ? 'again' : 'play';
     if (play !== this.shownPlay) {
       this.shownPlay = play;
@@ -397,6 +399,8 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
   // `&voice=<folder>`: where a voiced cut's clips are, on this server (a path from its root).
   const voice = params.get('voice');
   const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record, voice && /^\/(?!\/)/.test(voice) ? voice : null);
+  // `&captions=0` on a recording: the words are not drawn on the picture; the video carries them as subtitles (render.ts).
+  if (record && params.get('captions') === '0') view.recordCaptions = false;
   if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
   else if (record || params.get('play') === '1') view.start();
   return view;

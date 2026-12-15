@@ -364,6 +364,11 @@ describe('viewer, director', () => {
     expect(Date.now() - started).toBeGreaterThan(3900);
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: true, shot: 0, ms: 4000, total: 4000 });
     expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
+    // With captions=0 the words are not drawn: the video carries them as subtitles instead (render.ts).
+    await page.goto(`${url}?shots=cuts/wait.json&record=1&captions=0`);
+    await page.waitForFunction(() => (window as any).__cut?.done === true, undefined, { timeout: 30_000 });
+    expect(await arena('d.director.state.caption')).toBe('As blue knew it.');
+    expect(await page.locator('#cut-caption').isVisible()).toBe(false);
   });
 
   it('a recording draws a faction\'s own view of every frame of a shot seen through its eyes, and says whose it is', async () => {

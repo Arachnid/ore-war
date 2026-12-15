@@ -475,6 +475,7 @@ describe('a match report', () => {
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
+    expect(await page.locator('#subtitles').getAttribute('href')).toBe(`/api/matches/${id}/subtitles?download=1`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
@@ -612,6 +613,7 @@ describe('a match report', () => {
     expect(await page.locator('#headline').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
+    expect(await page.locator('#subtitles').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/m/${fakeId(104)}`);
     await page.waitForSelector('#sides li');
