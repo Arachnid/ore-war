@@ -4,7 +4,8 @@
 // or when time is up, whichever comes first.
 import { STANDING_PERMISSION } from '../devbox/debrief';
 import type { Budgets } from '../config';
-import type { Agent, Toolbox, WakeRecord } from './agent';
+import type { Agent, Toolbox, WakeRecord, WakeWatcher } from './agent';
+import type { LiveStep } from './live';
 import type { DoorSlot } from './door';
 import { BUDGET_WARNINGS, type Observation } from './observe';
 import { budgetTokens, type Usage } from './spend';
@@ -19,8 +20,9 @@ export interface OutsideHarness {
   /**
    * Send one prompt and resolve when the harness has finished with it. `signal` aborts the turn: stop promptly.
    * `tokens`: what the turn may spend (the rest of the match's budget); a harness that can count as it goes stops there.
+   * `live`: told the turn's newest steps as they change, where the harness can be read while it works.
    */
-  turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void): Promise<HarnessTurn>;
+  turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void, live?: (steps: LiveStep[]) => void): Promise<HarnessTurn>;
 }
 
 /** How a turn outside the match (setup or debrief) keeps its agent told of what it has left, and what it must have done. */
@@ -83,7 +85,7 @@ export class OutsideAgent implements Agent {
   private woken = false;
   constructor(private o: OutsideAgentOptions) { this.model = o.model; if (o.system) o.slot.rulebook = o.system; }
 
-  async wake(obs: Observation, tools: Toolbox): Promise<WakeRecord> {
+  async wake(obs: Observation, tools: Toolbox, live?: WakeWatcher): Promise<WakeRecord> {
     const stop = new AbortController();
     const why = { reason: '' };
     let grace: ReturnType<typeof setTimeout> | undefined;
@@ -115,7 +117,7 @@ export class OutsideAgent implements Agent {
         return budgetWarning(left(), total, crossed[crossed.length - 1], spent);
       };
     }
-    try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft, (n) => { spent = n; }); }
+    try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft, (n) => { spent = n; }, live); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); this.o.slot.footer = null; }
     const calls = this.o.slot.calls;

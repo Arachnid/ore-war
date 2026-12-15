@@ -247,4 +247,30 @@ describe('viewer, live', () => {
     expect(await page.locator('#message').innerText()).toBe('There is no match at this address.');
     expect(asked).toEqual([]);
   });
+
+  it('while the match waits on its agents: says who on the map, and shows what they are doing at the top of the feed', async () => {
+    await page.goto(`${url}?live=replay.gz&batch=20&feed=hand&clock=hand&agents=live&frame=full`);
+    await page.waitForFunction(() => (window as any).__live);
+    await page.evaluate(() => (window as any).__live.source.send(1));
+    await until('a.ready === true');
+    expect(await page.locator('#waiting').isVisible()).toBe(false);
+    await send(4); // up to tick 100, whose wake-ups are under way: their activity has come, their lines not yet
+    await page.locator('#waiting').waitFor({ state: 'visible' });
+    expect(await page.locator('#waiting').innerText()).toMatch(/^Waiting on .+ and .+ and .+\n?\s*\d+:\d\d/);
+    expect(await page.locator('#live').innerText()).toMatch(/waiting on/);
+    expect(await page.locator('#feed-toggle').getAttribute('class')).toMatch(/busy/);
+    expect(await page.locator('#feed').isVisible()).toBe(false);
+    await page.locator('#waiting').click();
+    await page.locator('#now').waitFor({ state: 'visible' });
+    expect(await page.locator('#now .agent').count()).toBe(3);
+    expect(await page.locator('#now .agent').first().innerText()).toMatch(/at work for \d+:\d\d · woken at 0:10/);
+    expect(await page.locator('#now li').count()).toBeGreaterThan(3);
+    expect(await page.locator('#feed-events h3').innerText()).toMatch(/events/i); // the events are still there, under it
+    // What a model wrote is text on the page, never HTML.
+    expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+    await send(1);
+    await page.locator('#waiting').waitFor({ state: 'hidden' });
+    expect(await page.locator('#now').isVisible()).toBe(false);
+    expect(await page.locator('#feed-toggle').getAttribute('class')).not.toMatch(/busy/);
+  });
 });

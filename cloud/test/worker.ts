@@ -44,7 +44,7 @@ export class MatchRoom extends RealRoom {
 
 export type TestEnv = Omit<Env, 'RUNNER' | 'RENDERER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner>; RENDERER: DurableObjectNamespace<FakeRenderer> };
 
-type Pushed = { type: 'status' | 'lines' | 'error'; [field: string]: unknown };
+type Pushed = { type: 'status' | 'lines' | 'error' | 'activity'; [field: string]: unknown };
 
 export interface FakeState {
   request: MatchRequest | null; booted: boolean; up: boolean; stopped: boolean; halted: boolean;

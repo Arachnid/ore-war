@@ -1,5 +1,6 @@
 import { HARNESS, type Budgets } from '../config';
 import type { Block, ModelAdapter, Msg, ToolDef } from './adapters/types';
+import type { LiveStep } from './live';
 import type { Observation } from './observe';
 import { addUsage, noUsage, type Usage } from './spend';
 import type { ToolExecutor } from './tools';
@@ -21,8 +22,11 @@ export interface Agent {
   /** Its conversation keeps every report it was given (until its harness compacts it), so a report need not repeat
    *  what an earlier one showed in full: its notes. */
   readonly keepsContext?: boolean;
-  wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord>;
+  /** `live`: told what the agent is doing while it does it, where its harness can say (a dev box's can). */
+  wake(obs: Observation, tools: ToolExecutor, live?: WakeWatcher): Promise<WakeRecord>;
 }
+/** Told, while a wake-up runs, the agent's newest steps (see src/harness/live.ts). */
+export type WakeWatcher = (steps: LiveStep[]) => void;
 /** What a turn is called in the notices the model is shown, and what it is told about its context. */
 export const WORDING = {
   turn: 'this wake-up',

@@ -23,12 +23,13 @@ import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
 import { MatchRecord } from '../harness/record';
 import { ToolExecutor } from '../harness/tools';
+import type { AgentActivity } from '../harness/live';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
 import type { Replay, ReplayLine, SetupLine } from '../replay/format';
 import { parseReplay, replayFromLines } from '../replay/reader';
 import { packLines } from '../replay/writer';
 import { voidReason } from './ratings';
-import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
+import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type ActivityEvent, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
 import type { ValidMatch } from './validate';
 
 export interface RunnerOptions {
@@ -126,6 +127,7 @@ export class Runner {
     if (this.busy) throw new Error('the runner already has a match');
     this.match = match;
     this.id = randomUUID();
+    this.activityAt = [];
     const gateway = this.o.gateway ?? null;
     this.secrets = gateway?.token ? [gateway.token] : [];
     const c = match.commentary;
@@ -207,9 +209,20 @@ export class Runner {
     return text;
   }
 
-  private emit(e: Omit<StatusEvent, 'seq'> | { type: 'lines'; lines: ReplayLine[] } | { type: 'error'; message: string; fatal: boolean }): void {
+  private emit(e: Omit<StatusEvent, 'seq'> | { type: 'lines'; lines: ReplayLine[] } | { type: 'error'; message: string; fatal: boolean } | Omit<ActivityEvent, 'seq'>): void {
     this.events.push({ ...e, seq: this.events.length + 1 } as RunnerEvent);
     for (const w of [...this.watchers]) w();
+  }
+  /** Where each faction's newest activity event is in `events`. */
+  private activityAt: number[] = [];
+  /** What a dev-box agent is doing while the match waits for it. Only the newest counts, so the one before it is
+   *  replaced by a stand-in: a long match's events hold one activity per faction, not one every second and a half. */
+  private activity(a: AgentActivity): void {
+    if (this.match?.factions[a.faction]?.adapter !== 'devbox') return;
+    const was = this.activityAt[a.faction];
+    if (was !== undefined) this.events[was] = { seq: was + 1, type: 'activity', faction: a.faction, stale: true };
+    this.activityAt[a.faction] = this.events.length;
+    this.emit({ type: 'activity', ...(JSON.parse(this.scrub(JSON.stringify(a))) as AgentActivity) });
   }
   private status(extra: Pick<StatusEvent, 'result' | 'message'> = {}): void {
     const spend = this.spend();
@@ -266,6 +279,7 @@ export class Runner {
       // Wake-ups and the end are stamped with the time, so the match page can place each commit an agent made.
       clock: Date.now,
       // Setup turns come just after the header: they happened before the match, and the header names what they made.
+      onActivity: (a) => this.activity(a),
       onLine: (line) => { this.onLine(line); if (line.k === 'header') for (const s of this.setupLines.splice(0)) this.onLine(s); },
       shouldStop: () => (why = this.stopRequested ? 'stop-requested' : this.overCap() ? 'spend-cap' : undefined),
       onProgress: (tick) => { this.tick = tick; this.flush(); this.status(); },
@@ -301,9 +315,9 @@ export class Runner {
     if (box.repo) slot.repo = httpRepo(box.repo);
     const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
-    const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => {
+    const harness: OutsideHarness = { turn: async (prompt, signal, tokens, onSpent, live) => {
       const began = Date.now();
-      try { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; }
+      try { const r = await opencode.turn(prompt, signal, tokens, onSpent, live); addUsage(used, r.usage); return r; }
       finally { if (this.timing) this.boxMs[i] = (this.boxMs[i] ?? 0) + (Date.now() - began); }
     } };
     this.secrets.push(box.token);

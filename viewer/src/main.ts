@@ -10,6 +10,7 @@ import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
 import { offerCut, settled, showOpening } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
+import { ActivityView } from './activity-view';
 import { ReplayModel } from './model';
 import { loadModelNames } from './app/names';
 import { wrappingUp } from './app/format';
@@ -157,6 +158,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   if (!session) controller.useTimeline(timelineEvents(model));
   const timeline = new TimelineView(model, controller);
   new LiveView(controller, model.factions.map((f) => f.name), stop);
+  if (session) new ActivityView(controller, model.factions);
   ui.fit();
   scene.onFrame(() => ui.flush());
   const feed = session?.feed ?? new AgentFeed(model.replay);
@@ -286,6 +288,6 @@ const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.ge
 if (match) void watch(match);
 else if (params.get('live')) {
   say('LIVE · connecting…');
-  void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand', join: number('join') })
+  void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), activity: params.get('agents') === 'live', byHand: params.get('feed') === 'hand', join: number('join') })
     .then((source) => follow(source), () => askForFile('That replay could not be fetched.')));
 } else void load(params.get('replay') ?? 'replay.gz');
