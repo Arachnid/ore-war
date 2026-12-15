@@ -16,7 +16,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -73,7 +73,9 @@ describe('gallery figures', () => {
   });
   it('prints what a model spends per match', () => {
     expect([tokensText(950), tokensText(12_400), tokensText(1_430_000)]).toEqual(['950', '12k', '1.4M']);
-    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ calls: '48', tokens: '2.1M in · 18k out', cost: '$1.23' });
+    expect(spendPerMatch({ matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 })).toEqual({ calls: '48', tokens: '2.1M in · 18k out', cost: '$1.23', time: '–' });
+    expect(spendPerMatch({ matches: 4, calls: 4, input: 4, output: 4, usd: 0, priced: 0, ms: 3 * 2_520_000, timed: 3 })!.time).toBe('42 min');
+    expect([durationText(40_000), durationText(12 * 60_000), durationText(65 * 60_000), durationText(120 * 60_000), durationText(-5)]).toEqual(['40 s', '12 min', '1 h 5 min', '2 h', '0 s']);
     // Only the matches whose cost is known count for the cost.
     expect(spendPerMatch({ matches: 3, calls: 3, input: 3, output: 3, usd: 2, priced: 1 })!.cost).toBe('$2.00');
     expect(spendPerMatch({ matches: 2, calls: 2, input: 2, output: 2, usd: 0, priced: 0 })!.cost).toBe('–');

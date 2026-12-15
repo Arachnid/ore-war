@@ -78,7 +78,7 @@ const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt',
 /** Short rows, each a figure per match: one long line of them wraps badly beside its label. */
 function perMatch(page: ModelRatingPage): HTMLElement[] {
   const s = spendPerMatch(page.spend);
-  return s ? [fact('Model calls per match', s.calls), fact('Tokens per match', s.tokens), fact('Cost per match', s.cost)] : [];
+  return s ? [fact('Model calls per match', s.calls), fact('Tokens per match', s.tokens), fact('Cost per match', s.cost), fact('Model time per match', s.time)] : [];
 }
 
 /** Below this many results a line is a guess: its rating is shown plainly, with no ± and no graph. */

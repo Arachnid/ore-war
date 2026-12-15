@@ -53,7 +53,7 @@ describe('model ratings', () => {
     expect([opus.model?.model, opus.position]).toEqual(['claude-opus-5', 1]);
     expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[demo.id, 'won'], [capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
     // What it spent, over its finished matches: the model page shows it per match.
-    expect(opus.spend).toEqual({ matches: 4, calls: 40, input: 4000, output: 400, usd: expect.closeTo(0.4), priced: 4 });
+    expect(opus.spend).toEqual({ matches: 4, calls: 40, input: 4000, output: 400, usd: expect.closeTo(0.4), priced: 4, ms: 0, timed: 0 }); // these rows recorded no model time
   });
 
   it('a match stopped by hand is not rated', async () => {

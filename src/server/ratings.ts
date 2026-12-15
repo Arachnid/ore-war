@@ -289,11 +289,11 @@ export interface ModelRatingPage {
  * What one model spent over its finished matches, its factions in each added together: model calls, prompt tokens
  * (cached ones included) and output tokens. `usd` is the sum over the `priced` matches whose cost is known.
  */
-export interface ModelSpend { matches: number; calls: number; input: number; output: number; usd: number; priced: number }
+export interface ModelSpend { matches: number; calls: number; input: number; output: number; usd: number; priced: number; /** wall-clock ms of its turns, summed over the `timed` matches that recorded it */ ms: number; timed: number }
 
 /** Adds up `model`'s spend in each match's spend (one entry per faction); null when it is in none of them. */
 export function modelSpend(matches: readonly (readonly FactionSpend[] | null)[], model: string): ModelSpend | null {
-  const t: ModelSpend = { matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0 };
+  const t: ModelSpend = { matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0, ms: 0, timed: 0 };
   for (const spend of matches) {
     const mine = (spend ?? []).filter((f) => f?.model === model && f.usage);
     if (!mine.length) continue;
@@ -301,6 +301,8 @@ export function modelSpend(matches: readonly (readonly FactionSpend[] | null)[],
     for (const f of mine) { t.calls += f.usage.calls; t.input += f.usage.input; t.output += f.usage.output; }
     const usd = mine.map((f) => f.usd);
     if (usd.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)) { t.usd += usd.reduce((a, b) => a + b, 0); t.priced++; }
+    const ms = mine.map((f) => f.ms);
+    if (ms.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)) { t.ms += ms.reduce((a, b) => a + b, 0); t.timed++; }
   }
   return t.matches ? t : null;
 }
