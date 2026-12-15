@@ -2,6 +2,11 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-15: ripgrep and python3 in the dev box, and how a new box image reaches existing players
+**[Nick]** Install ripgrep (OpenCode's grep and glob tools failed without it, "ripgrep execution failed") and Python unless there is harm, and make sure existing dev boxes get the change. /tmp/opencode was owned by root (left by the image's `npm install -g`), so files agents wrote there were refused; the image now empties /tmp after that install.
+- **[call]** python3 without pip: about 50 MB on a 1.1 GB image. It is no new power: node is already there, the box has no internet, and bots are AssemblyScript, so it cannot play. Every box gets the same image, so it is fair.
+- **How existing boxes upgrade:** nothing to do by hand. `wrangler deploy` (deploy.yml, on green master) builds cloud/devbox/Dockerfile and rolls the new image out to the `DevBox` application. A box never outlives its match: `boot` stops any box still up and starts a new Container for each match, and only `/home/node` and `/work` come back from the saved disk (start.sh), so everything else (/usr, /tmp, `/opt/ore-war`, AGENTS.md, which start.sh copies into the repository at every start) is the image's. A player therefore gets the new image at its first match that starts after the rollout reaches its box; a box running during the deploy keeps the old image until that match ends (`rollout_active_grace_period`) or a restart. tests/devbox-image.test.ts checks that the saved disk stays limited to those two folders.
+
 ## 2026-12-14: update turns and release notes for returning players
 **[Nick]** When the API or anything else that affects an agent changes, a returning player gets a lighter setup phase before its next match, with a list of release notes, and a chance to make any tweaks it needs before the match starts.
 - **[call]** Release notes live in code, `src/harness/releases.ts`: a list of numbered releases (version, date, notes written to the player). AGENT_VERSION is the newest. Kept in code rather than a changelog file so that the runner, the hosted Worker and the tests read the same list with no file to ship.
@@ -1122,3 +1127,18 @@ minute apart (a busy renderer, no Container free), then the match waits for its 
 results and match of the day, the viewer's wait screen during prep and a live match's link preview use it; the gallery
 no longer draws the flat map at all (a match with neither picture shows an empty box). The admin's New match page still
 draws the map it is choosing flat: that map has no match yet, so nothing to render.
+
+## 2026-12-15: a time budget per match instead of a time limit per wake-up
+
+Nick: "a total wall clock limit per match, instead of a 5 minute limit per turn, just like the token limit", reported
+wherever tokens left are. The review of every hosted match's thinking traces (report linked from the project) found the
+unstated per-wake-up limit (180 s, then 300 s) the costliest confusion: 120+ wake-ups were cut off after doing some work,
+and several sides wrote false rules into their notes ("the game runs in real time while I think"). Now each side has
+`HARNESS.matchMs` (60 minutes) of real time over all its match wake-ups, measured by the match's clock from each report
+to the end of the turn; spent, it is woken no more, as for tokens (setup, update and debrief turns keep their own time).
+A wake-up may last what is left of it. The report's budget part gives time left, the last wake-up's length and how many
+more like it fit; `orewar` answers warn once under 25% and once under 10%, as for tokens; the rules and AGENTS.md say so,
+and that the game does not move while an agent is awake. A wake-up whose model has neither answered (metered tokens)
+nor run a game command within `HARNESS.devbox.silentMs` (300 s) is still stopped and counted failed, so a hung provider
+cannot hold the game for a side's whole time. Also fixed: the in-wake token warnings never fired in a match, because the
+report never carried the budget's total (`Observation.tokenBudget`).

@@ -479,13 +479,14 @@ describe('flashing', () => {
     expect(of(m, 1, 'lost')).toEqual([]);
     expect(of(m, 0, 'seized')).toEqual([]);
 
-    // The victim was in contact with its base: reported lost, exactly as if it had been destroyed.
+    // The victim was in contact with its base: reported lost, as taken over by flashing, and by whom since the
+    // flasher stood in sight.
     ({ m, virus, idle } = await setup());
     b = m.spawn(1, idle, 57, 5);
     m.spawn(0, virus, 56, 4);
     run(m, RULES.flashTicks + 1);
     expect(b.faction).toBe(0);
-    expect(of(m, 1, 'lost')).toEqual([{ tick: RULES.flashTicks - 1, type: 'lost', id: b.id, x: 57, y: 5 }]);
+    expect(of(m, 1, 'lost')).toEqual([{ tick: RULES.flashTicks - 1, type: 'lost', id: b.id, x: 57, y: 5, flashed: true, faction: 0 }]);
     expect(of(m, 0, 'seized')).toEqual([]);
 
     // The flasher was in contact with its base: its owner hears of the prize.

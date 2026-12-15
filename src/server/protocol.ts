@@ -31,6 +31,9 @@ export interface DevBoxRef {
   seenVersion?: number;
   /** GET answers { commit, setup }: the match branch's head and the setup in it. */
   head?: string;
+  /** A returning player whose last match was void, so had no debrief: that match's branch, whose work was never
+   *  merged into main. It is told so before this match, which starts from main. */
+  strandedBranch?: string;
 }
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */
@@ -167,7 +170,7 @@ export const LIMITS = {
   /** The largest replay `POST /commentary` takes (gzip bytes). */
   replayBytes: 64 * 1024 * 1024,
   /** What `budgets` is clamped to. The per-wake numbers are the command line's defaults. */
-  budgets: { toolCallsPerWake: 12, outputTokensPerWake: 12_000, maxTokensPerCall: 6_000, contextTokens: 1_000_000 } satisfies Budgets,
+  budgets: { toolCallsPerWake: 200, outputTokensPerWake: 12_000, maxTokensPerCall: 6_000, contextTokens: 1_000_000 } satisfies Budgets,
   /** Ticks per `lines` event at most, and about how many bytes of JSON (one line alone may be bigger). */
   batchTicks: 10, batchBytes: 256 * 1024,
   /** A hosted commentary: what a request without budgets gets, the most it may ask for (the command line's own
