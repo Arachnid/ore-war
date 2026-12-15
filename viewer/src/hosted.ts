@@ -42,3 +42,19 @@ export async function settled(id: string, tries = 40, waitMs = 1500): Promise<Ma
   }
   return null;
 }
+
+/** While a live match is not under way yet (its agents writing their programs), show its voxel overview behind the
+ *  words in `box`: now if the server has it, or once it has (it is made as the match begins), asking every `everyMs`
+ *  while the box shows. Never the map drawn flat. */
+export function showOpening(box: HTMLElement, id: string, info: MatchInfo | null, everyMs = 15_000): void {
+  const put = (url: string) => { box.style.backgroundImage = `url("${CSS.escape(url)}")`; box.classList.add('pictured'); };
+  if (info?.overviewUrl) { put(info.overviewUrl); return; }
+  const timer = setInterval(() => {
+    if (box.hidden) { clearInterval(timer); return; }
+    void matchInfo(id).then((now) => {
+      if (!now?.overviewUrl || box.hidden) return;
+      clearInterval(timer);
+      put(now.overviewUrl);
+    });
+  }, everyMs);
+}

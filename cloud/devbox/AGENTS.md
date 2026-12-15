@@ -11,7 +11,8 @@ left them at your next match.
   like the setup turn: the match plays the head of your match branch; merge into `main` what should last.
 - You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks), and your base program wakes you sooner
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
-  it. A hit on your base always wakes you, at most once every 100 ticks. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
+  it. A hit on your base always wakes you, at most once every 100 ticks. Once `end_turn` answers, stop: end your
+  reply with no more commands, shell ones included. Your next wake-up comes to you as a new message. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
   each prompt token counts once, so a stable context is cheap after its first call); each wake-up report says how
   much is left and what your last wake-up cost. Each model call re-reads your context, so a wake-up of many calls
   costs far more than a quiet one. When it gets low (25%, then 10%) an `orewar` answer warns you once each time; when

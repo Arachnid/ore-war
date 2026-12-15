@@ -3,11 +3,11 @@
 // the others carry the latest poster there is, or the brand's share card before there is one.
 import { tidyModelId } from '../../src/model-name';
 import type { MatchFaction } from '../../src/server/api';
-import { posterPath } from '../../src/server/api';
+import { overviewPath, posterPath } from '../../src/server/api';
 import type { Env } from './env';
 import { matchIdOf, matchPagePath, modelNameOf, seriesIdOf } from '../../src/pages';
 import { MATCH_ID } from './routes';
-import { posterStamp } from './studio';
+import { overviewStamp, posterStamp } from './studio';
 
 /** A match's commentary video, for players that show it in the preview itself (Open Graph video). */
 export interface PageVideo { url: string; width: number; height: number }
@@ -33,7 +33,7 @@ export function resultLine(factions: readonly MatchFaction[], label: (model: str
   return rest.length ? `${and(won)} beat ${and(rest)}` : `${and(won)} drew`;
 }
 
-type MatchRow = { id: string; status: string; map: string; ticks: number; factions: string; tagline: string | null; poster_key: string | null; public: number; video_key: string | null; finished: number | null };
+type MatchRow = { id: string; status: string; map: string; ticks: number; factions: string; tagline: string | null; poster_key: string | null; overview_key: string | null; public: number; video_key: string | null; finished: number | null };
 
 /** The commentary video's frame (the render service's size, studio.ts). */
 export const VIDEO = { width: 1280, height: 720 } as const;
@@ -53,6 +53,9 @@ async function labels(env: Env): Promise<(model: string | null) => string> {
 }
 
 const posterOf = (origin: string, row: { id: string; poster_key: string | null }): string | null => (row.poster_key ? `${origin}${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null);
+
+/** A match being played has no poster yet: its overview, the voxel map as it opened, once made. */
+const openingOf = (origin: string, row: { id: string; overview_key: string | null }): string | null => (row.overview_key ? `${origin}${overviewPath(row.id, overviewStamp(row.overview_key))}` : null);
 
 /** The brand's share card (viewer/public/brand/share.png, made by scripts/brand-assets.mjs): for when there is no poster. */
 export const BRAND_CARD = '/brand/share.png';
@@ -77,7 +80,7 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
   const matchId = path.startsWith('/m/') ? path.slice(3) : null;
   if (matchId !== null) {
     if (!MATCH_ID.test(matchId)) return base(SITE);
-    const row = await env.DB.prepare('SELECT id, status, map, ticks, factions, tagline, poster_key, public, video_key, finished FROM matches WHERE id = ?').bind(matchId).first<MatchRow>();
+    const row = await env.DB.prepare('SELECT id, status, map, ticks, factions, tagline, poster_key, overview_key, public, video_key, finished FROM matches WHERE id = ?').bind(matchId).first<MatchRow>();
     if (!row || row.public !== 1) return base(SITE);
     const factions = JSON.parse(row.factions) as MatchFaction[], name = await labels(env);
     const players = factions.map((f) => name(f.model)), versus = players.join(' v ');
@@ -89,11 +92,13 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
       : live ? 'Two AI models built robot armies and programmed them. Watch the fight as it happens.' : 'Two AI models build robot armies and program them, then watch them fight.';
     // The share card: the poster with the result over it (the poster alone for a match made before cards).
     const own = row.poster_key ? `${origin}${posterPath(row.id)}?view=card&v=${posterStamp(row.poster_key)}` : null;
-    const image = own ?? `${origin}${BRAND_CARD}`;
+    // A match being played has no poster yet: its voxel overview, the map as it opened, once made.
+    const opening = own ? null : openingOf(origin, row);
+    const image = own ?? opening ?? `${origin}${BRAND_CARD}`;
     return {
       title: `${title} | ${SITE}`,
       description: row.tagline ? `${row.tagline.replace(/[.!?]?$/, '.')} ${detail}` : detail,
-      image, imageAlt: own ? `${result || versus}: a moment from the match` : BRAND_ALT,
+      image, imageAlt: own ? `${result || versus}: a moment from the match` : opening ? `${versus}: the map as the match opens` : BRAND_ALT,
       url: `${origin}${matchPagePath(row.id)}`, video,
       match: { id: row.id, uploaded: row.finished ?? undefined },
     };

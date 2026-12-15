@@ -78,7 +78,7 @@ export class DoorSlot {
   async call(name: unknown, input: unknown): Promise<DoorReply> {
     const tools = this.tools;
     if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over; keep working on your repository if you like, and you will be woken again.' };
-    if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop and wait to be woken' };
+    if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
     this.calls++;

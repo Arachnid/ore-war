@@ -68,6 +68,9 @@ export interface MatchInfo {
   replayUrl: string | null;
   /** A still of the match's liveliest moment (1200x630 JPEG), once made; null before (and for older matches). */
   posterUrl?: string | null;
+  /** The whole voxel map as the match opens (1280x720 JPEG): made as it begins, before its first tick, and again
+   *  from the saved replay once it is over. What stands in for the match wherever it cannot be watched yet. */
+  overviewUrl?: string | null;
   /** Why a failed match failed. */
   error: string | null;
   /** Set when the match is void: a side's model or harness could not be used, so it has no result (no places, not rated). */
@@ -145,6 +148,7 @@ export const videoPath = (id: string): string => `/api/matches/${id}/video`;
 /** The words of a cut's video, as SRT. */
 export const subtitlesPath = (id: string): string => `/api/matches/${id}/subtitles`;
 export const posterPath = (id: string): string => `/api/matches/${id}/poster`;
+export const overviewPath = (id: string, stamp: string): string => `${posterPath(id)}?view=overview&v=${stamp}`;
 /** `GET` answers an AgentsPage: what each side's agent pushed to its match branch. */
 export const agentsPath = (id: string): string => `/api/matches/${id}/agents`;
 /** `GET ?commit=&path=`: a file of a side's repository at a commit of its match branch (text), or with no path (or a

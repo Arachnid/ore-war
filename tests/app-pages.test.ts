@@ -1296,15 +1296,21 @@ describe('gallery', () => {
     await page.screenshot({ path: join(root, 'out/app-gallery-rich-phone.png'), fullPage: true });
   });
 
-  it('shows each match\'s poster beside it, and on the home page\'s results, once it has one', async () => {
+  it('shows each match\'s poster beside it, and on the home page\'s results, once it has one; before, its voxel overview', async () => {
     api.pageSize = 24;
     api.matches[0].posterUrl = `/api/matches/${fakeId(107)}/poster?v=1`;
+    api.matches[0].overviewUrl = `/api/matches/${fakeId(107)}/poster?view=overview&v=1`;
+    api.matches[1].overviewUrl = `/api/matches/${api.matches[1].id}/poster?view=overview&v=2`;
+    api.running[0].overviewUrl = `/api/matches/${api.running[0].id}/poster?view=overview&v=3`;
     await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches article.match');
     expect(await rowsOf('#matches').first().locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${fakeId(107)}/poster?v=1`);
-    expect(await rowsOf('#matches').nth(1).locator('.thumb img').count()).toBe(0);
-    // Before it has a poster, a match shows its map, never a blank block.
-    await expect.poll(() => rowsOf('#matches').nth(1).locator('.thumb canvas.map').count()).toBe(1);
+    // Before it has a poster (a match being played), the voxel map as it opened; with neither, the empty box.
+    // Never the map drawn flat.
+    expect(await rowsOf('#matches').nth(1).locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${api.matches[1].id}/poster?view=overview&v=2`);
+    expect(await rowsOf('#running').first().locator('.thumb img').getAttribute('src')).toBe(`/api/matches/${api.running[0].id}/poster?view=overview&v=3`);
+    expect(await rowsOf('#matches').nth(2).locator('.thumb img').count()).toBe(0);
+    expect(await page.locator('.thumb canvas').count()).toBe(0);
     await page.goto(`${api.url}/`);
     await page.waitForSelector('#results a');
     expect(await page.locator(`#results a[data-id="${fakeId(107)}"] .thumb`).evaluate((e) => (e as HTMLElement).style.backgroundImage)).toContain(`/api/matches/${fakeId(107)}/poster?v=1`);
