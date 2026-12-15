@@ -7,7 +7,7 @@
 /** Where a shot looks. */
 export type ShotCamera =
   | { x: number; y: number; zoom: number }   // fixed: this map cell at the centre
-  | { follow: number; zoom: number }         // keep a unit centred while it lives; where it was last, after
+  | { follow: number; zoom: number }         // keep a unit in the middle while it lives, trailing it on a spring (CameraSpring); where it was last, after
   | { fit: 'map' }                           // the whole map
   | { fit: { x: number; y: number; width: number; height: number } }; // these cells, as large as they fit
 /** Where the camera stands round the point it looks at, in degrees. `yaw`: 0 looks north from the south, 90 looks
@@ -415,6 +415,42 @@ export function resolveCamera(camera: ShotCamera, viewport: { width: number; hei
   }
   if ('follow' in camera) return unit ? onMap(unit.x + 0.5, unit.y + 0.5, clamp(camera.zoom)) : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
   return onMap(camera.x + 0.5, camera.y + 0.5, clamp(camera.zoom));
+}
+
+/** How far behind a followed unit the camera runs, in milliseconds of the cut (`CameraSpring`): a unit at a steady
+ *  pace sits this much of its travel behind the middle of the view, and a stop, start or turn is eased over about
+ *  twice it, so a unit that moves in fits and starts does not jerk the picture. */
+export const FOLLOW_LAG_MS = 300;
+/** A jump in the cut's clock longer than this is a seek, not a frame: the camera goes straight to where it should be. */
+export const FOLLOW_JUMP_MS = 250;
+
+/**
+ * A camera that follows a moving point on a critically damped spring: it closes on the point as fast as it can
+ * without overshooting, so a unit that stops, starts or turns is followed smoothly. It is stepped by the cut's
+ * own clock, never the wall's, so a video rendered frame by frame comes out the same every time; and each step is
+ * the spring's exact solution over that time (for a point that holds still meanwhile), so how the time is cut into
+ * frames hardly matters.
+ */
+export class CameraSpring {
+  private at: CameraAt | null = null;
+  private vx = 0;
+  private vy = 0;
+  constructor(readonly lagMs = FOLLOW_LAG_MS) {}
+  /** Stand at a place at rest: the first frame of a shot, a seek, or a camera that does not follow anything. */
+  snap(to: CameraAt): CameraAt { this.at = { ...to }; this.vx = 0; this.vy = 0; return { ...to }; }
+  /** Let `ms` of the cut pass while the camera closes on `to`. The zoom is taken as asked: a shot keeps one zoom. */
+  step(to: CameraAt, ms: number): CameraAt {
+    if (!this.at || !(ms >= 0) || ms > FOLLOW_JUMP_MS || this.lagMs <= 0) return this.snap(to);
+    const w = 2000 / this.lagMs, t = ms / 1000, e = Math.exp(-w * t);
+    const axis = (x: number, v: number, target: number): [number, number] => {
+      const c1 = x - target, c2 = v + w * c1;
+      return [target + (c1 + c2 * t) * e, (c2 - w * (c1 + c2 * t)) * e];
+    };
+    const [x, vx] = axis(this.at.x, this.vx, to.x), [y, vy] = axis(this.at.y, this.vy, to.y);
+    this.at = { x, y, zoom: to.zoom };
+    this.vx = vx; this.vy = vy;
+    return { ...this.at };
+  }
 }
 
 // ---- the director ----

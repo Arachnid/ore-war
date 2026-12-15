@@ -10,7 +10,7 @@ import { chromium, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, cutMs, titleMs, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, FOLLOW_LAG_MS, cutMs, titleMs, type Shot, type ShotsFile } from '../src/commentary/shots';
 import { parseReplay } from '../src/replay/reader';
 import { ReplayModel } from '../viewer/src/model';
 import { copyViewerDist } from './viewer-build';
@@ -459,8 +459,9 @@ describe('viewer, director', () => {
     expect(later.zoom).toBe(3); expect(near(later, late)).toBeLessThan(1.5);
     await go(3);
     expect(await cam()).toMatchObject({ x: model.map.width / 2, y: model.map.height / 2, zoom: 1 });
-    // On the move: the unit stays at the centre of the map's part of the page while the shot plays.
+    // On the move: the camera follows the unit on a spring, never further behind it than the unit goes in the lag.
     await go(4);
+    expect(await cam()).toMatchObject({ x: model.unit(mover.from, mover.id)!.x + 0.5, y: model.unit(mover.from, mover.id)!.y + 0.5 }); // a new shot starts on it
     await page.evaluate(`(() => {
       const a = window.__arena; window.__off = [];
       a.scene.onFrame(() => {
@@ -473,10 +474,15 @@ describe('viewer, director', () => {
     await frames();
     const off = await page.evaluate(() => (window as any).__off as { tick: number; playing: boolean; dx: number; dy: number }[]);
     expect(off.filter((o) => o.playing).length).toBeGreaterThan(5);
-    for (const o of off) { expect(Math.abs(o.dx)).toBeLessThan(1e-6); expect(Math.abs(o.dy)).toBeLessThan(1e-6); }
+    let fastest = 0; // cells a tick
+    for (let t = mover.from; t < mover.from + 59; t++) { const a = model.unit(t, mover.id)!, b = model.unit(t + 1, mover.id)!; fastest = Math.max(fastest, Math.hypot(b.x - a.x, b.y - a.y)); }
+    const behind = fastest * 20 * (FOLLOW_LAG_MS / 1000) + 0.05; // at 20 ticks a second
+    expect(Math.max(...off.map((o) => Math.hypot(o.dx, o.dy)))).toBeGreaterThan(0); // it does trail
+    for (const o of off) expect(Math.hypot(o.dx, o.dy)).toBeLessThan(behind);
     const start = model.unit(mover.from, mover.id)!, end = model.unit(mover.from + 59, mover.id)!;
     expect(start.x !== end.x || start.y !== end.y).toBe(true);
-    expect(await cam()).toMatchObject({ x: end.x + 0.5, y: end.y + 0.5, zoom: 2.5 });
+    const last = await cam();
+    expect(last.zoom).toBe(2.5); expect(Math.hypot(last.x - end.x - 0.5, last.y - end.y - 0.5)).toBeLessThan(behind);
     expect(await arena('c.state.tick')).toBe(mover.from + 59);
   });
 

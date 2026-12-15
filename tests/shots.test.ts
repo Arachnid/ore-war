@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, UPRIGHT_KEEP, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { CameraSpring, Director, FOLLOW_JUMP_MS, FOLLOW_LAG_MS, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, UPRIGHT_KEEP, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -220,6 +220,59 @@ describe('uprightTurn', () => {
     expect(uprightTurn({ width: 1280, height: 720 }, { width: 64, height: 40 })).toBe(0);
     expect(uprightTurn({ width: 720, height: 1280 }, { width: 40, height: 64 })).toBe(0); // already tall
     expect(uprightTurn({ width: 700, height: 760 }, { width: 64, height: 40 })).toBe(0); // near square
+  });
+});
+
+describe('CameraSpring', () => {
+  const at = (x: number, y: number, zoom = 2) => ({ x, y, zoom });
+  /** Follow a point at `speed` cells a second along x for `ms`, in frames of `frame` ms; give each frame's place. */
+  const chase = (speed: number, ms: number, frame: number, spring = new CameraSpring()) => {
+    const out: number[] = [];
+    spring.snap(at(0, 0));
+    for (let t = frame; t <= ms + 1e-9; t += frame) out.push(spring.step(at((speed * t) / 1000, 0), frame).x);
+    return out;
+  };
+  it('snaps to a place at rest, and goes straight to it when there is nothing to follow from', () => {
+    const s = new CameraSpring();
+    expect(s.step(at(5, 6, 3), 16)).toEqual(at(5, 6, 3)); // first frame: no place yet
+    expect(s.step(at(5, 6, 3), 16)).toEqual(at(5, 6, 3)); // holding still at rest stays put
+    expect(s.snap(at(1, 1))).toEqual(at(1, 1));
+  });
+  it('closes on a point that jumps without overshooting it, settling within about three lags', () => {
+    const s = new CameraSpring();
+    s.snap(at(0, 0));
+    const xs: number[] = [];
+    for (let t = 0; t < 1500; t += 1000 / 60) xs.push(s.step(at(10, -4), 1000 / 60).x);
+    for (let i = 1; i < xs.length; i++) { expect(xs[i]).toBeGreaterThanOrEqual(xs[i - 1]!); expect(xs[i]).toBeLessThanOrEqual(10); }
+    expect(xs[Math.round((3 * FOLLOW_LAG_MS) / (1000 / 60))]!).toBeGreaterThan(9.5);
+    expect(s.step(at(10, -4), 16).y).toBeCloseTo(-4, 2);
+  });
+  it('runs the lag behind a point at a steady pace, and smooths a stop-start one', () => {
+    const steady = chase(6, 3000, 1000 / 60);
+    expect(Math.abs(3 * 6 - steady.at(-1)! - (6 * FOLLOW_LAG_MS) / 1000)).toBeLessThan(0.06); // less half a frame: the point is taken where the frame ends
+    // A unit that moves a whole cell every 250 ms: the target jumps, the camera's frame-to-frame steps barely vary.
+    const s = new CameraSpring(), frame = 1000 / 30, steps: number[] = [];
+    s.snap(at(0, 0));
+    let last = 0;
+    for (let t = frame; t <= 4000; t += frame) { const x = s.step(at(Math.floor(t / 250), 0), frame).x; steps.push(x - last); last = x; }
+    const later = steps.slice(60); // once up to speed: about 4 cells a second, 0.13 a frame
+    expect(Math.max(...later) - Math.min(...later)).toBeLessThan(0.1);
+  });
+  it('comes out the same however the time is cut into frames, and the same every time', () => {
+    const one = new CameraSpring(), two = new CameraSpring();
+    one.snap(at(0, 0)); two.snap(at(0, 0));
+    const a = one.step(at(8, 3), 40), b = (two.step(at(8, 3), 10), two.step(at(8, 3), 30));
+    expect(a.x).toBeCloseTo(b.x, 12); expect(a.y).toBeCloseTo(b.y, 12);
+    expect(chase(5, 2000, 1000 / 60)).toEqual(chase(5, 2000, 1000 / 60));
+  });
+  it('takes a jump in the clock, or time going back, as a seek: straight to the place', () => {
+    const s = new CameraSpring();
+    s.snap(at(0, 0));
+    expect(s.step(at(9, 9), FOLLOW_JUMP_MS + 1)).toEqual(at(9, 9));
+    expect(s.step(at(2, 2), -16)).toEqual(at(2, 2));
+    expect(new CameraSpring(0).step(at(3, 3), 16)).toEqual(at(3, 3)); // no lag: no spring
+    s.snap(at(0, 0));
+    expect(s.step(at(4, 0, 5), 16).zoom).toBe(5); // the zoom is the shot's
   });
 });
 
