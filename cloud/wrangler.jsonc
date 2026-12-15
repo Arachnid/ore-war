@@ -55,9 +55,9 @@
       "instance_type": "standard-1",
       "max_instances": 6,
       // A rollout replaces a Container only once it has been up this long (seconds), so one started for a match is left
-      // to finish it: at least the runner's whole life (container.ts lifeS: wall clock 7200 + stop grace 180 + setup
-      // 900 + debrief 600 + 600 spare = 9480). Deploys therefore need not wait for running matches.
-      "rollout_active_grace_period": 9600
+      // to finish it: at least the runner's whole life (container.ts lifeS: wall clock 10800 + stop grace 180 + setup
+      // 900 + debrief 600 + 600 spare = 13080). Deploys therefore need not wait for running matches.
+      "rollout_active_grace_period": 13200
     },
     {
       // A dev-box faction's box: OpenCode in the player's repository (cloud/devbox/, src/devbox.ts). One per faction
@@ -68,7 +68,7 @@
       "instance_type": "standard-2",
       // Two per match, plus slack for boxes still winding down (sleepAfter) when the next match starts.
       "max_instances": 12,
-      "rollout_active_grace_period": 9600
+      "rollout_active_grace_period": 13200
     },
     {
       // The render service (src/server/render-service.ts): Chromium draws the viewer in software, frame by frame, so
@@ -79,7 +79,7 @@
       "instance_type": "standard-4",
       // Two slots on the render queue (render_slots, renders.ts) make videos; the third is for posters.
       "max_instances": 3,
-      "rollout_active_grace_period": 9600
+      "rollout_active_grace_period": 13200
     }
   ],
   // Players' repositories (dev-box factions): one per model, in this Artifacts namespace.
@@ -103,7 +103,7 @@
   "vars": {
     "MAX_CONCURRENT_MATCHES": "4",        // matches running at once, over the whole deployment
     "MAX_TICK_CAP": "9000",               // the highest rules.tickCap a request may ask for (never above 9000)
-    "WALL_CLOCK_LIMIT_S": "7200",         // a match is asked to stop this long after it was created...
+    "WALL_CLOCK_LIMIT_S": "10800",        // a match is asked to stop this long after it was created...
     "STOP_GRACE_S": "180",                // ...and is failed if it has not ended this long after being asked
     "DEFAULT_SPEND_CAP_USD": "5",         // used when a request has no spendCapUsd
     "MAX_SPEND_CAP_USD": "50",

@@ -7,10 +7,11 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { RICHNESS, commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
+import { RICHNESS, commentaryComing, hasCommentary, wrappingUp, mapLabel, matchClock, matchDate } from './format';
 
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
-const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';
+/** Still being played. A match whose game is over (debriefs or commentary to come) is shown as the result it is. */
+const isLive = (m: MatchInfo) => (m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary') && !wrappingUp(m);
 
 const thisYear = new Date().getFullYear();
 const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
@@ -63,12 +64,13 @@ function card(m: MatchInfo): HTMLElement {
   // A few words on the match: the commentary's when it wrote some, else those written when the match was scored.
   const tagline = m.commentary?.tagline || m.interest?.tagline;
   if (tagline) what.append(h('span', { class: 'tagline' }, String(tagline)));
-  if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
+  if (wrappingUp(m)) what.append(h('span', { class: 'status' }, m.status === 'commentary' ? STATUS.commentary : 'Over; wrapping up'));
+  else if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
   const cut = hasCommentary(m);
   // Said in words too: a commentated match, or a live one that will be.
-  const said = cut || (live && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
+  const said = cut || ((live || wrappingUp(m)) && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
   // How rich it is, when it reaches a tier: the stone and its name, the score in the tooltip.
   const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
   if (rich) said.unshift(rich, ' ');

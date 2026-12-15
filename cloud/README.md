@@ -40,7 +40,7 @@ Instead of step 3, Wrangler also takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_AC
 8a. **The admin, behind Cloudflare Access.** In Zero Trust, create a self-hosted Access application whose destinations are `<site>/admin` and `<site>/api/admin`, with a policy that allows the admin (and, for `arena publish`, a policy of action Service Auth that allows a service token). Put the team's address and the application's audience tag in `wrangler.jsonc` as `ACCESS_TEAM_DOMAIN` and `ACCESS_AUD`. Until both are set every admin call is refused.
 9. **Build and deploy.** At the repository root `npm run build:viewer`; then here `npx wrangler deploy`. The first deploy takes a few minutes while the Container application is provisioned; a match started before it is ready fails with "the runner did not start".
 10. **Check.** Open the address Wrangler prints: the gallery at `/`, the setup form at `/new`. Start a match of two scripted factions and watch it at `/m/<id>`. `npx wrangler tail` shows the logs; `npx wrangler containers list` shows the runner application.
-11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`, `0005_fixtures.sql` the `fixtures` table and `0006_players.sql` the `players` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match 95 minutes to finish first.
+11. **Later deploys.** Automatic from `master` (next section). By hand: the same two commands of step 9. New migrations: step 5 again first (`0002_commentary.sql` adds the commentary columns to `matches`, `0005_fixtures.sql` the `fixtures` table and `0006_players.sql` the `players` table; apply each before deploying the Worker that reads it). A deploy replaces Containers; `rollout_active_grace_period` in `wrangler.jsonc` gives a running match about 3 h 40 min (13,200 s, its runner's whole life) to finish first.
 
 ### Automatic deploys
 
@@ -65,7 +65,7 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 |---|---|---|
 | `MAX_CONCURRENT_MATCHES` | 4 | Matches running at once, over the whole deployment. Keep the Container's `max_instances` at or above it. |
 | `MAX_TICK_CAP` | 9000 | Highest `rules.tickCap` a request may ask for. A higher value here is ignored: 9000 is the ceiling. |
-| `WALL_CLOCK_LIMIT_S` | 7200 | This long after creation the match is asked to stop at its next wake-up (the replay stays whole). |
+| `WALL_CLOCK_LIMIT_S` | 10800 | This long after creation the match is asked to stop at its next wake-up (the replay stays whole). |
 | `STOP_GRACE_S` | 180 | If it has not ended this long after being asked, it is failed and the Container destroyed. |
 | `DEFAULT_SPEND_CAP_USD` / `MAX_SPEND_CAP_USD` | 5 / 50 | The spend cap sent to the runner when the request has none, and the most a request may ask for. |
 | `MAX_COMMENTARY_USD` | 15 | The most a commentary's own spending limit may be; a request's is brought down to it. A higher value here is ignored: 15 is the runner's ceiling. `0` switches commentaries off (a request with one is refused). |

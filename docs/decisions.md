@@ -1101,6 +1101,14 @@ it are left, and says RUNNING LOW under 25% (`budgetText` in src/harness/observe
 the harness's `onSpent` and sets the door's footer; a threshold already passed at the report is not repeated).
 Release 13 tells players.
 
+## Three-hour match wall clock (2026-12-15)
+
+MiniMax M4 v Kimi K3.1 Pro (6qmki2paxfeeusby) hit the 2-hour wall clock at tick 3,600 of 4,000: M4's model calls
+averaged about 78 s, 6,264 s in all, so the match ran at about 2 s a tick and needed roughly 8,000 s. The same model
+made 187 calls in under an hour overnight, so provider speed swings widely. Nick chose 3 hours: `WALL_CLOCK_LIMIT_S`
+is 10,800, and `rollout_active_grace_period` goes to 13,200 s so a deploy still spares a runner for its whole life
+(10,800 + 180 stop grace + 900 setup + 600 debrief + 600 spare = 13,080 s).
+
 ## Voxel overview before each match (2026-12-15)
 
 Nick: matches in progress still showed the flat 2D map; render a voxel overview before each match and use it wherever

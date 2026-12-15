@@ -164,6 +164,19 @@ describe('viewer', () => {
     expect(cam2.x).toBeGreaterThan(cam1.x);
   });
 
+  it('a bigger or smaller view shows the same share of the map, not the same scale', async () => {
+    const share = () => page.evaluate(() => { const a = (window as any).__arena; return { zoom: a.controller.state.camera.zoom as number, fit: a.scene.fitZoom() as number, x: a.controller.state.camera.x as number }; });
+    const s0 = await share();
+    await page.setViewportSize({ width: 1920, height: 1200 }); // as full screen
+    await expect.poll(async () => (await share()).fit, { timeout: 30_000 }).toBeGreaterThan(s0.fit * 1.2);
+    const s1 = await share();
+    expect(s1.zoom).toBeGreaterThan(s0.zoom * 1.2); // zoomed in with the view...
+    expect(s1.zoom / s1.fit).toBeCloseTo(s0.zoom / s0.fit, 3); // ...by just as much as the whole map's fit
+    expect(s1.x).toBe(s0.x); // looking at the same place
+    await page.setViewportSize({ width: 1280, height: 800 });
+    await expect.poll(async () => (await share()).zoom, { timeout: 30_000 }).toBeCloseTo(s0.zoom, 3); // and back
+  });
+
   it('the inspector shows a unit\'s variables and memory, re-simulated, and a wreck\'s as it died', async () => {
     const id = await page.evaluate(() => {
       const a = (window as any).__arena;

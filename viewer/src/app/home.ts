@@ -3,7 +3,7 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, commentaryBadge, h, richnessBadge } from './dom';
-import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
+import { autoplayOf, commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 import { versusCard } from './versus';
 
@@ -243,7 +243,7 @@ async function results(): Promise<void> {
     // latest results may hold none. Without that list the page goes on without a feature.
     const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: 5 }).catch(() => null), loadModelNames()]);
     // On air: only a live match that will have a commentary.
-    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && commentaryComing(m));
+    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && !wrappingUp(m) && commentaryComing(m));
     onAir(live);
     if (!live) void nextUp();
     feature(featured ? matchOfTheDay(featured.matches) : null);

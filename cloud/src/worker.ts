@@ -422,7 +422,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
   // `?commentary=yes`: only matches whose commentary left a cut, the ones the front page may feature.
   const withCommentary = params.get('commentary') === 'yes';
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
+  // `?void=no`: no void matches (a side's model or harness could not be used, so there was no real game); the public
+  // pages ask for that, the admin's lists do not.
+  const noVoid = params.get('void') === 'no';
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (noVoid ? ' AND void_reason IS NULL' : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
   const rich = 'COALESCE(interest, -1)';
   const statement = byInterest
     ? (before
@@ -441,7 +444,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
     const limits = limitsOf(env);
     const running = (await env.DB.prepare(`SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ?${modelsOnly ? noScripted : ''} ORDER BY created DESC LIMIT 20`).bind(liveSince(limits, Date.now())).all<Row>()).results;
     body.running = (await Promise.all(running.map(async (row) => (await room(env, row.id).info().catch(() => null)) ?? infoOf(row))))
-      .filter((m) => m.status !== 'done' && m.status !== 'failed');
+      .filter((m) => m.status !== 'done' && m.status !== 'failed' && !(noVoid && m.void));
   }
   return json(body);
 }

@@ -24,7 +24,7 @@ import { findQuote, searchQuotes } from './quotes';
 import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
-import { engineFault, impossibleSpans } from './spectator';
+import { engineFault, impossibleSpans, tally, wrongCounts, type Tally } from './spectator';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, WHOLE_MAP_SHOTS, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
@@ -105,6 +105,9 @@ export class Draft {
   private nextId = 1;
   private units = new Set<number>();
   private last: number;
+  private counted?: Tally;
+  /** Bots per faction per tick, to check counts said in text people read (worked out when first asked). */
+  private get counts(): Tally { return (this.counted ??= tally(this.replay)); }
 
   /** `digest`: the replay's (see replayDigest). `author`: who is writing, for the files. */
   constructor(readonly replay: Replay, readonly digest: string, readonly author: string) {
@@ -131,6 +134,7 @@ export class Draft {
     for (const c of n.cells ?? []) if (c.x >= this.map.width || c.y >= this.map.height) out.push(`cell (${c.x},${c.y}) is off the map, which is ${this.map.width} by ${this.map.height} (x 0 to ${this.map.width - 1}, y 0 to ${this.map.height - 1})`);
     // A note's title and text are shown to viewers: a length of time the match could not hold is a misreading of ticks.
     for (const span of impossibleSpans(`${n.title}\n${n.text}`, this.last)) out.push(span);
+    for (const wrong of wrongCounts(`${n.title}\n${n.text}`, this.counts)) out.push(wrong);
     return out;
   }
   /** Put `note` in place of the one with its id, or add it; the answer names what was dropped along the way. */
@@ -186,7 +190,7 @@ export class Draft {
   }
   setSummary(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the summary: the match in a paragraph');
-    const words = engineFault('the summary', a.text, this.units, this.last);
+    const words = engineFault('the summary', a.text, this.units, this.last, this.counts);
     if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
@@ -195,7 +199,7 @@ export class Draft {
   }
   setTagline(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the tagline: the match in a few words');
-    const words = engineFault('the tagline', a.text, this.units, this.last);
+    const words = engineFault('the tagline', a.text, this.units, this.last, this.counts);
     if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, this.summary, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
@@ -228,7 +232,7 @@ export class Draft {
     }
     // What people read: the caption, the callouts and where a quote is from.
     for (const [what, text] of [['narration', s.narration], ['quote.source', s.quote?.source], ...(s.callouts ?? []).map((c, j) => [`callouts[${j}].text`, c.text])] as const) {
-      const words = engineFault(what, text, this.units, this.last);
+      const words = engineFault(what, text, this.units, this.last, this.counts);
       if (words) out.push(words);
     }
     const missing = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
@@ -349,7 +353,7 @@ export class Draft {
   setTitle(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the title of the cut');
     if (a.text.length > SHOT_LIMITS.title) return bad(`the title is ${a.text.length} characters; at most ${SHOT_LIMITS.title} are allowed`);
-    const words = engineFault('the title', a.text, this.units, this.last);
+    const words = engineFault('the title', a.text, this.units, this.last, this.counts);
     if (words) return bad(words);
     const before = this.title;
     this.title = a.text;

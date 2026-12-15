@@ -158,6 +158,8 @@ export class Scene {
     return id;
   }
   private sized = '';
+  /** When the window last changed size (performance.now()), or never. */
+  private windowSized = -Infinity;
 
   constructor(private model: ReplayModel, private ctl: Controller, readonly sight: SightFeed = new SightFeed(ctl)) {}
 
@@ -207,6 +209,7 @@ export class Scene {
       this.deposits.push(s);
       this.world.add(s);
     }
+    window.addEventListener('resize', () => { this.windowSized = performance.now(); });
     this.resize();
     this.pointer();
     let last = performance.now();
@@ -250,8 +253,18 @@ export class Scene {
     const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight), ratio = Math.min(2, window.devicePixelRatio || 1);
     const key = `${width}x${height}@${ratio}`;
     if (key === this.sized) return;
+    // When the window changes size (full screen, a turned phone, a small viewer opened out) the map keeps the same
+    // share of the view: the zoom follows the zoom at which the whole map would fit, rather than staying put and
+    // showing more or less of the map at the same scale. Only then: while the page is still laying itself out the
+    // view changes size too, and a zoom a link asked for must stay as asked. A view with no size (hidden) is skipped.
+    const was = this.screen, keep = performance.now() - this.windowSized < 1000;
+    const fitWas = keep && this.sized && was.width > 8 && was.height > 8 && width > 8 && height > 8 ? this.fitRaw() : 0;
     this.sized = key;
     this.screen.width = width; this.screen.height = height;
+    if (fitWas > 0) {
+      const c = this.ctl.state.camera, zoom = c.zoom * (this.fitRaw() / fitWas);
+      if (Math.abs(zoom - c.zoom) > 1e-9) this.ctl.setCamera(c.x, c.y, zoom);
+    }
     this.renderer.setPixelRatio(ratio);
     this.renderer.setSize(width, height, false);
     this.bloom?.setSize(width, height, ratio);
@@ -280,12 +293,14 @@ export class Scene {
    * across the view; tilted, its depth is squeezed, and its near edge is the one drawn largest, so it is the near
    * edge that has to fit.
    */
-  fitBox(cols: number, rows: number): number {
+  fitBox(cols: number, rows: number): number { return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, this.fitRaw(cols, rows))); }
+  /** fitBox before it is held within the zooms the viewer allows. */
+  private fitRaw(cols = this.model.map.width, rows = this.model.map.height): number {
     const { width, height } = this.screen, c = this.ctl.state.camera, t = (c.tilt * Math.PI) / 180, yaw = (c.yaw * Math.PI) / 180, room = 0.94;
     const across = Math.abs(cols * Math.cos(yaw)) + Math.abs(rows * Math.sin(yaw)), deep = Math.abs(cols * Math.sin(yaw)) + Math.abs(rows * Math.cos(yaw));
     const reach = height / (2 * Math.tan((FOV * Math.PI) / 360) * CELL); // how far off the camera is at zoom 1, in cells
     const near = (deep / 2) * Math.cos(t); // how much nearer the near edge is than the middle
-    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width * room * reach) / (across * CELL * reach + width * room * near), (height * room * reach) / (deep * Math.sin(t) * CELL * reach + height * room * near)));
+    return Math.min((width * room * reach) / (across * CELL * reach + width * room * near), (height * room * reach) / (deep * Math.sin(t) * CELL * reach + height * room * near));
   }
 
   /** Where a point of the world is on the map's part of the page, in CSS pixels from its top left. */
