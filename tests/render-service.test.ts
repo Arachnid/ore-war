@@ -8,7 +8,8 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import type { RenderOptions } from '../src/commentary/render';
-import { gzipSync } from 'node:zlib';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { strFromU8, strToU8 } from 'fflate';
 import { parseReplay } from '../src/replay/reader';
 import { main, renderService } from '../src/server/render-service';
 import type { ShotsFile } from '../src/commentary/shots';
@@ -123,6 +124,31 @@ describe('the render service', () => {
     expect((await call(base, '/poster', { match: '../x' })).status).toBe(400);
     expect((await call(base, '/poster', 'nope')).status).toBe(400);
     expect(JSON.parse((await call(base, '/poster', { match: 'gone' })).text)).toEqual({ error: '/api/matches/gone: the site answered 404' });
+  });
+
+  it('makes the overview of a match still being prepared: the opening tick made from the header so far', async () => {
+    const raw = await signalMatch();
+    const header = strFromU8(gunzipSync(raw)).split('\n')[0];
+    const url = await listen(http.createServer((req, res) => {
+      // A live match: no replay saved, and the runner's so far is only the header.
+      if (req.url === '/api/matches/prep') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: null })); }
+      if (req.url === '/api/matches/prep/replay') { res.writeHead(200); return res.end(gzipSync(strToU8(header + '\n'))); }
+      if (req.url === '/api/matches/empty/replay') { res.writeHead(200); return res.end(gzipSync(strToU8(''))); }
+      res.writeHead(404); res.end();
+    }));
+    let given: { replay: Uint8Array; file: ShotsFile } | null = null;
+    const svc = renderService({ site: url, log: () => {}, still: async (replay, file) => { given = { replay, file }; return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
+    const base = await listen(svc.server);
+    expect((await call(base, '/poster', { match: 'prep', view: 'overview' })).status).toBe(200);
+    const made = parseReplay(given!.replay), played = parseReplay(raw);
+    expect(made.ticks).toHaveLength(1);
+    // The bases stand where the match put them.
+    expect(made.ticks[0].units.map((u) => u.slice(0, 5))).toEqual(played.ticks[0].units.filter((u) => u[1] === 1).map((u) => u.slice(0, 5)));
+    expect(given!.file.shots[0]).toMatchObject({ from: 0, camera: { fit: { x: 0, y: 0, width: made.header.map.width, height: made.header.map.height } } });
+    expect(given!.file.replay).toBe(await replayDigest(gunzipSync(given!.replay)));
+    // Nothing to draw yet: not a failure of the service's own.
+    expect(JSON.parse((await call(base, '/poster', { match: 'empty', view: 'overview' })).text)).toEqual({ error: 'the replay has no header yet' });
+    expect((await call(base, '/poster', { match: 'nowhere', view: 'overview' })).status).toBe(409);
   });
 
   it('starts from its environment', async () => {

@@ -3,11 +3,11 @@
 // the others carry the latest poster there is, or the brand's share card before there is one.
 import { tidyModelId } from '../../src/model-name';
 import type { MatchFaction } from '../../src/server/api';
-import { posterPath } from '../../src/server/api';
+import { overviewPath, posterPath } from '../../src/server/api';
 import type { Env } from './env';
 import { matchPagePath, modelNameOf, seriesIdOf } from '../../src/pages';
 import { MATCH_ID } from './routes';
-import { posterStamp } from './studio';
+import { overviewStamp, posterStamp } from './studio';
 
 export interface PageMeta { title: string; description: string; image: string | null; url: string }
 
@@ -24,7 +24,7 @@ export function resultLine(factions: readonly MatchFaction[], label: (model: str
   return rest.length ? `${and(won)} beat ${and(rest)}` : `${and(won)} drew`;
 }
 
-type MatchRow = { id: string; status: string; map: string; ticks: number; factions: string; tagline: string | null; poster_key: string | null; public: number };
+type MatchRow = { id: string; status: string; map: string; ticks: number; factions: string; tagline: string | null; poster_key: string | null; overview_key: string | null; public: number };
 
 async function labels(env: Env): Promise<(model: string | null) => string> {
   const rows = (await env.DB.prepare('SELECT model, label FROM players').all<{ model: string; label: string }>()).results;
@@ -33,6 +33,9 @@ async function labels(env: Env): Promise<(model: string | null) => string> {
 }
 
 const posterOf = (origin: string, row: { id: string; poster_key: string | null }): string | null => (row.poster_key ? `${origin}${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null);
+
+/** A match being played has no poster yet: its overview, the voxel map as it opened, once made. */
+const openingOf = (origin: string, row: { id: string; overview_key: string | null }): string | null => (row.overview_key ? `${origin}${overviewPath(row.id, overviewStamp(row.overview_key))}` : null);
 
 /** The brand's share card (viewer/public/brand/share.png, made by scripts/brand-assets.mjs): for when there is no poster. */
 export const BRAND_CARD = '/brand/share.png';
@@ -51,13 +54,13 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
   const matchId = path.startsWith('/m/') ? path.slice(3) : null;
   if (matchId !== null) {
     if (!MATCH_ID.test(matchId)) return base(SITE);
-    const row = await env.DB.prepare('SELECT id, status, map, ticks, factions, tagline, poster_key, public FROM matches WHERE id = ?').bind(matchId).first<MatchRow>();
+    const row = await env.DB.prepare('SELECT id, status, map, ticks, factions, tagline, poster_key, overview_key, public FROM matches WHERE id = ?').bind(matchId).first<MatchRow>();
     if (!row || row.public !== 1) return base(SITE);
     const factions = JSON.parse(row.factions) as MatchFaction[], name = await labels(env);
     const result = row.status === 'done' ? resultLine(factions, name) : '';
     const title = result || factions.map((f) => name(f.model)).join(' v ');
     const detail = `${row.map} · ${Number(row.ticks).toLocaleString('en-US')} ticks`;
-    return { title: `${title} | ${SITE}`, description: row.tagline ? `${row.tagline}. ${detail}` : detail, image: posterOf(origin, row) ?? await latestPoster(env, origin), url: `${origin}${matchPagePath(row.id)}` };
+    return { title: `${title} | ${SITE}`, description: row.tagline ? `${row.tagline}. ${detail}` : detail, image: posterOf(origin, row) ?? openingOf(origin, row) ?? await latestPoster(env, origin), url: `${origin}${matchPagePath(row.id)}` };
   }
   if (path === '/') return base(`${SITE}: which AI builds the best robot army?`);
   if (path === '/matches') return base(`Matches | ${SITE}`);

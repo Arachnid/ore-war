@@ -30,6 +30,9 @@ export const posterKeyOf = (id: string, stamp: number): string => `poster/${id}/
 /** Beside the poster: the whole map at the match's first tick, which the front page shows while the match loads. */
 export const overviewKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.overview.jpg');
 export const posterStamp = (key: string): string => /\/(\d+)\.jpg$/.exec(key)?.[1] ?? '0';
+/** The overview made before a match's first tick, alone: stamped as the poster is. */
+export const openingKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.opening.jpg`;
+export const overviewStamp = (key: string): string => /\/(\d+)\.(?:overview|opening)\.jpg$/.exec(key)?.[1] ?? '0';
 /** How long a poster may take, the boot included. */
 const POSTER_WAIT_MS = 3 * 60_000;
 export const videoKeyOf = (id: string, stamp: number): string => `video/${id}/${stamp}.mp4`;
@@ -235,13 +238,40 @@ export class Studio extends DurableObject<Env> {
       };
       const key = posterKeyOf(id, Date.now());
       await this.env.REPLAYS.put(key, await still('poster'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
-      // The overview is a nicety: without it the front page shows the poster while the match loads.
+      // The overview again, now of the replay as saved (the bases as their agents drew them). A nicety: without it
+      // the one made as the match opened stands, or else the poster.
+      let overview: string | null = null;
       try {
         await this.env.REPLAYS.put(overviewKeyOf(key), await still('overview'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+        overview = overviewKeyOf(key);
       } catch (e) { console.error(`studio ${id}: no overview: ${(e as Error).message}`); }
-      await this.env.DB.prepare('UPDATE matches SET poster_key = ? WHERE id = ?').bind(key, id).run();
+      await this.env.DB.prepare('UPDATE matches SET poster_key = ?, overview_key = COALESCE(?, overview_key) WHERE id = ?').bind(key, overview, id).run();
     } catch (e) {
       console.error(`studio ${id}: the poster was not made: ${(e as Error).message}`);
+    } finally {
+      try { await r.halt(); } catch { /* stopped already */ }
+    }
+  }
+
+  /** The overview of a match being played, made as soon as it has a header (the render queue's job, renders.ts): the
+   *  whole voxel map as it opens, which the site shows in its place until it can be watched. True once made, or
+   *  once there is no point (the match is gone, or has one); false to be tried again. */
+  async opening(id: string): Promise<boolean> {
+    const row = await this.env.DB.prepare('SELECT status, overview_key FROM matches WHERE id = ?').bind(id).first<{ status: string; overview_key: string | null }>();
+    if (!row || row.overview_key || row.status === 'failed') return true;
+    const r = this.env.RENDERER.get(this.env.RENDERER.idFromName(rendererName(id))) as unknown as RenderTarget;
+    try {
+      await r.boot();
+      const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id, view: 'overview' }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
+      if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
+      const key = openingKeyOf(id, Date.now());
+      await this.env.REPLAYS.put(key, await res.arrayBuffer(), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      // Not over one made from the finished replay meanwhile.
+      await this.env.DB.prepare('UPDATE matches SET overview_key = ? WHERE id = ? AND overview_key IS NULL').bind(key, id).run();
+      return true;
+    } catch (e) {
+      console.error(`studio ${id}: no opening overview yet: ${(e as Error).message}`);
+      return false;
     } finally {
       try { await r.halt(); } catch { /* stopped already */ }
     }

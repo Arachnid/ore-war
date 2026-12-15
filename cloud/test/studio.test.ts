@@ -7,7 +7,7 @@ import { srt } from '../../src/commentary/subtitles';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
 import { BASE, E, app, get, info, post } from './helpers';
 import { rendererName, slotRendererName } from '../src/studio';
-import { consumeRenders, RENDER_TRIES, type RenderJob } from '../src/renders';
+import { consumeRenders, OVERVIEW_TRIES, RENDER_TRIES, queueOverview, type RenderJob } from '../src/renders';
 
 /** Hand one job to the render queue's consumer, as the queue would on its `attempts`th try; what it did with it. */
 async function deliver(id: string, attempts = 1): Promise<'ack' | 'retry'> {
@@ -213,6 +213,54 @@ describe('the studio', () => {
     expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(409);
     expect((await post(`/api/admin/matches/nosuchmatch00000/poster`, {})).status).toBe(404);
     expect((await post(`/api/admin/matches/${id}/poster`, {}, { 'cf-access-jwt-assertion': 'forged' })).status).toBe(401);
+  });
+
+  it('makes the overview of a match as it begins, on the queue: kept, served and on the match; tried again when it cannot be made', async () => {
+    const renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
+    const overview = async (id: string, attempts = 1): Promise<'ack' | 'retry'> => {
+      const batch = createMessageBatch<RenderJob>('ore-war-renders', [{ id: `o-${id}-${attempts}`, timestamp: Date.now(), attempts, body: { kind: 'overview', id } }]);
+      const ctx = createExecutionContext();
+      await consumeRenders(batch, E, 60_000);
+      const result = await getQueueResult(batch, ctx);
+      return result.retryMessages.length ? 'retry' : 'ack';
+    };
+    const id = 'studio0000000021';
+    ids.push(id);
+    await E.DB.prepare(`INSERT INTO matches (id, created, status, map, seed, factions, stop_token_hash) VALUES (?, 1, 'running', 'faultline', 1, '[]', 'x')`).bind(id).run();
+    expect(await info(id)).toMatchObject({ status: 'starting', posterUrl: null, overviewUrl: null });
+    expect((await get(`/api/matches/${id}/poster?view=overview`)).status).toBe(404);
+    // No Container to be had, or a render service that cannot make it yet: back on the queue, until the last try.
+    await renderer(id).refuse('Maximum number of running container instances exceeded');
+    expect(await overview(id)).toBe('retry');
+    await renderer(id).refuse(null);
+    await renderer(id).posterIs(null);
+    expect(await overview(id, 2)).toBe('retry');
+    expect(await overview(id, OVERVIEW_TRIES)).toBe('ack');
+    expect((await info(id)).overviewUrl).toBeNull();
+    // Made: on the poster's renderer, which stops after.
+    await renderer(id).posterIs([0xff, 0xd8, 0xff, 0xd9]);
+    expect(await overview(id, 3)).toBe('ack');
+    expect(await renderer(id).look()).toMatchObject({ booted: 3, halted: 4, asked: [`POST /poster {"match":"${id}","view":"overview"}`, `POST /poster {"match":"${id}","view":"overview"}`, `POST /poster {"match":"${id}","view":"overview"}`] });
+    const url = (await info(id)).overviewUrl as string;
+    expect(url).toMatch(new RegExp(`^/api/matches/${id}/poster\\?view=overview&v=\\d+$`));
+    const pic = await get(url);
+    expect([pic.status, pic.headers.get('content-type'), [...new Uint8Array(await pic.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
+    expect((await info(id)).posterUrl).toBeNull();
+    // Once there is one (or the match is gone) a job is done with at once.
+    expect(await overview(id, 4)).toBe('ack');
+    expect(await overview('nosuchmatch00000')).toBe('ack');
+    expect((await renderer(id).look()).booted).toBe(3);
+    // The poster, once the match is over, makes it again from the saved replay.
+    await E.DB.prepare(`UPDATE matches SET status = 'done', finished = 2, replay_key = 'r' WHERE id = ?`).bind(id).run();
+    const studio = E.STUDIO.get(E.STUDIO.idFromName(id));
+    await studio.poster(id);
+    await runDurableObjectAlarm(studio);
+    const after = await info(id);
+    expect(after.overviewUrl).not.toBe(url);
+    expect(after.overviewUrl).toBe(`${(after.posterUrl as string).replace('?', '?view=overview&')}`);
+    expect((await get(after.overviewUrl as string)).status).toBe(200);
+    // Putting one on the queue never fails the match.
+    await queueOverview({ RENDERS: { send: async () => { throw new Error('queue down'); } } as unknown as Queue<RenderJob> }, id);
   });
 
   it('waits on the queue while every renderer is busy, and takes the first slot given back', async () => {

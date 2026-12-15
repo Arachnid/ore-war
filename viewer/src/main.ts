@@ -8,7 +8,7 @@ import { Bubbles } from './bubbles';
 import { Frame, liveScore } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
-import { offerCut, settled } from './hosted';
+import { offerCut, settled, showOpening } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
 import { loadModelNames } from './app/names';
@@ -249,7 +249,9 @@ async function watch(id: string): Promise<void> {
     say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
     return;
   }
-  // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
+  // Live. Until its first tick, the map as it opens stands behind the words.
+  showOpening(message, id, info);
+  // If the stream cannot be had after all (the match ended a while ago), its replay will do.
   await named;
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
   follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);

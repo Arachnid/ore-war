@@ -35,8 +35,11 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz' || path === '/api/matches/abc/replay') { res.writeHead(200); res.end(readFileSync(replay)); return; }
     // The hosted API's status for two matches: `abc` still running (but this server has no stream), `over` finished.
-    const status = path === '/api/matches/abc' ? 'running' : path === '/api/matches/over' ? 'done' : null;
-    if (status) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: path.slice(13), status, replayUrl: '/api/matches/abc/replay', error: null })); return; }
+    const status = path === '/api/matches/abc' ? 'running' : path === '/api/matches/over' ? 'done' : path === '/api/matches/prep' ? 'prep' : null;
+    // `prep` has its voxel overview already (made as the match began).
+    const overviewUrl = path === '/api/matches/prep' ? '/api/matches/prep/poster?view=overview&v=5' : null;
+    if (status) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: path.slice(13), status, replayUrl: '/api/matches/abc/replay', overviewUrl, error: null })); return; }
+    if (path === '/api/matches/prep/poster') { res.writeHead(200, { 'content-type': 'image/png' }); res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64')); return; }
     const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
     if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
@@ -217,6 +220,19 @@ describe('viewer, live', () => {
     expect(await arena('a.controller.live')).toBeNull();
     expect(await arena('a.model.length')).toBe(400);
     expect(await page.locator('#live').isVisible()).toBe(false);
+  });
+
+  it('a hosted match not under way yet shows its voxel overview behind the words, never the map drawn flat', async () => {
+    // A stream that opens and says nothing yet: the page waits, as through a long prep.
+    await page.routeWebSocket(/\/api\/matches\/prep\/live$/, () => { /* silent */ });
+    await page.goto(`${url}?match=prep`);
+    await page.waitForSelector('#message.pictured');
+    expect(await page.locator('#message').isVisible()).toBe(true);
+    expect(await page.locator('#message').evaluate((e) => getComputedStyle(e).backgroundImage)).toContain('/api/matches/prep/poster?view=overview&v=5');
+    // A match without one yet waits on plain ground.
+    await page.goto(`${url}?match=abc`);
+    await until('a.ready === true');
+    expect(await page.locator('#message').evaluate((e) => e.classList.contains('pictured'))).toBe(false);
   });
 
   it('a hosted match that is over opens on its replay without asking for a stream; one that does not exist says so', async () => {

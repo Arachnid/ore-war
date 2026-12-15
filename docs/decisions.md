@@ -1072,3 +1072,17 @@ Nick asked that the commentator never see the score or pitch, so they cannot anc
 their own columns (`interest`, `pitch`, `interest_json`), and neither the form guide nor the request sent to the
 commentator's runner includes them (cloud/test/interest.test.ts checks both). Model time per match (`spend[].ms`) now
 counts only the match's wake-ups, not setup or update turns or the debrief, so that matches compare (Nick).
+
+## Voxel overview before each match (2026-12-15)
+
+Nick: matches in progress still showed the flat 2D map; render a voxel overview before each match and use it wherever
+the 2D view showed. When the runner's header reaches the room, the room puts an `overview` job on the render queue;
+the consumer has the match's studio make it on the poster's renderer (`render:<id>`) from the replay so far. Before the
+first tick that replay is only a header, so the render service makes the opening tick itself (src/commentary/overview.ts:
+the simulator puts the bases on their sites exactly as the match will). It is kept as `poster/<id>/<stamp>.opening.jpg`,
+in the new `overview_key` column, served at `/api/matches/<id>/poster?view=overview` and listed as `overviewUrl`. The
+poster made after the match makes it again from the saved replay (the bases as their agents drew them). Six tries a
+minute apart (a busy renderer, no Container free), then the match waits for its poster. The gallery, the home page's
+results and match of the day, the viewer's wait screen during prep and a live match's link preview use it; the gallery
+no longer draws the flat map at all (a match with neither picture shows an empty box). The admin's New match page still
+draws the map it is choosing flat: that map has no match yet, so nothing to render.
