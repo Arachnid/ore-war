@@ -61,6 +61,7 @@ interface Meta {
   purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
   commentary?: Commentary | null;            // null (or missing): none was asked for
   commentaryIf?: CommentaryRequest | null;   // a commentary wanted only if the match scores high enough (RoomInit)
+  scored?: boolean;                          // scoring was begun: a room reset in the middle of it does not try again
 }
 /** A commentary as the room keeps it. `running` until its files are saved, or it is known to have failed. */
 interface Commentary {
@@ -596,8 +597,10 @@ export class MatchRoom extends DurableObject<Env> {
     }
 
     try {
+      // The commentary's keys only where the row has none: a finish tried again (the room was reset after this) must
+      // not put back the shots file the studio has since replaced with its voiced one.
       await this.env.DB.prepare(`UPDATE matches SET status = ?, finished = ?, ticks = ?, tick_cap = ?, factions = ?, spend = ?, replay_key = ?, error = ?, rated = ?, void_reason = ?,
-          commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = ?, shots_key = ?, tagline = ? WHERE id = ?`)
+          commentary = ?, commentary_spend = ?, commentary_error = ?, notes_key = COALESCE(notes_key, ?), shots_key = COALESCE(shots_key, ?), tagline = ? WHERE id = ?`)
         .bind(outcome, m.finished, m.tick, m.tickCap, JSON.stringify(m.factions.map((f, i) => ({ ...f, place: m.places?.[i] ?? null }))),
           m.spend === null ? null : JSON.stringify(m.spend), m.replayKey, outcome === 'failed' ? m.error : null, this.rated() ? 1 : 0, m.void ?? null,
           c ? c.state : 'none', c ? JSON.stringify({ model: c.model, usd: c.last?.usd ?? null, toolCalls: c.last?.toolCalls ?? 0, outputTokens: c.last?.outputTokens ?? 0 }) : null,
@@ -645,6 +648,11 @@ export class MatchRoom extends DurableObject<Env> {
    *  starts that commentary. Never throws: the match is done whatever comes of this. */
   private async score(): Promise<void> {
     const m = this.meta!;
+    // Once: if scoring resets the room (it ran out of memory on a long replay, 2026-12-15), the finish is tried again
+    // from the alarm, and must get past this to the end rather than reset the room each time.
+    if (m.scored) return;
+    m.scored = true;
+    this.save();
     try {
       const interest = await scoreMatch(this.env, m.id);
       const want = m.commentaryIf;

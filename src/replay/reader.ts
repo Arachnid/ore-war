@@ -1,5 +1,5 @@
-import { gunzipSync, strFromU8 } from 'fflate';
-import { OLDEST_READABLE_VERSION, REPLAY_VERSION, type HeaderLine, type Replay, type ReplayLine } from './format';
+import { DecodeUTF8, Gunzip, gunzipSync, strFromU8 } from 'fflate';
+import { OLDEST_READABLE_VERSION, REPLAY_VERSION, type HeaderLine, type Replay, type ReplayLine, type TickLine } from './format';
 
 /** The lines of a replay file (gzipped or plain), in file order. Works in Node and in a browser. */
 export function parseReplayLines(bytes: Uint8Array): ReplayLine[] {
@@ -62,3 +62,49 @@ export function replayFromLines(lines: readonly ReplayLine[]): Replay {
 }
 /** Parse a replay file (gzipped or plain). Works in Node and in a browser. */
 export function parseReplay(bytes: Uint8Array): Replay { return replayFromLines(parseReplayLines(bytes)); }
+
+/**
+ * Parse a replay file as `parseReplay` does, but a piece at a time and leaving out lines of the kinds in `skip`
+ * (never parsed). For somewhere memory is tight, such as a Durable Object (128 MB): a 4,000-tick replay is ~50 MB
+ * unpacked, and unpacking it whole, as text and as objects, takes more than that. Bots' memories ('mem' lines) are
+ * most of a long replay and few readers need them. `tickFields`: if given, a tick keeps only these of its fields (a
+ * reader that wants only units and events, say, leaves the bots' radio and steps behind).
+ */
+export function parseReplaySkipping(bytes: Uint8Array, skip: readonly ReplayLine['k'][], tickFields?: readonly (keyof TickLine)[]): Replay {
+  const prefixes = skip.map((k) => `{"k":${JSON.stringify(k)}`);
+  let header: HeaderLine | undefined;
+  const rest: ReplayLine[] = [];
+  let carry = '';
+  const take = (raw: string) => {
+    if (!raw || prefixes.some((p) => raw.startsWith(p))) return;
+    let line: ReplayLine;
+    try { line = JSON.parse(raw); } catch { throw new Error('this file is not a replay (a line is not JSON)'); }
+    if (line?.k === 'header') header = checkHeader(line);
+    else if (skip.includes(line?.k)) return;
+    else if (line?.k === 'tick' && tickFields) {
+      const kept: Record<string, unknown> = { k: 'tick' };
+      for (const f of tickFields) if (f in line) kept[f] = line[f];
+      rest.push(kept as unknown as TickLine);
+    } else rest.push(line);
+  };
+  const text = (chunk: string, final: boolean) => {
+    const parts = (carry + chunk).split('\n');
+    carry = final ? '' : parts.pop()!;
+    for (const raw of parts) take(raw);
+  };
+  const utf8 = new DecodeUTF8((s, final) => text(s, final));
+  try {
+    if (bytes[0] === 0x1f && bytes[1] === 0x8b) {
+      const gz = new Gunzip((chunk, final) => utf8.push(chunk, final));
+      const STEP = 1 << 16;
+      for (let i = 0; i < bytes.length; i += STEP) gz.push(bytes.subarray(i, i + STEP), i + STEP >= bytes.length);
+    } else utf8.push(bytes, true);
+  } catch (e) {
+    if ((e as Error).message.startsWith('this file is not a replay')) throw e;
+    throw new Error('this file is not a replay (it could not be unpacked)');
+  }
+  if (!header) throw new Error('this file is not a replay (no header)');
+  const r = emptyReplay(header);
+  for (const line of rest) addLine(r, line);
+  return r;
+}

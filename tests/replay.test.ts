@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
+import { gunzipSync } from 'fflate';
 import { ReplayWriter } from '../src/replay/writer';
-import { parseReplay } from '../src/replay/reader';
+import { parseReplay, parseReplaySkipping } from '../src/replay/reader';
 import { MatchRecorder } from '../src/replay/record';
 import { verifyReplay } from '../src/replay/verify';
 import { REPLAY_VERSION, type ReplayLine } from '../src/replay/format';
@@ -74,6 +75,25 @@ describe('replay file', () => {
   });
   it('refuses a file that is not a replay', () => {
     expect(() => parseReplay(new TextEncoder().encode('hello'))).toThrow(/not a replay/);
+  });
+});
+
+describe('reading a replay piece by piece', () => {
+  it('reads what parseReplay reads, less the kinds and tick fields left out, gzipped or plain', async () => {
+    const bytes = await record();
+    const whole = parseReplay(bytes);
+    const lean = parseReplaySkipping(bytes, ['mem', 'hash']);
+    expect(lean.mems).toEqual([]);
+    expect(lean.hashes).toEqual([]);
+    expect({ ...lean, mems: whole.mems, hashes: whole.hashes }).toEqual(whole);
+    expect(parseReplaySkipping(gunzipSync(bytes), [])).toEqual(whole);
+    const slim = parseReplaySkipping(bytes, ['mem'], ['t', 'units', 'ev', 'shots']);
+    expect(slim.ticks).toEqual(whole.ticks.map((t) => ({ k: 'tick', t: t.t, units: t.units, ev: t.ev, shots: t.shots })));
+  });
+  it('refuses what parseReplay refuses', () => {
+    expect(() => parseReplaySkipping(new TextEncoder().encode('hello'), [])).toThrow(/not a replay \(a line is not JSON\)/);
+    expect(() => parseReplaySkipping(new Uint8Array([0x1f, 0x8b, 1, 2, 3]), [])).toThrow(/could not be unpacked/);
+    expect(() => parseReplaySkipping(new TextEncoder().encode('{"k":"tick","t":0}\n'), [])).toThrow(/no header/);
   });
 });
 
