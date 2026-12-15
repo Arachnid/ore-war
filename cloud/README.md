@@ -65,7 +65,7 @@ All are `vars` in `wrangler.jsonc`; change one and deploy. The defaults when a v
 |---|---|---|
 | `MAX_CONCURRENT_MATCHES` | 4 | Matches running at once, over the whole deployment. Keep the Container's `max_instances` at or above it. |
 | `MAX_TICK_CAP` | 9000 | Highest `rules.tickCap` a request may ask for. A higher value here is ignored: 9000 is the ceiling. |
-| `WALL_CLOCK_LIMIT_S` | 5400 | This long after creation the match is asked to stop at its next wake-up (the replay stays whole). |
+| `WALL_CLOCK_LIMIT_S` | 7200 | This long after creation the match is asked to stop at its next wake-up (the replay stays whole). |
 | `STOP_GRACE_S` | 180 | If it has not ended this long after being asked, it is failed and the Container destroyed. |
 | `DEFAULT_SPEND_CAP_USD` / `MAX_SPEND_CAP_USD` | 5 / 50 | The spend cap sent to the runner when the request has none, and the most a request may ask for. |
 | `MAX_COMMENTARY_USD` | 15 | The most a commentary's own spending limit may be; a request's is brought down to it. A higher value here is ignored: 15 is the runner's ceiling. `0` switches commentaries off (a request with one is refused). |

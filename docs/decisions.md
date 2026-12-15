@@ -1042,3 +1042,14 @@ better seat. Fixtures already pick a fresh seed, but nothing stopped a named one
 faction gets which site per match (`shuffleSeats`, Math.random; tests can fix it with RunnerOptions.seats). The
 replay header records each faction's site, so replays and re-runs are unaffected. Series and arena runs keep their
 own site rotation.
+
+## A wake-up that times out before the model answers counts as failed; wake-ups get 300 s (2026-12-15)
+
+In the overnight bracket some models were too slow for the 180 s turn limit: Qwen 3.8 Max timed out 48 of its 52
+wake-ups, 46 of them before a single model reply, and won two matches on its untouched starter code; MiMo V2.6 Pro
+timed out all 21 wake-ups of one match and MiniMax M4 went silent from tick 888 of another. Those wake-ups were not
+counted as failed, so the void rule (more than 25% failed) never saw them. Now `OutsideAgent` records a turn stopped
+by the clock with no completed model call and no game command as skipped ("no reply from the model within N s"), so it
+counts toward voiding the match like a harness failure. A turn that times out after the model has answered is still
+an ordinary turn. Nick asked for a longer limit too: `HARNESS.devbox.turnMs` is 300 s (my number), and the room's
+wall clock (`WALL_CLOCK_LIMIT_S`) goes from 90 to 120 minutes so that slower wake-ups don't cut matches short.
