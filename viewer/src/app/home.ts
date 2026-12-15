@@ -10,6 +10,8 @@ import { versusCard } from './versus';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
+/** How many of the latest commentated matches bid for the match of the day (format.ts featureWeight). */
+const FEATURE_CANDIDATES = 40;
 
 /** The standings: the table and the match of the day's card both use them. Asked for again when the table retries. */
 let ratings = listRatings(), ratingsUsed = false;
@@ -240,9 +242,10 @@ async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
-    // The match of the day comes from its own short list: only matches with a commentary are featured, and the
-    // latest results may hold none. Without that list the page goes on without a feature.
-    const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: 5 }).catch(() => null), loadModelNames()]);
+    // The match of the day comes from its own list: only matches with a commentary are featured, and the latest
+    // results may hold none. It weighs interest against age, so it looks past the newest few. Without that list the
+    // page goes on without a feature.
+    const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: FEATURE_CANDIDATES }).catch(() => null), loadModelNames()]);
     // On air: only a live match that will have a commentary.
     const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && !wrappingUp(m) && commentaryComing(m));
     onAir(live);
