@@ -32,8 +32,14 @@ const DEVBOX = {
 export { CommentaryJob } from '../src/afterword';
 export { Studio } from '../src/studio';
 
+/** What rooms have put on the render queue, for tests to read (nothing consumes the queue in tests). */
+export const QUEUED: unknown[] = [];
+
 export class MatchRoom extends RealRoom {
-  constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
+  constructor(ctx: DurableObjectState, env: Env) {
+    const RENDERS = { send: async (job: unknown) => { QUEUED.push(job); } } as unknown as Env['RENDERS'];
+    super(ctx, { ...env, ARTIFACTS, DEVBOX, RENDERS } as Env);
+  }
 }
 
 export type TestEnv = Omit<Env, 'RUNNER' | 'RENDERER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner>; RENDERER: DurableObjectNamespace<FakeRenderer> };

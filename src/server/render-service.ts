@@ -8,7 +8,9 @@
 //   GET  /health                                  {state, ms, total, error?}: idle | rendering | done | failed
 //   GET  /video                                   the MP4, once done
 //   POST /poster {match, view?}                   200 image/jpeg: the match's poster (poster.ts), made there and then;
-//                                                 view 'overview': the whole map at the first tick instead;
+//                                                 view 'overview': the whole map at the first tick instead,
+//                                                 also while the match is being played (from the replay so far:
+//                                                 before its first tick, the opening made from its header);
 //                                                 view 'card': the poster with the result over it (share-card.ts);
 //                                                 409 while a video is being made
 //
@@ -20,6 +22,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { replayDigest } from '../commentary/digest';
+import { openingReplay } from '../commentary/overview';
 import { OVERVIEW, overviewCut, POSTER, posterCut, type StillView } from '../commentary/poster';
 import { Previewer } from '../commentary/preview';
 import { render, type RenderOptions, type RenderResult } from '../commentary/render';
@@ -30,7 +33,7 @@ import { cardData, drawCard, type CardFacts } from '../commentary/share-card';
 import type { CardData } from '../../viewer/src/app/card';
 import type { Fleet } from '../harness/repo';
 import type { RatingsPage } from './ratings';
-import { fleetPath } from './api';
+import { fleetPath, replayPath } from './api';
 
 export interface RenderJob { state: 'idle' | 'rendering' | 'done' | 'failed'; match?: string; ms: number; total: number; error?: string; video?: string; bytes?: number }
 export interface RenderServiceOptions {
@@ -75,12 +78,25 @@ async function viewerStill(dist: string | undefined, replay: Uint8Array, file: S
 /** A match's poster: the replay fetched from the site, its liveliest moment framed (poster.ts) and drawn; or, with
  *  view 'overview', the whole map as the match opens. */
 export async function makePoster(site: string, id: string, still: NonNullable<RenderServiceOptions['still']>, get: typeof fetch = fetch, view: StillView = 'poster'): Promise<Uint8Array> {
+  if (view === 'overview') {
+    // The replay as far as it goes: a live match's comes from its runner (the site asks it), and may be no more than
+    // a header while the agents write their programs.
+    const res = await get(`${site}${replayPath(id)}`);
+    if (!res.ok) throw new Refused(409, `this match has no replay yet (the site answered ${res.status})`);
+    const stored = new Uint8Array(await res.arrayBuffer());
+    let opening: Uint8Array | null;
+    try { opening = openingReplay(stored[0] === 0x1f && stored[1] === 0x8b ? new Uint8Array(gunzipSync(stored)) : stored); } catch (e) { throw new Refused(409, (e as Error).message); }
+    // The file as the site serves it, when it has a tick to show already.
+    const shown = opening ?? stored;
+    const raw = shown[0] === 0x1f && shown[1] === 0x8b ? new Uint8Array(gunzipSync(shown)) : shown;
+    return still(shown, overviewCut(parseReplay(raw), await replayDigest(raw)), OVERVIEW);
+  }
   const info = await (await okFrom(get, `${site}/api/matches/${id}`)).json() as MatchInfo;
   if (!info.replayUrl) throw new Refused(409, 'this match has no replay');
   const stored = new Uint8Array(await (await okFrom(get, `${site}${info.replayUrl}`)).arrayBuffer());
   const raw = stored[0] === 0x1f && stored[1] === 0x8b ? new Uint8Array(gunzipSync(stored)) : stored;
   const replay = parseReplay(raw), digest = await replayDigest(raw);
-  return view === 'overview' ? still(stored, overviewCut(replay, digest), OVERVIEW) : still(stored, posterCut(replay, digest), POSTER);
+  return still(stored, posterCut(replay, digest), POSTER);
 }
 async function okFrom(get: typeof fetch, url: string): Promise<Response> {
   const res = await get(url);

@@ -15,6 +15,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { makePoster, produce } from './studio';
+import { queueOverview } from './renders';
 import { scoreMatch } from './interest';
 import { startAfterword } from './afterword';
 import { taglineOf } from '../../src/commentary/tagline';
@@ -349,6 +350,8 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof line.tick === 'number') m.tick = line.tick;
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
+          // The bases are on their sites: the voxel overview the site shows until the match can be watched.
+          this.ctx.waitUntil(queueOverview(this.env, m.id));
           line.factions.forEach((f: { model?: unknown; repo?: { commit?: unknown } }, i: number) => {
             if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
             // After a new player's setup turn the match starts from a later commit than the box was booted at.

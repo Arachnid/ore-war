@@ -7,7 +7,19 @@ import type { Env } from './env';
 
 /** A job on the queue: make the video of this match's cut. `stamp`: the studio's production it is for (a newer
  *  commentary's job replaces it). */
-export interface RenderJob { id: string; stamp: number }
+export interface VideoJob { kind?: 'video'; id: string; stamp: number }
+/** Make the overview of a match that has just begun (studio.ts opening): on the poster's renderer, not a slot. */
+export interface OverviewJob { kind: 'overview'; id: string }
+export type RenderJob = VideoJob | OverviewJob;
+
+/** How long an overview that could not be made waits before it is tried again (seconds), and the tries before the
+ *  match is left without one until its poster. */
+export const OVERVIEW_RETRY_S = 60, OVERVIEW_TRIES = 6;
+
+/** Put a just-begun match's overview on the queue. Never fails: the match goes on without one. */
+export async function queueOverview(env: Pick<Env, 'RENDERS'>, id: string): Promise<void> {
+  try { await env.RENDERS.send({ kind: 'overview', id } satisfies OverviewJob); } catch (e) { console.error(`renders ${id}: no overview queued: ${(e as Error).message}`); }
+}
 
 /** How long a job waits on the queue when no slot is free or the render would not start (seconds). */
 export const RENDER_RETRY_S = 120;
@@ -35,8 +47,17 @@ export type Begun = 'started' | 'stale' | 'not-started';
 /** The queue's consumer: one job at a time. */
 export async function consumeRenders(batch: MessageBatch<RenderJob>, env: Env, leaseMs: number): Promise<void> {
   for (const message of batch.messages) {
-    const { id, stamp } = message.body;
-    const studio = env.STUDIO.get(env.STUDIO.idFromName(id));
+    const job = message.body;
+    const studio = env.STUDIO.get(env.STUDIO.idFromName(job.id));
+    if (job.kind === 'overview') {
+      // Its renderer may be busy with a poster, or all the Containers taken: wait a minute and try again, a few times.
+      let made = false;
+      try { made = await studio.opening(job.id); } catch (e) { console.error(`renders ${job.id}: ${(e as Error).message}`); }
+      if (!made && message.attempts < OVERVIEW_TRIES) message.retry({ delaySeconds: OVERVIEW_RETRY_S });
+      else message.ack();
+      continue;
+    }
+    const { id, stamp } = job;
     const last = message.attempts >= RENDER_TRIES;
     // A job a newer commentary replaced, or one already made, is dropped without waiting for a slot.
     if (!(await studio.waitsFor(stamp))) { message.ack(); continue; }

@@ -50,6 +50,9 @@ describe('link previews', () => {
     expect((await tags('/m/meta000000000002?html'))['og:description']).toMatch(/^Quotes &quot; and &lt;tags&gt;\. Two AI/);
     // A match with no poster of its own shows the brand's card, never another match's moment.
     expect((await tags('/m/meta000000000003?html'))['og:image']).toBe('https://ore.example/brand/share.png');
+    // One being played shows its overview, the voxel map as it opened, once made.
+    await E.DB.prepare(`UPDATE matches SET status = 'running', overview_key = 'poster/meta000000000003/88.opening.jpg' WHERE id = 'meta000000000003'`).run();
+    expect((await tags('/m/meta000000000003?html'))['og:image']).toBe('https://ore.example/api/matches/meta000000000003/poster?view=overview&amp;v=88');
   });
   it('shows the brand\'s share card while no match has a poster', async () => {
     await insert('meta000000000005', { poster: null });
