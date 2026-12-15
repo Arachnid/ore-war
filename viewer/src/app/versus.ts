@@ -24,10 +24,13 @@ export function championOf(designs: readonly FleetDesign[]): FleetDesign | null 
   return bots.find((d) => (d.parts?.weapon ?? 0) > 0) ?? bots[0] ?? null;
 }
 
-/** "#2 · 1534" for a rated model, "1490?" style tentative for an unranked one, '' for neither. */
+/** "#2 · 1534" ("=2 · 1534" for a shared place) for a rated model, "Unranked · 1490" for an unranked one, '' for neither. */
 export function standingText(model: string, ranked: readonly ModelRating[], unranked: readonly ModelRating[]): string {
   const i = ranked.findIndex((r) => r.model === model);
-  if (i >= 0) return `#${standingPlaces(ranked.map((r) => r.rating))[i]} · ${ranked[i].rating}`;
+  if (i >= 0) {
+    const place = standingPlaces(ranked.map((r) => r.rating))[i];
+    return `${place.startsWith('=') ? place : `#${place}`} · ${ranked[i].rating}`;
+  }
   const j = unranked.findIndex((r) => r.model === model);
   return j >= 0 ? `Unranked · ${unranked[j].rating}` : '';
 }

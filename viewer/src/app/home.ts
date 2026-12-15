@@ -10,8 +10,8 @@ import { versusCard } from './versus';
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
 
-/** The standings, asked for once: the table and the match of the day's card both use them. */
-const ratings = listRatings();
+/** The standings: the table and the match of the day's card both use them. Asked for again when the table retries. */
+let ratings = listRatings(), ratingsUsed = false;
 
 function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   return h('tr', {},
@@ -74,7 +74,7 @@ async function standings(): Promise<void> {
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading standings…'));
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
-    const [page, players] = await Promise.all([ratings, publicPlayers().catch((): Player[] => [])]);
+    const [page, players] = await Promise.all([ratingsUsed ? (ratings = listRatings()) : ((ratingsUsed = true), ratings), publicPlayers().catch((): Player[] => [])]);
     // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
     const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
     $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players)));
