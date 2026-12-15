@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_HOST, AI_URL, aiFetch, usageOf, type AiEnv } from '../src/ai';
+import { AI_CALL_MS, AI_HOST, AI_URL, aiFetch, usageOf, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -45,6 +45,13 @@ describe('the runner\'s model endpoint', () => {
       { gateway: { id: 'ore-war' } },
       { gateway: { id: 'ore-war' } },
     ]);
+  });
+
+  it('answers 504, to be tried again, when the model does not answer in time', async () => {
+    const env: AiEnv = { AI: { run: () => new Promise(() => undefined) } };
+    const res = await aiFetch(new Request(`${AI_URL}/chat/completions`, { method: 'POST', body: JSON.stringify({ model: 'openai/gpt-5.5', messages: [] }) }), env, fetch, undefined, 30);
+    expect([res.status, await res.json()]).toEqual([504, { error: { message: 'the model did not answer within 0 s' } }]);
+    expect(AI_CALL_MS).toBe(11 * 60_000);
   });
 
   it('passes on a response the binding hands back whole', async () => {
