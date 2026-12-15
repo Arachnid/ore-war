@@ -141,7 +141,12 @@ export class Frame {
     // The small viewer: a press anywhere on it opens it.
     const stage = document.getElementById('stage')!;
     this.hit.append(this.chip);
-    this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
+    // In the site's own match page the page opens it; anywhere else (an embed on another site, or the small viewer
+    // on its own) a press opens the match's page on the site, in a new tab when it is framed.
+    this.hit.addEventListener('click', () => {
+      if (this.embedded) this.post({ oreWar: 'expand' });
+      else window.open(location.pathname, window.parent !== window ? '_blank' : '_self', 'noopener');
+    });
     stage.append(this.hit);
     this.smallPlay.addEventListener('click', () => this.togglePlay());
     this.smallMute.addEventListener('click', () => this.toggleSound());
@@ -256,7 +261,8 @@ export class Frame {
     this.timeline.classList.toggle('on', mode === 'timeline');
     this.commentary.setAttribute('aria-pressed', String(mode === 'commentary'));
     this.timeline.setAttribute('aria-pressed', String(mode === 'timeline'));
-    this.chip.textContent = mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH';
+    // Embedded on another site, the chip names the site too: a press there opens the match on it.
+    this.chip.textContent = `${this.embedded ? '' : 'ORE WARS · '}${mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH'}`;
     const d = this.director;
     if (told && was !== mode && d) {
       if (mode === 'timeline') {

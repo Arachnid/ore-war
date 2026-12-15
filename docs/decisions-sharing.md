@@ -16,3 +16,15 @@ Decisions made while improving how Ore Wars links look when shared (thread "Impr
   for approved domains; it gets `summary_large_image`.
 - **`og:image:alt`**, **`rel=canonical`** (path without query) and **`og:locale`** on every public page.
 - **HEAD** is answered for `/api/matches/<id>/poster` and `/video` (some unfurlers ask HEAD first; it was 405).
+
+## Embeds and the Share button
+
+- **oEmbed** at `/api/oembed?url=<match page>` (JSON only, CORS open), discovered from each match page's
+  `<link rel="alternate" type="application/json+oembed">`. Type `video`; the player is the small viewer
+  (`/m/<id>?frame=small`, muted highlights) at 16:9, 640x360 or smaller to fit `maxwidth`/`maxheight`.
+  Notion, WordPress, Ghost, Discourse and iframely-based unfurlers read this.
+- **The small viewer outside our own page** (an embed elsewhere, or opened on its own) says "ORE WARS · HIGHLIGHTS"
+  on its chip, and a press opens the match page (a new tab when framed). Inside our match page nothing changes.
+- **Share button** beside Full screen on the match page. On a touch device with a system share sheet it opens that
+  (that is where people's apps are). Elsewhere a panel: the link with Copy, post to X / Bluesky / Reddit (intent
+  links, no scripts or tracking from those sites), Copy embed code, and Download the video when there is one.

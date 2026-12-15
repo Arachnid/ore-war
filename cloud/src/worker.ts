@@ -14,7 +14,7 @@ import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
-import { withMeta } from './meta';
+import { oembed, withMeta } from './meta';
 import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
@@ -627,6 +627,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
+  if (path === '/api/oembed') return method === 'GET' ? oembed(env, request) : fail(405, 'method not allowed', { allow: 'GET' });
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
   const codeAsk = /^\/api\/matches\/([^/]+)\/(code|diff)\/(\d{1,2})$/.exec(path);

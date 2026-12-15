@@ -5,7 +5,7 @@ import { tidyModelId } from '../../src/model-name';
 import type { MatchFaction } from '../../src/server/api';
 import { posterPath } from '../../src/server/api';
 import type { Env } from './env';
-import { matchPagePath, modelNameOf, seriesIdOf } from '../../src/pages';
+import { matchIdOf, matchPagePath, modelNameOf, seriesIdOf } from '../../src/pages';
 import { MATCH_ID } from './routes';
 import { posterStamp } from './studio';
 
@@ -16,7 +16,7 @@ export interface PageMeta {
   /** What the image shows, for people who cannot see it. */
   imageAlt?: string;
   video?: PageVideo;
-  /** The match this page is, for the video's structured data. */
+  /** The match this page is: for its oEmbed link (an embeddable player) and the video's structured data. */
   match?: { id: string; uploaded?: number };
 }
 
@@ -113,6 +113,40 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
 
 const attr = (s: string): string => s.replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
+/** The oEmbed address for a page: what blogs, docs and chat apps ask for to embed its player. */
+export const oembedPath = (pageUrl: string): string => `/api/oembed?url=${encodeURIComponent(pageUrl)}&format=json`;
+
+/** The embed's size when the asker gives no limit: the small viewer at 16:9. */
+const EMBED = { width: 640, height: 360 } as const;
+
+/** The small viewer as an embed: muted, plays the highlights, and a press opens the match on the site. */
+export function embedHtml(origin: string, id: string, title: string, width: number = EMBED.width, height: number = EMBED.height): string {
+  return `<iframe src="${attr(`${origin}${matchPagePath(id)}?frame=small`)}" width="${width}" height="${height}" title="${attr(title)}" frameborder="0" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe>`;
+}
+
+/** oEmbed (https://oembed.com) for a public match's page: its player to embed, its title and poster. 404 for any
+ *  other address; 501 for a format but JSON. `maxwidth`/`maxheight` shrink the player, kept at 16:9. */
+export async function oembed(env: Env, request: Request): Promise<Response> {
+  const q = new URL(request.url).searchParams, origin = new URL(request.url).origin;
+  const fail = (status: number, error: string) => Response.json({ error }, { status, headers: { 'access-control-allow-origin': '*' } });
+  if ((q.get('format') ?? 'json') !== 'json') return fail(501, 'only format=json');
+  let page: URL;
+  try { page = new URL(q.get('url') ?? ''); } catch { return fail(404, 'url: a match page on this site'); }
+  const id = page.origin === origin ? matchIdOf(page.pathname) : null;
+  if (!id) return fail(404, 'url: a match page on this site');
+  const meta = await pageMeta(env, new URL(matchPagePath(id), origin));
+  if (!meta?.match) return fail(404, 'no such match');
+  const limit = (k: string) => { const n = Number(q.get(k)); return Number.isFinite(n) && n >= 160 ? Math.floor(n) : Infinity; };
+  const width = Math.min(EMBED.width, limit('maxwidth'), Math.floor(limit('maxheight') * 16 / 9)), height = Math.round(width * 9 / 16);
+  const title = meta.title.replace(/ \| Ore Wars$/, '');
+  return Response.json({
+    version: '1.0', type: 'video', provider_name: SITE, provider_url: `${origin}/`, title,
+    html: embedHtml(origin, id, title, width, height), width, height,
+    ...(meta.image ? { thumbnail_url: meta.image, thumbnail_width: 1200, thumbnail_height: 630 } : {}),
+    cache_age: 3600,
+  }, { headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=300' } });
+}
+
 /** The tags, as HTML for the head. */
 export function metaTags(m: PageMeta): string {
   const tags: [string, string, string][] = [
@@ -132,6 +166,7 @@ export function metaTags(m: PageMeta): string {
   }
   let html = tags.map(([k, v, c]) => `<meta ${k}="${v}" content="${attr(c)}">`).join('');
   html += `<link rel="canonical" href="${attr(m.url)}">`;
+  if (m.match) html += `<link rel="alternate" type="application/json+oembed" href="${attr(new URL(m.url).origin + oembedPath(m.url))}" title="${attr(m.title)}">`;
   if (m.match && m.video && m.image) {
     // Structured data, so search engines can list the commentary as a video. `<` is escaped so the JSON cannot end the script.
     const data = {

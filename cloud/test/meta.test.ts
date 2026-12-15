@@ -76,6 +76,23 @@ describe('link previews', () => {
     expect(t.title).toBe('Live: Kimi K9 v Claude Opus 5.5 | Ore Wars');
     expect((await tags('/how?html')).canonical).toBe('https://ore.example/how');
   });
+  it('answers oEmbed for a public match page: its player at 16:9 within the asked size, its title and poster', async () => {
+    await insert('meta000000000008');
+    const html = await (await get('/m/meta000000000008?html')).text();
+    const link = /<link rel="alternate" type="application\/json\+oembed" href="([^"]+)"/.exec(html)![1].replace(/&amp;/g, '&');
+    expect(link).toBe('https://ore.example/api/oembed?url=https%3A%2F%2Fore.example%2Fm%2Fmeta000000000008&format=json');
+    const res = await get(link.replace('https://ore.example', '') + '&maxwidth=480');
+    expect(res.headers.get('access-control-allow-origin')).toBe('*');
+    expect(await res.json()).toMatchObject({
+      version: '1.0', type: 'video', provider_name: 'Ore Wars', title: 'Kimi K9 beat Claude Opus 5.5', width: 480, height: 270,
+      thumbnail_url: 'https://ore.example/api/matches/meta000000000008/poster?v=77',
+      html: '<iframe src="https://ore.example/m/meta000000000008?frame=small" width="480" height="270" title="Kimi K9 beat Claude Opus 5.5" frameborder="0" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe>',
+    });
+    await insert('meta000000000009', { public: 0 });
+    for (const url of ['https://ore.example/m/meta000000000009', 'https://elsewhere.example/m/meta000000000008', 'https://ore.example/how', 'nonsense'])
+      expect((await get(`/api/oembed?url=${encodeURIComponent(url)}`)).status).toBe(404);
+    expect((await get(`/api/oembed?url=${encodeURIComponent('https://ore.example/m/meta000000000008')}&format=xml`)).status).toBe(501);
+  });
   it('says nothing of a private or unknown match, and leaves admin pages and other files alone', async () => {
     await insert('meta000000000004', { public: 0 });
     expect((await tags('/m/meta000000000004?html'))['og:title']).toBe('Ore Wars');
