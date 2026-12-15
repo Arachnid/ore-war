@@ -2,6 +2,7 @@
 // build), and this page sets its light Markdown (headings, lists, code) as HTML.
 import './fonts';
 import './app.css';
+import './admin-nav';
 
 import { paint } from './highlight';
 import { blocks, slug } from './rulebook';

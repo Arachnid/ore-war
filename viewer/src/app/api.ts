@@ -22,7 +22,7 @@ export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
 }
 
-type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
+export type Fetch = (input: string, init?: RequestInit) => Promise<Response>;
 
 /** A failed response as an error whose message is safe to show: the server's `error` text, or the status. */
 async function failure(res: Response): Promise<ApiError> {

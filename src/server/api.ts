@@ -186,6 +186,9 @@ export const SPEND_CAPS = { defaultUsd: 5, maxUsd: 50 } as const;
 /** `GET` answers a GatewayCap (the admin only): the AI Gateway's own spend cap for one match, read from its policies,
  *  so the New match form can hold its spend cap to it. */
 export const ADMIN_GATEWAY_CAP_PATH = '/api/admin/gateway-cap';
+/** `GET` (the admin, behind Cloudflare Access): 200 `{ admin: true }`. The public pages ask it to show the admin's own
+ *  buttons; to anyone else Access answers with a redirect to its sign-in, and the buttons stay away. */
+export const ADMIN_ME_PATH = '/api/admin/me';
 /** `matchUsd`: the smallest enabled spend cap the gateway keeps per match (a policy whose actor names
  *  `{metadata.match}`), or null for none, or when it could not be read (`error` says why). */
 export interface GatewayCap { matchUsd: number | null; error?: string }

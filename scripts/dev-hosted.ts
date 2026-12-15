@@ -412,6 +412,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
     // No gateway here, as on a Worker with no gateway token: no cap to read.
+    // No Cloudflare Access here: every admin call is let through, so the visitor is the admin.
+    if (path === '/api/admin/me' && method === 'GET') return json(res, 200, { admin: true });
     if (path === '/api/admin/gateway-cap' && method === 'GET') return json(res, 200, { matchUsd: null, error: 'no AI Gateway on the local stand-in' });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);

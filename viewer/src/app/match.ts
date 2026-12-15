@@ -2,6 +2,7 @@
 // the ratings, and the commentator's account of it with links that send the viewer to each moment.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
@@ -12,6 +13,7 @@ import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
 import { commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 import { shareButton } from './share';
+import { adminBox, isAdmin } from './admin-tools';
 
 let viewer: WatchBox | null = null;
 /** The match as last shown, for the Share button. */
@@ -134,6 +136,8 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   if (videoUrl) { subs.href = `${subtitlesPath(m.id)}?download=1`; subs.title = 'The words of the video, as subtitles (SRT)'; }
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
+  // The admin's commentary and video buttons, once the match is over and on record.
+  if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('crew').before(adminBox(m)); } });
   $('state').hidden = true;
   $('report').hidden = false;
 }
