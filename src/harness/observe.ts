@@ -30,6 +30,10 @@ export interface Observation {
   tokensLeft?: number;
   /** The match's whole token budget, when it has one: what a harness measures its low-budget warnings against. */
   tokenBudget?: number;
+  /** Real time (ms) the agent may still take in this match, when it has a time budget: the most this wake-up may last. */
+  msLeft?: number;
+  /** The match's whole time budget (ms), when it has one: what its low-time warnings are measured against. */
+  msBudget?: number;
 }
 
 /** Shares of the match's token budget below which the agent is warned, once each, partway through a wake-up. */
@@ -158,18 +162,48 @@ export class FactionView {
 /** A token count, short: 950, 12k, 1.4M. */
 const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${+(n / 1_000_000).toFixed(2)}M`);
 
-/** The report's budget line: what is left, what the last wake-up cost and how many more like it that is, and a
- *  warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a wake-up cost:
- *  most cost 4k to 25k, while a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget. */
-export function budgetText(b: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }): string {
-  const left = Math.max(0, b.total - b.used);
-  const out = [`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`];
-  if (b.last && b.last.tokens > 0) {
-    const more = Math.floor(left / b.last.tokens);
-    out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+/** A length of real time, short: 45 s, 4 min 10 s, 30 min. */
+export const duration = (ms: number): string => {
+  const s = Math.max(0, Math.round(ms / 1000)), m = Math.floor(s / 60), r = s % 60;
+  return m === 0 ? `${s} s` : r === 0 ? `${m} min` : `${m} min ${r} s`;
+};
+
+/** What the match's token budget has been spent on so far, and what the last wake-up took. */
+export interface TokenBudget { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }
+/** What the match's time budget (ms of real time) has been spent on so far, and what the last wake-up took. */
+export interface ClockBudget { used: number; total: number; last?: { tick: number; ms: number } }
+
+/** Below which share of a budget the report and the warnings say it is running low. */
+const lowShare = (left: number, total: number): number | undefined =>
+  left < total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : left < total * BUDGET_WARNINGS[0] ? BUDGET_WARNINGS[0] : undefined;
+
+/** The report's budget lines: for tokens and for time, what is left, what the last wake-up cost and how many more like
+ *  it that is, and a warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a
+ *  wake-up cost: most cost 4k to 25k tokens, while a few with 10 to 25 model calls cost 100k to 300k each and spent most
+ *  of the budget. Either may be left out; with neither, nothing. */
+export function budgetText(b?: TokenBudget, c?: ClockBudget): string {
+  const out: string[] = [];
+  if (b) {
+    const left = Math.max(0, b.total - b.used);
+    out.push(`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`);
+    if (b.last && b.last.tokens > 0) {
+      const more = Math.floor(left / b.last.tokens);
+      out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+    }
+    const low = lowShare(left, b.total);
+    if (low !== undefined) out.push(`RUNNING LOW on tokens: under ${Math.round(low * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
   }
-  if (left < b.total * BUDGET_WARNINGS[0]) out.push(`RUNNING LOW: under ${Math.round((left < b.total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : BUDGET_WARNINGS[0]) * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
-  out.push('When it is spent your turn stops, even mid-work, you are woken no more, and your side plays on by its programs.');
+  if (c) {
+    const left = Math.max(0, c.total - c.used);
+    out.push(`Time budget: ${duration(left)} of ${duration(c.total)} left for this match: the real time your wake-ups take, model calls, shell work and simulate_match alike. The game is paused while you are awake, so this time costs you no ticks.`);
+    if (c.last && c.last.ms >= 1000) {
+      const more = Math.floor(left / c.last.ms);
+      out.push(`Your last wake-up (tick ${c.last.tick}) took ${duration(c.last.ms)}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it.`);
+    }
+    const low = lowShare(left, c.total);
+    if (low !== undefined) out.push(`RUNNING LOW on time: under ${Math.round(low * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
+  }
+  if (out.length) out.push(`When ${b && c ? 'either' : 'it'} is spent your turn stops where it is, even mid-command, you are woken no more, and your side plays on by its programs.`);
   return out.join(' ');
 }
 
@@ -185,7 +219,9 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   wake?: { plan: WakePlan; woken: string[] };
   /** The match's token budget: how much the agent has spent of it so far, and what its last wake-up cost (left out
    *  before the first, or when that one cost nothing). */
-  budget?: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } };
+  budget?: TokenBudget;
+  /** The match's time budget, likewise: real time taken so far, and what its last wake-up took. */
+  clock?: ClockBudget;
   /** How the report names the program of a unit, by design id (in a match: its version, and whether a newer one is
    *  saved). Left out, the design's name. */
   program?: (designId: number) => string;
@@ -212,7 +248,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   if (view.failed.length) put('failed', `YOUR LAST ${view.failed.length > 1 ? `${view.failed.length} WAKE-UPS` : 'WAKE-UP'} FAILED (at tick${view.failed.length > 1 ? 's' : ''} ${view.failed.join(', ')}): your model did not answer, so nothing was done then. This report covers everything since tick ${view.lastWake}.`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
-  if (opts.budget) put('budget', budgetText(opts.budget));
+  if (opts.budget || opts.clock) put('budget', budgetText(opts.budget, opts.clock));
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
@@ -346,7 +382,8 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     view.notesShown = { text: lib.notes, tick: s.tick };
   }
 
-  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used) } : {}) };
+  const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used), tokenBudget: opts.budget.total } : {}),
+    ...(opts.clock ? { msLeft: Math.max(0, opts.clock.total - opts.clock.used), msBudget: opts.clock.total } : {}) };
   if (opts.image) obs.png = drawMap(m, view, seen);
   const shown = view.inbox, since = view.lastWake, knownBefore = view.knownAtWake;
   view.knownAtWake = box?.cells ?? 0;
