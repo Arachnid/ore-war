@@ -5,9 +5,9 @@ import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
-import { $, commentaryBadge, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
+import { RICHNESS, commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 import { mapNamed } from './random-map';
 
@@ -78,6 +78,9 @@ function card(m: MatchInfo): HTMLElement {
   const cut = hasCommentary(m);
   // Said in words too: a commentated match, or a live one that will be.
   const said = cut || (live && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
+  // How rich it is, when it reaches a tier: the stone and its name, the score in the tooltip.
+  const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
+  if (rich) said.unshift(rich, ' ');
   what.append(h('span', { class: 'meta' }, ...said, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
   const names = factions.map((f) => modelLabel(f.model)).join(', ');
   // One button a row: the commentated highlights when there are some, else the whole match. Both go to the match's
@@ -91,26 +94,44 @@ function card(m: MatchInfo): HTMLElement {
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
 let cursor: string | null = null, shown = 0, busy = false;
 // `?tests`: also the matches a scripted faction played, which the list leaves out by default. `?commentary`: only
-// the finished matches with a commentary.
+// the finished matches with a commentary. `?sort=richest`: the richest first. `?atleast=seam|vein|lode`: only matches
+// that rich (format.ts RICHNESS). Each control is a link to the same page with its choice changed, so the address
+// says what is shown and can be shared.
 const query = new URLSearchParams(location.search);
-const tests = query.has('tests'), onlyCommentary = query.has('commentary');
-const addressWith = (over: { tests?: boolean; commentary?: boolean }): string => {
-  const q = [(over.tests ?? tests) ? 'tests' : '', (over.commentary ?? onlyCommentary) ? 'commentary' : ''].filter(Boolean).join('&');
-  return q ? `${ROUTES.gallery}?${q}` : ROUTES.gallery;
+const tests = query.has('tests'), onlyCommentary = query.has('commentary'), richest = query.get('sort') === 'richest';
+const least = RICHNESS.find((r) => r.key === query.get('atleast')) ?? null;
+interface Choice { tests: boolean; commentary: boolean; richest: boolean; least: string | null }
+const addressWith = (over: Partial<Choice>): string => {
+  const c: Choice = { tests, commentary: onlyCommentary, richest, least: least?.key ?? null, ...over };
+  const q = new URLSearchParams();
+  if (c.richest) q.set('sort', 'richest');
+  if (c.least) q.set('atleast', c.least);
+  const flags = [c.tests ? 'tests' : '', c.commentary ? 'commentary' : ''].filter(Boolean);
+  const text = [q.toString(), ...flags].filter(Boolean).join('&');
+  return text ? `${ROUTES.gallery}?${text}` : ROUTES.gallery;
 };
 const testsLink = $<HTMLAnchorElement>('tests');
 testsLink.href = addressWith({ tests: !tests });
 testsLink.textContent = tests ? 'Hide tests' : 'Show tests';
 const commentaryLink = $<HTMLAnchorElement>('only-commentary');
 commentaryLink.href = addressWith({ commentary: !onlyCommentary });
-commentaryLink.textContent = onlyCommentary ? 'All matches' : 'Only with commentary';
+if (onlyCommentary) commentaryLink.setAttribute('aria-current', 'true');
+/** One choice of a group: a link, marked when it is what is shown. */
+const option = (text: string, href: string, on: boolean, title?: string): HTMLElement =>
+  h('a', { href, 'aria-current': on ? 'true' : null, title: title ?? null }, text);
+$('sort').replaceChildren(option('Newest', addressWith({ richest: false }), !richest), option('Richest', addressWith({ richest: true }), richest));
+$('least').replaceChildren(option('Any', addressWith({ least: null }), !least),
+  ...[...RICHNESS].reverse().map((r) => option(r.short, addressWith({ least: r.key }), least?.key === r.key, `${r.name} or richer`)));
 
 function show(kind: 'loading' | 'empty' | 'error' | 'none', message = ''): void {
   state.replaceChildren();
   state.hidden = kind === 'none';
   state.className = kind === 'error' ? 'state bad' : 'state';
   if (kind === 'loading') state.append(h('p', {}, 'Loading matches…'));
-  if (kind === 'empty') state.append(h('p', {}, onlyCommentary ? 'No finished match has a commentary yet.' : 'No matches have finished yet.'));
+  if (kind === 'empty') {
+    const sifted = onlyCommentary || least;
+    state.append(h('p', {}, sifted ? 'No finished match fits these choices. ' : 'No matches have finished yet.', sifted ? h('a', { href: addressWith({ commentary: false, least: null }) }, 'Show all matches') : ''));
+  }
   if (kind === 'error') {
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void load(shown === 0); });
@@ -123,8 +144,8 @@ async function load(first: boolean): Promise<void> {
   busy = true; more.disabled = true;
   if (first) show('loading'); else show('none');
   try {
-    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests, { commentary: onlyCommentary }), loadModelNames()]);
-    const live = (page.running ?? []).filter((m) => !onlyCommentary || commentaryComing(m)), finished = page.matches;
+    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests, { commentary: onlyCommentary, richest, minInterest: least?.min }), loadModelNames()]);
+    const live = (page.running ?? []).filter((m) => !least && (!onlyCommentary || commentaryComing(m))), finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;
       running.replaceChildren(...live.map(card));

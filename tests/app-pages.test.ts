@@ -630,6 +630,8 @@ describe('a match report', () => {
     expect(await page.locator('#summary p').allInnerTexts()).toEqual([story]);
     expect(await page.locator('#analysis').isHidden()).toBe(true);
     expect(await page.locator('#story-author').innerText()).toBe('Written by Claude Haiku 5.5 from the match record.');
+    // Its richness leads the line above the title.
+    expect(await page.locator('#kicker .badge.rich').innerText()).toBe('GOOD SEAM');
     // The list shows the same few words where a commentary's tagline would go.
     await page.goto(`${api.url}/matches`);
     expect(await page.locator(`.match[data-id="${fakeId(106)}"] .tagline`).innerText()).toBe('The middle changes hands late');
@@ -1180,17 +1182,54 @@ describe('gallery', () => {
     expect(await page.locator('#running .meta .badge.commentary').count()).toBe(1);
     await page.screenshot({ path: join(root, 'out/app-gallery-cut.png'), fullPage: true });
     // A link keeps the list to the matches with a commentary, the tests choice kept.
-    expect(await page.locator('#only-commentary').innerText()).toBe('Only with commentary');
+    expect(await page.locator('#only-commentary').innerText()).toBe('With commentary');
+    expect(await page.locator('#only-commentary').getAttribute('aria-current')).toBeNull();
     await page.locator('#only-commentary').click();
     await page.waitForURL(`${api.url}/matches?tests&commentary`);
     await expect.poll(() => rowsOf('#matches').count()).toBe(1);
     expect(await rowsOf('#matches').first().getAttribute('data-id')).toBe(id);
     expect(await page.locator('#only-commentary').getAttribute('href')).toBe('/matches?tests');
+    expect(await page.locator('#only-commentary').getAttribute('aria-current')).toBe('true');
     expect(await page.locator('#tests').getAttribute('href')).toBe('/matches?commentary');
-    // None yet: it says so.
+    // None yet: it says so, with a way back to everything.
     api.matches[0].commentary = null;
     await page.goto(`${api.url}/matches?commentary`);
-    await expect.poll(() => page.locator('#state').innerText()).toBe('No finished match has a commentary yet.');
+    await expect.poll(() => page.locator('#state').innerText()).toBe('No finished match fits these choices. Show all matches');
+    expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
+  });
+
+  it('marks how rich each match is, and sorts and keeps to the richest', async () => {
+    api.pageSize = 24;
+    const score = (n: number, s: number) => { api.matches.find((m) => m.id === fakeId(n))!.interest = { score: s, tagline: null, story: null, author: null }; };
+    score(107, 90); score(106, 70); score(105, 45); score(103, 20); // 101 and 102 not yet scored
+    // With the tests shown, so the scripted sides' matches are listed too.
+    await page.goto(`${api.url}/matches?tests`);
+    await page.waitForSelector('#matches .match');
+    const badge = (n: number) => page.locator(`.match[data-id="${fakeId(n)}"] .badge.rich`);
+    expect(await badge(107).innerText()).toBe('MOTHER LODE');
+    expect(await badge(107).getAttribute('title')).toBe('Interest 90 of 100');
+    expect(await badge(106).innerText()).toBe('RICH VEIN');
+    expect(await badge(105).innerText()).toBe('GOOD SEAM');
+    expect(await badge(103).count()).toBe(0); // below every tier: no badge, and no number anywhere
+    expect(await page.locator('#sort a').allInnerTexts()).toEqual(['Newest', 'Richest']);
+    expect(await page.locator('#least a').allInnerTexts()).toEqual(['Any', 'Seam', 'Vein', 'Lode']);
+    expect(await page.locator('#sort a[aria-current="true"]').innerText()).toBe('Newest');
+    expect(await page.locator('#least a[aria-current="true"]').innerText()).toBe('Any');
+    await page.screenshot({ path: join(root, 'out/app-gallery-rich.png'), fullPage: true });
+    // Richest first, then at least a vein: each a link that keeps the other choices.
+    await page.locator('#sort a', { hasText: 'Richest' }).click();
+    await page.waitForURL(`${api.url}/matches?sort=richest&tests`);
+    await expect.poll(() => rowsOf('#matches').first().getAttribute('data-id')).toBe(fakeId(107));
+    expect((await rowsOf('#matches').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-id')))).slice(0, 4)).toEqual([107, 106, 105, 103].map(fakeId));
+    await page.locator('#least a', { hasText: 'Vein' }).click();
+    await page.waitForURL(`${api.url}/matches?sort=richest&atleast=vein&tests`);
+    await expect.poll(() => rowsOf('#matches').count()).toBe(2);
+    expect(await page.locator('#running-section').isHidden()).toBe(true); // nothing live is scored yet
+    expect(await page.locator('#only-commentary').getAttribute('href')).toBe('/matches?sort=richest&atleast=vein&tests&commentary');
+    expect(await page.locator('#sort a', { hasText: 'Newest' }).getAttribute('href')).toBe('/matches?atleast=vein&tests');
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-gallery-rich-phone.png'), fullPage: true });
   });
 
   it('shows each match\'s poster beside it, and on the home page\'s results, once it has one', async () => {

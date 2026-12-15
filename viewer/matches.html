@@ -32,7 +32,12 @@
     <ul id="running" class="matches"></ul>
   </section>
   <section aria-labelledby="finished-title">
-    <div class="finished-head"><h2 id="finished-title">Finished</h2><a id="only-commentary" href="/matches?commentary">Only with commentary</a></div>
+    <h2 id="finished-title">Finished</h2>
+    <nav id="sift" class="sift" aria-label="Sort and filter the finished matches">
+      <div class="seg"><span class="label" id="sort-label">Sort</span><div class="group" role="group" aria-labelledby="sort-label" id="sort"></div></div>
+      <div class="seg"><span class="label" id="least-label">At least</span><div class="group" role="group" aria-labelledby="least-label" id="least"></div></div>
+      <a id="only-commentary" class="toggle" href="/matches?commentary">With commentary</a>
+    </nav>
     <ul id="matches" class="matches"></ul>
     <div id="state" class="state" aria-live="polite"><p>Loading matches…</p></div>
     <div class="more"><button id="more" type="button" hidden>Older matches</button></div>

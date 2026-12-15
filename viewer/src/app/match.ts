@@ -7,7 +7,7 @@ import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { subtitlesPath } from '../../../src/server/api';
-import { $, commentaryBadge, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
 import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
@@ -95,6 +95,9 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   kicker.textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   // A match with a commentary (or a live one that will have one) says so first.
   if (hasCommentary(m) || (live && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
+  // How rich it is, when it reaches a tier, first of all.
+  const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
+  if (rich) kicker.prepend(rich, ' ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes, live)));

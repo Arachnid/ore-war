@@ -397,26 +397,37 @@ async function stopMatch(request: Request, env: Env, id: string): Promise<Respon
 async function gallery(request: Request, env: Env): Promise<Response> {
   const params = new URL(request.url).searchParams;
   const limit = Math.min(Math.max(Number(params.get('limit')) || GALLERY_PAGE, 1), 100);
-  let before: [number, string] | null = null;
+  // `?sort=interest`: the richest first (interest score, src/commentary/interest.ts), then newest; matches not yet
+  // scored come last. The cursor then carries the score too.
+  const byInterest = params.get('sort') === 'interest';
+  let before: [number, number, string] | null = null;
   const cursor = params.get('cursor');
   if (cursor) {
-    const match = /^(\d{1,16})-([a-z0-9]{16})$/.exec(cursor);
+    const match = byInterest ? /^i(-1|\d{1,3})-(\d{1,16})-([a-z0-9]{16})$/.exec(cursor) : /^()(\d{1,16})-([a-z0-9]{16})$/.exec(cursor);
     if (!match) return fail(400, 'cursor: not one this server gave out');
-    before = [Number(match[1]), match[2]];
+    before = [Number(match[1] || 0), Number(match[2]), match[3]];
   }
+  // `?min=<0-100>`: only matches scored at least that.
+  const min = Math.min(Math.max(Math.round(Number(params.get('min')) || 0), 0), 100);
   // `?scripted=no`: only matches every faction of which a model played; the public pages leave out tests that way.
   const modelsOnly = params.get('scripted') === 'no';
   const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
   // `?commentary=yes`: only matches whose commentary left a cut, the ones the front page may feature.
   const withCommentary = params.get('commentary') === 'yes';
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '');
-  const statement = before
-    ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
-    : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
+  const rich = 'COALESCE(interest, -1)';
+  const statement = byInterest
+    ? (before
+      ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (${rich} < ?1 OR (${rich} = ?1 AND (finished < ?2 OR (finished = ?2 AND id < ?3)))) ORDER BY ${rich} DESC, finished DESC, id DESC LIMIT ?4`).bind(before[0], before[1], before[2], limit + 1)
+      : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY ${rich} DESC, finished DESC, id DESC LIMIT ?1`).bind(limit + 1))
+    : before
+      ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[1], before[2], limit + 1)
+      : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
   const rows = (await statement.all<Row>()).results;
   const page = rows.slice(0, limit);
   const last = page[page.length - 1];
-  const body: GalleryPage = { matches: page.map(infoOf), cursor: rows.length > limit && last ? `${last.finished}-${last.id}` : null };
+  const more = rows.length > limit && last;
+  const body: GalleryPage = { matches: page.map(infoOf), cursor: !more ? null : byInterest ? `i${last.interest ?? -1}-${last.finished}-${last.id}` : `${last.finished}-${last.id}` };
   if (!before) {
     // The first page also says what is on now: few rows (the concurrency limit), each asked of its room.
     const limits = limitsOf(env);

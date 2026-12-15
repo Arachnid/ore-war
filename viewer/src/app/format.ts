@@ -181,3 +181,18 @@ export function storyParagraphs(text: string, size = 420): string[] {
 export function interestText(i: { score: number; tagline?: string | null }): string {
   return `Interest ${i.score}${i.tagline ? ` · ${i.tagline}` : ''}`;
 }
+
+/** How rich a match is, from its interest score (0-100, src/commentary/interest.ts): ore words, never a bare number,
+ *  so the score cannot read as a mark for the winner (Nick, 2026-12-15). Richest first; below the last, no tier. The
+ *  cut-offs are a first guess until the standing matches are scored. `short` is the filter's word. */
+export const RICHNESS = [
+  { key: 'lode', min: 85, name: 'Mother lode', short: 'Lode' },
+  { key: 'vein', min: 65, name: 'Rich vein', short: 'Vein' },
+  { key: 'seam', min: 40, name: 'Good seam', short: 'Seam' },
+] as const;
+export type Richness = (typeof RICHNESS)[number];
+
+/** The tier a score reaches, or null (unscored, or below every tier). */
+export function richnessOf(score: number | null | undefined): Richness | null {
+  return typeof score === 'number' ? RICHNESS.find((r) => score >= r.min) ?? null : null;
+}

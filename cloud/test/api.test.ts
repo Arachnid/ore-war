@@ -370,6 +370,29 @@ describe('the gallery', () => {
     expect(await ids('?commentary=yes&limit=1')).toEqual(['d000000000000000']);
     await E.DB.exec('DELETE FROM matches');
   });
+  it('sorts the richest first and keeps to a least interest, a page at a time', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key, interest) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, '[]', 1, 'h', 'k', ?)");
+    const id = (n: number) => `r${String(n).padStart(15, '0')}`;
+    // Scores 0, 10, ... 90 twice (so ties fall back to newest first), and two not yet scored.
+    const rows = Array.from({ length: 20 }, (_, n) => insert.bind(id(n), 5000 + n, (n % 10) * 10));
+    rows.push(insert.bind(id(20), 6000, null), insert.bind(id(21), 6001, null));
+    await E.DB.batch(rows);
+    const seen: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const page: GalleryResponse = await (await get(`/api/matches?sort=interest&limit=5${cursor ? `&cursor=${cursor}` : ''}`)).json();
+      seen.push(...page.matches.map((m: MatchInfo) => m.id));
+      cursor = page.cursor;
+    } while (cursor);
+    expect(seen).toEqual([19, 9, 18, 8, 17, 7, 16, 6, 15, 5, 14, 4, 13, 3, 12, 2, 11, 1, 10, 0, 21, 20].map(id));
+    const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
+    expect(await ids('?min=80')).toEqual([19, 18, 9, 8].map(id));
+    expect(await ids('?min=80&sort=interest')).toEqual([19, 9, 18, 8].map(id));
+    // A cursor from one order is refused by the other.
+    expect((await get('/api/matches?sort=interest&cursor=5000-r000000000000000')).status).toBe(400);
+    expect((await get('/api/matches?cursor=i90-5019-r000000000000019')).status).toBe(400);
+    await E.DB.exec('DELETE FROM matches');
+  });
 });
 
 describe('pages', () => {
