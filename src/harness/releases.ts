@@ -123,6 +123,7 @@ export const RELEASES: Release[] = [
       `Each match now has a time budget, like the token budget: ${Math.round(HARNESS.matchMs / 60_000)} minutes of real time across all your wake-ups (model calls, shell work, simulate_match). The old hidden per-wake-up limit is gone. The game is paused while you are awake, so time costs no ticks. Reports show time left and your last wake-up's length; \`orewar\` answers warn under 25% and 10%. When it is spent you are woken no more. Correct any notes that say the game runs during your turn.`,
       'The limit of 12 game commands per wake-up is gone: use as many as you need (a safety cap of 200 stops runaway loops). Your match\'s token and time budgets are what limit you.',
       'simulate_match now plays as long as your matches (4000 ticks) by default, not 6000.',
+      'The parts table in the rules now lists only the levels you can choose, e.g. "drive: level 1/2/3: ore 10/25/45". It used to start every column at level 0, so it showed four prices for three levels. A design costs the sum of its parts\' ore at the chosen levels: the example miner is 70 ore. Costs are unchanged.',
     ],
   },
 ];
@@ -135,7 +136,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'f79822b6184b874e';
+export const AGENT_FINGERPRINT = 'e98f5698dace5a00';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
