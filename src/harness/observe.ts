@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { Combat, EnemyRow, FactoryTicks, Hurt, OwnRow, RadioHealth, Remembered } from '../sim/types';
+import type { Combat, EnemyRow, FactoryTicks, Hurt, OreFlow, OwnRow, RadioHealth, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
@@ -35,13 +35,13 @@ export interface Observation {
 /** Shares of the match's token budget below which the agent is warned, once each, partway through a wake-up. */
 export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
-/** A side's running counts kept by the match (Match.combat, hurt, factory, radioHealth), copied. */
-export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; radio: RadioHealth }
-export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0 } });
+/** A side's running counts kept by the match (Match.combat, hurt, factory, oreFlow, radioHealth), copied. */
+export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth }
+export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, ore: { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0 } });
 const countsOf = (m: Match, fi: number): Counts => ({
   combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
-  factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
+  factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, ore: { ...(m.oreFlow[fi] ?? emptyCounts().ore) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
 });
 /** What was added to `now` since `then`, field by field. */
 function minus<T extends object>(now: T, then: T | undefined): T {
@@ -218,7 +218,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     data.base = { id: base.id, x: base.x, y: base.y };
     put('base', `Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${base.programDesign >= 0 ? program(base.programDesign) : 'none'}`);
     put('queue', f.queue.length
-      ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`])])
+      ? `Factory queue (one bot at a time, in order; a build's ore and crystal are paid in full when it starts, and given back if it is cancelled; it then builds ${m.rules.buildRate} ore of its cost a tick):\n` + table([['#', 'design', 'status'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, queueStatus(q, i === 0, base, s.tick, m.rules.buildRate)])])
       : 'Factory queue: empty');
   }
 
@@ -309,7 +309,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     for (const e of f.events) if (e.tick >= view.lastWake && e.type === 'built') { const n = m.designs[e.designId!]?.name ?? '?'; built.set(n, (built.get(n) ?? 0) + 1); }
     const all = ft.building + ft.empty + ft.ore + ft.crystal + ft.blocked;
     const why = [[ft.empty, 'queue empty'], [ft.ore, 'waiting for ore'], [ft.crystal, 'waiting for crystal'], [ft.blocked, 'bot finished but no free cell beside the base to put it']].filter(([n]) => n).map(([n, w]) => `${w} ${n}`);
-    put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.`);
+    // Where the store's ore came from and went: agents worked their income out by subtracting reports (review of
+    // 2026-12-15).
+    const o = minus(counts.ore, was.ore);
+    const list = (xs: [number, string][]) => xs.filter(([n]) => n).map(([n, w]) => `${w} ${n}`).join(', ');
+    const oreIn = o.unloaded + o.salvaged + o.refunded, oreOut = o.builds + o.radio + o.loaded;
+    const flow = ` Ore since the last wake-up: in ${oreIn}${oreIn ? ` (${list([[o.unloaded, 'unloaded by bots'], [o.salvaged, 'from scrapped bots and wrecks'], [o.refunded, 'back from cancelled builds']])})` : ''}, out ${oreOut}${oreOut ? ` (${list([[o.builds, 'paid for builds'], [o.radio, 'radio words'], [o.loaded, 'handed to bots']])})` : ''}.`;
+    put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.${flow}`);
   }
   const warn = view.warnings(m, program);
   if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
@@ -355,6 +361,16 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   view.read = counts;
   view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.read = was; view.notesShown = notesWere; view.undeliver = () => {}; };
   return obs;
+}
+
+/** One build in the queue, for the report. Review of 2026-12-15: every build not started read "waiting for 200 ore"
+ *  even with the ore in store, and "76/200" read as ticks or as stuck; agents cancelled and queued again. */
+function queueStatus(q: { started: boolean; progress: number; cost: number; crystal: number }, head: boolean, base: { ore: number; crystal: number }, tick: number, rate: number): string {
+  const price = `${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`;
+  if (q.started) return q.progress >= q.cost ? 'finished, waiting for a free cell beside the base' : `building (paid): ${q.progress} of ${q.cost} built, done about tick ${tick + Math.ceil((q.cost - q.progress) / rate)}`;
+  if (!head) return `queued (${price})`;
+  const short = [q.cost > base.ore ? `${q.cost} ore, has ${base.ore}` : '', q.crystal > base.crystal ? `${q.crystal} crystal, has ${base.crystal}` : ''].filter(Boolean);
+  return short.length ? `waiting for ${q.cost > base.ore && q.crystal > base.crystal ? 'ore and crystal' : q.cost > base.ore ? 'ore' : 'crystal'} (needs ${short.join('; needs ')})` : `queued (${price})`;
 }
 
 /** A lost bot, for the report: its design, and what destroyed it when shots did (only shots that hit it on its last

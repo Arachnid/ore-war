@@ -481,7 +481,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
+        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). The factory builds one bot at a time, in queue order: a build pays its whole ore and crystal when it starts (at the head of the queue, once the store holds both), not when queued, and then takes a time set by its ore cost (see the rules). Queuing more does not build faster. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
           schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES, firmware: STR }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'bot');

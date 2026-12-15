@@ -158,6 +158,10 @@ export interface Combat { ordered: number; landed: number; damage: number; range
 export interface Hurt { faction: number; hits: number; damage: number; perHit: number; kills: number; partsDesign: number }
 /** A faction's factory, tick by tick (see Match.factory): building, or why not. */
 export interface FactoryTicks { building: number; empty: number; ore: number; crystal: number; blocked: number }
+/** Ore into and out of a faction's base store, by where it came from or went (see Match.oreFlow): unloaded by bots,
+ *  from scrapped bots and delivered wrecks, given back by cancelled builds; paid for builds, for radio words, and
+ *  handed to bots. */
+export interface OreFlow { unloaded: number; salvaged: number; refunded: number; builds: number; radio: number; loaded: number }
 /** Radio words a faction's base and linked bots heard (see Match.radioHealth): `garbled`
  *  were two or more words sent on one channel in one tick, heard XORed; `ownTx` of those were in a tick and on a
  *  channel its own side was sending on. */
