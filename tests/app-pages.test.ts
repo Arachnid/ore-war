@@ -631,7 +631,7 @@ describe('a match report', () => {
     expect(await page.locator('#analysis').isHidden()).toBe(true);
     expect(await page.locator('#story-author').innerText()).toBe('Written by Claude Haiku 5.5 from the match record.');
     // Its richness leads the line above the title.
-    expect(await page.locator('#kicker .badge.rich').innerText()).toBe('GOOD SEAM');
+    expect(await page.locator('#kicker .badge.rich').innerText()).toBe('RICH VEIN');
     // The list shows the same few words where a commentary's tagline would go.
     await page.goto(`${api.url}/matches`);
     expect(await page.locator(`.match[data-id="${fakeId(106)}"] .tagline`).innerText()).toBe('The middle changes hands late');
@@ -1201,7 +1201,7 @@ describe('gallery', () => {
   it('marks how rich each match is, and sorts and keeps to the richest', async () => {
     api.pageSize = 24;
     const score = (n: number, s: number) => { api.matches.find((m) => m.id === fakeId(n))!.interest = { score: s, tagline: null, story: null, author: null }; };
-    score(107, 90); score(106, 70); score(105, 45); score(103, 20); // 101 and 102 not yet scored
+    score(107, 90); score(106, 60); score(105, 45); score(103, 20); // 101 and 102 not yet scored
     // With the tests shown, so the scripted sides' matches are listed too.
     await page.goto(`${api.url}/matches?tests`);
     await page.waitForSelector('#matches .match');

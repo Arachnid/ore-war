@@ -83,6 +83,15 @@ describe('the model call', () => {
     expect(INTEREST_SYSTEM).toMatch(/tagline[\s\S]*story/);
   });
 
+  it('calls the sides by the names it is given, as the pages do', () => {
+    const r = replay([tick(0, [base(0, 600), base(1, 600)])], [wake(0, 1, 'Holding')], { k: 'end', tick: 0, ranking: [1, 0] });
+    const text = interestInput(r, interestSignals(r), 30, 260, ['Claude Haiku 5.5', 'GPT-6 Luna']);
+    expect(text).toContain('Claude Haiku 5.5 (a/red) v GPT-6 Luna (b/blue)');
+    expect(text).toContain('places Claude Haiku 5.5 2, GPT-6 Luna 1');
+    expect(text).toContain("What GPT-6 Luna's agent said");
+    expect(text).not.toMatch(/\bRed\b|\bBlue\b/);
+  });
+
   it('samples at most perSide wake-ups a side and cuts what each said', () => {
     const wakes = Array.from({ length: 100 }, (_, i) => wake(i * 10, 0, `word ${i} ${'x'.repeat(500)}`));
     const r = replay([tick(0, [base(0, 600), base(1, 600)])], wakes);

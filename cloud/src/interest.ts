@@ -6,6 +6,7 @@ import { HARNESS } from '../../src/config';
 import { PRICES, usd } from '../../src/harness/spend';
 import { INTEREST_SYSTEM, combine, interestSignals, interestInput, readInterest, type Interest } from '../../src/commentary/interest';
 import { parseReplay } from '../../src/replay/reader';
+import { sideNames, tidyModelId } from '../../src/model-name';
 import { AI_URL, aiFetch, usageOf } from './ai';
 import type { Env } from './env';
 
@@ -23,7 +24,10 @@ export async function scoreMatch(env: Env, id: string, fetcher: typeof fetch = f
   // A match no model played (a scripted test) has no agents' words to read: the signals alone score it.
   const agents = replay.header.factions.some((f) => f.model && f.model !== 'scripted');
   if (agents) try {
-    const body = { model: C.model, max_tokens: C.maxTokens, messages: [{ role: 'system', content: INTEREST_SYSTEM }, { role: 'user', content: interestInput(replay, signals, C.perSide, C.chars) }] };
+    // The sides by the names the pages use: the players' labels where a side's own name adds nothing.
+    const labels = new Map((await env.DB.prepare('SELECT model, label FROM players').all<{ model: string; label: string }>()).results.map((p) => [p.model, p.label]));
+    const names = sideNames(replay.header.factions, (model) => (!model || model === 'scripted' ? 'Scripted' : labels.get(model) ?? tidyModelId(model)));
+    const body = { model: C.model, max_tokens: C.maxTokens, messages: [{ role: 'system', content: INTEREST_SYSTEM }, { role: 'user', content: interestInput(replay, signals, C.perSide, C.chars, names) }] };
     const res = await aiFetch(new Request(`${AI_URL}/chat/completions`, {
       method: 'POST', body: JSON.stringify(body),
       headers: { 'content-type': 'application/json', 'cf-aig-metadata': JSON.stringify({ app: 'ore-wars', faction: 'interest', match: id }) },
