@@ -6,10 +6,10 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
+import type { Rules } from '../config';
 import { argProblem, unknownTool, type ToolResult } from './tools';
-import { Library } from './library';
 import type { RepoFile } from './captured';
-import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
+import { COMMIT, RepoError, designFromRepo, liveryFromRepo, type RepoSnapshot } from './repo';
 import { STOP_NOW, STOP_NOW_BOX } from './wakes';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
@@ -30,16 +30,6 @@ const LIVERY_FROM_REPO: ToolDef = {
   name: 'set_livery',
   description: 'Apply your faction\'s colours and base look from your repository: "livery" ({ "primary": "#rrggbb", "accent": "#rrggbb" }) and "baseLook" (a look, 24 rows of 12, see Looks) in orewar.json at commit `commit` on your match branch. With no "livery" your colours stay as they are; with no "baseLook" your base gets the default look. `orewar set_livery` fills in commit with your branch head, after checking orewar.json is committed, and pushes the branch first. Returns what was set, any repairs, and a picture of the base.',
   schema: { type: 'object', properties: { commit: { type: 'string', description: 'the full commit id to read orewar.json at (filled in by orewar)' } }, required: ['commit'] },
-};
-
-/** simulate_match for a faction that plays from its repository: the setup it plays as yours is orewar.json at a commit. */
-const simulateFromRepo = (d: ToolDef): ToolDef => {
-  const schema = d.schema as { properties: Record<string, unknown>; required?: string[] };
-  return {
-    ...d,
-    description: `${d.description} Here "your setup" is your repository's: orewar.json and its source files at commit \`commit\` on your match branch (\`orewar simulate_match\` fills in your branch head, after checking they are all committed, and pushes it), so commit a change before you try it. base, blueprints and opponent_base name designs in that orewar.json.`,
-    schema: { ...schema, properties: { ...schema.properties, commit: { type: 'string', description: 'the full commit id to play your setup at (filled in by orewar)' } } },
-  };
 };
 
 /** `png`: a picture that goes with the text (a look's preview), base64. */
@@ -64,7 +54,11 @@ export class DoorSlot {
    *  match wake-up's warning that its token budget is low. */
   footer: (() => string) | null = null;
 
+  /** The rules the faction's practice matches are played by, as its last turn's tools had them: `orewar
+   *  simulate_match` plays in the box by them (GET /practice). */
+  practiceRules: Partial<Rules> | undefined;
   open(tools: Toolbox, limit: number, onOver?: () => void): void {
+    if (tools.practiceRules) this.practiceRules = tools.practiceRules;
     this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null;
     this.lastDefs = tools.defs();
   }
@@ -73,7 +67,7 @@ export class DoorSlot {
   /** The tools of the latest turn (none before the first): what `orewar help` lists. */
   defs(): ToolDef[] {
     if (!this.repo) return this.lastDefs;
-    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name)).map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d.name === 'simulate_match' ? simulateFromRepo(d) : d));
+    return this.lastDefs.filter((d) => !OFF_THE_RECORD.has(d.name) && d.name !== 'simulate_match').map((d) => (d.name === 'save_design' ? SAVE_FROM_REPO : d.name === 'set_livery' ? LIVERY_FROM_REPO : d));
   }
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
@@ -99,7 +93,8 @@ export class DoorSlot {
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
   private async fromRepo(tools: Toolbox, repo: RepoReader, name: string, input: unknown): Promise<ToolResult> {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
-    if (name === 'simulate_match') return this.simulate(tools, repo, input);
+    // Practice matches are played in the box (src/devbox/simulate.ts), from its working tree, with no ration.
+    if (name === 'simulate_match') return { isError: true, text: 'simulate_match is not a game command here: `orewar simulate_match` plays it in your dev box, from your working tree' };
     if (name === 'set_livery') return this.livery(tools, repo, input);
     if (name !== 'save_design') {
       const r = await tools.call(name, input);
@@ -131,17 +126,6 @@ export class DoorSlot {
     return r.isError ? r : { text: `orewar.json at ${a.commit.slice(0, 12)}: ${r.text}`, ...(r.png ? { png: r.png } : {}) };
   }
 
-  /** simulate_match with the repository's setup at a commit as yours. */
-  private async simulate(tools: Toolbox, repo: RepoReader, input: unknown): Promise<{ text: string; isError?: boolean }> {
-    const { commit, ...rest } = (input ?? {}) as Record<string, unknown>;
-    if (typeof commit !== 'string' || !COMMIT.test(commit)) return { isError: true, text: 'not played: commit must be a full commit id (40 hex digits); `orewar simulate_match` fills it in' };
-    let library: Library;
-    try { library = await Library.fromFile(await prepFromRepo(repo(commit), 'practice')); } catch (e) {
-      return { isError: true, text: `not played: your setup at ${commit.slice(0, 12)} cannot be used: ${e instanceof RepoError ? e.message : (e as Error).message}` };
-    }
-    const r = await tools.call('simulate_match', rest, { library });
-    return r.isError ? r : { text: `Your setup at ${commit.slice(0, 12)}. ${r.text}` };
-  }
 }
 
 /** Every faction's slot, and the HTTP handler that serves them. */
@@ -163,6 +147,7 @@ export class TurnDoor {
       if (!slot) { req.resume(); send(401, { text: 'unknown faction token', isError: true }); return; }
       const path = (req.url ?? '').split('?')[0];
       if (req.method === 'GET' && path === '/tools') { req.resume(); send(200, { tools: slot.defs() }); return; }
+      if (req.method === 'GET' && path === '/practice') { req.resume(); send(200, { rules: slot.practiceRules ?? {} }); return; }
       if (req.method === 'GET' && path === '/rules') { req.resume(); send(200, { text: slot.rulebook || 'The rules arrive with your first wake-up.' }); return; }
       if (req.method !== 'POST' || path !== '/call') { req.resume(); send(404, { text: 'POST /call or GET /tools', isError: true }); return; }
       const chunks: Buffer[] = [];

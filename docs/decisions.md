@@ -1145,3 +1145,13 @@ and that the game does not move while an agent is awake. A wake-up whose model h
 nor run a game command within `HARNESS.devbox.silentMs` (300 s) is still stopped and counted failed, so a hung provider
 cannot hold the game for a side's whole time. Also fixed: the in-wake token warnings never fired in a match, because the
 report never carried the budget's total (`Observation.tokenBudget`).
+
+## 2026-12-15: practice matches are played in the dev box, with no ration
+
+`orewar simulate_match` now plays in the box (src/devbox/simulate.ts), on the box's CPU, with the game's simulator and
+compiler bundled into `orewar`, on the setup as the working tree has it. It was a game command played on the match
+runner from a pushed commit, 12 runs a match and 12 in the debrief: models committed half-finished work to try it and
+saved runs they would have learned from. A whole match takes about a second (3-4 s with compiling); the time budget
+per match (60 min) now bounds it, so the ration went (Nick: "give the VM a compiler and the ability to run
+simulations locally"). The door no longer lists or plays it for a repository faction; GET /practice tells the box the
+match's rules. Prep without a box (tests, the built-in tool) keeps the ration.

@@ -4,6 +4,7 @@
 //   orewar help [command]                 what there is, or one command's arguments (also orewar <command> --help)
 //   orewar rules [api]                    the rules of the game, as given at the first wake-up (or only the API part)
 //   orewar check [design|test|file ...]   compile programs as the game does, locally and free (default: all in orewar.json)
+//   orewar simulate_match [--arg ...]     a whole practice match, played here from the working tree (src/devbox/simulate.ts)
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
 //                                         --source that is the path of a .ts file is read from the file
@@ -24,13 +25,14 @@ import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
 import { EXAMPLES } from '../harness/examples';
 import { baseChecks, botChecks } from '../harness/lint';
 import { checkPath, MANIFEST } from '../harness/repo';
+import { localSimulateDef, simulateHere } from './simulate';
 
 type Out = (text: string) => void;
 interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
 interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
-const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
+const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar simulate_match [--arg value ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
   const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
@@ -43,6 +45,16 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   const [cmd, ...rest] = argv;
   if (cmd === 'examples') return examples(rest[0], out);
   if (cmd === 'check') return check(rest, cwd, out);
+  // Practice matches are played here, in the box, from the working tree: not a game command.
+  if (cmd === 'simulate_match' || ((cmd === 'help' || cmd === '--help') && rest[0] === 'simulate_match')) {
+    const def = localSimulateDef();
+    if (cmd !== 'simulate_match' || rest.includes('--help')) { out(helpFor(def)); return 0; }
+    let input: Record<string, unknown>;
+    try { input = parseArgs(rest, def.schema as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
+    let rules: Record<string, unknown> | undefined;
+    try { const r = await request('/practice'); if (r.status === 200) rules = (r.json as { rules?: Record<string, unknown> }).rules ?? {}; } catch { /* the game is not there: standard rules */ }
+    return simulateHere(input, cwd, out, rules);
+  }
   if (cmd === 'rules') {
     try {
       const r = await request('/rules');
@@ -115,6 +127,7 @@ const LOCAL = [
   '  rules [api]        the rules of the game; `rules api` only the bot API, its constants and helpers, and the test API',
   '  examples [name]    the example designs, or one example\'s source',
   '  check [name ...]   compile your programs as the game does (default: every design and test in orewar.json)',
+  '  simulate_match     play a whole practice match here, from your working tree, as often as you like (orewar help simulate_match)',
   'The bot API is declared, with documentation, in orewar.d.ts at the top of your repository; the test API in orewar-test.d.ts.',
 ].join('\n');
 

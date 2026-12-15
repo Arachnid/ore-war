@@ -40,7 +40,7 @@ export function debriefPrompt(o: { result: MatchSummary; me: number; names: stri
     `- Update \`${NOTES}\` on \`main\` with what you learned: what worked, what failed, what you would try next. You will read it at the start of your next match.`,
     '- Push the match branch too, so nothing from this match is lost.',
     ...(o.fallen?.length ? [`- Your side destroyed ${o.fallen.length > 1 ? `the bases of ${o.fallen.join(' and ')}` : `${o.fallen[0]}'s base`}, so you get ${o.fallen.length > 1 ? 'the base programs they were' : 'the base program it was'} running when it fell. \`orewar read_fallen_base${o.fallen.length > 1 ? ' --faction <name>' : ''}\` shows it and writes it into your repository as a design under \`captured/\` (an orewar.json and its source file, as your own designs are laid out). It is not committed: commit what you want to keep.`] : []),
-    ...(o.practice ? [`- Practice is open: up to ${o.practice} \`orewar\` commands, prep's (\`orewar help\` lists them), with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\`. Your library starts as it was at the start of this match; \`orewar save_design --name <design>\` reads a design from your match branch (commit and push it first), so you can try a change before you merge it.`] : []),
+    ...(o.practice ? [`- Practice is open: up to ${o.practice} \`orewar\` commands, prep's (\`orewar help\` lists them), and \`orewar simulate_match\` plays practice matches in your box from your working tree, as many as you like. Your library starts as it was at the start of this match; \`orewar save_design --name <design>\` reads a design from your match branch (commit and push it first), so you can try a change before you merge it.`] : []),
     `You have about ${o.minutes} minutes${budget(o.tokens)}.`,
   ].join('\n');
 }
@@ -90,7 +90,7 @@ export function setupPrompt(o: { rules: string; branch?: string; minutes: number
     'Welcome. This machine and this git repository are yours for good. Your first match is about to begin, and this is your setup turn before it: your prep. Nothing is in play yet.',
     STANDING_PERMISSION,
     `- Your repository holds a starter setup (the example designs, in \`orewar.json\` and their source files). You are on ${where}, the branch of your first match.`,
-    `- Write and change designs in the repository; commit and run \`orewar save_design --name <design>\` to compile one and try it. Up to ${o.practice} \`orewar\` commands, with ${HARNESS.simulate.runs} runs of \`orewar simulate_match\` and \`orewar run_test\` for smaller tests.`,
+    `- Write and change designs in the repository; commit and run \`orewar save_design --name <design>\` to compile one and try it. Up to ${o.practice} \`orewar\` commands, \`orewar run_test\` for smaller tests, and \`orewar simulate_match\`, which plays whole practice matches in your box from your working tree, as many as you like.`,
     `- The match starts from \`orewar.json\` as it is at the head of ${where} when this turn ends: its base program, blueprints, designs and livery. Commit and push it (\`git push origin HEAD\`); what is not pushed does not play.`,
     '- Commit and push as you go, in small steps, not all at the end: what is not pushed when the turn ends does not play.',
     '- Give your faction a look of its own before you finish: your livery, your base\'s look and a look for each bot design you build (in orewar.json). Spectators see them, and the starter\'s looks are placeholders every new player shares. The turn does not end until they are your own.',

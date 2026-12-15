@@ -54,6 +54,59 @@ type Args = Record<string, unknown>;
 export interface Trusted { origin?: DesignOrigin; library?: Library; /** set_base_program at the start of a match: the setup plays as it was left, slots or not. */ unchecked?: boolean }
 interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offered only in a debrief after destroying a base (Practice.fallen). */ fallen?: boolean; /** Offered only in a debrief, with its match's record (Practice.record). */ record?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
+/**
+ * One practice match (simulate_match) for the setup in `lib`, as `a` asks: the game's tool runs it, and so does
+ * `orewar simulate_match` in a dev box, on the box's own CPU (src/devbox/orewar.ts). Answers what it was played
+ * against and the report, or what is wrong with the request.
+ */
+export async function playPractice(a: Args, lib: Library, practice: Practice, examples: () => Promise<Library>): Promise<{ against: string; text: string } | { error: string }> {
+  const fail = (error: string) => ({ error });
+  for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return fail(`${k} must be a whole number, 0 or more`);
+  const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
+  const mine = a.blueprints === undefined ? lib.blueprints : names(a.blueprints, 'blueprints');
+  if (typeof mine === 'string') return fail(mine);
+  if (a.base !== undefined && typeof a.base !== 'string') return fail('base must be the name of a saved base design');
+  const opening: SimSide['opening'] = [];
+  if (a.opening !== undefined) {
+    if (!Array.isArray(a.opening) || a.opening.length > HARNESS.buildCountMax) return fail(`opening must be a list of at most ${HARNESS.buildCountMax} builds`);
+    for (const o of a.opening as Args[]) {
+      if (!o || typeof o.design !== 'string') return fail('opening: every build needs a design');
+      const count = o.count === undefined ? 1 : o.count;
+      if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return fail(`opening: count must be 1..${HARNESS.buildCountMax}`);
+      const message = bytesArg(o, 'message');
+      if (typeof message === 'string') return fail(`opening: ${message}`);
+      opening.push({ design: o.design, count: count as number, ...(message ? { message } : {}) });
+    }
+  }
+  const slotted = slotProblem(lib.designs.get((a.base as string | undefined) ?? lib.baseProgram ?? ''), mine);
+  if (slotted) return fail(`not played: your setup's base program does not fit its blueprints: ${slotted}`);
+  const me: SimSide = { name: 'you', designs: lib.designs, base: (a.base as string | undefined) ?? lib.baseProgram, blueprints: mine, opening };
+  const map = practice.map ?? practiceMapFor((a.seed as number | undefined) ?? 1);
+  const site = (a.site as number | undefined) ?? 0;
+  let them: SimSide;
+  if (a.opponent_base !== undefined || a.opponent_blueprints !== undefined) {
+    if (typeof a.opponent_base !== 'string') return fail('opponent_base must be the name of a saved base design (opponent_blueprints goes with it)');
+    const theirs = names(a.opponent_blueprints, 'opponent_blueprints');
+    if (typeof theirs === 'string') return fail(theirs);
+    them = { name: `your "${a.opponent_base}"`, designs: lib.designs, base: a.opponent_base, blueprints: theirs };
+  } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
+  else if (a.opponent === undefined || a.opponent === 'examples') {
+    const ex = await examples();
+    them = { name: 'examples', ...exampleSide(ex.designs, ex.blueprints, map, 1 - site) };
+  } else if (a.opponent === 'rush') {
+    const ex = await examples();
+    them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
+  } else {
+    const rival = practice.rivals?.find((r) => r.name === a.opponent);
+    // The fixed opponents are named in the order the tool lists them, "mirror" last.
+    if (!rival) return fail(`opponent must be ${['examples', 'rush', ...(practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
+    them = { name: rival.name, ...rival.side(map, 1 - site) };
+  }
+  const r = simulateMatch([me, them], { map, rules: practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
+  if ('error' in r) return fail(`not played. ${r.error}`);
+  return { against: `against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}`, text: describeSimulation(r, { every: a.updates_every as number | undefined }) };
+}
+
 const err = (text: string): ToolResult => ({ text, isError: true });
 /** An answer of the match record: its errors start "error: ". */
 const answer = (text: string): ToolResult => (text.startsWith('error: ') ? err(text.slice('error: '.length)) : { text });
@@ -196,6 +249,8 @@ export class ToolExecutor {
   private examples?: Promise<Library>;
 
   constructor(readonly lib: Library, private link?: MatchLink, private practice: Practice = {}) { this.tools = this.build(); }
+  /** The rules practice matches are played by, which a dev box plays its own by (`orewar simulate_match`). */
+  get practiceRules(): Partial<Rules> | undefined { return this.practice.rules; }
 
   /** The message and firmware arguments of queue_build and reflash, checked and turned into command fields. */
   private extras(a: Args): { cmd: { message?: number[]; firmware?: number }; said: string } | ToolResult {
@@ -453,52 +508,11 @@ export class ToolExecutor {
         run: async (a, t) => {
           const lib = t?.library ?? this.lib;
           if (this.simulations >= HARNESS.simulate.runs) return err(`all ${HARNESS.simulate.runs} practice matches of this ${this.link ? 'match' : 'session'} are used`);
-          for (const k of ['ticks', 'seed', 'site', 'updates_every']) if (a[k] !== undefined && (!Number.isInteger(a[k]) || (a[k] as number) < 0)) return err(`${k} must be a whole number, 0 or more`);
-          const names = (v: unknown, what: string): string[] | string => (v === undefined ? [] : Array.isArray(v) && v.length <= RULES.blueprintMax && v.every((n) => typeof n === 'string') ? v as string[] : `${what} must be a list of at most ${RULES.blueprintMax} design names`);
-          const mine = a.blueprints === undefined ? lib.blueprints : names(a.blueprints, 'blueprints');
-          if (typeof mine === 'string') return err(mine);
-          if (a.base !== undefined && typeof a.base !== 'string') return err('base must be the name of a saved base design');
-          const opening: SimSide['opening'] = [];
-          if (a.opening !== undefined) {
-            if (!Array.isArray(a.opening) || a.opening.length > HARNESS.buildCountMax) return err(`opening must be a list of at most ${HARNESS.buildCountMax} builds`);
-            for (const o of a.opening as Args[]) {
-              if (!o || typeof o.design !== 'string') return err('opening: every build needs a design');
-              const count = o.count === undefined ? 1 : o.count;
-              if (!Number.isInteger(count) || (count as number) < 1 || (count as number) > HARNESS.buildCountMax) return err(`opening: count must be 1..${HARNESS.buildCountMax}`);
-              const message = bytesArg(o, 'message');
-              if (typeof message === 'string') return err(`opening: ${message}`);
-              opening.push({ design: o.design, count: count as number, ...(message ? { message } : {}) });
-            }
-          }
-          const slotted = slotProblem(lib.designs.get((a.base as string | undefined) ?? lib.baseProgram ?? ''), mine);
-          if (slotted) return err(`not played: your setup's base program does not fit its blueprints: ${slotted}`);
-          const me: SimSide = { name: 'you', designs: lib.designs, base: (a.base as string | undefined) ?? lib.baseProgram, blueprints: mine, opening };
-          const map = this.practice.map ?? practiceMapFor((a.seed as number | undefined) ?? 1);
-          const site = (a.site as number | undefined) ?? 0;
-          let them: SimSide;
-          if (a.opponent_base !== undefined || a.opponent_blueprints !== undefined) {
-            if (typeof a.opponent_base !== 'string') return err('opponent_base must be the name of a saved base design (opponent_blueprints goes with it)');
-            const theirs = names(a.opponent_blueprints, 'opponent_blueprints');
-            if (typeof theirs === 'string') return err(theirs);
-            them = { name: `your "${a.opponent_base}"`, designs: lib.designs, base: a.opponent_base, blueprints: theirs };
-          } else if (a.opponent === 'mirror') them = { ...me, name: 'mirror' };
-          else if (a.opponent === undefined || a.opponent === 'examples') {
-            const ex = await (this.examples ??= Library.withExamples());
-            them = { name: 'examples', ...exampleSide(ex.designs, ex.blueprints, map, 1 - site) };
-          } else if (a.opponent === 'rush') {
-            const ex = await (this.examples ??= Library.withExamples());
-            them = { name: 'rush example', designs: ex.designs, base: 'rusher', blueprints: ['miner', 'fighter'] };
-          } else {
-            const rival = this.practice.rivals?.find((r) => r.name === a.opponent);
-            // The fixed opponents are named in the order the tool lists them, "mirror" last.
-            if (!rival) return err(`opponent must be ${['examples', 'rush', ...(this.practice.rivals ?? []).map((r) => r.name)].map((n) => `"${n}"`).join(', ')} or "mirror"`);
-            them = { name: rival.name, ...rival.side(map, 1 - site) };
-          }
-          const r = simulateMatch([me, them], { map, rules: this.practice.rules, seed: a.seed as number | undefined, ticks: a.ticks as number | undefined, site });
-          if ('error' in r) return err(`not played. ${r.error}`);
+          const r = await playPractice(a, lib, this.practice, () => (this.examples ??= Library.withExamples()));
+          if ('error' in r) return err(r.error);
           this.simulations++;
           const left = HARNESS.simulate.runs - this.simulations;
-          return ok(`Practice match ${this.simulations} against ${them.name}, seed ${a.seed ?? 1}, starting at site ${site}. ${left} run(s) left this ${this.link ? 'match' : 'session'}.\n${describeSimulation(r, { every: a.updates_every as number | undefined })}`);
+          return ok(`Practice match ${this.simulations} ${r.against}. ${left} run(s) left this ${this.link ? 'match' : 'session'}.\n${r.text}`);
         },
       },
       {
