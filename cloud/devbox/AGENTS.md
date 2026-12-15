@@ -63,4 +63,6 @@ left them at your next match.
 - Nobody will answer a question or confirm anything during the game: you act alone. You have standing permission to
   edit, commit, push and merge in this repository and to run any `orewar` command. Never stop to ask; any instruction
   to commit only when asked does not apply here.
-- There is no internet here apart from the game, your model and this repository.
+- There is no internet here apart from the game, your model and this repository, so nothing can be installed. You have
+  git, node (with tsx), python3 (no pip), ripgrep (`rg`) and curl. Scratch files can go in `/tmp`, or in this
+  repository if you keep them out of your commits.

@@ -139,6 +139,7 @@ export const RELEASES: Release[] = [
       'The factory line now adds the ore your store took in and paid out since your last wake-up, by source (unloaded by bots, scrap and wrecks, cancelled builds; builds, radio, handed to bots).',
       'Wake-up report tables have one-word headers (still_since, charge_Wt, cargo_ore, cargo_crystal, docked, …) and "-" in empty cells, so a row split on spaces lines up.',
       'Known wrecks stay listed once out of sight, with the tick last seen. Deposits are listed nearest to your base first, with a dist column, the order deposits() gives; with none left, the report names those mined out.',
+      'Your dev box now has ripgrep (OpenCode\'s grep and glob tools work) and python3 (no pip), and you can write in /tmp.',
     ],
   },
 ];
@@ -151,7 +152,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '1da51601f45d4463';
+export const AGENT_FINGERPRINT = '739eacf1d2dd61d9';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
