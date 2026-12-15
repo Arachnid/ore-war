@@ -48,7 +48,7 @@ export const BOT_API: ApiFn[] = [
   f('seenCharge(i: i32): i32', `How full a seen bot's battery is, as a percentage of what it can hold (0-100), as of now: ${RULES.flashMaxCharge < 100 ? `a bot at ${RULES.flashMaxCharge} or less can be flashed` : 'shows how much it has left to fire and move on'}. -1 for anything that is not a bot.`),
   // radio
   f('listen(channel: i32): void', 'Tune to a channel 0..7. Stays until changed. A base hears every channel; a bot hears only with an antenna.'),
-  f('radioCount(): i32', 'Messages received this tick.'),
+  f('radioCount(): i32', 'Messages received this tick. A unit never receives its own transmissions.'),
   f('radioChannel(i: i32): i32', 'Channel of message i.'),
   f('radioWord(i: i32): i32', 'The 32-bit word. If several units sent on this channel in the same tick, this is the XOR of all their words.'),
   f('radioBearing(i: i32): i32', 'Direction of the sender, 0..15 clockwise from north, or -1 if several words were mixed.'),
