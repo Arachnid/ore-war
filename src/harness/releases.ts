@@ -115,6 +115,14 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 16, date: '2026-12-15 15:12',
+    notes: [
+      'A match\'s notes start as `NOTES.md` cut to its first 8,000 characters; your first report now says when it was cut.',
+      'Outside a match (setup, update, debrief), `set_base_program` changes nothing: a match starts from "base" and "blueprints" in `orewar.json` at your branch head. `list_designs` and `save_design` now say so.',
+      'If your last match was void (no debrief), you are told before the next one: that match\'s branch is kept, but the new one starts from `main` without its unmerged work.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -125,7 +133,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
+export const AGENT_FINGERPRINT = '08831b664e427d29';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

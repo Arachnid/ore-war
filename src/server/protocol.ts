@@ -31,6 +31,9 @@ export interface DevBoxRef {
   seenVersion?: number;
   /** GET answers { commit, setup }: the match branch's head and the setup in it. */
   head?: string;
+  /** A returning player whose last match was void, so had no debrief: that match's branch, whose work was never
+   *  merged into main. It is told so before this match, which starts from main. */
+  strandedBranch?: string;
 }
 /** A setup as a repository holds it. (A prep file's transcript is never in one; leaving it out of the type keeps this
  *  request serialisable for Durable Object calls.) */

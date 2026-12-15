@@ -40,6 +40,9 @@ export interface Practice {
   /** In a debrief: the finished match as this faction may see it (src/harness/record.ts), which match_record,
    *  unit_history and match_events answer from. */
   record?: MatchRecord;
+  /** A dev box's turn outside a match (setup, update, debrief): the next match starts from orewar.json at the head of
+   *  its match branch (src/harness/repo.ts), not from this library, so answers about the starting setup say that. */
+  repo?: boolean;
 }
 /** `png`: a picture to show with the text, to a model that takes images. */
 /** `files`: for the agent's repository, where it has one (`orewar` writes them there). */
@@ -57,6 +60,9 @@ const answer = (text: string): ToolResult => (text.startsWith('error: ') ? err(t
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
+/** Where a dev box's next match takes its starting setup from (Practice.repo). DeepSeek and Muse took the library's
+ *  answers for the next match's setup (trace review, 2026-12-15). */
+const FROM_MANIFEST = 'a match starts from the "base" and "blueprints" that orewar.json names at the head of your match branch';
 const NOT_DOCKED = 'that is not one of your bots docked at your base';
 /** A bot design's power, in a sentence or two: what its drive leaves of its plant, and what that means for its gun. */
 export function powerLine(s: Stats, R: Rules = RULES): string {
@@ -269,7 +275,8 @@ export class ToolExecutor {
   /** What is said of a base program just saved or changed, if the base has it: in prep nothing more is needed, in a match it has to be installed again. */
   private installed(d: SavedDesign): string {
     if (this.lib.baseProgram !== d.name) return '';
-    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.' : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
+    return this.link ? ' Your base still runs the old version: call set_base_program again to run this one.'
+      : this.practice.repo ? ` It is your base program in orewar.json as this turn began; ${FROM_MANIFEST}.` : ` It is your base's starting program, which is held by name: ${NO_NEED}.`;
   }
 
   /** Design checks (src/harness/lint.ts) as a paragraph to add to a reply, or ''. */
@@ -282,6 +289,7 @@ export class ToolExecutor {
   private summary(d: SavedDesign, kept = 'Bots already built keep the old version until reflashed.'): string {
     const s = designStats(d.parts!);
     const stale = !this.lib.blueprints.includes(d.name) ? '' : this.link ? ' Your base still holds the old version as a blueprint: call set_base_program again to give it this one.'
+      : this.practice.repo ? ` "${d.name}" was one of your blueprints in orewar.json as this turn began; ${FROM_MANIFEST}.`
       : ` "${d.name}" is one of your starting blueprints, which are held by name: ${NO_NEED}.`;
     return `"${d.name}": cost ${d.cost} ore${d.parts && designCrystal(d.parts) ? ` and ${designCrystal(d.parts)} crystal` : ''}, ${s.hp} hp, plant ${s.plant} W, battery ${s.battery} Wt, cargo ${s.cargo}, moves every ${s.moveEvery} tick(s), sight ${s.sight}, ${s.txRange ? 'radio' : 'no radio (antenna 0)'}, ${s.steps} steps per tick` +
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${powerLine(s)}${kept}` + stale;
@@ -359,7 +367,8 @@ export class ToolExecutor {
       {
         def: { name: 'list_designs', description: 'List your saved designs and tests.', schema: obj({}) },
         run: () => ok([...this.lib.designs.values()].map((d) => `${d.name} (${d.kind}${d.parts ? `, ${d.cost} ore, parts ${JSON.stringify(d.parts)}` : ''})`).join('\n') +
-          `\nbase program at match start: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}`),
+          `\n${this.practice.repo && !this.link ? 'base program in orewar.json as this turn began' : 'base program at match start'}: ${this.lib.baseProgram ?? 'none'}\nblueprints: ${this.lib.blueprints.map((n, i) => `${i} ${n}`).join(', ') || 'none'}\ntests: ${[...this.lib.tests.keys()].join(', ') || 'none'}` +
+          (this.practice.repo && !this.link ? `\n(${FROM_MANIFEST}: edit those, commit and push to change it)` : '')),
       },
       {
         def: { name: 'get_design', description: 'Show the source and parts of a saved design, or the source of a saved test. A long source comes a page at a time: pass from_line for the next page.', schema: obj({ name: STR, from_line: INT }, ['name']) },
@@ -469,6 +478,8 @@ export class ToolExecutor {
           }
           const slotted = slotProblem(d, prints ? prints.map((b) => b.name) : this.lib.blueprints);
           if (slotted && !t?.unchecked) return err(`not set: ${slotted}`);
+          // Outside a match a dev box's choice here would play nowhere: say where it is made instead.
+          if (this.practice.repo && !this.link) return ok(`nothing set: "${d.name}"${prints ? ` with those blueprints` : ''} would be accepted, but ${FROM_MANIFEST}. Set them there, commit and push.`);
           if (this.link) {
             const bad = this.send({ t: 'baseProgram', faction: this.link.faction, designId: this.idOf(d), ...(prints ? { blueprints: prints.map((b) => this.idOf(b)) } : {}) });
             if (bad) return bad;
