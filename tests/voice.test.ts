@@ -160,3 +160,12 @@ describe.runIf(ffmpeg)('arena voice', () => {
     expect(r.asked).toEqual(['v-solo']);
   });
 });
+
+describe('lines as the speech service reads them', () => {
+  it('says match times in minutes and seconds, and leaves other numbers alone', async () => {
+    const { speakable } = await import('../src/commentary/speech');
+    expect(speakable('And down it goes, at 4:17!')).toBe('And down it goes, at 4 minutes 17!');
+    expect(speakable('At 2:40, it concedes; 1:00 in; 0:40 in')).toBe('At 2 minutes 40, it concedes; 1 minute in; 40 seconds in');
+    expect(speakable('odds of 10:1, and 1:05:30')).toBe('odds of 10:1, and 1:05:30');
+  });
+});

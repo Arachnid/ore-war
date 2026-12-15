@@ -24,8 +24,8 @@ import { findQuote, searchQuotes } from './quotes';
 import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
-import { engineFault } from './spectator';
-import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
+import { engineFault, impossibleSpans } from './spectator';
+import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, WHOLE_MAP_SHOTS, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
 
@@ -129,6 +129,8 @@ export class Draft {
     for (const f of n.factions ?? []) if (f >= n_f) out.push(`there is no faction ${f}. Factions: ${this.factions}`);
     for (const u of n.units ?? []) if (!this.units.has(u)) out.push(`there is no unit ${u} in the record (unit ids are the numbers after # in the analyst's answers)`);
     for (const c of n.cells ?? []) if (c.x >= this.map.width || c.y >= this.map.height) out.push(`cell (${c.x},${c.y}) is off the map, which is ${this.map.width} by ${this.map.height} (x 0 to ${this.map.width - 1}, y 0 to ${this.map.height - 1})`);
+    // A note's title and text are shown to viewers: a length of time the match could not hold is a misreading of ticks.
+    for (const span of impossibleSpans(`${n.title}\n${n.text}`, this.last)) out.push(span);
     return out;
   }
   /** Put `note` in place of the one with its id, or add it; the answer names what was dropped along the way. */
@@ -184,7 +186,7 @@ export class Draft {
   }
   setSummary(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the summary: the match in a paragraph');
-    const words = engineFault('the summary', a.text, this.units);
+    const words = engineFault('the summary', a.text, this.units, this.last);
     if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
@@ -193,7 +195,7 @@ export class Draft {
   }
   setTagline(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the tagline: the match in a few words');
-    const words = engineFault('the tagline', a.text, this.units);
+    const words = engineFault('the tagline', a.text, this.units, this.last);
     if (words) return bad(words);
     const r = validateNotes(this.notesFile(this.notes, this.summary, a.text));
     if (!r.ok) return bad(r.errors.join('; '));
@@ -202,6 +204,7 @@ export class Draft {
   }
 
   // ---------- shots ----------
+
 
   /** What is wrong with a shot for this replay, beyond what the format's validator says. */
   private shotFaults(s: Shot): string[] {
@@ -212,6 +215,12 @@ export class Draft {
       if (c.fit !== 'map' && (c.fit.x >= m.width || c.fit.y >= m.height || c.fit.x + c.fit.width <= 0 || c.fit.y + c.fit.height <= 0)) out.push(`camera.fit: that region is off the map, which is ${m.width} by ${m.height}`);
     } else if (c.x < 0 || c.y < 0 || c.x >= m.width || c.y >= m.height) out.push(`camera: cell (${c.x},${c.y}) is off the map, which is ${m.width} by ${m.height} (x 0 to ${m.width - 1}, y 0 to ${m.height - 1})`);
     if (s.select !== undefined) unit(s.select, 'select');
+    // A side's view with nothing of its own on the map is a black screen.
+    if (typeof s.view === 'number' && ![s.from, s.speed > 0 ? s.to : s.from].some((t) => this.replay.ticks[t]?.units.some((u) => u[2] === s.view))) {
+      out.push(`view: faction ${s.view} has nothing on the map at tick ${s.from}${s.speed > 0 && s.to !== s.from ? ` or tick ${s.to}` : ''}, so its view is dark; show the truth instead`);
+    }
+    // A key or an address in hex means nothing to a viewer, and reads as noise on the card.
+    if (s.quote && /\b0x[0-9a-f]{4,}/i.test(s.quote.text)) out.push('quote: it has a hex number in it, which means nothing to a viewer: quote a stretch of it without the number, or another passage');
     if (s.quote && !findQuote(this.replay, s.quote.faction, s.quote.text)) out.push(`quote: those words are not in faction ${s.quote.faction}'s record word for word (find_quote finds what it did write; quote it exactly, or a shorter stretch of it)`);
     for (const [j, c] of (s.callouts ?? []).entries()) {
       if (c.unit !== undefined) unit(c.unit, `callouts[${j}].unit`);
@@ -219,7 +228,7 @@ export class Draft {
     }
     // What people read: the caption, the callouts and where a quote is from.
     for (const [what, text] of [['narration', s.narration], ['quote.source', s.quote?.source], ...(s.callouts ?? []).map((c, j) => [`callouts[${j}].text`, c.text])] as const) {
-      const words = engineFault(what, text, this.units);
+      const words = engineFault(what, text, this.units, this.last);
       if (words) out.push(words);
     }
     const missing = (s.notes ?? []).filter((id) => !this.notes.some((n) => n.id === id));
@@ -260,6 +269,10 @@ export class Draft {
       return bad(tooLong ? `with this the ${r.errors[0].slice(4)}. Shorten or remove a shot (list_shots shows each one's length)` : r.errors.map(mine).join('; '));
     }
     const faults = this.shotFaults(r.file.shots[i]);
+    const wholeMap = (s: Shot) => 'fit' in s.camera && s.camera.fit === 'map';
+    if (wholeMap(r.file.shots[i]) && r.file.shots.filter(wholeMap).length > WHOLE_MAP_SHOTS) {
+      faults.push(`camera: the cut already has ${WHOLE_MAP_SHOTS} whole-map shots, where every bot is a speck; frame the part of the map where this happens (fit a region, or a cell and zoom)`);
+    }
     if (faults.length) return bad(faults.join('; '));
     return { shot: r.file.shots[i], warnings: r.warnings.map(mine) };
   }
@@ -336,7 +349,7 @@ export class Draft {
   setTitle(a: Args): ToolAnswer {
     if (typeof a.text !== 'string' || !a.text.trim()) return bad('text must be the title of the cut');
     if (a.text.length > SHOT_LIMITS.title) return bad(`the title is ${a.text.length} characters; at most ${SHOT_LIMITS.title} are allowed`);
-    const words = engineFault('the title', a.text, this.units);
+    const words = engineFault('the title', a.text, this.units, this.last);
     if (words) return bad(words);
     const before = this.title;
     this.title = a.text;

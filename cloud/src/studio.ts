@@ -8,7 +8,7 @@
 // A line's text is a model's: it goes to the speech service as text, and its clip's name is made here.
 import { DurableObject } from 'cloudflare:workers';
 import type { ShotsFile } from '../../src/commentary/shots';
-import { clipName, mp3Ms } from '../../src/commentary/speech';
+import { clipName, mp3Ms, speakable } from '../../src/commentary/speech';
 import type { Env } from './env';
 import { releaseSlot, type Begun, type RenderJob } from './renders';
 
@@ -19,8 +19,9 @@ const BATCH = 4, TRIES = 3, RETRY_MS = 15_000;
 /** The longest a render may take before the Container is destroyed regardless, and how often it is asked how it goes. */
 export const RENDER_LIFE_S = 90 * 60;
 const RENDER_POLL_MS = 20_000;
-/** The video's size: what the render service is asked for. */
-export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
+/** The video's size: what the render service is asked for. Upright, for phones held the way people hold them (Nick's
+ *  trial, 2026-12-15): as many pixels as 1280x720, so it takes as long to make; the viewer turns a wide map to fit. */
+export const VIDEO = { width: 720, height: 1280, fps: 30 } as const;
 /** The renderer Container for a match's poster; videos are made on the render queue's slots (renders.ts). */
 export const rendererName = (id: string): string => `render:${id}`;
 export const slotRendererName = (slot: number): string => `render-slot:${slot}`;
@@ -126,7 +127,7 @@ export async function voiceStep(env: Pick<Env, 'DB' | 'REPLAYS'>, p: Production,
   for (const [shot, line, text, voice] of lines.slice(p.voiced.length, p.voiced.length + BATCH)) {
     let bytes: Uint8Array, ms: number;
     try {
-      bytes = await speak(text, voice);
+      bytes = await speak(speakable(text), voice);
       ms = Math.round(mp3Ms(bytes));
     } catch (e) {
       p.tries++;

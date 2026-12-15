@@ -968,7 +968,9 @@ export class Scene {
     }
     if (showLabels) for (const [id, s] of this.ghosts) {
       const foot = this.project(s.x + 0.5 - near.x * 0.47 * big, 0, s.y + 0.5 + near.y * 0.47 * big);
-      if (inside(foot)) tag(`${this.model.botName(id)}?`, foot.x, foot.y + 1, css(GHOST), away(foot) + this.screen.width, id);
+      // A base has no call sign: it is the faction's base, never its id.
+      const k = this.model.known(id), who = k?.kind === 'base' ? `${this.model.factions[k.faction]?.name ?? 'enemy'}'s base` : this.model.botName(id);
+      if (inside(foot)) tag(`${who}?`, foot.x, foot.y + 1, css(GHOST), away(foot) + this.screen.width, id);
     }
     // Tags that would run into each other: the one nearest the middle of the view (where the camera looks, and what
     // it follows) is kept, and so is the selected unit's; a damaged unit, likely in a fight, counts as nearer.

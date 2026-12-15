@@ -209,7 +209,9 @@ describe('viewer, director', () => {
     expect(two.length).toBeGreaterThan(2);
     for (const s of two) {
       expect(s).toMatchObject({ card: null, caption: HOSTILE, tick: 300, playing: false, view: 1, selected: mover.id });
-      expect(s.cam).toMatchObject({ x: facts.unit.x + 0.5, y: facts.unit.y + 0.5, zoom: 2 });
+      // on the unit, or as near as keeps the view on the map (resolveCamera)
+      expect(s.cam.zoom).toBe(2);
+      expect(Math.hypot(s.cam.x - facts.unit.x - 0.5, s.cam.y - facts.unit.y - 0.5)).toBeLessThan(1.5);
     }
     // Shot 3: back to ticks 100 to 139 at 40 a second, then held on 139; a fixed camera.
     const three = during('shot', 2);
@@ -229,7 +231,8 @@ describe('viewer, director', () => {
     expect(first.ms).toBe(200);
     expect(first.ms).toBeLessThan(lead);
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
-    expect(await page.locator('#cut-caption img, #cut-caption b, #cut-title img').count()).toBe(0);
+    expect(await page.locator('#cut-caption img, #cut-caption b, #cut-title h1 *, #cut-title .by *').count()).toBe(0);
+    expect(await page.locator('#cut-title img').count()).toBe(1); // the logo, and nothing a title could add
     // The notes named by a shot are on the director's state, for the notes panel to show.
     expect(await arena('d.director.at(2500).notes')).toEqual([1, 2]);
     // In blue's view, the map was drawn so.
@@ -245,7 +248,9 @@ describe('viewer, director', () => {
     // The Commentary view: the cut alone over the map; the explorer's controls are a switch away (frame.ts).
     for (const id of ['bar', 'cut-bar', 'cut-title']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(true);
     for (const id of ['top', 'transport', 'hud']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
-    expect(await page.locator('#cut-title').innerText()).toBe(`${TITLE}\nCommentary: hand`);
+    expect(await page.locator('#cut-title h1').innerText()).toBe(TITLE);
+    expect(await page.locator('#cut-title .by').innerText()).toBe('Commentary: hand');
+    expect(await page.locator('#cut-title .versus b').allInnerTexts()).toEqual(await page.evaluate('window.__arena.model.factions.map((f) => f.name)'));
     expect(await page.locator('#cut-caption').isVisible()).toBe(false);
     expect(await page.locator('#cut-play').getAttribute('aria-label')).toBe('Play');
     expect(await page.locator('#cut-where').innerText()).toBe(`title · 0:00 / ${clock(total)}`);
@@ -346,7 +351,7 @@ describe('viewer, director', () => {
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: false, shot: 0, ms: 0, total: 4000, ready: true });
     expect(await arena('[d.record, d.director.playing, c.state.tick, c.state.view, c.state.playing]')).toEqual([true, false, 300, 1, false]);
     for (const id of ['top', 'transport', 'hud', 'cut-bar', 'cut-caption']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
-    expect(await page.locator('#cut-title').innerText()).toBe('Wait for it\nCommentary: hand');
+    expect(await page.locator('#cut-title h1').innerText()).toBe('Wait for it');
     expect(await page.locator('#map').boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
     // Told to start, it starts at the start, and `ready` is gone: the cut is no longer waiting.
     const started = Date.now();
@@ -359,6 +364,11 @@ describe('viewer, director', () => {
     expect(Date.now() - started).toBeGreaterThan(3900);
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: true, shot: 0, ms: 4000, total: 4000 });
     expect(await page.locator('#cut-caption').innerText()).toBe('As blue knew it.');
+    // With captions=0 the words are not drawn: the video carries them as subtitles instead (render.ts).
+    await page.goto(`${url}?shots=cuts/wait.json&record=1&captions=0`);
+    await page.waitForFunction(() => (window as any).__cut?.done === true, undefined, { timeout: 30_000 });
+    expect(await arena('d.director.state.caption')).toBe('As blue knew it.');
+    expect(await page.locator('#cut-caption').isVisible()).toBe(false);
   });
 
   it('a recording draws a faction\'s own view of every frame of a shot seen through its eyes, and says whose it is', async () => {
@@ -440,10 +450,13 @@ describe('viewer, director', () => {
     await go(1);
     expect(await arena('c.state.tick')).toBe(tourCut.shots[1].from);
     expect(await arena(`a.model.unit(c.state.tick, ${dead.id}) === undefined`)).toBe(true);
-    expect(await cam()).toMatchObject({ x: dead.x + 0.5, y: dead.y + 0.5, zoom: 3 });
+    const near = (c: { x: number; y: number }, u: { x: number; y: number }) => Math.hypot(c.x - u.x - 0.5, c.y - u.y - 0.5); // kept on the map
+    const at = await cam();
+    expect(at.zoom).toBe(3); expect(near(at, dead)).toBeLessThan(1.5);
     await go(2);
     expect(await arena(`a.model.unit(c.state.tick, ${late.id}) === undefined`)).toBe(true);
-    expect(await cam()).toMatchObject({ x: late.x + 0.5, y: late.y + 0.5, zoom: 3 });
+    const later = await cam();
+    expect(later.zoom).toBe(3); expect(near(later, late)).toBeLessThan(1.5);
     await go(3);
     expect(await cam()).toMatchObject({ x: model.map.width / 2, y: model.map.height / 2, zoom: 1 });
     // On the move: the unit stays at the centre of the map's part of the page while the shot plays.

@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { gzipSync, strToU8 } from 'fflate';
 import { describe, expect, it, vi } from 'vitest';
 import { replayDigest } from '../src/commentary/digest';
-import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
+import { Director, LINE_TIMING, lineMs, lineStarts, spoken, talkMs, MS_PER_CHARACTER, SHOT_ANGLE, SHOT_LIMITS, SHOT_MIN_MS, SLOW_MAX, cutMs, playMs, playSpeed, resolveCamera, uprightTurn, shotAtTick, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from '../src/commentary/shots';
 
 const SHA = 'ab'.repeat(32);
 const shot = (over: Partial<Shot> = {}): Shot => ({ from: 0, to: 99, speed: 50, camera: { fit: 'map' }, narration: 'Red opens with two miners.', ...over });
@@ -200,10 +200,30 @@ describe('a shot\'s angle', () => {
   });
 });
 
+describe('uprightTurn', () => {
+  it('turns a wide map a quarter for an upright view, and nothing else', () => {
+    expect(uprightTurn({ width: 720, height: 1280 }, { width: 64, height: 40 })).toBe(90);
+    expect(uprightTurn({ width: 1280, height: 720 }, { width: 64, height: 40 })).toBe(0);
+    expect(uprightTurn({ width: 720, height: 1280 }, { width: 40, height: 64 })).toBe(0); // already tall
+    expect(uprightTurn({ width: 700, height: 760 }, { width: 64, height: 40 })).toBe(0); // near square
+  });
+});
+
 describe('resolveCamera', () => {
   const view = { width: 960, height: 480, cell: 24 }, map = { width: 40, height: 20 };
   it('puts a fixed camera on the middle of its cell', () => {
-    expect(resolveCamera({ x: 4, y: 7, zoom: 2 }, view, map)).toEqual({ x: 4.5, y: 7.5, zoom: 2 });
+    expect(resolveCamera({ x: 14, y: 7, zoom: 2 }, view, map)).toEqual({ x: 14.5, y: 7.5, zoom: 2 });
+  });
+  it('keeps the view on the map, moving it in from an edge', () => {
+    // at zoom 2 the narrower side of the view is 480 / 48 = 10 cells, and a quarter of it may be past the edge
+    expect(resolveCamera({ x: 0, y: 19, zoom: 2 }, view, map)).toEqual({ x: 2.5, y: 17.5, zoom: 2 });
+    expect(resolveCamera({ follow: 9, zoom: 2 }, view, map, { x: 39, y: 0 })).toEqual({ x: 37.5, y: 2.5, zoom: 2 });
+    expect(resolveCamera({ fit: { x: 0, y: 0, width: 4, height: 2 } }, view, map)).toEqual({ x: 2, y: 1, zoom: 8 }); // a region stays as asked
+    // a view wider than the map has void beside it anyway: it stays where it was asked
+    expect(resolveCamera({ x: 0, y: 0, zoom: 0.5 }, view, map)).toEqual({ x: 0.5, y: 0.5, zoom: 0.5 });
+    // a viewport that knows what fits says how much ground the view takes in: here 20 cells at zoom 1, 10 at zoom 2
+    const r = resolveCamera({ x: 0, y: 30, zoom: 2 }, { ...view, fit: (cols: number) => 20 / cols }, map);
+    expect(r.x).toBeCloseTo(2.5); expect(r.y).toBeCloseTo(17.5);
   });
   it('fits the whole map, or a rectangle of it, to the view', () => {
     expect(resolveCamera({ fit: 'map' }, view, map)).toEqual({ x: 20, y: 10, zoom: 0.96 });
@@ -212,8 +232,8 @@ describe('resolveCamera', () => {
     // a viewport with its own rule for what fits (the viewer's map is seen at a tilt) is asked, and held to the limits
     const asked: number[][] = [], own = { ...view, fit: (cols: number, rows: number) => { asked.push([cols, rows]); return 0.7; } };
     expect(resolveCamera({ fit: 'map' }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });
-    expect(resolveCamera({ fit: { x: 2, y: 3, width: 6, height: 4 } }, own, map)).toEqual({ x: 5, y: 5, zoom: 0.7 });
-    expect(asked).toEqual([[40, 20], [6, 4]]);
+    expect(resolveCamera({ fit: { x: 17, y: 8, width: 6, height: 4 } }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });
+    expect(asked.slice(0, 2)).toEqual([[40, 20], [6, 4]]); // and then what fits at that zoom, to keep it on the map
     expect(resolveCamera({ fit: 'map' }, { ...view, fit: () => 1000 }, map).zoom).toBe(SHOT_LIMITS.zoomMax);
     expect(resolveCamera({ fit: 'map' }, { width: 0, height: 0, cell: 24, fit: () => 3 }, map).zoom).toBe(1);
     const r = resolveCamera({ fit: { x: 10, y: 4, width: 10, height: 4 } }, view, map);
@@ -436,6 +456,14 @@ describe('spoken lines', () => {
     // Between two lines the first stays up, so the caption does not blink.
     expect(d.at(2400)).toMatchObject({ caption: 'And they are off!' });
     expect(d.at(2550)).toMatchObject({ caption: 'Too early.', line: { index: 1, speaker: 1, name: 'Ada', colour: null } });
+  });
+  it('shows only the script in a scripted cut: no narration on a silent shot, no note cards', () => {
+    const d = new Director(good(file([said({ notes: [1] }), shot({ narration: 'Words on screen.', notes: [1] })], { title: '', cast })).file);
+    expect(d.scripted).toBe(true);
+    expect(d.at(d.starts[1] + 10)).toMatchObject({ caption: '', line: null, notes: [] });
+    expect(d.at(400).notes).toEqual([]);
+    const plain = new Director(good(file([shot({ narration: 'Words on screen.', notes: [1] })], { title: '' })).file);
+    expect(plain.at(plain.starts[0] + 10)).toMatchObject({ caption: 'Words on screen.', notes: [1] });
   });
 });
 

@@ -23,6 +23,8 @@ export interface Standing {
   name: string; model: string; colour: number; alive: boolean; baseHp: number; bots: number; ore: number; crystal: number;
   /** Enemy bots this faction's shots destroyed so far, and the ore they had cost (the tiebreak at the tick cap). */
   kills: number; destroyed: number;
+  /** Enemy bots this faction has taken over by flashing them so far. */
+  taken: number;
 }
 /** A bot's death, credited to each other faction that shot it in the tick it died. */
 export interface Kill { frame: number; faction: number; cost: number; by: number[] }
@@ -60,6 +62,8 @@ export class ReplayModel {
   /** Bots shot down, in frame order, and per faction the running totals after each (kills, then ore value). */
   readonly kills: Kill[] = [];
   private killTotals: { kills: number[]; destroyed: number[] }[] = [];
+  /** Enemy bots taken over by flashing, in frame order, by the faction that took each. */
+  private seized: { frame: number; faction: number }[] = [];
   /** How many of the replay's designs and ticks are indexed. */
   private designsDone = 0;
   /** Each bot's spectator name ("Fighter Charlie"), given as its first tick is indexed. */
@@ -105,6 +109,7 @@ export class ReplayModel {
         if (list) list.push(ev); else this.byFrame.set(frame, [ev]);
       }
       for (const e of t.ev) if (e.type === 'died' && e.id !== undefined) this.credit(frame, e.id);
+      for (const e of t.ev) if (e.type === 'flashed' && e.faction !== undefined && e.from !== undefined && e.from !== e.faction) this.seized.push({ frame, faction: e.faction });
       this.names.see(t.t, t.units);
       for (const row of t.units) this.lastRow.set(row[0], { row, frame });
       for (const [x, y, hp] of t.trees ?? []) this.treeSteps.get(y * this.map.width + x)?.push({ frame, hp });
@@ -191,7 +196,9 @@ export class ReplayModel {
 
   standing(i: number): Standing[] {
     const { kills, destroyed } = this.tally(this.clamp(i));
-    const out: Standing[] = this.factions.map((f, k) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0, kills: kills[k], destroyed: destroyed[k] }));
+    const at = this.clamp(i);
+    const out: Standing[] = this.factions.map((f, k) => ({ ...f, alive: false, baseHp: 0, bots: 0, ore: 0, crystal: 0, kills: kills[k], destroyed: destroyed[k], taken: 0 }));
+    for (const t of this.seized) { if (t.frame > at) break; if (out[t.faction]) out[t.faction].taken++; }
     for (const r of this.frame(i).units) {
       const s = out[r[2]];
       if (!s) continue;

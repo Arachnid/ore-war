@@ -6,6 +6,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
+import { subtitlesPath } from '../../../src/server/api';
 import { $, commentaryBadge, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
 import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
@@ -95,6 +96,10 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const video = $<HTMLAnchorElement>('video'), videoUrl = m.commentary?.videoUrl;
   video.hidden = !videoUrl;
   if (videoUrl) { video.href = videoUrl; video.title = 'The cut as a video (MP4) to share'; }
+  // The video's words, for a site or a player that wants them as a file (the MP4 carries them too).
+  const subs = $<HTMLAnchorElement>('subtitles');
+  subs.hidden = !videoUrl;
+  if (videoUrl) { subs.href = `${subtitlesPath(m.id)}?download=1`; subs.title = 'The words of the video, as subtitles (SRT)'; }
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
   $('state').hidden = true;

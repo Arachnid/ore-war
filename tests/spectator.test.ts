@@ -25,11 +25,23 @@ describe('spectator words', () => {
       ticks: [{ t: 0, units: [] }, { t: 650, units: [bot(9, 0), bot(4, 1), bot(12, 0)] }],
     } as unknown as Replay;
     expect(botTable(replay)).toBe([
-      `4 = Kimi's Miner Alpha ("Kimi's first miner"), from 1:05`,
+      `4 = Kimi's Miner Beta ("Kimi's first miner"), from 1:05`,
       `9 = Gemini's Miner Alpha ("Gemini's first miner"), from 1:05`,
       `12 = Gemini's Miner Bravo ("Gemini's second miner"), from 1:05`,
     ].join('\n'));
     expect(botTable(replay, undefined, 1).split('\n')[1]).toBe('... and 2 more, named the same way in the order they appeared.');
     expect(botTable({ ...replay, ticks: [] } as Replay)).toBe('(no bots)');
+  });
+
+  it('finds counts of ticks, and lengths of time longer than the match', () => {
+    const words = (t: string, ticks?: number) => engineWords(t, new Set(), ticks);
+    expect(words('Four bots fall in twenty ticks')).toEqual(['"twenty ticks" (say it in seconds or plain words: the clock runs at 10 ticks a second)']);
+    expect(words('It sends one every tick')).toHaveLength(1);
+    expect(words('for the remaining 30 minutes of match time', 3338)[0]).toMatch(/^"30 minutes" is longer than the whole match, which is 5:33 long/);
+    expect(words('chips at it for five minutes', 1600)).toHaveLength(1);
+    expect(words('chips at it for five minutes', 3338)).toEqual([]);
+    expect(words('a two-minute wait and half a minute more', 1600)).toEqual([]);
+    expect(words('an hour later', 4000)).toHaveLength(1);
+    expect(words('for 30 minutes')).toEqual([]); // no length given: not checked
   });
 });

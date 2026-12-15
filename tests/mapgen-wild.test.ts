@@ -81,7 +81,7 @@ describe('asymmetric random maps', () => {
     }
     expect(opposite).toBeLessThanOrEqual(seeds / 2);
     expect(outposts / seeds).toBeGreaterThanOrEqual(2);
-  });
+  }, 240_000); // sixteen maps: about 7 s on a laptop, and over a minute on a busy CI runner
 
   it('lists every way of choosing k of n', () => {
     expect(subsets(4, 2)).toEqual([[0, 1], [0, 2], [1, 2], [0, 3], [1, 3], [2, 3]]);

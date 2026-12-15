@@ -3,6 +3,7 @@
 import { createExecutionContext, createMessageBatch, getQueueResult, runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { ShotsFile } from '../../src/commentary/shots';
+import { srt } from '../../src/commentary/subtitles';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
 import { BASE, E, app, get, info, post } from './helpers';
 import { rendererName, slotRendererName } from '../src/studio';
@@ -147,8 +148,9 @@ describe('the studio', () => {
     expect(await info(id)).toMatchObject({ commentary: { production: 'none', video: 'rendering', videoUrl: null } });
     expect(await deliver(id)).toBe('ack');
     expect(await slots()).toEqual([{ slot: 0, match: id }, { slot: 1, match: null }]);
-    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":1280,"height":720,"fps":30}`] });
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 0, asked: [`POST /render {"match":"${id}","width":720,"height":1280,"fps":30}`] });
     expect((await get(`/api/matches/${id}/video`)).status).toBe(404);
+    expect((await get(`/api/matches/${id}/subtitles`)).status).toBe(404);
     // Still going: asked again later.
     await runDurableObjectAlarm(studio(id));
     expect((await renderer(id).look()).asked.at(-1)).toBe('GET /health');
@@ -164,6 +166,11 @@ describe('the studio', () => {
     const part = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video?download=1`, { headers: { range: 'bytes=10-19' } }));
     expect([part.status, part.headers.get('content-range'), part.headers.get('content-disposition'), [...new Uint8Array(await part.arrayBuffer())]])
       .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-war-${id}.mp4"`, bytes.slice(10, 20)]);
+    // Its words as SRT, made from the cut as the renderer makes them.
+    const subs = await get(`/api/matches/${id}/subtitles`);
+    expect([subs.status, subs.headers.get('content-type'), await subs.text()]).toEqual([200, 'application/x-subrip; charset=utf-8', srt({ ...FILE, shots: [FILE.shots[1]] })]);
+    expect(await (await get(`/api/matches/${id}/subtitles`)).text()).toContain("A still.");
+    expect((await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/subtitles?download=1`))).headers.get('content-disposition')).toBe(`attachment; filename="ore-war-${id}.srt"`);
   });
 
   it('says why a video failed, and the cut stands', async () => {

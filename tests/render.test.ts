@@ -11,7 +11,7 @@ import { PNG } from 'pngjs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { replayDigest } from '../src/commentary/digest';
-import { RenderError, checkCut, haveFfmpeg, render, serveCut, toMp4, vtt } from '../src/commentary/render';
+import { RenderError, checkCut, haveFfmpeg, render, serveCut, srt, toMp4, vtt } from '../src/commentary/render';
 import { cutMs, type ShotsFile } from '../src/commentary/shots';
 
 const root = join(__dirname, '..');
@@ -83,6 +83,24 @@ describe('narration as WebVTT', () => {
   });
 });
 
+describe('words as SRT', () => {
+  it('numbers the cues from 1, with commas in the times, and leaves out what could read as markup', () => {
+    expect(srt(cut)).toBe([
+      '1', '00:00:02,000 --> 00:00:04,000', 'Four bases wake.', '',
+      '2', '00:00:04,000 --> 00:00:06,000', 'What blue saw & knew.', '',
+      '3', '00:00:06,000 --> 00:00:08,000', 'Again, from the top.', '',
+    ].join('\n'));
+  });
+  it('gives a spoken line its speaker, and a scripted cut no narration on a silent shot', () => {
+    const file: ShotsFile = { ...cut, title: '', cast: [{ name: 'Jax', voice: 'v' }, { name: 'Ada', voice: 'w' }], shots: [
+      { ...cut.shots[0], lines: [{ speaker: 1, text: '[laughs] Look <at> it go.', ms: 1500 }] }, cut.shots[2],
+    ] };
+    expect(srt(file)).toBe('1\n00:00:00,300 --> 00:00:01,800\nAda: Look at it go.\n');
+    expect(vtt(file)).toBe('WEBVTT\n\n1.1\n00:00:00.300 --> 00:00:01.800\n<v Ada>Look &lt;at&gt; it go.\n');
+    expect(srt({ ...cut, shots: [] })).toBe('');
+  });
+});
+
 describe('arena render', () => {
   it('records a three-shot cut as a WebM video as long as the cut, with its narration beside it', async () => {
     const out = join(video, 'cut.webm'), mp4 = join(video, 'cut.mp4');
@@ -90,7 +108,8 @@ describe('arena render', () => {
     const { code, said } = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', out, ...(ffmpeg ? ['--mp4'] : []), '--width', '1280', '--height', '720');
     expect(said).toContain('3 shot(s), 8.0 s, at 1280x720');
     expect(code, said).toBe(0);
-    expect(written().sort()).toEqual(['cut.webm', 'cut.webm.vtt', ...(ffmpeg ? ['cut.mp4'] : [])].sort());
+    expect(written().sort()).toEqual(['cut.webm', 'cut.webm.vtt', 'cut.webm.srt', ...(ffmpeg ? ['cut.mp4'] : [])].sort());
+    expect(readFileSync(`${out}.srt`, 'utf8')).toBe(srt(cut));
     const bytes = new Uint8Array(readFileSync(out));
     expect([...bytes.subarray(0, 4)]).toEqual([0x1a, 0x45, 0xdf, 0xa3]); // EBML: a Matroska or WebM file
     expect(Buffer.from(bytes.subarray(0, 64)).toString('latin1')).toContain('webm');
@@ -174,9 +193,11 @@ describe('arena render', () => {
     const only = await arena('render', replay, '--shots', shots, '--notes', notes, '--out', lone, '--width', '320', '--height', '180', '--fps', '10', '--parts', '1');
     expect(only.code, only.said).toBe(0);
     const p = JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-count_frames', '-show_entries', 'stream=codec_type,codec_name,nb_read_frames', '-of', 'json', lone], { encoding: 'utf8' })).streams;
-    expect(p.map((x: { codec_type: string; codec_name: string }) => `${x.codec_type}:${x.codec_name}`).sort()).toEqual(['audio:aac', 'video:h264']);
+    // The words ride in the MP4 as a subtitle track, and beside it as SRT; they are not drawn on the picture.
+    expect(p.map((x: { codec_type: string; codec_name: string }) => `${x.codec_type}:${x.codec_name}`).sort()).toEqual(['audio:aac', 'subtitle:mov_text', 'video:h264']);
+    expect(execFileSync('ffmpeg', ['-v', 'error', '-i', lone, '-map', '0:s:0', '-f', 'srt', '-'], { encoding: 'utf8' })).toContain('What blue saw & knew.');
     expect(p.find((x: { codec_type: string }) => x.codec_type === 'video').nb_read_frames).toBe('81');
-    expect(readdirSync(video).filter((f) => f.startsWith('lone'))).toEqual(['lone.mp4', 'lone.mp4.vtt']);
+    expect(readdirSync(video).filter((f) => f.startsWith('lone')).sort()).toEqual(['lone.mp4', 'lone.mp4.srt', 'lone.mp4.vtt']);
     const pictures = (file: string) => execFileSync('ffmpeg', ['-v', 'error', '-i', file, '-map', '0:v', '-f', 'framemd5', '-'], { encoding: 'utf8' }).split('\n').filter((l) => /^\d/.test(l)).map((l) => l.split(',').pop());
     expect(pictures(lone)).toEqual(pictures(one));
   }, 300_000);
@@ -194,10 +215,11 @@ describe('arena render', () => {
     const total = cutMs(spoken) / 1000;
     for (const [f, audio] of [[out, 'opus'], [mp4, 'aac']]) {
       const p = streams(f);
-      expect(p.streams.map((x: { codec_type: string; codec_name: string }) => `${x.codec_type}:${x.codec_name}`).sort()).toEqual([`audio:${audio}`, `video:${f === out ? 'vp9' : 'h264'}`]);
+      expect(p.streams.map((x: { codec_type: string; codec_name: string }) => `${x.codec_type}:${x.codec_name}`).sort()).toEqual([`audio:${audio}`, `subtitle:${f === out ? 'webvtt' : 'mov_text'}`, `video:${f === out ? 'vp9' : 'h264'}`]);
       expect(Math.abs(Number(p.format.duration) - total)).toBeLessThan(0.2);
     }
     expect(readFileSync(`${out}.vtt`, 'utf8')).toContain('<v Jax>Off they go.');
+    expect(readFileSync(`${out}.srt`, 'utf8')).toContain('Jax: Off they go.');
     // A line that was never voiced, or whose clip is not there, is refused before anything is recorded.
     const unvoiced = shotsFile('unvoiced.shots.json', { ...spoken, shots: spoken.shots.map((s, i) => (i === 0 ? { ...s, lines: [{ speaker: 0, text: 'Hi' }] } : s)) });
     expect((await arena('render', replay, '--shots', unvoiced, '--out', out, '--voice', voices)).said).toContain('shot 1 line 1 has not been voiced (run arena voice)');

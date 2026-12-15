@@ -682,6 +682,8 @@ describe('what a side is called', () => {
     expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
     // Two sides that would share a name keep their own.
     expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
+    // A model with no label learnt (a recording away from the site): a side named for it keeps its own spelling.
+    expect(sideNames([{ name: 'MiMo V2.6 Pro', model: 'xiaomi/mimo-v2.6-pro' }, { name: 'red', model: 'openai/gpt-6-luna' }])).toEqual(['MiMo V2.6 Pro', 'GPT 6 Luna']);
   });
 });
 

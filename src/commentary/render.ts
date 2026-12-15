@@ -16,44 +16,15 @@ import { parseReplay } from '../replay/reader';
 import { replayNames } from './digest';
 import { parseNotes } from './notes';
 import { muxAudio, soundtrack } from './voice';
-import { cutMs, lineMs, lineStarts, shotMs, shotStarts, spoken, validateShots, type ShotsFile } from './shots';
+import { cutMs, validateShots, type ShotsFile } from './shots';
+import { srt, vtt } from './subtitles';
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 
 /** Something the person asking can put right: said plainly, with no stack. */
 export class RenderError extends Error {}
 
-// ---- narration as WebVTT ----
-
-/** A WebVTT time: hh:mm:ss.mmm. */
-function stamp(ms: number): string {
-  const t = Math.max(0, Math.round(ms)), two = (n: number) => String(n).padStart(2, '0');
-  return `${two(Math.floor(t / 3_600_000))}:${two(Math.floor(t / 60_000) % 60)}:${two(Math.floor(t / 1000) % 60)}.${String(t % 1000).padStart(3, '0')}`;
-}
-
-/**
- * A cut's narration as a WebVTT file: one cue for each shot that has narration, numbered as the shot is (from 1),
- * on for as long as the shot is on screen. The title card has no cue: it is in the picture, and is not narration.
- * Narration is a model's text: it goes in as text (no cue tags), and a blank line in it cannot end the cue.
- */
-export function vtt(file: ShotsFile): string {
-  const starts = shotStarts(file), cues: string[] = [];
-  const esc = (l: string) => l.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-  file.shots.forEach((shot, i) => {
-    if (shot.lines?.length) {
-      // A shot that is spoken: a cue for each line, with its speaker as the cue's voice, for as long as it is said.
-      const at = lineStarts(shot);
-      shot.lines.forEach((line, j) => {
-        const who = file.cast?.[line.speaker]?.name.replace(/[\r\n>&<]/g, ' ').trim(), said = esc(spoken(line.text));
-        cues.push(`${i + 1}.${j + 1}\n${stamp(starts[i] + at[j])} --> ${stamp(starts[i] + at[j] + lineMs(line))}\n${who ? `<v ${who}>` : ''}${said}\n`);
-      });
-      return;
-    }
-    const lines = shot.narration.split(/\r\n|\r|\n/).map((l) => l.trim()).filter(Boolean).map(esc);
-    if (lines.length) cues.push(`${i + 1}\n${stamp(starts[i])} --> ${stamp(starts[i] + shotMs(shot))}\n${lines.join('\n')}\n`);
-  });
-  return ['WEBVTT\n', ...cues].join('\n');
-}
+export { srt, vtt } from './subtitles';
 
 // ---- the server ----
 
@@ -141,10 +112,13 @@ export interface RenderOptions {
   /** A viewer build to use (a folder with index.html). Left out, the viewer is built for this video and the build thrown away. */
   dist?: string;
   loadMs?: number; marginMs?: number;
+  /** Draw the words on the picture as well, as the viewer shows them. Off by default: a video carries them as a
+   *  subtitle track and an SRT beside it, which a player shows at its own size, or not at all. */
+  burnCaptions?: boolean;
   /** For tests: the ffmpeg to run, and how Playwright is come by. */
   ffmpeg?: string; playwright?: () => Promise<Playwright>;
 }
-export interface RenderResult { out: string; vtt: string; mp4?: string; cutMs: number; recordMs: number; width: number; height: number; frames?: number }
+export interface RenderResult { out: string; vtt: string; srt?: string; mp4?: string; cutMs: number; recordMs: number; width: number; height: number; frames?: number }
 
 const seconds = (ms: number) => `${(ms / 1000).toFixed(1)} s`;
 function read(path: string, what: string): Buffer {
@@ -226,7 +200,7 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
       execFileSync('npx', ['vite', 'build', 'viewer', '--logLevel', 'error', '--outDir', dist], { cwd: ROOT, stdio: 'inherit' });
     }
     server = await serveCut(dist, files);
-    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait&bloom=1${o.fps !== undefined ? '&clock=hand' : ''}`;
+    const url = `http://127.0.0.1:${(server.address() as AddressInfo).port}/?replay=replay.gz&shots=shots.json${files.notes !== undefined ? '&notes=notes.json' : ''}&record=wait&bloom=1${o.fps !== undefined ? '&clock=hand' : ''}${o.burnCaptions ? '' : '&captions=0'}`;
     /** A browser with the cut loaded, held on its first frame: the one the video is recorded from, or one of the
      *  browsers that each draw a part of it. */
     const open = async (): Promise<Viewer> => {
@@ -304,10 +278,19 @@ export async function render(o: RenderOptions, log: (line: string) => void = () 
     mkdirSync(dirname(out), { recursive: true });
     copyFileSync(final, out);
     writeFileSync(captions, vtt(file));
+    // The words go beside the video as SRT and inside it as a text track a player can turn on, not into the picture.
+    const subs = srt(file), subsFile = `${out}.srt`;
+    writeFileSync(subsFile, subs);
+    if (subs && haveFfmpeg(o.ffmpeg)) {
+      for (const target of [out, ...(mp4 ? [mp4] : [])]) {
+        try { addSubtitles(target, subsFile, join(tmp, `subtitled${extname(target)}`), o.ffmpeg); }
+        catch (e) { log(`render: the subtitles could not be put in ${target} (they are beside it, in ${subsFile}): ${String((e as { stderr?: Buffer }).stderr ?? '').trim().slice(0, 300) || (e as Error).message}`); }
+      }
+    }
     log(frames === undefined ? `render: recorded ${seconds(recordMs)} of video  ->  ${out}` : `render: ${frames} frames at ${o.fps} a second, in ${seconds(recordMs)}  ->  ${out}`);
-    log(`render: narration  ->  ${captions}`);
+    log(`render: words  ->  ${captions}, ${subsFile}${o.burnCaptions ? ' (and drawn on the picture)' : ' (and in the video as a subtitle track)'}`);
     if (mp4) log(`render: MP4  ->  ${mp4}`);
-    return { out, vtt: captions, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height, ...(frames !== undefined ? { frames } : {}) };
+    return { out, vtt: captions, srt: subsFile, ...(mp4 ? { mp4 } : {}), cutMs: total, recordMs, width, height, ...(frames !== undefined ? { frames } : {}) };
   } finally {
     await Promise.all(browsers.map((b) => b.close().catch(() => {})));
     server?.close();
@@ -322,6 +305,16 @@ interface Viewer { page: Page; broken: Promise<never>; until(what: 'ready' | 'do
 
 /** How loud the game's sound is under the commentators' voices. */
 export const SOUND_UNDER_VOICES = 0.6;
+/** Put an SRT file into a video as a subtitle track (mov_text in an MP4, WebVTT in a WebM), in place: everything
+ *  else is copied as it is. Needs ffmpeg. `scratch`: where the new file is made before it replaces the old. */
+export function addSubtitles(video: string, subs: string, scratch: string, ffmpeg = 'ffmpeg'): void {
+  const mp4 = video.toLowerCase().endsWith('.mp4');
+  execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', video, '-i', subs, '-map', '0', '-map', '1:0', '-c', 'copy', '-c:s', mp4 ? 'mov_text' : 'webvtt',
+    '-metadata:s:s:0', 'language=eng', '-metadata:s:s:0', 'title=Commentary', '-disposition:s:0', 'default', ...(mp4 ? ['-movflags', '+faststart'] : []), scratch], { stdio: ['ignore', 'ignore', 'pipe'] });
+  copyFileSync(scratch, video);
+  rmSync(scratch, { force: true });
+}
+
 /** Mix the voices over the game's sound, as long as the longer of the two. Needs ffmpeg. */
 export function mixTracks(voices: string, sound: string, out: string, ffmpeg = 'ffmpeg'): void {
   execFileSync(ffmpeg, ['-y', '-loglevel', 'error', '-i', voices, '-i', sound, '-filter_complex',

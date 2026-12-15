@@ -18,6 +18,8 @@ import { withMeta } from './meta';
 import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
+import { validateShots } from '../../src/commentary/shots';
+import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -271,6 +273,20 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   }
   headers['content-length'] = String(object.size);
   return new Response(object.body, { headers });
+}
+
+/** The words of a match's video as SRT, made from its cut as the renderer makes them (subtitles.ts): beside the video
+ *  for a site or a player that takes them as a file; the MP4 has them inside as well. `?download=1` saves it. */
+async function subtitles(request: Request, env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.video_key || !row.shots_key) return fail(404, row ? 'this match has no video' : 'no such match');
+  const object = await env.REPLAYS.get(row.shots_key);
+  if (!object) return fail(404, 'the cut is gone');
+  const checked = validateShots(await object.json());
+  if (!checked.ok) return fail(500, 'the cut cannot be read');
+  const headers: Record<string, string> = { 'content-type': 'application/x-subrip; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' };
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.srt"`;
+  return new Response(srt(checked.file), { headers });
 }
 
 /** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
@@ -616,10 +632,11 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   if (action === '/video' && method === 'GET') return video(request, env, id);
+  if (action === '/subtitles' && method === 'GET') return subtitles(request, env, id);
   if (action === '/poster' && method === 'GET') return poster(request, env, id);
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 
