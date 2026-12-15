@@ -9,7 +9,8 @@ import { emptyReplay, parseReplayLines } from '../../src/replay/reader';
 import { resimPart, type ResimPart } from '../../src/replay/resim';
 import { PRICES, addUsage, noUsage, usd } from '../../src/harness/spend';
 import type { Controller, LiveState } from './controller';
-import { AgentFeed } from './feed';
+import { AgentFeed, transcriptItems, type FeedItem } from './feed';
+import { LIVE, newest, tail, type AgentActivity, type LiveStep } from '../../src/harness/live';
 import { ReplayModel } from './model';
 import { TimelineBuilder } from './timeline';
 
@@ -24,6 +25,8 @@ export interface LiveSource {
   /** Each batch of lines, in order, each line once. */
   onLines(cb: (lines: ReplayLine[]) => void): void;
   onStatus(cb: (s: SourceStatus) => void): void;
+  /** What an agent the match is waiting on is doing (only the newest of each faction counts). */
+  onActivity(cb: (a: AgentActivity) => void): void;
   /** Something went wrong: the runner's error, or the connection's. `fatal`: nothing more will come. */
   onError(cb: (message: string, fatal: boolean) => void): void;
   /** The connection came up or went down. */
@@ -36,6 +39,8 @@ abstract class Source implements LiveSource {
   private statuses: ((s: SourceStatus) => void)[] = [];
   private errors: ((message: string, fatal: boolean) => void)[] = [];
   private connections: ((up: boolean) => void)[] = [];
+  private activities: ((a: AgentActivity) => void)[] = [];
+  onActivity(cb: (a: AgentActivity) => void): void { this.activities.push(cb); }
   onLines(cb: (lines: ReplayLine[]) => void): void { this.lines.push(cb); }
   onStatus(cb: (s: SourceStatus) => void): void { this.statuses.push(cb); }
   onError(cb: (message: string, fatal: boolean) => void): void { this.errors.push(cb); }
@@ -51,6 +56,10 @@ abstract class Source implements LiveSource {
       for (const cb of this.statuses) cb(s);
     }
     else if (e.type === 'error') this.error(String(e.message), false);
+    else if (e.type === 'activity' && !('stale' in e) && Number.isInteger(e.faction) && Array.isArray(e.steps)) {
+      const { seq: _s, type: _t, ...a } = e;
+      for (const cb of this.activities) cb(a);
+    }
   }
 }
 
@@ -89,6 +98,8 @@ export class SocketSource extends Source {
   seq = 0;
   /** The sequence number of the last status handed on; 0 before the first. */
   private statusSeq = 0;
+  /** The sequence number of each faction's last activity handed on. */
+  private activitySeq = new Map<number, number>();
   /** Replay lines handed on so far. */
   lineCount = 0;
   private socket: SocketLike | null = null;
@@ -135,6 +146,14 @@ export class SocketSource extends Source {
   private take(e: LiveMessage): void {
     if (this.closed) return;
     if (e.type === 'gap') { if (e.line > this.lineCount) void this.fill(e); return; }
+    if (e.type === 'activity') {
+      // Only the newest of each faction counts, and it says nothing of where the lines have got to.
+      const f = Number(e.faction);
+      if (typeof e.seq !== 'number' || e.seq <= (this.activitySeq.get(f) ?? 0)) return;
+      this.activitySeq.set(f, e.seq);
+      this.emit(e);
+      return;
+    }
     if (typeof e.seq === 'number') {
       // A status says how things stand, so the newest one seen counts even when it is numbered below lines already
       // taken: a late joiner is sent the latest status with the lines still held, and when the match is waiting on
@@ -198,7 +217,7 @@ export class SocketSource extends Source {
  * command or tick), each followed by a 'running' status, and a 'done' status after the last. Spend is worked out
  * from the wake-ups' token counts at list prices, as the agent panel does.
  */
-export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10): RunnerEvent[] {
+export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10, activity = false): RunnerEvent[] {
   const header = lines.find((l): l is HeaderLine => l.k === 'header');
   const tickCap = header?.rules.tickCap ?? 0, n = header?.factions.length ?? 0;
   const usage = Array.from({ length: n }, noUsage);
@@ -211,6 +230,8 @@ export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10): 
   out.push(status('prep'));
   const flush = () => {
     if (!batch.length) return;
+    // With `activity`: each wake-up in the batch is first shown under way, as its agent's last steps.
+    if (activity) for (const w of batch) if (w.k === 'wake') out.push({ seq: ++seq, type: 'activity', ...recordedActivity(w) });
     out.push({ seq: ++seq, type: 'lines', lines: batch });
     out.push(status('running'));
     batch = []; ticks = 0;
@@ -228,6 +249,22 @@ export function replayEvents(lines: readonly ReplayLine[], ticksPerBatch = 10): 
   return out;
 }
 
+/** A recorded wake-up as it would have looked just before its turn ended: its last steps, still at work. */
+export function recordedActivity(w: Extract<ReplayLine, { k: 'wake' }>): AgentActivity {
+  const at = w.at ?? Date.now();
+  return { faction: w.faction, tick: w.tick, state: 'working', since: at - 30_000, at, commands: w.commands?.length ?? 0, budget: 12, steps: stepsOf(transcriptItems(w.transcript ?? [])) };
+}
+
+/** The feed's items of a transcript as live steps. */
+export function stepsOf(items: readonly FeedItem[]): LiveStep[] {
+  return newest(items.flatMap((it): LiveStep[] => {
+    if (it.kind === 'text') return [{ kind: 'say', text: tail(it.text, LIVE.text) }];
+    if (it.kind === 'reasoning') return [{ kind: 'think', text: tail(it.text, LIVE.text) }];
+    if (it.kind === 'call') return [{ kind: 'tool', tool: it.name, text: tail(it.summary, LIVE.call), state: it.isError ? 'error' : it.result === undefined ? 'running' : 'done', ...(it.result ? { out: tail(it.result, LIVE.out) } : {}) }];
+    return [];
+  }));
+}
+
 export interface DevOptions {
   /** Ticks a second (default 50), and ticks in each batch (default a tenth of a second's worth). */
   rate?: number; batch?: number;
@@ -237,6 +274,8 @@ export interface DevOptions {
   holdAt?: number;
   /** Send the prep status and then nothing until `send()` is called: no timers, so a test decides what has arrived. */
   byHand?: boolean;
+  /** Before each batch's wake-ups, send what those agents were doing (recordedActivity), as a dev box's runner does. */
+  activity?: boolean;
   /** Join late, at this tick: the batches up to it come first with no status among them (and no prep), then the
    *  status after them, as the hosted stream sends its history to a watcher who joins a match late. */
   join?: number;
@@ -263,7 +302,7 @@ export class DevSource extends Source {
   constructor(lines: readonly ReplayLine[], private opts: DevOptions = {}) {
     super();
     const rate = opts.rate && opts.rate > 0 ? opts.rate : 50, batch = Math.max(1, Math.floor(opts.batch && opts.batch > 0 ? opts.batch : rate / 10));
-    this.events = replayEvents(lines, batch);
+    this.events = replayEvents(lines, batch, !!opts.activity);
     if (opts.join !== undefined) this.events = joinedLate(this.events, opts.join);
     this.gap = (1000 * batch) / rate;
     this.held = !!opts.byHand;
@@ -287,7 +326,7 @@ export class DevSource extends Source {
     const after = this.events[this.next];
     if (!after) return;
     // A status goes out with the lines it follows; the wait is before the next lines.
-    const wait = after.type === 'status' ? 0 : e.type === 'status' && e.phase === 'prep' ? this.opts.prepMs ?? 1000 : this.gap;
+    const wait = after.type === 'status' || (after.type === 'activity' && e.type === 'activity') ? 0 : e.type === 'status' && e.phase === 'prep' ? this.opts.prepMs ?? 1000 : this.gap;
     if (wait === 0) this.step(); else this.timer = setTimeout(() => this.step(), wait);
   }
   /** Send the next `batches` batches of lines now, each with the status after it (after the last, 'done'), whether
@@ -339,9 +378,35 @@ export class LiveSession {
 
   constructor(readonly source: LiveSource, private hooks: SessionHooks = {}) {
     source.onLines((lines) => this.take(lines));
-    source.onStatus(({ message, ...s }) => this.set({ ...s, ...(s.phase !== 'failed' ? { error: null } : message ? { error: message } : {}) }));
+    source.onStatus(({ message, ...s }) => {
+      // Once the match is over nobody is at work in it.
+      if (s.phase !== 'prep' && s.phase !== 'running') this.activity.clear();
+      this.set({ ...s, agents: this.agents(), ...(s.phase !== 'failed' ? { error: null } : message ? { error: message } : {}) });
+    });
     source.onError((message) => this.set({ error: message }));
     source.onConnection((up) => this.set({ connected: up, ...(up ? { error: null } : {}) }));
+    source.onActivity((a) => {
+      // A turn already in the replay is over, whatever an activity that arrives late says of it.
+      if ((this.woke.get(a.faction) ?? -1) >= a.tick) return;
+      this.activity.set(a.faction, a);
+      this.set({ agents: this.agents() });
+    });
+  }
+
+  /** Each faction's newest activity, and the tick of its newest wake-up in the lines so far. */
+  private activity = new Map<number, AgentActivity>();
+  private woke = new Map<number, number>();
+  private agents(): AgentActivity[] { return [...this.activity.values()].sort((a, b) => a.faction - b.faction); }
+  /** Forgets the activity of turns the lines now hold; true if any went. */
+  private settle(lines: readonly ReplayLine[]): boolean {
+    let gone = false;
+    for (const l of lines) {
+      if (l.k !== 'wake') continue;
+      this.woke.set(l.faction, Math.max(l.tick, this.woke.get(l.faction) ?? -1));
+      const a = this.activity.get(l.faction);
+      if (a && a.tick <= l.tick) { this.activity.delete(l.faction); gone = true; }
+    }
+    return gone;
   }
 
   /** Keep a controller (its length, its timeline, its `live` state) and a re-simulation in step from now on. Call
@@ -372,6 +437,8 @@ export class LiveSession {
 
   private take(lines: ReplayLine[]): void {
     const t0 = performance.now();
+    const settled = this.settle(lines);
+    if (settled) this.state = { ...this.state, agents: this.agents() };
     if (!this.model) {
       this.waiting.push(...lines);
       const header = this.waiting.find((l): l is HeaderLine => l.k === 'header');
@@ -396,7 +463,7 @@ export class LiveSession {
       this.ctl.useTimeline(this.timeline!.events());
       this.ctl.setLength(this.model.length);
     }
-    if (this.catchingUp() !== !!this.state.catchingUp) { this.set({}); return; } // set() tells onChange
+    if (settled || this.catchingUp() !== !!this.state.catchingUp) { this.set({}); return; } // set() tells onChange
     this.hooks.onChange?.(this);
   }
 

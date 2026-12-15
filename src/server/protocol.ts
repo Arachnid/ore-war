@@ -2,6 +2,7 @@
 // Types and constants only, with nothing from Node, so the Worker and the viewer can import this file.
 import type { Budgets, CommentaryBudgets } from '../config';
 import type { Form } from '../commentary/form';
+import type { AgentActivity } from '../harness/live';
 import type { PrepFile } from '../harness/prep-file';
 import type { Usage } from '../harness/spend';
 import type { ReplayLine } from '../replay/format';
@@ -145,7 +146,11 @@ export interface StatusEvent {
 export interface LinesEvent { seq: number; type: 'lines'; lines: ReplayLine[] }
 /** `fatal`: the match has failed and a `failed` status follows. Otherwise a warning; the match goes on. */
 export interface ErrorEvent { seq: number; type: 'error'; message: string; fatal: boolean }
-export type RunnerEvent = StatusEvent | LinesEvent | ErrorEvent;
+/** What an agent the match is waiting on is doing (src/harness/live.ts), as it does it: sent as it is woken, whenever
+ *  its harness shows something new, and as its turn ends. Only the newest for each faction matters: the runner
+ *  replaces older ones with `stale` stand-ins that carry nothing else, so a late reader skips them. */
+export type ActivityEvent = { seq: number; type: 'activity' } & (AgentActivity | { faction: number; stale: true });
+export type RunnerEvent = StatusEvent | LinesEvent | ErrorEvent | ActivityEvent;
 
 export interface MatchAccepted { id: string }
 /** `commentary`: how the commentary stands, once there is one (a commentary on a finished match is polled here). */
