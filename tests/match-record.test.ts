@@ -89,3 +89,17 @@ describe('the match record', () => {
     expect((await t.call('match_events', { type: 'died' })).text).toMatch(/^Events in ticks/);
   });
 });
+
+describe('the match record, read plainly', () => {
+  it('labels a design saved in more than one version, and says a step-budget trap ended only that tick\'s run', () => {
+    const [id, parts] = bots(replay, 0)[0];
+    const d = replay.designs.find((x) => x.id === parts)!;
+    const again = { ...d, id: Math.max(...replay.designs.map((x) => x.id)) + 1 };
+    const t = replay.ticks.findIndex((x) => x.units.some((u) => u[ID] === id));
+    const ticks = replay.ticks.map((x, i) => (i === t ? { ...x, traps: [...x.traps, [id, 'budget'] as [number, string]] } : x));
+    const text = new MatchRecord({ ...replay, designs: [...replay.designs, again], ticks }, 0).summary();
+    expect(text).toContain(`"${d.name.slice(0, 39)}${d.name.length > 40 ? '…' : ''}" v1: built`);
+    expect(text).toMatch(/Program runs cut short \(trapped\): \d+ times\. Each ended only that tick's run, and the program ran again the next tick, unless it says "stopped for good"\./);
+    expect(text).toMatch(/: budget: ran out of steps in that tick$/m);
+  });
+});

@@ -115,6 +115,13 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 17, date: '2026-12-15 15:10',
+    notes: [
+      'Wake-up report tables have one-word headers (still_since, charge_Wt, cargo_ore, cargo_crystal, docked, …) and "-" in empty cells, so a row split on spaces lines up.',
+      'Known wrecks stay listed once out of sight, with the tick last seen. Deposits are listed nearest to your base first, with a dist column, the order deposits() gives; with none left, the report names those mined out.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -125,7 +132,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
+export const AGENT_FINGERPRINT = '4e536a90f2945721';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

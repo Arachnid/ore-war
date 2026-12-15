@@ -104,7 +104,7 @@ describe('what a base can ask about the map', () => {
     // Its place and time are those of the report's "out of contact" table, and its state is unknown.
     expect(lines.slice(at, at + 4)).toEqual([[walker.id, 0], [last.x * 100 + last.y, last.tick], [-1, -1], [-101, 0]]);
     const text = observe(m, view, new Library(), { image: false }).text;
-    expect(text).toMatch(new RegExp(`Out of contact \\(1\\)[^\\n]*\\nid +design +last x +last y +last contact\\n${walker.id} +\\S+ +${last.x} +${last.y} +tick ${last.tick}`));
+    expect(text).toMatch(new RegExp(`Out of contact \\(1\\)[^\\n]*\\nid +design +last_x +last_y +last_contact\\n${walker.id} +\\S+ +${last.x} +${last.y} +tick ${last.tick}`));
     // Past the end of the lists, the calls answer as for nothing there.
     expect(said(12)).toEqual([[0 + 0 - 1, -1 - 1 - 1], [-1 - 1, -1 - 1], [0 - 1 - 1, -1 - 1]]);
   });
