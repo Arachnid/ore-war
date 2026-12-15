@@ -216,7 +216,10 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
       // `commentary=yes` keeps only the finished matches whose commentary left a cut; `limit` sets the page's size.
       const cutOnly = url.searchParams.get('commentary') === 'yes', size = Number(url.searchParams.get('limit')) || api.pageSize;
-      const listed = api.matches.filter((m) => kept(m) && (!cutOnly || (m.status === 'done' && !!m.commentary?.shotsUrl)));
+      // `min` keeps the matches scored at least that; `sort=interest` puts the richest first (unscored last), as the Worker does.
+      const min = Number(url.searchParams.get('min')) || 0, rich = (m: MatchInfo) => m.interest?.score ?? -1;
+      const listed = api.matches.filter((m) => kept(m) && (!cutOnly || (m.status === 'done' && !!m.commentary?.shotsUrl)) && (!min || rich(m) >= min));
+      if (url.searchParams.get('sort') === 'interest') listed.sort((a, b) => rich(b) - rich(a));
       const page: GalleryPage = { matches: listed.slice(from, from + size), cursor: from + size < listed.length ? String(from + size) : null };
       if (from === 0) page.running = api.running.filter(kept);
       return send(res, 200, page);
