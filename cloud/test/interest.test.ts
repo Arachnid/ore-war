@@ -44,6 +44,8 @@ describe('the interest score', () => {
     const kept = JSON.parse(scored!.interest_json as string);
     expect(kept).toMatchObject({ score: scored!.interest, signals: { ticks: expect.any(Number), ending: expect.any(String) } });
     expect(kept.modelScore).toBeUndefined();
+    // The tournament tiebreak is kept beside it: what each side destroyed and captured.
+    expect(JSON.parse(scored!.tally as string)).toEqual({ destroyed: [expect.any(Number), expect.any(Number)], captured: [expect.any(Number), expect.any(Number)] });
     expect((await info(made.id)).interest).toEqual({ score: scored!.interest, tagline: null, story: null, author: null });
   });
 

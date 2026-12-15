@@ -5,6 +5,7 @@
 //   /m/<id>/commit/<side>/<commit>            what that commit changed
 //   /models/<name>                            one model; a name's own slashes stay slashes (`/models/openai/gpt-6-luna`)
 //   /series/<id>                              one rated series
+//   /tournaments[/<series>/<month>]           every tournament, or one
 // The old query addresses (`/match?id=`, `/models?name=`, `/series?id=`, `/code?match=&side=&commit=&path=&diff=1`)
 // are answered with a redirect to these (`movedPage`), so links already shared keep working.
 // Used by the pages, the Worker and the local stand-in alike, so it imports nothing.
@@ -22,6 +23,9 @@ function decoded(rest: string): string | null {
 export const matchPagePath = (id: string): string => `/m/${id}`;
 export const modelPagePath = (name: string): string => `/models/${segments(name)}`;
 export const seriesPagePath = (id: string): string => `/series/${encodeURIComponent(id)}`;
+/** Every tournament, and one: `/tournaments/open-weights-cup/2026-12`. */
+export const TOURNAMENTS_PAGE = '/tournaments';
+export const tournamentPagePath = (series: string, month: string): string => `/tournaments/${encodeURIComponent(series)}/${encodeURIComponent(month)}`;
 /** The page that shows a side's code at a commit: the top of its repository, or the folder or file at `path`. */
 export const codePagePath = (id: string, faction: number, commit: string, path = ''): string =>
   `/m/${id}/code/${faction}/${commit}${path ? `/${segments(path)}` : ''}`;
@@ -52,6 +56,12 @@ export function modelNameOf(pathname: string): string | null {
 export function seriesIdOf(pathname: string): string | null {
   const m = /^\/series\/([^/]+)\/?$/.exec(pathname);
   return m ? decoded(m[1]) || null : null;
+}
+
+/** The tournament a tournament page's address names (`/tournaments/<series>/<month>`), or null. */
+export function tournamentOf(pathname: string): { series: string; month: string } | null {
+  const m = /^\/tournaments\/([a-z0-9-]{1,40})\/(\d{4}-\d{2}(?:-\d)?)\/?$/.exec(pathname);
+  return m ? { series: m[1], month: m[2] } : null;
 }
 
 /** The match a match page's address names (`/m/<id>`), or null. */
