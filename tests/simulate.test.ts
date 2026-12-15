@@ -258,7 +258,7 @@ describe('the simulate_match tool', () => {
     expect(await bad({ updates_every: 'often' })).toBe('updates_every must be a whole number, 0 or more');
     expect(await bad({ site: 3 })).toBe('not played. site must be 0 or 1');
     expect(await bad({ opponent: 'nobody' })).toBe('opponent must be "examples", "rush" or "mirror"');
-    expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 design names');
+    expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 names: blueprints ["a","b","c"]');
     expect(await bad({ base: 4 })).toBe('base must be the name of a saved base design');
     expect(await bad({ base: 'nope' })).toBe('not played. your setup: no design named "nope"');
     expect(await bad({ opening: 'miner' })).toBe('opening must be a list of at most 10 builds');

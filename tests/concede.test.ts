@@ -29,7 +29,7 @@ describe('concede', () => {
         })),
         side('stayer', () => agent(() => {})),
       ] });
-    expect(said).toEqual(['missing argument "confirm"', 'you have conceded: your base falls at the end of the next tick. Your turn is over.', 'true']);
+    expect(said).toEqual(['missing argument "confirm". concede takes confirm (required)', 'you have conceded: your base falls at the end of the next tick. Your turn is over.', 'true']);
     expect(r.ticks).toBe(201);
     expect(r.places).toEqual([1, 0]);
     const replay = parseReplay(r.replay);

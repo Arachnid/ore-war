@@ -457,6 +457,45 @@ describe('the orewar command line', () => {
     expect(() => parseArgs(['--n'], schema)).toThrow(/needs a value/);
   });
 
+  it('reads arguments as models write them: dashes for underscores, lists of names, a bare word for the one required', () => {
+    const schema = { properties: { design: { type: 'string' }, blueprints: { type: 'array', items: { type: 'string' } }, next_wake: { type: 'integer' } }, required: ['design'] };
+    expect(parseArgs(['--next-wake', '40'], schema)).toEqual({ next_wake: 40 });
+    expect(parseArgs(['--design', 'base', '--blueprints', 'miner,raider, scout'], schema)).toEqual({ design: 'base', blueprints: ['miner', 'raider', 'scout'] });
+    expect(parseArgs(['--blueprints', '[miner,raider]'], schema)).toEqual({ blueprints: ['miner', 'raider'] });
+    expect(parseArgs(['--blueprints', '["miner"]'], schema)).toEqual({ blueprints: ['miner'] });
+    expect(parseArgs(['--blueprints', 'miner'], schema)).toEqual({ blueprints: ['miner'] });
+    expect(parseArgs(['base', '--blueprints', 'miner'], schema)).toEqual({ design: 'base', blueprints: ['miner'] });
+    // The commit orewar fills in is not one a bare word could be.
+    expect(parseArgs(['scout'], { properties: { name: { type: 'string' }, commit: { type: 'string' } }, required: ['name', 'commit'] })).toEqual({ name: 'scout' });
+    expect(() => parseArgs(['base', 'more'], schema)).toThrow(/expected --argument, got "more"/);
+  });
+
+  it('answers `orewar <command> --help` with its help, running nothing', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    slot.open(tools, 5);
+    const h = await sh(slot, 'ping', '--help');
+    expect(h.code).toBe(0);
+    expect(h.out).toMatch(/^orewar ping\n/);
+    expect(tools.names).toEqual([]);
+    expect(slot.calls).toBe(0);
+    slot.close();
+  });
+
+  it('does not count a call whose arguments do not fit, and says what the command takes', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    slot.open(tools, 1);
+    const bad = await sh(slot, 'ping', '--m', '3');
+    expect(bad.code).toBe(1);
+    expect(bad.out).toBe('not run (not counted): unknown argument "m". ping takes --n, --s');
+    expect(slot.calls).toBe(0);
+    expect(tools.names).toEqual([]);
+    expect((await sh(slot, 'ping', '--n', '3')).out).toMatch(/^did ping/); // the one command is still there
+    expect(slot.calls).toBe(1);
+    slot.close();
+  });
+
   it('prints the example designs\' source, which the rules list without it, with no game to ask', async () => {
     const lines: string[] = [];
     const run = (...a: string[]) => orewar(['examples', ...a], { OREWAR_GAME_URL: 'http://127.0.0.1:1' }, (t) => lines.push(t));

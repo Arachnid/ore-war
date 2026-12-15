@@ -115,6 +115,12 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 16, date: '2026-12-15 14:51',
+    notes: [
+      'An `orewar` command refused for a missing or unknown argument, or a list not given as one, no longer counts against your wake-up\'s commands, and the refusal lists the arguments the command takes. `orewar` now also reads `--next-wake` as `--next_wake`, a list of names as `a,b,c`, one required argument as a bare word (`orewar get_design raider`), and `orewar <command> --help` as its help.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
