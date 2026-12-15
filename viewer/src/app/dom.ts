@@ -1,4 +1,5 @@
 // Builds elements without ever parsing HTML: every string from the server, a model or the user becomes text or an attribute value.
+import { richnessOf } from './format';
 type Child = Node | string | null | undefined | false;
 
 export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string | number | boolean | null | undefined> = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
@@ -23,6 +24,19 @@ const SVG = 'http://www.w3.org/2000/svg';
 
 /** The mark a match with a commentary carries in every list: a microphone and a word, so it reads without colour or
  *  hover. `short` drops the word to its title, for tight rows. */
+/** The mark of a match rich enough to watch (format.ts RICHNESS): a stone and its tier's name; the score itself only
+ *  in the tooltip. Null for a match with no tier. */
+export function richnessBadge(score: number | null | undefined): HTMLElement | null {
+  const tier = richnessOf(score);
+  if (!tier) return null;
+  const icon = document.createElementNS(SVG, 'svg');
+  icon.setAttribute('viewBox', '0 0 12 12'); icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('class', 'stone');
+  const path = document.createElementNS(SVG, 'path');
+  path.setAttribute('d', 'M6 .5 11 3.3v5.4L6 11.5 1 8.7V3.3z');
+  icon.append(path);
+  return h('span', { class: `badge rich ${tier.key}`, title: `Interest ${score} of 100` }, icon, tier.name);
+}
+
 export function commentaryBadge(short = false): HTMLElement {
   const icon = document.createElementNS(SVG, 'svg');
   icon.setAttribute('viewBox', '0 0 16 16'); icon.setAttribute('aria-hidden', 'true'); icon.setAttribute('class', 'mic');

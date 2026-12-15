@@ -317,20 +317,35 @@ body.viewer-full { overflow: hidden; }
 .modes button.on:hover { background: var(--text); color: #fff; }
 .modes button:disabled { color: var(--dim); }
 .viewbar .note { font-size: 14px; }
-#expand { margin-left: auto; gap: 8px; }
-#expand svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+#expand { gap: 8px; }
+#expand svg, #share svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+/* Share (share.ts): beside Full screen; its panel opens under it. */
+.viewbar { position: relative; }
+.viewbar .share { margin-left: auto; }
+#share { gap: 8px; }
+.share-panel { position: absolute; right: var(--pad, 0px); top: calc(100% + 6px); z-index: 20; width: min(420px, calc(100vw - 40px)); padding: 14px; background: var(--bg, #FAFAF8); border: 1px solid var(--text); box-shadow: 0 6px 24px rgba(0, 0, 0, .14); display: grid; gap: 10px; font-size: 15px; }
+.share-panel[hidden] { display: none; }
+.share-panel .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.share-panel input { flex: 1 1 200px; min-width: 0; min-height: 40px; padding: 6px 8px; font: inherit; font-size: 14px; border: 1px solid var(--dim); }
+.share-panel button { min-height: 40px; }
+.share-panel p { margin: 0; }
 @media (max-width: 900px) {
   #report .lead { grid-template-columns: 1fr; gap: 20px; }
   .watchbox { margin: 0 -32px; }
-  .viewbar { padding: 0 32px; }
+  .viewbar { padding: 0 32px; --pad: 32px; }
   .viewbar .note { display: none; }
   .modes button { padding: 6px 12px; }
 }
 @media (max-width: 700px) {
   .watchbox { margin: 0 -20px; }
-  .viewbar { padding: 0 20px; gap: 8px; }
+  .viewbar { padding: 0 20px; gap: 8px; --pad: 20px; }
   .modes button { padding: 6px 10px; }
   #expand { padding: 8px 12px; }
+  #share { padding: 8px 12px; }
+}
+@media (max-width: 430px) {
+  /* The row is full: Share is its icon alone. */
+  #share span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 }
 
 /* a row of buttons that wrap to equal widths on a phone */
@@ -414,3 +429,20 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .match .thumb .badge.short { position: absolute; z-index: 1; top: 6px; left: 6px; padding: 3px; box-shadow: 0 0 0 1px var(--text); }
 .match .thumb .badge.short .mic { width: 15px; height: 15px; }
 .finished-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+/* How rich a match is (format.ts RICHNESS): a stone and its tier, white on black; the lode's stone in the accent. */
+.badge.rich { display: inline-flex; align-items: center; gap: 5px; padding: 1px 7px 1px 6px; background: var(--text); color: #fff; font: 600 12px/1.5 var(--mono); text-transform: uppercase; letter-spacing: 0.02em; vertical-align: 0.1em; white-space: nowrap; cursor: default; }
+.badge.rich .stone { width: 10px; height: 10px; flex: none; fill: #fff; }
+.badge.rich.lode .stone { fill: var(--accent); }
+.badge.rich.seam .stone { fill: #a39a91; }
+.kicker .badge.rich { vertical-align: baseline; }
+/* The matches list's sort and filter: groups of links, the one shown filled. */
+.sift { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 28px; padding: 4px 0 14px; border-bottom: 1px solid var(--edge); }
+.sift .seg { display: flex; align-items: center; gap: 8px; }
+.sift .label { font: 600 12px/1.5 var(--mono); text-transform: uppercase; color: var(--dim); }
+.sift .group { display: flex; }
+.sift a { display: inline-flex; align-items: center; min-height: 40px; padding: 6px 14px; border: 1px solid var(--text); background: var(--well); color: var(--text); text-decoration: none; font-weight: 500; }
+.sift .group a + a { margin-left: -1px; }
+.sift a:hover { background: var(--card); color: var(--text); }
+.sift .group a[aria-current="true"] { background: var(--text); color: #fff; font-weight: 600; }
+.sift a.toggle[aria-current="true"] { background: var(--accent); font-weight: 600; }
+@media (max-width: 560px) { .sift { gap: 10px 16px; } .sift a { padding: 6px 11px; } }

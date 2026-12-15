@@ -29,6 +29,8 @@ export const slotRendererName = (slot: number): string => `render-slot:${slot}`;
 export const posterKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.jpg`;
 /** Beside the poster: the whole map at the match's first tick, which the front page shows while the match loads. */
 export const overviewKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.overview.jpg');
+/** The share card (the poster with the result over it, src/commentary/share-card.ts) beside its poster. */
+export const cardKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.card.jpg');
 export const posterStamp = (key: string): string => /\/(\d+)\.jpg$/.exec(key)?.[1] ?? '0';
 /** The overview made before a match's first tick, alone: stamped as the poster is. */
 export const openingKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.opening.jpg`;
@@ -231,7 +233,7 @@ export class Studio extends DurableObject<Env> {
     const r = this.renderer(id);
     try {
       await r.boot();
-      const still = async (view: 'poster' | 'overview'): Promise<ArrayBuffer> => {
+      const still = async (view: 'poster' | 'overview' | 'card'): Promise<ArrayBuffer> => {
         const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id, view }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
         if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
         return res.arrayBuffer();
@@ -245,7 +247,12 @@ export class Studio extends DurableObject<Env> {
         await this.env.REPLAYS.put(overviewKeyOf(key), await still('overview'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
         overview = overviewKeyOf(key);
       } catch (e) { console.error(`studio ${id}: no overview: ${(e as Error).message}`); }
+      // So is the share card: without it link previews show the poster alone.
+      try {
+        await this.env.REPLAYS.put(cardKeyOf(key), await still('card'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      } catch (e) { console.error(`studio ${id}: no share card: ${(e as Error).message}`); }
       await this.env.DB.prepare('UPDATE matches SET poster_key = ?, overview_key = COALESCE(?, overview_key) WHERE id = ?').bind(key, overview, id).run();
+
     } catch (e) {
       console.error(`studio ${id}: the poster was not made: ${(e as Error).message}`);
     } finally {

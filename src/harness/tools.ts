@@ -448,7 +448,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'write_notes', description: `Replace your notes (at most ${HARNESS.notesChars} characters). Notes are shown to you in full at every wake-up and survive when old turns are dropped.`, schema: obj({ text: STR }, ['text']) },
+        def: { name: 'write_notes', description: `Replace your notes (at most ${HARNESS.notesChars} characters). Notes survive when old turns are dropped or compacted: a wake-up report shows them in full whenever your conversation may not hold them already.`, schema: obj({ text: STR }, ['text']) },
         run: (a) => {
           if (typeof a.text !== 'string') return err('text must be a string');
           this.lib.notes = a.text.slice(0, HARNESS.notesChars);

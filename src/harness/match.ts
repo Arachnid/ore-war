@@ -138,6 +138,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const usdCeiling = oneShot ? 0 : setup.matchUsd ?? HARNESS.matchUsd;
   const prices = setup.factions.map((f) => f.price ?? PRICES[f.model]);
   const counted = (i: number) => budgetTokens(usage[i]);
+  // What each side's last wake-up cost against the budget, shown in its next report.
+  const lastWake: ({ tick: number; tokens: number; calls: number } | undefined)[] = setup.factions.map(() => undefined);
   while (!match.finished()) {
     const tick = match.state.tick;
     // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
@@ -161,11 +163,14 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // otherwise say "program: none" (8 of 10 sides in the matches of 2026-12-14 installed it again, and one wrote
         // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
-        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget } } : {}),
-          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd) });
+        const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
+          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
         let record: WakeRecord;
+        const notesBefore = side.lib.notes;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
+        // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
+        if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
         return { side, obs, record, woken };
       }));
       started = true;
@@ -175,6 +180,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         schedules[fi].woke(tick, side.tools.wakePlan);
         if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); side.view.failed.push(tick); } // what it was shown is shown again next time
         else side.view.failed = [];
+        if (record.compacted) side.view.notesShown = undefined;
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,
@@ -188,6 +194,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
+        lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0 };
         writer.push(scrub(line));
       }
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });

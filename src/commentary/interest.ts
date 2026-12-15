@@ -3,13 +3,16 @@
 //
 // - Signals read from the replay alone, at no cost: how it ended, how often the lead changed hands, how close it
 //   was, how much fighting there was, tricks (flashing, captures, wrecks read), and whether both models played.
-// - A pitch from a cheap model: those signals and what each side's agent said at its wake-ups, a few thousand
-//   tokens; it answers a score and one line on why the match is worth a look.
+// - One call to a cheap model: those signals and what each side's agent said at its wake-ups, a few thousand
+//   tokens; it answers a score, and a tagline and short story of the match for its page when it has no commentary
+//   (Nick, 2026-12-15: one call for all three; the older spoiler-free "pitch" line is gone).
 //
-// The score and pitch are for choosing matches only. They are never shown to a commentator (its prompt, its form
-// guide and its tools read none of them), so they cannot bias what it finds.
+// None of it is ever shown to a commentator (its prompt, its form guide and its tools read none of it), so it cannot
+// bias what the commentator finds. A commentary's own tagline and story replace these on the pages.
 import type { Replay, WakeLine } from '../replay/format';
 import { placesOf } from '../replay/format';
+import { matchClock } from '../replay/bot-names';
+import { engineWords } from './spectator';
 
 export interface InterestSide {
   name: string; model: string;
@@ -19,6 +22,8 @@ export interface InterestSide {
   bots: number; lost: number;
   /** Its wake-ups, and of those the ones its model did not answer (skipped, or no model call made). */
   wakes: number; quiet: number;
+  /** Enemy bots it took over by flashing them, and when it first did (null: never). Left out of older scores. */
+  tookOver?: number; firstTakeover?: number | null;
 }
 export interface InterestSignals {
   ticks: number; tickCap: number;
@@ -35,6 +40,10 @@ export interface InterestSignals {
   /** The quietest side's share of wake-ups its model did not answer, 0 to 1. */
   absent: number;
   sides: InterestSide[];
+  /** When a side clearly took the lead (the first time, then each change), by tick; when each side's base was first
+   *  hit and when it fell (null: never). Left out of scores made before they were kept. */
+  leads?: { tick: number; side: number }[];
+  baseHit?: (number | null)[]; baseFell?: (number | null)[];
 }
 
 /** How often, in ticks, the standings are sampled for lead changes. */
@@ -68,11 +77,26 @@ export function interestSignals(r: Replay): InterestSignals {
   const baseStart = Array.from({ length: n }, () => 0);
   for (const u of first?.units ?? []) if (u[1] === 1) baseStart[u[2]] = u[5];
   let leader = -1, leadChanges = 0, deaths = 0, flashes = 0, captures = 0, conceded = false;
-  const lost = Array.from({ length: n }, () => 0);
+  const lost = Array.from({ length: n }, () => 0), tookOver = Array.from({ length: n }, () => 0);
+  const firstTakeover: (number | null)[] = Array.from({ length: n }, () => null);
+  const leads: { tick: number; side: number }[] = [];
+  const baseHit: (number | null)[] = Array.from({ length: n }, () => null), baseFell: (number | null)[] = Array.from({ length: n }, () => null);
   for (const t of r.ticks) {
+    const standing = Array.from({ length: n }, () => false);
+    for (const u of t.units) {
+      if (u[1] !== 1 || u[2] >= n) continue;
+      standing[u[2]] = true;
+      if (baseHit[u[2]] === null && u[5] < baseStart[u[2]]) baseHit[u[2]] = t.t;
+    }
+    for (let f = 0; f < n; f++) if (baseStart[f] > 0 && !standing[f] && baseFell[f] === null) { baseFell[f] = t.t; baseHit[f] ??= t.t; }
     for (const e of t.ev) {
       if (e.type === 'died') { deaths++; if (e.faction !== undefined && e.faction < n) lost[e.faction]++; }
-      else if (e.type === 'flashed') flashes++;
+      else if (e.type === 'flashed') {
+        flashes++;
+        // A bot of another side's, now this one's: a takeover (a side reflashing its own bots is not one).
+        const by = e.faction, from = (e as { from?: number }).from;
+        if (by !== undefined && by < n && from !== undefined && from !== by) { tookOver[by]++; firstTakeover[by] ??= t.t; }
+      }
       else if (e.type === 'captured' || e.type === 'seized') captures++;
       else if (e.type === 'conceded') conceded = true;
     }
@@ -80,6 +104,7 @@ export function interestSignals(r: Replay): InterestSignals {
     const s = strengths(t.units, n, baseStart), [a, b] = top2(s);
     if (s[a] - s[b] < LEAD_MARGIN) continue;
     if (leader >= 0 && a !== leader) leadChanges++;
+    if (a !== leader) leads.push({ tick: t.t, side: a });
     leader = a;
   }
   const end = last ? strengths(last.units, n, baseStart) : Array.from({ length: n }, () => 0);
@@ -95,6 +120,7 @@ export function interestSignals(r: Replay): InterestSignals {
       base: base && baseStart[i] > 0 ? Math.round((base[5] / baseStart[i]) * 100) / 100 : 0,
       bots: last ? last.units.filter((u) => u[1] === 0 && u[2] === i).length : 0, lost: lost[i],
       wakes: wakes.length, quiet: wakes.filter((w) => !answered(w)).length,
+      tookOver: tookOver[i], firstTakeover: firstTakeover[i],
     };
   });
   // Scripted sides have no model to be quiet.
@@ -104,7 +130,7 @@ export function interestSignals(r: Replay): InterestSignals {
     margin: n < 2 ? 0 : Math.round(Math.min(1, Math.max(0, end[a] - end[b])) * 100) / 100,
     deaths, flashes, captures, studied: r.wakes.reduce((k, w) => k + (w.studied?.length ?? 0), 0),
     absent: played.length ? Math.max(...played.map((s) => s.quiet / s.wakes)) : 0,
-    sides,
+    sides, leads, baseHit, baseFell,
   };
 }
 
@@ -133,55 +159,85 @@ function said(w: WakeLine, max: number): string {
   return '';
 }
 
-/** What the pitch model reads, in plain text: the facts, then each side's words at up to `perSide` wake-ups, spread
- *  over the match. About 2-6K tokens. */
-export function pitchInput(r: Replay, s: InterestSignals, perSide = 30, chars = 260): string {
+/** What the model reads, in plain text: the facts, when the big things happened, then each side's words at up to
+ *  `perSide` wake-ups, spread over the match. Times are match time (m:ss), never ticks, so the tagline and story it
+ *  writes for spectators have no ticks to repeat. About 2-6K tokens. */
+export function interestInput(r: Replay, s: InterestSignals, perSide = 30, chars = 260, names?: readonly string[]): string {
   const places = r.end ? placesOf(r.end) : null;
+  // What the site calls each side (src/model-name.ts sideNames, from the players' labels), so the tagline and story
+  // say "Claude Haiku 5.5" as the pages do and not the faction's own name; the faction's name when none is given.
+  const name = (f: number) => names?.[f] || s.sides[f]?.name || `side ${f + 1}`;
+  const story = [
+    ...(s.leads ?? []).map((l, i) => ({ tick: l.tick, text: `${name(l.side)} ${i === 0 ? 'took' : 'took over'} the lead` })),
+    ...(s.baseHit ?? []).flatMap((t, f) => (t === null || t === s.baseFell?.[f] ? [] : [{ tick: t, text: `${name(f)}'s base first took damage` }])),
+    ...(s.baseFell ?? []).flatMap((t, f) => (t === null ? [] : [{ tick: t, text: `${name(f)}'s base was destroyed` }])),
+    ...s.sides.flatMap((x, f) => (x.firstTakeover == null ? [] : [{ tick: x.firstTakeover, text: `${name(f)} first took over an enemy bot by flashing it` }])),
+  ].sort((a, b) => a.tick - b.tick);
   const lines = [
-    `Match: ${s.sides.map((x) => `${x.name} (${x.model})`).join(' v ')}, map ${r.header.map.name ?? 'unknown'}.`,
-    `It ran ${s.ticks} of ${s.tickCap} ticks (10 ticks a second) and ended: ${s.ending}${places ? `; places ${s.sides.map((x, i) => `${x.name} ${places[i] + 1}`).join(', ')}` : ''}.`,
+    `Match: ${s.sides.map((x, i) => `${name(i)} (${x.model})`).join(' v ')}, map ${r.header.map.name ?? 'unknown'}.`,
+    `It ran ${matchClock(s.ticks)} of at most ${matchClock(s.tickCap)} (match time) and ended: ${s.ending}${places ? `; places ${s.sides.map((_, i) => `${name(i)} ${places[i] + 1}`).join(', ')}` : ''}.`,
     `Lead changes ${s.leadChanges}; final margin ${s.margin} (0 level, 1 total); bots died ${s.deaths}; bots flashed ${s.flashes}; captured or seized ${s.captures}; enemy wrecks read ${s.studied}.`,
-    ...s.sides.map((x) => `${x.name}: base ${Math.round(x.base * 100)}% at the end, ${x.bots} bots left, ${x.lost} lost; ${x.wakes} wake-ups, ${x.quiet} with no answer from its model.`),
+    ...s.sides.map((x, i) => `${name(i)}: base ${Math.round(x.base * 100)}% at the end, ${x.bots} bots left, ${x.lost} lost${x.tookOver ? `, ${x.tookOver} enemy ${x.tookOver === 1 ? 'bot' : 'bots'} taken over by flashing` : ''}; ${x.wakes} wake-ups, ${x.quiet} with no answer from its model.`),
   ];
+  if (story.length) lines.push('', 'When:', ...story.map((e) => `${matchClock(e.tick)}: ${e.text}`));
   for (let f = 0; f < s.sides.length; f++) {
     const wakes = r.wakes.filter((w) => w.faction === f && said(w, 1));
     const step = Math.max(1, wakes.length / perSide);
     const picked: WakeLine[] = [];
     for (let i = 0; i < wakes.length && picked.length < perSide; i += step) picked.push(wakes[Math.floor(i)]);
-    lines.push('', `What ${s.sides[f].name}'s agent said at its wake-ups:`, ...(picked.length ? picked.map((w) => `t${w.tick}: ${said(w, chars)}`) : ['(nothing)']));
+    lines.push('', `What ${name(f)}'s agent said at its wake-ups:`, ...(picked.length ? picked.map((w) => `${matchClock(w.tick)}: ${said(w, chars)}`) : ['(nothing)']));
   }
   return lines.join('\n');
 }
 
-export const PITCH_SYSTEM = `You help pick which finished matches of Ore Wars are worth a full commentary. In Ore Wars, AI models write the programs of robot armies that mine, fight and signal by radio on a shared map, and are woken every so often to change them. A commentary costs a few dollars, so only the most watchable matches get one.
+export const INTEREST_SYSTEM = `You help pick which finished matches of Ore Wars are worth a full commentary, and write a few words on each for the site. In Ore Wars, AI models write the programs of robot armies that mine, fight and signal by radio on a shared map, and are woken every so often to change them. A commentary costs a few dollars, so only the most watchable matches get one.
 
-You get a finished match's facts and what each side's agent said as it played. Judge how much a viewer would enjoy watching it: swings and comebacks, clever or surprising play (taking over enemy bots, forging radio, reading wrecks), a decisive or tense ending, both sides really playing. A long stand-off, a one-sided rout from the start, or a side that never played score low.
+You get a finished match's facts and what each side's agent said as it played. First judge how much a viewer would enjoy watching it, as a score from 0 to 100: swings and comebacks, clever or surprising play (taking over enemy bots, forging radio, reading wrecks), a decisive or tense ending, both sides really playing. A long stand-off, a one-sided rout from the start, or a side that never played score low.
 
-Answer with JSON only, no other text: {"score": <0-100>, "pitch": "<one line, at most 90 characters, that makes someone want to watch it, in plain words, without naming the winner>"}`;
+Then write for people browsing the site, who read it on the match's page when it has no commentary:
+- a tagline: at most 8 words, a headline on what decided the match, with no times or numbers, like "Every enemy raider boarded and turned" or "A captured wreck hands over the radio key";
+- a story: one paragraph of 50 to 110 words on how the match went and how it was won, in the past tense, from start to end. Lead with what decided it, above all any trick such as taking over enemy bots, forged radio or a captured wreck.
+Use only the facts and words given here; never invent an event, a number or a reason that they do not show. Call the sides by their names. Say when things happened in match time ("at 3:12") or in plain words, never in ticks, and never use unit ids. Leave out the bookkeeping: no margins, lead-change counts, or counts of wake-ups.
 
-/** The model's answer: its score (0-100, whole) and pitch line, or null when it gave neither. */
-export function readPitch(text: string): { score: number; pitch: string } | null {
+Answer with JSON only, no other text: {"score": <0-100>, "tagline": "<the headline>", "story": "<the paragraph>"}`;
+
+/** The model's answer: what the match was worth, and a tagline and story on what happened. */
+export interface InterestAnswer { score: number; tagline?: string; story?: string }
+
+/** One line of plain text from a model: spaces folded, quotes round it dropped, at most `max` characters. */
+const line = (v: unknown, max: number): string => (typeof v === 'string' ? [...v.trim().replace(/\s+/g, ' ').replace(/^["']|["']$/g, '')].slice(0, max).join('') : '');
+
+/** The model's answer, or null when it gave no score. The tagline and story are kept only when they read as
+ *  spectator words (no ticks, no unit ids: commentary/spectator.ts), the tagline at most 10 words; either may be
+ *  missing without losing the score. `ticks`: the match's length, to catch lengths of time it could not have had. */
+export function readInterest(text: string, ticks?: number): InterestAnswer | null {
   const found = /\{[\s\S]*\}/.exec(text);
   if (!found) return null;
   let json: unknown;
   try { json = JSON.parse(found[0]); } catch { return null; }
-  const o = json as { score?: unknown; pitch?: unknown };
-  if (typeof o.score !== 'number' || !Number.isFinite(o.score) || typeof o.pitch !== 'string' || !o.pitch.trim()) return null;
-  const pitch = o.pitch.trim().replace(/\s+/g, ' ').replace(/^["']|["']$/g, '');
-  return { score: Math.round(Math.min(100, Math.max(0, o.score))), pitch: [...pitch].slice(0, 120).join('') };
+  const o = json as { score?: unknown; tagline?: unknown; story?: unknown };
+  if (typeof o.score !== 'number' || !Number.isFinite(o.score)) return null;
+  const answer: InterestAnswer = { score: Math.round(Math.min(100, Math.max(0, o.score))) };
+  const plain = (t: string): boolean => !!t && engineWords(t, new Set(), ticks).length === 0;
+  const tagline = line(o.tagline, 80).replace(/[.]$/, ''), story = line(o.story, 1200);
+  if (plain(tagline) && tagline.split(' ').length <= 10) answer.tagline = tagline; // asked for 8; a little over still reads as a headline
+  if (plain(story) && story.split(' ').length >= 20) answer.story = story;
+  return answer;
 }
 
-/** A match's interest as stored: the final score, the pitch, and how it was reached. */
+/** A match's interest as stored: the final score, the tagline and story, and how it was reached. */
 export interface Interest {
-  score: number; pitch: string | null;
+  score: number;
+  /** A headline and a paragraph on what happened, for a match page that has no commentary of its own. */
+  tagline?: string; story?: string;
   signals: InterestSignals; signalScore: number;
-  /** The pitch model's own score and name, and what its call cost, when it answered. */
+  /** The model's own score and name, and what its call cost, when it answered. */
   modelScore?: number; model?: string; usd?: number | null;
 }
 
 /** The final score: the signals' and the model's, half each, or the signals' alone when the model gave none. */
-export function combine(signals: InterestSignals, answer: { score: number; pitch: string } | null, model?: string, usd?: number | null): Interest {
+export function combine(signals: InterestSignals, answer: InterestAnswer | null, model?: string, usd?: number | null): Interest {
   const own = signalScore(signals);
-  if (!answer) return { score: own, pitch: null, signals, signalScore: own };
-  return { score: Math.round((own + answer.score) / 2), pitch: answer.pitch, signals, signalScore: own, modelScore: answer.score, ...(model ? { model } : {}), ...(usd !== undefined ? { usd } : {}) };
+  if (!answer) return { score: own, signals, signalScore: own };
+  return { score: Math.round((own + answer.score) / 2), ...(answer.tagline ? { tagline: answer.tagline } : {}), ...(answer.story ? { story: answer.story } : {}), signals, signalScore: own, modelScore: answer.score, ...(model ? { model } : {}), ...(usd !== undefined ? { usd } : {}) };
 }

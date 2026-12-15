@@ -1073,6 +1073,34 @@ their own columns (`interest`, `pitch`, `interest_json`), and neither the form g
 commentator's runner includes them (cloud/test/interest.test.ts checks both). Model time per match (`spend[].ms`) now
 counts only the match's wake-ups, not setup or update turns or the debrief, so that matches compare (Nick).
 
+## The interest call writes a tagline and short story; the pitch is gone (2026-12-15)
+
+A match without a commentary had stats on its page but no story. Nick asked that the same Haiku call that scores a
+match also write its words, rather than a new call: a tagline in the commentator's format (at most 8 words; it may
+give the result away, as the list already says who beat whom) and one paragraph of 50-110 words on how the match went.
+He dropped the spoiler-free pitch line, which only the admin list showed and which the tagline now repeats; the
+admin list shows the tagline instead. They live in `auto_tagline` and `auto_story` (migration 0015); `pitch` is no
+longer written. The API gives them under `interest` with the model that wrote them.
+
+To keep the words true and in spectator terms, the model reads match time (m:ss) instead of ticks, plus a short
+timeline built from the replay (who took the lead when, when each base was first hit and fell), and is told to use
+only those facts. Answers with tick talk, unit ids or impossible lengths of time (`engineWords`, as the commentary
+checks) lose that field but keep the score. The pages use the commentary's tagline and story when there is one, else
+these: the match page's "How it happened" (signed with the model, no "Full analysis"), the matches list and the home
+results. A commentator still never sees any of it (the form guide test now plants a tagline and story too).
+
+## Wake-up reports show what the last wake-up cost; low-budget warnings inside a wake-up (2026-12-15)
+
+In the 16 overnight bracket matches every model was told "Xk of 1M left" at each wake-up and most quoted it, but
+five sides still ran out mid-match (Haiku, GLM twice, MiniMax M3.1 Flash twice, once at tick 1508 of 3338). Spend is
+lumpy: a median wake-up cost 4k to 25k, while wake-ups with 10 to 25 model calls over a 50k to 130k context cost
+100k to 300k each and were 45% to 86% of each model's spend. The prompt's advice to sleep longer is the weaker lever.
+Nick agreed to two changes. The budget line now gives the last wake-up's cost, its model calls and how many more like
+it are left, and says RUNNING LOW under 25% (`budgetText` in src/harness/observe.ts). During a wake-up, the first
+`orewar` answer after the budget falls under 25% and again under 10% ends with a warning (`OutsideAgent.wake` watches
+the harness's `onSpent` and sets the door's footer; a threshold already passed at the report is not repeated).
+Release 13 tells players.
+
 ## Voxel overview before each match (2026-12-15)
 
 Nick: matches in progress still showed the flat 2D map; render a voxel overview before each match and use it wherever

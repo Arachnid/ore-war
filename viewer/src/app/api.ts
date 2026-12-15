@@ -47,11 +47,13 @@ async function json<T>(doFetch: Fetch, url: string, init?: RequestInit): Promise
 const theFetch: Fetch = (input, init) => fetch(input, init);
 
 /** `tests`: also the matches a scripted faction played (tests, mostly); the public pages leave them out. */
-export async function listMatches(cursor?: string | null, doFetch: Fetch = theFetch, tests = false, only: { commentary?: boolean; limit?: number } = {}): Promise<GalleryPage> {
+export async function listMatches(cursor?: string | null, doFetch: Fetch = theFetch, tests = false, only: { commentary?: boolean; limit?: number; richest?: boolean; minInterest?: number } = {}): Promise<GalleryPage> {
   const query = new URLSearchParams();
   if (cursor) query.set('cursor', cursor);
   if (!tests) query.set('scripted', 'no');
   if (only.commentary) query.set('commentary', 'yes');
+  if (only.richest) query.set('sort', 'interest');
+  if (only.minInterest) query.set('min', String(only.minInterest));
   if (only.limit) query.set('limit', String(only.limit));
   const list = await json<GalleryPage>(doFetch, `${API}/matches?${query.toString()}`, { headers: { accept: 'application/json' } });
   if (!list || !Array.isArray(list.matches)) throw new ApiError('The server sent an answer this page could not read.', 200);

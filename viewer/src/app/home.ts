@@ -47,7 +47,8 @@ function resultRow(m: MatchInfo): HTMLElement {
   // The winners in bold: split the sentence at "beat" rather than build markup from names.
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
-  if (m.commentary?.tagline) line.append(h('span', { class: 'sub tagline' }, String(m.commentary.tagline)));
+  const tagline = m.commentary?.tagline || m.interest?.tagline; // the commentary's words, else the scorer's
+  if (tagline) line.append(h('span', { class: 'sub tagline' }, String(tagline)));
   const detail = h('span', { class: 'sub' }, resultDetail(m));
   if (hasCommentary(m)) detail.prepend(commentaryBadge(), ' ');
   line.append(detail);

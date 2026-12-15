@@ -7,12 +7,15 @@ import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
 import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, type NotesFile, type RatingChange } from './api';
 import { subtitlesPath } from '../../../src/server/api';
-import { $, commentaryBadge, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
 import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
+import { shareButton } from './share';
 
 let viewer: WatchBox | null = null;
+/** The match as last shown, for the Share button. */
+let shown: MatchInfo | null = null;
 /** How a live match stands, as the viewer last told it; null for a finished one, or before the viewer has said. */
 let score: LiveScore | null = null;
 
@@ -64,6 +67,22 @@ function showNotes(id: string, file: NotesFile): void {
   $('story').hidden = false;
 }
 
+/** A match with no commentary: the short tagline and story the interest call wrote when it was scored
+ *  (src/commentary/interest.ts), with no moment-by-moment notes. Nothing when it has neither. */
+function showShortStory(m: MatchInfo): void {
+  const i = m.interest, words = String(i?.tagline ?? '').trim(), story = String(i?.story ?? '').trim();
+  if (!i || (!words && !story)) return;
+  const tagline = $('tagline');
+  tagline.textContent = words;
+  tagline.hidden = !words;
+  $('summary').replaceChildren(...storyParagraphs(story).map((p) => h('p', {}, p)));
+  $('analysis').hidden = true;
+  const author = $('story-author');
+  author.textContent = i.author ? `Written by ${modelLabel(i.author)} from the match record.` : 'Written from the match record.';
+  author.hidden = false;
+  $('story').hidden = false;
+}
+
 const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'failed';
 
 /** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
@@ -76,6 +95,9 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   kicker.textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   // A match with a commentary (or a live one that will have one) says so first.
   if (hasCommentary(m) || (live && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
+  // How rich it is, when it reaches a tier, first of all.
+  const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
+  if (rich) kicker.prepend(rich, ' ');
   $('headline').textContent = headline;
   const places = placeLabels(m.factions.map((f) => f.place));
   $('sides').replaceChildren(...m.factions.map((_, i) => sideRow(m, i, places, changes, live)));
@@ -84,6 +106,11 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
 function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const id = String(m.id);
   head(m, changes);
+  if (!shown) $('expand').before(shareButton(() => ({
+    url: `${location.origin}${ROUTES.report(id)}`, title: $('headline').textContent ?? '', tagline: $('tagline').textContent || undefined,
+    video: shown?.commentary?.videoUrl ? `${location.origin}${shown.commentary.videoUrl}` : null,
+  })));
+  shown = m;
   const replay = $<HTMLAnchorElement>('replay');
   // The viewer, small at the top: a finished match from its replay, one being played as it runs. A failed match
   // with no replay has nothing to show.
@@ -156,7 +183,8 @@ async function fill(id: string, m: MatchInfo): Promise<void> {
   if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
   // What each side's agent made: from the same replay, and the commits its repository lists.
   if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
-  if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
+  if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => showShortStory(m));
+  else showShortStory(m);
 }
 
 async function load(): Promise<void> {

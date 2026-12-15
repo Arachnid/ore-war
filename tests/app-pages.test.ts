@@ -491,12 +491,25 @@ describe('a match report', () => {
     expect(await page.locator('#notes .tick').nth(1).getAttribute('href')).toBe(`/m/${id}?t=1600`);
     expect(await page.locator('#notes li').nth(1).innerText()).toContain('Blue runs out of <b>ore</b>.'); // a model's words stay text
     expect(await page.locator('#notes b').count()).toBe(3);
+    // Share: the link, posts to other sites, the embed code and the video, in a panel by Full screen.
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
+    await page.locator('#share').click();
+    expect(await page.locator('#share-panel input').inputValue()).toBe(`${api.url}/m/${id}`);
+    expect(await page.locator('#share-panel .to a').allInnerTexts()).toEqual(['X', 'Bluesky', 'Reddit']);
+    expect(await page.locator('#share-panel a[download]').getAttribute('href')).toBe(`${api.url}/api/matches/${id}/video?download=1`);
+    await page.screenshot({ path: join(root, 'out/app-match-share.png') });
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-mobile.png'), fullPage: true });
+    // On a phone without a share sheet the panel still fits the screen.
+    await page.locator('#share').click();
+    const box = (await page.locator('#share-panel').boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true);
   });
 
   it('shows the box score and the bases\' hit points from the replay', async () => {
@@ -606,6 +619,22 @@ describe('a match report', () => {
     await page.waitForSelector('#agents-sides .agent');
     expect(await page.locator('#agents-sides .agent').first().locator('h4').count()).toBe(0);
     expect(await page.locator('#agents-sides .agent').first().locator('.fleet .bot').count()).toBeGreaterThan(0);
+  });
+
+  it('tells a match with no commentary in the words written when it was scored', async () => {
+    const story = 'Both sides raced for the middle. Sonnet held it for most of the match, then GPT X took it back at 9:10 and the two finished level.';
+    api.matches.find((m) => m.id === fakeId(106))!.interest = { score: 64, tagline: 'The middle changes hands late', story, author: 'anthropic/claude-haiku-5.5' };
+    await page.goto(`${api.url}/m/${fakeId(106)}`);
+    await page.waitForSelector('#story:not([hidden])');
+    expect(await page.locator('#tagline').innerText()).toBe('The middle changes hands late');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual([story]);
+    expect(await page.locator('#analysis').isHidden()).toBe(true);
+    expect(await page.locator('#story-author').innerText()).toBe('Written by Claude Haiku 5.5 from the match record.');
+    // Its richness leads the line above the title.
+    expect(await page.locator('#kicker .badge.rich').innerText()).toBe('RICH VEIN');
+    // The list shows the same few words where a commentary's tagline would go.
+    await page.goto(`${api.url}/matches`);
+    expect(await page.locator(`.match[data-id="${fakeId(106)}"] .tagline`).innerText()).toBe('The middle changes hands late');
   });
 
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
@@ -1153,17 +1182,54 @@ describe('gallery', () => {
     expect(await page.locator('#running .meta .badge.commentary').count()).toBe(1);
     await page.screenshot({ path: join(root, 'out/app-gallery-cut.png'), fullPage: true });
     // A link keeps the list to the matches with a commentary, the tests choice kept.
-    expect(await page.locator('#only-commentary').innerText()).toBe('Only with commentary');
+    expect(await page.locator('#only-commentary').innerText()).toBe('With commentary');
+    expect(await page.locator('#only-commentary').getAttribute('aria-current')).toBeNull();
     await page.locator('#only-commentary').click();
     await page.waitForURL(`${api.url}/matches?tests&commentary`);
     await expect.poll(() => rowsOf('#matches').count()).toBe(1);
     expect(await rowsOf('#matches').first().getAttribute('data-id')).toBe(id);
     expect(await page.locator('#only-commentary').getAttribute('href')).toBe('/matches?tests');
+    expect(await page.locator('#only-commentary').getAttribute('aria-current')).toBe('true');
     expect(await page.locator('#tests').getAttribute('href')).toBe('/matches?commentary');
-    // None yet: it says so.
+    // None yet: it says so, with a way back to everything.
     api.matches[0].commentary = null;
     await page.goto(`${api.url}/matches?commentary`);
-    await expect.poll(() => page.locator('#state').innerText()).toBe('No finished match has a commentary yet.');
+    await expect.poll(() => page.locator('#state').innerText()).toBe('No finished match fits these choices. Show all matches');
+    expect(await page.locator('#state a').getAttribute('href')).toBe('/matches');
+  });
+
+  it('marks how rich each match is, and sorts and keeps to the richest', async () => {
+    api.pageSize = 24;
+    const score = (n: number, s: number) => { api.matches.find((m) => m.id === fakeId(n))!.interest = { score: s, tagline: null, story: null, author: null }; };
+    score(107, 90); score(106, 60); score(105, 45); score(103, 20); // 101 and 102 not yet scored
+    // With the tests shown, so the scripted sides' matches are listed too.
+    await page.goto(`${api.url}/matches?tests`);
+    await page.waitForSelector('#matches .match');
+    const badge = (n: number) => page.locator(`.match[data-id="${fakeId(n)}"] .badge.rich`);
+    expect(await badge(107).innerText()).toBe('MOTHER LODE');
+    expect(await badge(107).getAttribute('title')).toBe('Interest 90 of 100');
+    expect(await badge(106).innerText()).toBe('RICH VEIN');
+    expect(await badge(105).innerText()).toBe('GOOD SEAM');
+    expect(await badge(103).count()).toBe(0); // below every tier: no badge, and no number anywhere
+    expect(await page.locator('#sort a').allInnerTexts()).toEqual(['Newest', 'Richest']);
+    expect(await page.locator('#least a').allInnerTexts()).toEqual(['Any', 'Seam', 'Vein', 'Lode']);
+    expect(await page.locator('#sort a[aria-current="true"]').innerText()).toBe('Newest');
+    expect(await page.locator('#least a[aria-current="true"]').innerText()).toBe('Any');
+    await page.screenshot({ path: join(root, 'out/app-gallery-rich.png'), fullPage: true });
+    // Richest first, then at least a vein: each a link that keeps the other choices.
+    await page.locator('#sort a', { hasText: 'Richest' }).click();
+    await page.waitForURL(`${api.url}/matches?sort=richest&tests`);
+    await expect.poll(() => rowsOf('#matches').first().getAttribute('data-id')).toBe(fakeId(107));
+    expect((await rowsOf('#matches').evaluateAll((rows) => rows.map((r) => r.getAttribute('data-id')))).slice(0, 4)).toEqual([107, 106, 105, 103].map(fakeId));
+    await page.locator('#least a', { hasText: 'Vein' }).click();
+    await page.waitForURL(`${api.url}/matches?sort=richest&atleast=vein&tests`);
+    await expect.poll(() => rowsOf('#matches').count()).toBe(2);
+    expect(await page.locator('#running-section').isHidden()).toBe(true); // nothing live is scored yet
+    expect(await page.locator('#only-commentary').getAttribute('href')).toBe('/matches?sort=richest&atleast=vein&tests&commentary');
+    expect(await page.locator('#sort a', { hasText: 'Newest' }).getAttribute('href')).toBe('/matches?atleast=vein&tests');
+    await page.setViewportSize({ width: 390, height: 800 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    await page.screenshot({ path: join(root, 'out/app-gallery-rich-phone.png'), fullPage: true });
   });
 
   it('shows each match\'s poster beside it, and on the home page\'s results, once it has one; before, its voxel overview', async () => {

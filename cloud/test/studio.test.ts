@@ -165,7 +165,10 @@ describe('the studio', () => {
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), [...new Uint8Array(await whole.arrayBuffer())]]).toEqual([200, 'video/mp4', 'bytes', bytes]);
     const part = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video?download=1`, { headers: { range: 'bytes=10-19' } }));
     expect([part.status, part.headers.get('content-range'), part.headers.get('content-disposition'), [...new Uint8Array(await part.arrayBuffer())]])
-      .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-war-${id}.mp4"`, bytes.slice(10, 20)]);
+      .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-wars-${id}.mp4"`, bytes.slice(10, 20)]);
+    // Link-preview fetchers may ask with HEAD first: the size and type, no body.
+    const head = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video`, { method: 'HEAD' }));
+    expect([head.status, head.headers.get('content-type'), head.headers.get('content-length'), (await head.arrayBuffer()).byteLength]).toEqual([200, 'video/mp4', '1000', 0]);
     // Its words as SRT, made from the cut as the renderer makes them.
     const subs = await get(`/api/matches/${id}/subtitles`);
     expect([subs.status, subs.headers.get('content-type'), await subs.text()]).toEqual([200, 'application/x-subrip; charset=utf-8', srt({ ...FILE, shots: [FILE.shots[1]] })]);
@@ -194,14 +197,20 @@ describe('the studio', () => {
     expect((await get(`/api/matches/${id}/poster`)).status).toBe(404);
     await studio(id).poster(id);
     await runDurableObjectAlarm(studio(id));
-    // The poster, then in the same boot the overview the front page shows while the match loads.
-    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 1, asked: [`POST /poster {"match":"${id}","view":"poster"}`, `POST /poster {"match":"${id}","view":"overview"}`] });
+    // The poster, then in the same boot the overview the front page shows while the match loads, and the share card.
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 1, asked: [`POST /poster {"match":"${id}","view":"poster"}`, `POST /poster {"match":"${id}","view":"overview"}`, `POST /poster {"match":"${id}","view":"card"}`] });
     const url = (await info(id)).posterUrl as string;
     expect(url).toMatch(new RegExp(`^/api/matches/${id}/poster\\?v=\\d+$`));
     const pic = await get(url);
     expect([pic.status, pic.headers.get('content-type'), [...new Uint8Array(await pic.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
     const overview = await get(`${url}&view=overview`);
     expect([overview.status, overview.headers.get('content-type'), [...new Uint8Array(await overview.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
+    const card = await get(`${url}&view=card`);
+    expect([card.status, card.headers.get('content-type')]).toEqual([200, 'image/jpeg']);
+    // A match from before share cards: the poster stands in for its card.
+    const stamp = /v=(\d+)/.exec(url)![1];
+    await E.REPLAYS.delete(`poster/${id}/${stamp}.card.jpg`);
+    expect([...new Uint8Array(await (await get(`${url}&view=card`)).arrayBuffer())]).toEqual([0xff, 0xd8, 0xff, 0xd9]);
     // A render service that will not make one leaves the match as it was.
     await renderer(id).posterIs(null);
     expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(202);

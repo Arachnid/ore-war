@@ -119,6 +119,16 @@ describe('viewer, frame', () => {
     await bare.close();
   }, 120_000);
 
+  it('small on its own (as embedded on another site): names the site, and a press opens the match page', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&frame=small');
+    await ready(page.mainFrame());
+    expect(await page.locator('#small-chip').innerText()).toBe('ORE WARS · HIGHLIGHTS');
+    await page.locator('#small-hit').click();
+    await expect.poll(() => new URL(page.url()).search, SLOW).toBe(''); // the page itself: here /index.html, on the site /m/<id>
+    expect(new URL(page.url()).pathname).toBe('/index.html');
+    await page.close();
+  }, 120_000);
+
   it('in a page\'s frame: small, asks to be opened, is opened, sent to a moment and shrunk', async () => {
     const page = await open('/host.html');
     const frame = page.frame({ url: /index\.html/ })!;

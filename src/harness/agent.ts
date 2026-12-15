@@ -13,9 +13,14 @@ export interface WakeRecord {
   tokens: { input: number; output: number };
   /** Tokens of every model call this wake-up made. Absent for agents that call no model. */
   usage?: Usage;
+  /** The agent's harness compacted its conversation this wake-up: what earlier reports said may be gone from it. */
+  compacted?: boolean;
 }
 export interface Agent {
   readonly model: string;
+  /** Its conversation keeps every report it was given (until its harness compacts it), so a report need not repeat
+   *  what an earlier one showed in full: its notes. */
+  readonly keepsContext?: boolean;
   wake(obs: Observation, tools: ToolExecutor): Promise<WakeRecord>;
 }
 /** What a turn is called in the notices the model is shown, and what it is told about its context. */

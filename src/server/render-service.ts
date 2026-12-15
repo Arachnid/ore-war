@@ -11,6 +11,7 @@
 //                                                 view 'overview': the whole map at the first tick instead,
 //                                                 also while the match is being played (from the replay so far:
 //                                                 before its first tick, the opening made from its header);
+//                                                 view 'card': the poster with the result over it (share-card.ts);
 //                                                 409 while a video is being made
 //
 // Nothing here runs model-written text: the cut is checked as `arena render` checks it, and clip names must be
@@ -18,7 +19,8 @@
 import { createReadStream, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { gunzipSync } from 'node:zlib';
 import { replayDigest } from '../commentary/digest';
 import { openingReplay } from '../commentary/overview';
@@ -28,6 +30,7 @@ import { render, type RenderOptions, type RenderResult } from '../commentary/ren
 import { parseReplay } from '../replay/reader';
 import type { ShotsFile } from '../commentary/shots';
 import { replayPath, type MatchInfo } from './api';
+import { cardAssets, cardHtml, cardSides, drawCard } from '../commentary/share-card';
 
 export interface RenderJob { state: 'idle' | 'rendering' | 'done' | 'failed'; match?: string; ms: number; total: number; error?: string; video?: string; bytes?: number }
 export interface RenderServiceOptions {
@@ -41,6 +44,28 @@ export interface RenderServiceOptions {
   record?: (o: RenderOptions, log: (line: string) => void) => Promise<RenderResult>;
   /** For tests: what takes a still of a one-shot cut of a replay (default the viewer in Chromium, preview.ts). */
   still?: (replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => Promise<Uint8Array>;
+  /** For tests: what draws a share card's page (default Chromium, share-card.ts). */
+  card?: (html: string) => Promise<Uint8Array>;
+  /** Where the card's logo and fonts are: the repository, or the image built from it. */
+  root?: string;
+}
+
+/** The share card's foot: the site and what the match was. */
+export function cardFoot(info: Pick<MatchInfo, 'ticks' | 'rated'>): string {
+  const minutes = Math.max(1, Math.round(Number(info.ticks) / 10 / 60));
+  return ['orewars.ai', `a ${minutes}-minute match`, info.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+}
+
+/** A match's share card: its poster with the result over it, in the players' labels. */
+export async function makeCard(site: string, id: string, poster: Uint8Array, draw: (html: string) => Promise<Uint8Array>, root: string, get: typeof fetch = fetch): Promise<Uint8Array> {
+  const info = await (await okFrom(get, `${site}/api/matches/${id}`)).json() as MatchInfo;
+  // Labels are a nicety: without them a model is named by its tidied id.
+  let labels = new Map<string, string>();
+  try {
+    const players = (await (await okFrom(get, `${site}/api/players`)).json() as { players: { model: string; label: string }[] }).players;
+    labels = new Map(players.map((p) => [p.model, p.label]));
+  } catch { /* tidied ids */ }
+  return draw(cardHtml({ poster, sides: cardSides(info.factions, labels), foot: cardFoot(info) }, cardAssets(root)));
 }
 
 /** A JPEG of a cut's first shot, as the viewer draws it. */
@@ -115,6 +140,9 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
   const log = o.log ?? ((l: string) => console.log(l)), record = o.record ?? render;
   const still = o.still ?? ((replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => viewerStill(o.dist, replay, file, size));
   let job: RenderJob = { state: 'idle', ms: 0, total: 0 }, posing = false;
+  const card = o.card ?? ((html: string) => drawCard(html)), root = o.root ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  /** The last poster made, so that the card asked for next (the studio asks poster, overview, card) need not draw it again. */
+  let lastPoster: { id: string; jpeg: Uint8Array } | null = null;
 
   async function make(id: string, size: { width: number; height: number; fps: number }): Promise<void> {
     const dir = mkdtempSync(join(tmpdir(), 'render-'));
@@ -157,10 +185,18 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
             let body: { match?: unknown; view?: unknown };
             try { body = JSON.parse(raw); } catch { throw new Refused(400, 'the body must be JSON'); }
             if (typeof body.match !== 'string' || !ID.test(body.match)) throw new Refused(400, 'match: must be a match id');
-            if (body.view !== undefined && body.view !== 'poster' && body.view !== 'overview') throw new Refused(400, 'view: must be poster or overview');
-            const view: StillView = body.view ?? 'poster';
+            if (body.view !== undefined && body.view !== 'poster' && body.view !== 'overview' && body.view !== 'card') throw new Refused(400, 'view: must be poster, overview or card');
+            const view: StillView | 'card' = body.view ?? 'poster', id = body.match;
             posing = true;
-            const jpeg = await makePoster(o.site, body.match, still, o.fetcher, view).finally(() => { posing = false; });
+            const jpeg = await (async () => {
+              if (view !== 'card') {
+                const made = await makePoster(o.site, id, still, o.fetcher, view);
+                if (view === 'poster') lastPoster = { id, jpeg: made };
+                return made;
+              }
+              const poster = lastPoster?.id === id ? lastPoster.jpeg : await makePoster(o.site, id, still, o.fetcher, 'poster');
+              return makeCard(o.site, id, poster, card, root, o.fetcher);
+            })().finally(() => { posing = false; });
             log(`${view} ${body.match}: ${jpeg.length} bytes`);
             res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(jpeg.length) });
             res.end(jpeg);
