@@ -214,7 +214,10 @@ export const HARNESS = {
   attempts: 3,            // tries per model call before the wake-up is skipped
   retryDelayMs: 1000,
   timeoutMs: 300_000,
-  toolCallsPerWake: 12,
+  // Game commands per wake-up: a safety cap, not a ration. It was 12 from the built-in agent loop's days; with tokens and
+  // real time both budgeted per match, Nick (2026-12-15) chose a cap of 200 that only stops a shell loop that sends
+  // commands without spending tokens (in the traces, guessed arguments and refusals used up the 12 and lost wake-ups).
+  toolCallsPerWake: 200,
   outputTokensPerWake: 12_000,
   maxTokensPerCall: 6_000,
   contextTokens: 150_000, // per-match context limit

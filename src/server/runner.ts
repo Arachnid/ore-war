@@ -381,7 +381,7 @@ export class Runner {
     }
     // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
     const at = this.boxStart[i]?.commit ?? box.commit;
-    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
+    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(). Your match's own token and time budgets apply now, not this turn's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
     this.setupLines.push({ k: 'setup', faction: i, transcript, ...(version !== undefined ? { update: version } : {}), ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
