@@ -204,7 +204,10 @@ describe('home', () => {
     await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
     await page.waitForURL(`${api.url}/m/${id}`);
 
+    // A video plays there only for a match with no replay to play (the video is upright, for phones).
     api.matches[0].commentary = withCut(id, { videoUrl: `/api/matches/${id}/video.mp4` });
+    const replayUrl = api.matches[0].replayUrl;
+    api.matches[0].replayUrl = null as never;
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -219,6 +222,7 @@ describe('home', () => {
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
     expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+    api.matches[0].replayUrl = replayUrl;
 
     // A match with no overview shows its poster instead.
     await page.route(/view=overview/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -286,7 +290,7 @@ describe('a model', () => {
     api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
     await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.waitForSelector('#fleet .bot');
-    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
+    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(['miner', 'relay', 'raider', 'heavy']);
     expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
     expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
     expect(errors).toEqual([]);
@@ -303,7 +307,7 @@ describe('a model', () => {
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4, ms: 2 * 3_000_000, timed: 2 } };
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models/claude-opus-5-5');
     expect(await page.locator('#name').innerText()).toBe('Claude Opus 5 5');
     expect(await page.locator('#rating').innerText()).toBe('1104');
@@ -319,18 +323,17 @@ describe('a model', () => {
     expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
     expect(await page.locator('#graph circle').count()).toBe(4);
     expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated results, with its uncertainty');
-    expect(await page.locator('#history a').count()).toBe(4);
-    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series/${fakeId(700)}`);
-    expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
-    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
-    expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
-    // Its single matches too, which are not rated: each opens its report.
-    const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted COMMENTARY As red +20', 'Lost v Scripted As red +20']);
-    // The one with a commentary says so.
-    expect(await page.locator('#matches li').nth(1).locator('.badge.commentary').count()).toBe(1);
+    // Rated results and single matches in one list, newest first.
+    const rows = await page.locator('#matches a').evaluateAll((els) => els.map((e) => `${e.getAttribute('href')} ${(e as HTMLElement).innerText.replace(/\s+/g, ' ').trim().replace(/^\S+ \S+ /, '')}`));
+    expect(rows).toEqual([
+      `/m/${fakeId(107)} Won v Gemini 3.5 Flash As red +20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`,
+      `/m/${fakeId(106)} Drew v Scripted COMMENTARY As red +20`, `/m/${fakeId(105)} Lost v Scripted As red +20`,
+      `/m/${fakeId(102)} Lost v GPT X As red -20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`, `/m/${fakeId(100)} Lost v GPT X As red -20`,
+    ]);
+    // Only the one with a commentary says so.
+    expect(await page.locator('#matches li').nth(2).locator('.badge.commentary').count()).toBe(1);
     expect(await page.locator('#matches .badge').count()).toBe(1);
-    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#history-box').count()).toBe(0);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -340,7 +343,7 @@ describe('a model', () => {
   it('fits a phone, the graph scrolling in its own box', async () => {
     await page.setViewportSize({ width: 390, height: 800 });
     await page.goto(`${api.url}/models/claude-sonnet-5-5`);
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
   });
@@ -359,7 +362,6 @@ describe('a model', () => {
     // Two matches: the rating plainly, said to be unsettled; no ± and no graph of two dots.
     expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('2 matches: not settled yet');
     expect(await page.locator('#graph-box').isHidden()).toBe(true);
-    expect(await page.locator('#history-box').isHidden()).toBe(true);
     expect(await page.locator('#matches a').count()).toBe(2);
     expect(await page.locator('#matches a').first().innerText()).toContain('v Gemini 3.5 Flash');
     expect(errors).toEqual([]);
@@ -414,7 +416,7 @@ describe('a model', () => {
     await expect.poll(() => page.locator('#state [role="alert"]').innerText()).toBe('Could not load the model. the database is asleep');
     api.ratingsError = null;
     await page.locator('#state button').click();
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(await page.locator('#name').innerText()).toBe('Scripted');
   });
 });
@@ -422,7 +424,7 @@ describe('a model', () => {
 describe('a series', () => {
   it('opens from a model result and shows model and pair verdicts', async () => {
     await page.goto(`${api.url}/models/claude-opus-5-5`);
-    await page.locator('#history a').first().click();
+    await page.locator('#matches a[href^="/series/"]').first().click();
     await page.waitForSelector('#series:not([hidden])');
     expect(await page.locator('#headline').innerText()).toBe('claude-opus-5-5 v claude-sonnet-5-5 v gpt-x');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('2 maps · 32 games a pair');
@@ -475,6 +477,7 @@ describe('a match report', () => {
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
+    expect(await page.locator('#subtitles').getAttribute('href')).toBe(`/api/matches/${id}/subtitles?download=1`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
@@ -488,12 +491,25 @@ describe('a match report', () => {
     expect(await page.locator('#notes .tick').nth(1).getAttribute('href')).toBe(`/m/${id}?t=1600`);
     expect(await page.locator('#notes li').nth(1).innerText()).toContain('Blue runs out of <b>ore</b>.'); // a model's words stay text
     expect(await page.locator('#notes b').count()).toBe(3);
+    // Share: the link, posts to other sites, the embed code and the video, in a panel by Full screen.
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
+    await page.locator('#share').click();
+    expect(await page.locator('#share-panel input').inputValue()).toBe(`${api.url}/m/${id}`);
+    expect(await page.locator('#share-panel .to a').allInnerTexts()).toEqual(['X', 'Bluesky', 'Reddit']);
+    expect(await page.locator('#share-panel a[download]').getAttribute('href')).toBe(`${api.url}/api/matches/${id}/video?download=1`);
+    await page.screenshot({ path: join(root, 'out/app-match-share.png') });
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-mobile.png'), fullPage: true });
+    // On a phone without a share sheet the panel still fits the screen.
+    await page.locator('#share').click();
+    const box = (await page.locator('#share-panel').boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true);
   });
 
   it('shows the box score and the bases\' hit points from the replay', async () => {
@@ -575,7 +591,11 @@ describe('a match report', () => {
     expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
     expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
     expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/m/${id}/commit/0/${a}`); // what it changed
-    expect(await red.locator('.code a').getAttribute('href')).toBe(`/m/${id}/code/0/${b}`);
+    // Its code as it finished the match sits before the commits after it; its code after the debrief sits after them.
+    expect(await red.locator('.code a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual([`/m/${id}/code/0/${b}`, `/m/${id}/code/0/${after}`]);
+    expect((await red.locator('.code .note').allInnerTexts())).toEqual([`as it finished the match, at ${b.slice(0, 7)}`, `after the debrief, at ${after.slice(0, 7)}`]);
+    expect(await red.locator('.code, h4, ol.commits').evaluateAll((els) => els.map((e) => e.tagName === 'P' ? 'code' : e.tagName === 'H4' ? 'h4' : 'commits')))
+      .toEqual(['h4', 'commits', 'code', 'h4', 'commits', 'code']);
     // The house bot: no model, no repository.
     expect(await blue.locator('h3').innerText()).toBe('House bot');
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
@@ -601,6 +621,20 @@ describe('a match report', () => {
     expect(await page.locator('#agents-sides .agent').first().locator('.fleet .bot').count()).toBeGreaterThan(0);
   });
 
+  it('tells a match with no commentary in the words written when it was scored', async () => {
+    const story = 'Both sides raced for the middle. Sonnet held it for most of the match, then GPT X took it back at 9:10 and the two finished level.';
+    api.matches.find((m) => m.id === fakeId(106))!.interest = { score: 64, tagline: 'The middle changes hands late', story, author: 'anthropic/claude-haiku-5.5' };
+    await page.goto(`${api.url}/m/${fakeId(106)}`);
+    await page.waitForSelector('#story:not([hidden])');
+    expect(await page.locator('#tagline').innerText()).toBe('The middle changes hands late');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual([story]);
+    expect(await page.locator('#analysis').isHidden()).toBe(true);
+    expect(await page.locator('#story-author').innerText()).toBe('Written by Claude Haiku 5.5 from the match record.');
+    // The list shows the same few words where a commentary's tagline would go.
+    await page.goto(`${api.url}/matches`);
+    expect(await page.locator(`.match[data-id="${fakeId(106)}"] .tagline`).innerText()).toBe('The middle changes hands late');
+  });
+
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
     await page.goto(`${api.url}/m/${fakeId(106)}`);
     await page.waitForSelector('#sides li');
@@ -608,6 +642,7 @@ describe('a match report', () => {
     expect(await page.locator('#headline').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
+    expect(await page.locator('#subtitles').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/m/${fakeId(104)}`);
     await page.waitForSelector('#sides li');
@@ -893,7 +928,7 @@ describe('the admin fixtures desk', () => {
     await expect.poll(() => page.locator('#finished li').count()).toBe(3);
     const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
     expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
-    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Again$/);
+    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Video Again$/);
     expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
     // The commentator comes from the listed models, the rest of the catalogue after them.
     expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');

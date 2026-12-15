@@ -54,8 +54,10 @@
       // too small. standard-1 is half a vCPU and 4 GiB; standard-2 is 1 vCPU and 6 GiB, if wake-ups are slow.
       "instance_type": "standard-1",
       "max_instances": 6,
-      // A deploy replaces running Containers; give a match in progress this long (seconds) to finish first.
-      "rollout_active_grace_period": 5700
+      // A rollout replaces a Container only once it has been up this long (seconds), so one started for a match is left
+      // to finish it: at least the runner's whole life (container.ts lifeS: wall clock 7200 + stop grace 180 + setup
+      // 900 + debrief 600 + 600 spare = 9480). Deploys therefore need not wait for running matches.
+      "rollout_active_grace_period": 9600
     },
     {
       // A dev-box faction's box: OpenCode in the player's repository (cloud/devbox/, src/devbox.ts). One per faction
@@ -66,7 +68,7 @@
       "instance_type": "standard-2",
       // Two per match, plus slack for boxes still winding down (sleepAfter) when the next match starts.
       "max_instances": 12,
-      "rollout_active_grace_period": 5700
+      "rollout_active_grace_period": 9600
     },
     {
       // The render service (src/server/render-service.ts): Chromium draws the viewer in software, frame by frame, so
@@ -75,8 +77,9 @@
       "image": "../Dockerfile.render",
       "image_build_context": "..",
       "instance_type": "standard-4",
-      "max_instances": 2,
-      "rollout_active_grace_period": 5700
+      // Two slots on the render queue (render_slots, renders.ts) make videos; the third is for posters.
+      "max_instances": 3,
+      "rollout_active_grace_period": 9600
     }
   ],
   // Players' repositories (dev-box factions): one per model, in this Artifacts namespace.
@@ -87,6 +90,12 @@
     { "binding": "DB", "database_name": "ore-war", "database_id": "515c0ee5-ae94-4b0e-a3d8-2a374bd2effb", "migrations_dir": "migrations" }
   ],
   "r2_buckets": [{ "binding": "REPLAYS", "bucket_name": "ore-war-replays" }],
+  // The render queue (renders.ts): videos to make, started one free renderer at a time. A job with no renderer free
+  // goes back on the queue for two minutes; max_retries matches RENDER_TRIES.
+  "queues": {
+    "producers": [{ "binding": "RENDERS", "queue": "ore-war-renders" }],
+    "consumers": [{ "queue": "ore-war-renders", "max_batch_size": 1, "max_batch_timeout": 1, "max_retries": 100, "max_concurrency": 1 }]
+  },
   // Model calls: the runner's Container reaches this binding through the Worker (src/ai.ts), so it holds no token.
   "ai": { "binding": "AI" },
 

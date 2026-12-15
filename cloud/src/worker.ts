@@ -14,9 +14,12 @@ import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
-import { withMeta } from './meta';
-import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { oembed, withMeta } from './meta';
+import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
+import { validateShots } from '../../src/commentary/shots';
+import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -26,7 +29,7 @@ interface Row {
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null; void_reason?: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
-  interest?: number | null; pitch?: string | null;
+  interest?: number | null; auto_tagline?: string | null; auto_story?: string | null; interest_json?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
   poster_key?: string | null;
@@ -57,6 +60,11 @@ function newId(): string {
   return out;
 }
 
+/** The model that wrote a match's tagline and story, from its stored interest (cloud/src/interest.ts). */
+function authorOf(stored: string | null | undefined): string | null {
+  try { const m = stored ? (JSON.parse(stored) as { model?: unknown }).model : null; return typeof m === 'string' ? m : null; } catch { return null; }
+}
+
 function infoOf(row: Row): MatchInfo {
   const spent = row.commentary_spend ? (JSON.parse(row.commentary_spend) as { model?: string; usd?: number | null }) : {};
   return {
@@ -64,7 +72,7 @@ function infoOf(row: Row): MatchInfo {
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
-    interest: typeof row.interest === 'number' ? { score: row.interest, pitch: row.pitch ?? null } : null,
+    interest: typeof row.interest === 'number' ? { score: row.interest, tagline: row.auto_tagline ?? null, story: row.auto_story ?? null, author: row.auto_story || row.auto_tagline ? authorOf(row.interest_json) : null } : null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
@@ -261,7 +269,7 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   const object = await env.REPLAYS.get(row.video_key, m ? { range: request.headers } : {});
   if (!object) return fail(404, 'the video is gone');
   const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=3600' };
-  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.mp4"`;
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-wars-${id}.mp4"`;
   const r = (object as R2ObjectBody & { range?: { offset?: number; length?: number } }).range;
   if (m && r && r.offset !== undefined && r.length !== undefined) {
     headers['content-range'] = `bytes ${r.offset}-${r.offset + r.length - 1}/${object.size}`;
@@ -272,15 +280,38 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   return new Response(object.body, { headers });
 }
 
+/** The words of a match's video as SRT, made from its cut as the renderer makes them (subtitles.ts): beside the video
+ *  for a site or a player that takes them as a file; the MP4 has them inside as well. `?download=1` saves it. */
+async function subtitles(request: Request, env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.video_key || !row.shots_key) return fail(404, row ? 'this match has no video' : 'no such match');
+  const object = await env.REPLAYS.get(row.shots_key);
+  if (!object) return fail(404, 'the cut is gone');
+  const checked = validateShots(await object.json());
+  if (!checked.ok) return fail(500, 'the cut cannot be read');
+  const headers: Record<string, string> = { 'content-type': 'application/x-subrip; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' };
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.srt"`;
+  return new Response(srt(checked.file), { headers });
+}
+
 /** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
  *  poster's stamp, so it can be kept a long while. */
 async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
-  const overview = new URL(request.url).searchParams.get('view') === 'overview';
-  const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  const view = new URL(request.url).searchParams.get('view'), overview = view === 'overview';
+  // The share card, where it was made; the poster itself where not (older matches), so a preview always has a picture.
+  const object = (view === 'card' ? await env.REPLAYS.get(cardKeyOf(row.poster_key)) : null)
+    ?? await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
   if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
+}
+
+/** The response as it is for GET; for HEAD its status and headers alone. */
+function headless(method: string, res: Response): Response {
+  if (method !== 'HEAD') return res;
+  void res.body?.cancel();
+  return new Response(null, { status: res.status, headers: res.headers });
 }
 
 /** The match's replay header, for the calls about its sides' repositories. */
@@ -400,8 +431,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
  *  quick. The rated table counts series only; the tentative one adds every finished public match (tentativeCounts).
  *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
 async function ratings(env: Env): Promise<Standings> {
+  // A void match (a side was not really in it) counts in neither table, even one voided after it finished and was
+  // marked rated.
   const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string; public: number; rated: number } & SeriesRow>([
-    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
+    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL AND void_reason IS NULL ORDER BY finished, id"),
     env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
   ]);
   const singles = matches.results.map((row) => ({ row, m: { id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] } satisfies RatedMatch }));
@@ -572,6 +605,18 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
   }
+  const again = /^\/api\/admin\/matches\/([^/]+)\/video$/.exec(path);
+  if (again) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(again[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, async () => {
+      const row = await rowOf(env, again[1]);
+      if (!row) return fail(404, 'no such match');
+      if (row.status !== 'done' || !row.shots_key) return fail(409, 'only a finished match with a commentary can have a video');
+      const queued = await env.STUDIO.get(env.STUDIO.idFromName(row.id)).rerender(row.id, row.shots_key);
+      return queued ? json({ ok: true }, 202) : fail(409, 'the commentary is being voiced or its video made: wait for that to finish');
+    });
+  }
   const remake = /^\/api\/admin\/matches\/([^/]+)\/poster$/.exec(path);
   if (remake) {
     if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
@@ -589,6 +634,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
+  if (path === '/api/oembed') return method === 'GET' ? oembed(env, request) : fail(405, 'method not allowed', { allow: 'GET' });
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
   const codeAsk = /^\/api\/matches\/([^/]+)\/(code|diff)\/(\d{1,2})$/.exec(path);
@@ -602,11 +648,13 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
-  if (action === '/video' && method === 'GET') return video(request, env, id);
-  if (action === '/poster' && method === 'GET') return poster(request, env, id);
+  // Link-preview fetchers ask some files with HEAD first (size and type): the poster and the video answer it.
+  if (action === '/video' && (method === 'GET' || method === 'HEAD')) return headless(method, await video(request, env, id));
+  if (action === '/subtitles' && method === 'GET') return subtitles(request, env, id);
+  if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 
@@ -664,6 +712,9 @@ export default {
       console.error(`${request.method} ${path}: ${e instanceof Error ? e.message : String(e)}`); // never the request: it may carry keys
       return fail(500, 'something went wrong');
     }
+  },
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await consumeRenders(batch as MessageBatch<RenderJob>, env, RENDER_LIFE_S * 1000 + 10 * 60_000);
   },
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     try {

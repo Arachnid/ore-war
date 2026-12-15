@@ -8,6 +8,7 @@ import type { EndpointsEnv } from './endpoints';
 import type { LimitVars } from './limits';
 import type { MatchRoom } from './room';
 import type { Studio } from './studio';
+import type { RenderJob } from './renders';
 
 export { limitsOf, type Limits } from './limits';
 
@@ -23,6 +24,8 @@ export interface Env extends LimitVars, AiEnv, AccessVars, EndpointsEnv, DevBoxE
   STUDIO: DurableObjectNamespace<Studio>;
   /** The render service's Container, one per video being made (renderer.ts; a fake in tests). */
   RENDERER: DurableObjectNamespace;
+  /** The render queue: videos to make, taken a free renderer at a time (renders.ts). */
+  RENDERS: Queue<RenderJob>;
   ASSETS?: Fetcher;
 
   /** Mixed into the hash of a creator's address. Set it as a secret in production. */

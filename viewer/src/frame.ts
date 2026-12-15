@@ -20,6 +20,7 @@ import './frame.css';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
 import type { GameSound } from './sound';
+import { ICONS } from './icons';
 
 export type Layout = 'small' | 'full';
 export type Mode = 'commentary' | 'timeline';
@@ -55,13 +56,6 @@ const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
 const PHONE = '(max-width: 700px), (max-height: 500px)';
 /** Where the listener's choice of sound is kept (sound.ts keeps it under the same name). */
 const SOUND_KEY = 'orewar.sound';
-const SPEAKER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor"/>';
-const ICONS = {
-  play: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>',
-  pause: '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>',
-  on: `${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
-  off: `${SPEAKER}<path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`,
-};
 function safeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null { try { return localStorage; } catch { return null; } }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Record<string, string> = {}, text?: string): HTMLElementTagNameMap[K] {
@@ -147,7 +141,12 @@ export class Frame {
     // The small viewer: a press anywhere on it opens it.
     const stage = document.getElementById('stage')!;
     this.hit.append(this.chip);
-    this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
+    // In the site's own match page the page opens it; anywhere else (an embed on another site, or the small viewer
+    // on its own) a press opens the match's page on the site, in a new tab when it is framed.
+    this.hit.addEventListener('click', () => {
+      if (this.embedded) this.post({ oreWar: 'expand' });
+      else window.open(location.pathname, window.parent !== window ? '_blank' : '_self', 'noopener');
+    });
     stage.append(this.hit);
     this.smallPlay.addEventListener('click', () => this.togglePlay());
     this.smallMute.addEventListener('click', () => this.toggleSound());
@@ -262,7 +261,8 @@ export class Frame {
     this.timeline.classList.toggle('on', mode === 'timeline');
     this.commentary.setAttribute('aria-pressed', String(mode === 'commentary'));
     this.timeline.setAttribute('aria-pressed', String(mode === 'timeline'));
-    this.chip.textContent = mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH';
+    // Embedded on another site, the chip names the site too: a press there opens the match on it.
+    this.chip.textContent = `${this.embedded ? '' : 'ORE WARS · '}${mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH'}`;
     const d = this.director;
     if (told && was !== mode && d) {
       if (mode === 'timeline') {

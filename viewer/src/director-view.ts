@@ -8,23 +8,30 @@
 // The elements and their styles are made here, so the page itself does not change.
 import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
-import { Director, playSpeed, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { Director, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
 import { CutVoice } from './cut-voice';
+import { ICONS } from './icons';
 import type { ReplayModel } from './model';
 import { CELL, type Scene } from './scene';
 import { AHEAD_SECONDS } from './sight';
 
 const STYLE = `
-  #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; gap: 10px; padding: 0 8%; text-align: center; background: rgba(14, 16, 19, 0.84); pointer-events: none; }
-  #cut-title h1 { margin: 0; font-size: 36px; line-height: 1.2; letter-spacing: 0.02em; overflow-wrap: anywhere; }
-  #cut-title span { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+  #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 0 8%; text-align: center; background: radial-gradient(ellipse at center, rgba(26, 20, 16, 0.86), rgba(26, 20, 16, 0.96)); pointer-events: none; }
+  #cut-title .logo { height: 54px; width: auto; }
+  #cut-title h1 { margin: 0; font-size: 44px; line-height: 1.15; letter-spacing: 0.01em; color: #FAFAF8; overflow-wrap: anywhere; border-bottom: 4px solid #D4651D; padding-bottom: 12px; }
+  #cut-title .versus { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px 14px; font-size: 22px; font-weight: 700; }
+  #cut-title .versus i { font-style: normal; font-size: 15px; font-weight: 400; color: var(--dim); text-transform: uppercase; letter-spacing: 0.1em; }
+  #cut-title .versus b { color: var(--c); }
+  #cut-title .by { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
   #cut-caption { position: absolute; left: 50%; bottom: 52px; z-index: 5; transform: translateX(-50%); width: max-content; max-width: min(900px, 86%); background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 8px 16px; font-size: 17px; line-height: 1.4; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
   #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
   #cut-bar button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; height: 26px; min-width: 64px; padding: 0 8px; cursor: pointer; }
   #cut-bar button:hover { background: #343c47; }
+  #cut-bar button.icon { display: grid; place-items: center; width: 34px; min-width: 0; height: 30px; padding: 0; color: #fff; }
+  #cut-bar button.icon[aria-pressed="false"] { color: var(--dim); }
   #cut-bar input { width: 180px; margin: 0; accent-color: var(--accent); }
   #cut-bar span { color: var(--dim); font-size: 12px; min-width: 150px; }
   #cut-caption .who { font-weight: 700; margin-right: 0.5em; }
@@ -34,6 +41,14 @@ const STYLE = `
   body.record #viewnote, body.record #resim, body.record #agents, body.record #live { display: none !important; }
   body.record #map { cursor: none; }
   body.record #cut-caption { bottom: 28px; font-size: 20px; }
+  @media (orientation: portrait) and (min-width: 600px) {
+    body.record #cut-caption { bottom: 8%; font-size: 32px; max-width: 90%; }
+    body.record #cut-title h1 { font-size: 60px; }
+    body.record #cut-title .logo { height: 80px; }
+    body.record #cut-title .versus { font-size: 34px; }
+    body.record #cut-title .versus i { font-size: 22px; }
+    body.record #cut-title .by { font-size: 22px; }
+  }
 `;
 /** A tab that was hidden comes back to where the cut was, not to where the clock says: no frame counts for more. */
 const MAX_FRAME_MS = 250;
@@ -45,6 +60,10 @@ const clock = (ms: number) => { const s = Math.floor(ms / 1000); return `${Math.
 
 /** What a recorder reads at `window.__cut`. `error`: why there is no cut to play. `ready` (with `record=wait`
  *  only): the cut is waiting for `__cutStart()`, and its first frame is drawn as it will be. */
+/** Where the listener's choice of captions is kept. */
+const CAPTIONS_KEY = 'orewar.captions';
+function readCaptions(): boolean { try { return localStorage.getItem(CAPTIONS_KEY) !== 'off'; } catch { return true; } }
+
 export interface CutProgress { done: boolean; shot: number; ms: number; total: number; error?: string; ready?: boolean }
 const publish = (cut: CutProgress) => { (window as unknown as { __cut: CutProgress }).__cut = cut; };
 
@@ -52,10 +71,17 @@ export class DirectorView {
   private card = document.createElement('div');
   private heading = document.createElement('h1');
   private byline = document.createElement('span');
+  private versus = document.createElement('div');
   private caption = document.createElement('div');
   private captionKey = '';
   private bar = document.createElement('div');
   private playButton = document.createElement('button');
+  private captionsButton = document.createElement('button');
+  /** The listener's choice: captions shown (the default) or not. Kept for the next visit. A recording always has them. */
+  private captionsOn = readCaptions();
+  /** A recording draws the captions unless told not to (`&captions=0`). */
+  recordCaptions = true;
+  private shownPlay = '';
   private scrub = document.createElement('input');
   private label = document.createElement('span');
   /** The frame each followed unit is first on the map, so a shot from before it was built can look where it will be. */
@@ -85,24 +111,38 @@ export class DirectorView {
     document.head.append(style);
     const stage = document.getElementById('stage')!;
     this.card.id = 'cut-title'; this.card.hidden = true;
-    this.card.append(this.heading, this.byline);
+    // The title card in the house style: the logo, the title, who is playing whom in their colours, and who wrote it.
+    const logo = document.createElement('img');
+    logo.className = 'logo'; logo.src = '/brand/logo.svg'; logo.alt = 'Ore Wars';
+    this.versus.className = 'versus';
+    model.factions.forEach((f, i) => {
+      if (i) { const vs = document.createElement('i'); vs.textContent = 'vs'; this.versus.append(vs); }
+      const name = document.createElement('b');
+      name.textContent = f.name; name.style.setProperty('--c', `#${f.colour.toString(16).padStart(6, '0')}`);
+      this.versus.append(name);
+    });
+    this.byline.className = 'by';
+    this.card.append(logo, this.heading, this.versus, this.byline);
     this.caption.id = 'cut-caption'; this.caption.hidden = true;
     this.caption.setAttribute('role', 'status');
     this.bar.id = 'cut-bar';
     this.bar.setAttribute('role', 'group');
     this.bar.setAttribute('aria-label', 'The cut');
-    this.playButton.id = 'cut-play';
+    this.playButton.id = 'cut-play'; this.playButton.className = 'icon';
     this.playButton.addEventListener('click', () => director.toggle());
     const restart = document.createElement('button');
-    restart.id = 'cut-restart'; restart.textContent = 'Restart';
-    restart.title = 'Play the cut from its start';
+    restart.id = 'cut-restart'; restart.className = 'icon'; restart.innerHTML = ICONS.restart;
+    restart.title = 'Play the cut from its start'; restart.setAttribute('aria-label', 'Restart');
     restart.addEventListener('click', () => director.restart());
     this.scrub.id = 'cut-scrub'; this.scrub.type = 'range';
     this.scrub.min = '0'; this.scrub.max = String(director.file.shots.length - 1); this.scrub.step = '1';
     this.scrub.setAttribute('aria-label', 'Shot');
     this.scrub.addEventListener('input', () => director.seek(Number(this.scrub.value)));
     this.label.id = 'cut-where'; this.label.className = 'mono';
-    this.bar.append(this.playButton, restart, this.scrub, this.label);
+    this.captionsButton.id = 'cut-captions'; this.captionsButton.className = 'icon';
+    this.captionsButton.addEventListener('click', () => this.setCaptions(!this.captionsOn));
+    this.showCaptionsButton();
+    this.bar.append(this.playButton, restart, this.captionsButton, this.scrub, this.label);
     // Voices only where someone listens: a recording gets its soundtrack from the clips afterwards.
     const voiced = director.file.shots.some((s) => s.lines?.some((l) => l.audio));
     this.voice = voiceBase && voiced && !record ? new CutVoice(director.file, voiceBase) : null;
@@ -118,6 +158,22 @@ export class DirectorView {
     // Before the scene's own tick, so that what it draws this frame is what the cut wants this frame.
     scene.beforeFrame(this.tick);
     this.frame();
+  }
+
+  /** Show or hide the captions, and remember the choice. */
+  setCaptions(on: boolean): void {
+    this.captionsOn = on;
+    try { localStorage.setItem(CAPTIONS_KEY, on ? 'on' : 'off'); } catch { /* storage refused: the choice lasts this visit */ }
+    this.showCaptionsButton();
+    this.caption.hidden = !this.director.state.caption || (!on && !this.record);
+  }
+
+  private showCaptionsButton(): void {
+    const b = this.captionsButton;
+    b.innerHTML = this.captionsOn ? ICONS.captionsOn : ICONS.captionsOff;
+    b.setAttribute('aria-pressed', String(this.captionsOn));
+    b.setAttribute('aria-label', 'Captions');
+    b.title = this.captionsOn ? 'Hide the captions' : 'Show the captions';
   }
 
   /** Start the cut. For a recording: as soon as the first frame's view (if it is a faction's) has been worked out. */
@@ -254,9 +310,10 @@ export class DirectorView {
       if (ctl.state.tick !== s.tick) ctl.goTo(s.tick);
     }
     // The angle first: how much of the map fits the view depends on where the camera stands.
-    const had = ctl.state.camera;
-    if (Math.abs(had.yaw - s.yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(s.yaw, s.tilt);
-    const { width, height } = this.scene.screen, map = this.model.map;
+    // An upright view of a wide map turns a quarter, so the map runs up the screen (uprightTurn).
+    const had = ctl.state.camera, { width, height } = this.scene.screen, map = this.model.map;
+    const yaw = ((s.yaw + uprightTurn({ width, height }, map)) % 360 + 540) % 360 - 180;
+    if (Math.abs(had.yaw - yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(yaw, s.tilt);
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
     const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
@@ -278,9 +335,14 @@ export class DirectorView {
       }
       this.caption.append(document.createTextNode(s.caption));
     }
-    this.caption.hidden = !s.caption;
-    this.playButton.textContent = s.playing ? 'Pause' : 'Play';
-    this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
+    this.caption.hidden = !s.caption || (this.record ? !this.recordCaptions : !this.captionsOn);
+    const play = s.playing ? 'pause' : s.done ? 'again' : 'play';
+    if (play !== this.shownPlay) {
+      this.shownPlay = play;
+      this.playButton.innerHTML = s.playing ? ICONS.pause : ICONS.play;
+      this.playButton.setAttribute('aria-label', s.playing ? 'Pause' : 'Play');
+      this.playButton.title = s.playing ? 'Pause the cut and look around' : s.done ? 'Play the cut again' : 'Play the cut';
+    }
     this.scrub.value = String(s.shot);
     this.label.textContent = `${s.phase === 'title' ? 'title' : `shot ${s.shot + 1} / ${this.director.file.shots.length}`} · ${clock(s.ms)} / ${clock(s.total)}`;
     this.bar.dataset.phase = s.phase;
@@ -346,6 +408,8 @@ export async function openCut(params: URLSearchParams, bytes: Uint8Array, host: 
   // `&voice=<folder>`: where a voiced cut's clips are, on this server (a path from its root).
   const voice = params.get('voice');
   const view = new DirectorView(host.model, host.controller, host.scene, new Director(file), record, voice && /^\/(?!\/)/.test(voice) ? voice : null);
+  // `&captions=0` on a recording: the words are not drawn on the picture; the video carries them as subtitles (render.ts).
+  if (record && params.get('captions') === '0') view.recordCaptions = false;
   if (mode === 'wait') { view.hold(); (window as unknown as { __cutStart: () => void }).__cutStart = () => view.start(); }
   else if (record || params.get('play') === '1') view.start();
   return view;

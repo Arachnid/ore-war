@@ -1,6 +1,6 @@
 // Spectator names for bots: "Miner Alpha", "Fighter Charlie". The game knows a bot by its id (64857), which means
 // nothing to a person watching. Here each bot gets a name from its role (what its parts make it) and its place in
-// its faction's build order (a letter of the phonetic alphabet), so a viewer can follow "Fighter Charlie" across a
+// its faction's build order (a letter of the phonetic alphabet, or of the Greek for the second side), so a viewer can follow "Fighter Charlie" across a
 // match. Names are for text people read: captions, labels, quote cards, the match story. Tools, notes' units, shots
 // and evidence keep ids, so the commentator and the writers' room can still find every bot.
 //
@@ -24,9 +24,16 @@ export function roleOf(parts: Parts | null | undefined): Role {
 export const PHONETIC = ['Alpha', 'Bravo', 'Charlie', 'Delta', 'Echo', 'Foxtrot', 'Golf', 'Hotel', 'India', 'Juliett', 'Kilo', 'Lima', 'Mike',
   'November', 'Oscar', 'Papa', 'Quebec', 'Romeo', 'Sierra', 'Tango', 'Uniform', 'Victor', 'Whiskey', 'X-ray', 'Yankee', 'Zulu'] as const;
 
-/** The nth call sign of a faction, from 0: Alpha to Zulu, then Alpha 2 to Zulu 2, and so on. */
-export function callSign(n: number): string {
-  const word = PHONETIC[n % PHONETIC.length], round = Math.floor(n / PHONETIC.length);
+/** The second side's call signs: Greek letters, leaving out the two the phonetic alphabet also has (Alpha, Delta), so
+ *  no bot of one side shares a name with a bot of the other, even once it has been taken and fights for its captor. */
+export const GREEK = ['Beta', 'Gamma', 'Epsilon', 'Zeta', 'Eta', 'Theta', 'Iota', 'Kappa', 'Lambda', 'Mu', 'Nu', 'Xi', 'Omicron',
+  'Pi', 'Rho', 'Sigma', 'Tau', 'Upsilon', 'Phi', 'Chi', 'Psi', 'Omega'] as const;
+/** Each faction's alphabet, by faction number: the first side's is phonetic, the second's Greek, and so on in turn. */
+const ALPHABETS: readonly (readonly string[])[] = [PHONETIC, GREEK];
+
+/** The nth call sign of a faction: Alpha to Zulu for the first side (Beta to Omega for the second), then round again with a number. */
+export function callSign(n: number, faction = 0): string {
+  const words = ALPHABETS[faction % ALPHABETS.length], word = words[n % words.length], round = Math.floor(n / words.length);
   return round ? `${word} ${round + 1}` : word;
 }
 
@@ -70,7 +77,7 @@ export class BotNamer {
       const n = this.count.get(faction) ?? 0, key = `${faction}|${role}`, nth = (this.roles.get(key) ?? 0) + 1;
       this.count.set(faction, n + 1);
       this.roles.set(key, nth);
-      this.names.set(id, { id, faction, role, name: `${role} ${callSign(n)}`, nth, tick });
+      this.names.set(id, { id, faction, role, name: `${role} ${callSign(n, faction)}`, nth, tick });
     }
   }
 

@@ -125,11 +125,12 @@ export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
   return matches.find((m) => hasCommentary(m) && !m.void) ?? null;
 }
 
-/** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else the
- *  viewer's small frame (the cut, muted, or the match at speed when it has none); null without a replay. */
+/** What the homepage plays, muted, for the match of the day: the viewer's small frame (the cut, muted, or the match
+ *  at speed when it has none), which fits any box; the commentary's video only when there is no replay to play, as
+ *  the video is made upright, for phones; null with neither. */
 export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary' | 'replayUrl'>, frame: (id: string) => string): { kind: 'video' | 'frame'; src: string } | null {
-  if (m.commentary?.videoUrl) return { kind: 'video', src: m.commentary.videoUrl };
   if (m.replayUrl) return { kind: 'frame', src: frame(String(m.id)) };
+  if (m.commentary?.videoUrl) return { kind: 'video', src: m.commentary.videoUrl };
   return null;
 }
 
@@ -176,7 +177,7 @@ export function storyParagraphs(text: string, size = 420): string[] {
   return out;
 }
 
-/** A finished match's interest for the admin's list: its score, and the pitch model's line when there is one. */
-export function interestText(i: { score: number; pitch: string | null }): string {
-  return `Interest ${i.score}${i.pitch ? ` · ${i.pitch}` : ''}`;
+/** A finished match's interest for the admin's list: its score, and the scoring model's tagline when there is one. */
+export function interestText(i: { score: number; tagline?: string | null }): string {
+  return `Interest ${i.score}${i.tagline ? ` · ${i.tagline}` : ''}`;
 }

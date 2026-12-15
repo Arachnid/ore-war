@@ -8,8 +8,9 @@
 // A line's text is a model's: it goes to the speech service as text, and its clip's name is made here.
 import { DurableObject } from 'cloudflare:workers';
 import type { ShotsFile } from '../../src/commentary/shots';
-import { clipName, mp3Ms } from '../../src/commentary/speech';
+import { clipName, mp3Ms, speakable } from '../../src/commentary/speech';
 import type { Env } from './env';
+import { releaseSlot, type Begun, type RenderJob } from './renders';
 
 /** The speech model, and what it costs: about this many dollars a character (list price, through Unified Billing). */
 export const SPEECH = { model: 'elevenlabs/eleven-v3', usdPerChar: 0.0001, format: 'mp3_44100_128' } as const;
@@ -18,13 +19,18 @@ const BATCH = 4, TRIES = 3, RETRY_MS = 15_000;
 /** The longest a render may take before the Container is destroyed regardless, and how often it is asked how it goes. */
 export const RENDER_LIFE_S = 90 * 60;
 const RENDER_POLL_MS = 20_000;
-/** The video's size: what the render service is asked for. */
-export const VIDEO = { width: 1280, height: 720, fps: 30 } as const;
+/** The video's size: what the render service is asked for. Upright, for phones held the way people hold them (Nick's
+ *  trial, 2026-12-15): as many pixels as 1280x720, so it takes as long to make; the viewer turns a wide map to fit. */
+export const VIDEO = { width: 720, height: 1280, fps: 30 } as const;
+/** The renderer Container for a match's poster; videos are made on the render queue's slots (renders.ts). */
 export const rendererName = (id: string): string => `render:${id}`;
+export const slotRendererName = (slot: number): string => `render-slot:${slot}`;
 /** Where a match's poster is kept: stamped, so that a new one has a new address. */
 export const posterKeyOf = (id: string, stamp: number): string => `poster/${id}/${stamp}.jpg`;
 /** Beside the poster: the whole map at the match's first tick, which the front page shows while the match loads. */
 export const overviewKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.overview.jpg');
+/** The share card (the poster with the result over it, src/commentary/share-card.ts) beside its poster. */
+export const cardKeyOf = (posterKey: string): string => posterKey.replace(/\.jpg$/, '.card.jpg');
 export const posterStamp = (key: string): string => /\/(\d+)\.jpg$/.exec(key)?.[1] ?? '0';
 /** How long a poster may take, the boot included. */
 const POSTER_WAIT_MS = 3 * 60_000;
@@ -78,11 +84,13 @@ export interface Production {
   /** The shots file being voiced, and the stamp of this voicing (its clips' folder and its file's key). */
   shotsKey: string; stamp: number;
   /** Voicing, then making the video; `done` or `failed` is the voicing's outcome once the video is over too. */
-  state: 'voicing' | 'rendering' | 'done' | 'failed';
+  state: 'voicing' | 'queued' | 'rendering' | 'done' | 'failed';
   /** The voicing's outcome while the video is made, and the video's own. */
   voicing?: 'done' | 'failed' | 'none';
   video?: 'rendering' | 'done' | 'failed';
   renderBy?: number;
+  /** The render queue's slot the video is being made on. */
+  slot?: number;
   /** Lines voiced so far, in cut order: [shot, line, ms]. */
   voiced: [number, number, number][];
   characters: number; tries: number; error: string | null;
@@ -121,7 +129,7 @@ export async function voiceStep(env: Pick<Env, 'DB' | 'REPLAYS'>, p: Production,
   for (const [shot, line, text, voice] of lines.slice(p.voiced.length, p.voiced.length + BATCH)) {
     let bytes: Uint8Array, ms: number;
     try {
-      bytes = await speak(text, voice);
+      bytes = await speak(speakable(text), voice);
       ms = Math.round(mp3Ms(bytes));
     } catch (e) {
       p.tries++;
@@ -165,7 +173,10 @@ export async function produce(env: Pick<Env, 'STUDIO'>, id: string, shotsKey: st
 export class Studio extends DurableObject<Env> {
   private p: Production | undefined;
   private readonly speak: Speak;
-  private renderer(id = this.p!.id): RenderTarget { return this.env.RENDERER.get(this.env.RENDERER.idFromName(rendererName(id))) as unknown as RenderTarget; }
+  private renderer(id = this.p!.id): RenderTarget {
+    const name = this.p?.id === id && this.p.slot !== undefined ? slotRendererName(this.p.slot) : rendererName(id);
+    return this.env.RENDERER.get(this.env.RENDERER.idFromName(name)) as unknown as RenderTarget;
+  }
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env);
@@ -183,12 +194,24 @@ export class Studio extends DurableObject<Env> {
     if (!file) return { lines: 0 };
     const lines = file.shots.reduce((n, s) => n + (s.lines?.length ?? 0), 0);
     if (this.p?.state === 'rendering') await this.stopRender();
+    await this.freeSlot();
     this.p = { id, shotsKey, stamp: Date.now(), state: 'voicing', voiced: [], characters: 0, tries: 0, error: null };
     await this.ctx.storage.put('p', this.p);
     if (lines) await this.env.DB.prepare(`UPDATE matches SET production = 'voicing', production_error = NULL WHERE id = ? AND shots_key = ?`).bind(id, shotsKey).run();
     else this.p.voicing = 'none'; // nothing to say: straight to the video
     await this.ctx.storage.setAlarm(Date.now());
     return { lines };
+  }
+
+  /** Make the video again from the match's cut as it stands (the admin's ask: after a failed render, or a change to
+   *  how videos are made). False while the cut is being voiced or its video made. */
+  async rerender(id: string, shotsKey: string): Promise<boolean> {
+    const p = this.p;
+    if (p && (p.state === 'voicing' || p.state === 'rendering' || p.state === 'queued')) return false;
+    this.p = p && p.id === id ? { ...p, error: null } : { id, shotsKey, stamp: 0, state: 'done', voicing: 'none', voiced: [], characters: 0, tries: 0, error: null };
+    this.p.stamp = Date.now(); // a new video, at a new address
+    await this.queueRender();
+    return true;
   }
 
   /** How the voicing stands. */
@@ -207,7 +230,7 @@ export class Studio extends DurableObject<Env> {
     const r = this.renderer(id);
     try {
       await r.boot();
-      const still = async (view: 'poster' | 'overview'): Promise<ArrayBuffer> => {
+      const still = async (view: 'poster' | 'overview' | 'card'): Promise<ArrayBuffer> => {
         const res = await r.fetch(new Request('http://render/poster', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ match: id, view }), signal: AbortSignal.timeout(POSTER_WAIT_MS) }));
         if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
         return res.arrayBuffer();
@@ -218,6 +241,10 @@ export class Studio extends DurableObject<Env> {
       try {
         await this.env.REPLAYS.put(overviewKeyOf(key), await still('overview'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
       } catch (e) { console.error(`studio ${id}: no overview: ${(e as Error).message}`); }
+      // So is the share card: without it link previews show the poster alone.
+      try {
+        await this.env.REPLAYS.put(cardKeyOf(key), await still('card'), { httpMetadata: { contentType: 'image/jpeg' }, customMetadata: { match: id } });
+      } catch (e) { console.error(`studio ${id}: no share card: ${(e as Error).message}`); }
       await this.env.DB.prepare('UPDATE matches SET poster_key = ? WHERE id = ?').bind(key, id).run();
     } catch (e) {
       console.error(`studio ${id}: the poster was not made: ${(e as Error).message}`);
@@ -235,6 +262,7 @@ export class Studio extends DurableObject<Env> {
     const p = this.p;
     if (!p) return;
     if (p.state === 'rendering') return this.pollRender();
+    if (p.state === 'queued') return;
     if (p.state !== 'voicing') return;
     if (p.voicing !== 'none') {
       const next = await voiceStep(this.env, p, this.speak);
@@ -244,24 +272,36 @@ export class Studio extends DurableObject<Env> {
       p.voicing = (p.state as Production['state']) === 'done' ? 'done' : 'failed';
     }
     // Voiced (or not, if it failed or had nothing to say): the video is made from the cut as it now stands.
-    await this.beginRender();
+    await this.queueRender();
   }
 
   private async videoRow(state: 'rendering' | 'done' | 'failed', error: string | null, key: string | null = null): Promise<void> {
     const p = this.p!;
     p.video = state;
-    if (state !== 'rendering') { p.state = p.voicing === 'failed' ? 'failed' : 'done'; p.error = error ?? p.error; }
+    if (state !== 'rendering') { p.state = p.voicing === 'failed' ? 'failed' : 'done'; p.error = error ?? p.error; await this.freeSlot(); }
     await this.ctx.storage.put('p', p);
     // A poster asked for while the video was made is made now.
     if (state !== 'rendering' && await this.ctx.storage.get('posterFor')) await this.ctx.storage.setAlarm(Date.now());
     await this.env.DB.prepare(`UPDATE matches SET video = ?, video_error = ?, video_key = COALESCE(?, video_key) WHERE id = ?`).bind(state, error, key, p.id).run();
   }
 
-  private async beginRender(): Promise<void> {
+  /** Put the video on the render queue (renders.ts), which hands it a renderer when one is free. */
+  private async queueRender(): Promise<void> {
     const p = this.p!;
+    p.state = 'queued';
+    await this.videoRow('rendering', null);
+    await this.env.RENDERS.send({ id: p.id, stamp: p.stamp } satisfies RenderJob);
+  }
+
+  /** The render queue hands this match's job a slot: start the render on that slot's renderer. `last`: the queue will
+   *  not try again, so a render that will not start is the video's failure. */
+  async beginRender(stamp: number, slot: number, last = false): Promise<Begun> {
+    const p = this.p;
+    if (!p || p.stamp !== stamp || p.state !== 'queued') return 'stale';
+    p.slot = slot;
     p.state = 'rendering';
     p.renderBy = Date.now() + RENDER_LIFE_S * 1000;
-    await this.videoRow('rendering', null);
+    await this.ctx.storage.put('p', p);
     try {
       const r = this.renderer();
       await r.boot();
@@ -269,9 +309,33 @@ export class Studio extends DurableObject<Env> {
       if (!res.ok) throw new Error(`the render service answered ${res.status}: ${(await res.text()).slice(0, 200)}`);
     } catch (e) {
       await this.stopRender();
-      return this.videoRow('failed', `the video could not be started: ${(e as Error).message}`.slice(0, 300));
+      delete p.slot;
+      if (last) { await this.videoRow('failed', `the video could not be started: ${(e as Error).message}`.slice(0, 300)); return 'not-started'; }
+      // Back on the queue: most often the platform had no Container to give.
+      console.error(`studio ${p.id}: the video could not be started, queued again: ${(e as Error).message}`);
+      p.state = 'queued';
+      await this.ctx.storage.put('p', p);
+      return 'not-started';
     }
     await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS);
+    return 'started';
+  }
+
+  /** Whether this production is still waiting on the render queue. */
+  async waitsFor(stamp: number): Promise<boolean> { return this.p?.stamp === stamp && this.p.state === 'queued'; }
+
+  /** The render queue gave up on this match's job. */
+  async renderGivenUp(stamp: number, why: string): Promise<void> {
+    if (this.p?.stamp === stamp && this.p.state === 'queued') await this.videoRow('failed', `the video was not made: ${why}`);
+  }
+
+  /** Give back the render queue's slot, if this match holds one. */
+  private async freeSlot(): Promise<void> {
+    const p = this.p;
+    if (p?.slot === undefined) return;
+    await releaseSlot(this.env, p.slot, p.id);
+    delete p.slot;
+    await this.ctx.storage.put('p', p);
   }
 
   private async pollRender(): Promise<void> {

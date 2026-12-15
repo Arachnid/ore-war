@@ -3,7 +3,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { cutPath, matchPath, notesPath, replayPath, shotsPath } from '../src/server/api';
-import { ROUTES, commentateMatch, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
+import { ROUTES, commentateMatch, remakeVideo, createMatch, gatewayMatchCap, matchIdIn, listMatches, listRatings, stopMatch, type MatchInfo, type MatchRequest } from '../viewer/src/app/api';
 import { STATS, boxScore, niceTop, statChart, type Box } from '../viewer/src/app/box';
 import { liveScore } from '../viewer/src/frame';
 import { TEST_ROTATION, modelGroups, nameFromLabel } from '../viewer/src/app/model-choice';
@@ -208,9 +208,9 @@ describe('a commentary on the setup form', () => {
     expect(buildRequest(form({ commentary: commentary({ minInterest: '0' }) })).commentary!.minInterest).toBeUndefined();
     expect(buildRequest(form({ commentary: commentary({ minInterest: '60' }) })).commentary!.minInterest).toBe(60);
   });
-  it('shows a match\'s interest with its pitch, when it has one', () => {
-    expect(interestText({ score: 72, pitch: 'A jammer exiles the army' })).toBe('Interest 72 · A jammer exiles the army');
-    expect(interestText({ score: 15, pitch: null })).toBe('Interest 15');
+  it('shows a match\'s interest with its tagline, when it has one', () => {
+    expect(interestText({ score: 72, tagline: 'A jammer exiles the army' })).toBe('Interest 72 · A jammer exiles the army');
+    expect(interestText({ score: 15, tagline: null })).toBe('Interest 15');
   });
 });
 
@@ -556,6 +556,11 @@ describe('a commentary on a finished match, from the admin page', () => {
     expect(seen[0][0]).toBe('/api/admin/matches/86yu24nhpfchwrhc/commentary');
     expect(JSON.parse(String(seen[0][1]!.body))).toEqual({ model: 'anthropic/claude-opus-5.5' });
   });
+  it('asks for a match\'s video again at its video address', async () => {
+    const seen: string[] = [];
+    expect(await remakeVideo('86yu24nhpfchwrhc', async (url, init) => { seen.push(`${init?.method} ${url}`); return new Response('{"ok":true}', { status: 202 }); })).toEqual({ ok: true });
+    expect(seen).toEqual(['POST /api/admin/matches/86yu24nhpfchwrhc/video']);
+  });
 });
 
 describe('the models page', () => {
@@ -677,6 +682,8 @@ describe('what a side is called', () => {
     expect(sideNames([{ name: 'The Swarm', model: 'moonshotai/kimi-k3.1-pro' }, { name: 'Gemini', model: 'google/gemini-3.5-flash' }])).toEqual(['The Swarm', 'Gemini 3.5 Flash']);
     // Two sides that would share a name keep their own.
     expect(sideNames([{ name: 'A', model: null }, { name: 'B', model: null }])).toEqual(['A', 'B']);
+    // A model with no label learnt (a recording away from the site): a side named for it keeps its own spelling.
+    expect(sideNames([{ name: 'MiMo V2.6 Pro', model: 'xiaomi/mimo-v2.6-pro' }, { name: 'red', model: 'openai/gpt-6-luna' }])).toEqual(['MiMo V2.6 Pro', 'GPT 6 Luna']);
   });
 });
 

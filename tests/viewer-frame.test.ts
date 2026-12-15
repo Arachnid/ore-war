@@ -11,7 +11,7 @@ import { chromium, type Browser, type Frame as PwFrame, type Page } from 'playwr
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { replayDigest } from '../src/commentary/digest';
-import type { ShotsFile } from '../src/commentary/shots';
+import { uprightTurn, type ShotsFile } from '../src/commentary/shots';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -117,6 +117,16 @@ describe('viewer, frame', () => {
     expect(await state(bare)).toMatchObject({ mode: 'timeline' });
     expect(await bare.locator('#modes [data-mode="commentary"]').isDisabled()).toBe(true);
     await bare.close();
+  }, 120_000);
+
+  it('small on its own (as embedded on another site): names the site, and a press opens the match page', async () => {
+    const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&frame=small');
+    await ready(page.mainFrame());
+    expect(await page.locator('#small-chip').innerText()).toBe('ORE WARS · HIGHLIGHTS');
+    await page.locator('#small-hit').click();
+    await expect.poll(() => new URL(page.url()).search, SLOW).toBe(''); // the page itself: here /index.html, on the site /m/<id>
+    expect(new URL(page.url()).pathname).toBe('/index.html');
+    await page.close();
   }, 120_000);
 
   it('in a page\'s frame: small, asks to be opened, is opened, sent to a moment and shrunk', async () => {
@@ -243,8 +253,11 @@ describe('viewer, frame', () => {
     await corners(page, '#cut-score .side', 390);
     const stage = await page.locator('#stage').boundingBox(), caption = await page.locator('#cut-caption').boundingBox();
     expect(caption!.y).toBeGreaterThanOrEqual(stage!.y + stage!.height - 1);
-    // The map keeps its own shape rather than taking the whole height with a dark band under it.
-    expect(stage!.height).toBeLessThan(stage!.width);
+    // Held upright, the map takes the height, and the cut turns a wide map a quarter so that it runs up the screen.
+    expect(stage!.height).toBeGreaterThan(stage!.width);
+    expect(stage!.height + (await page.locator('#below').boundingBox())!.height).toBeLessThanOrEqual(844);
+    const turn = uprightTurn(stage!, await page.evaluate(() => (window as any).__arena.model.map));
+    await expect.poll(() => page.evaluate(() => Math.abs((window as any).__arena.controller.state.camera.yaw)), SLOW).toBe(turn);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone.png') });
     // On the timeline they go back over the map (hidden there).
     await page.locator('#modes [data-mode="timeline"]').click();

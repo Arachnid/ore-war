@@ -325,6 +325,22 @@ function cameraOf(c: unknown, where: string, errors: string[], extras: (o: Field
 
 // ---- the camera ----
 
+/**
+ * How far to turn every shot's camera for this view, in degrees: a quarter turn when the view stands upright (a phone
+ * held the way people hold one, or an upright video) and the map lies wide, so the map's long side runs up the
+ * screen and fills it, rather than a thin strip across the middle; else none. The cut's own angles are kept, turned
+ * with it.
+ */
+export function uprightTurn(view: { width: number; height: number }, map: { width: number; height: number }): number {
+  return view.height > view.width * 1.15 && map.width > map.height * 1.15 ? 90 : 0;
+}
+
+/** How near an edge of the map a camera on a cell or a unit may look, as a share of the ground in view: at a quarter,
+ *  at most a quarter of the picture is past the edge (a follow on a bot at the very edge was half void). */
+export const EDGE_SLACK = 0.25;
+/** The most whole-map shots a commentator may put in a cut: past the establishing shot and perhaps a closing one, every bot is a speck. */
+export const WHOLE_MAP_SHOTS = 2;
+
 /** The viewer's camera: the map position at the centre of the view, in cells (a cell's centre is at +0.5), and the zoom. */
 export interface CameraAt { x: number; y: number; zoom: number }
 /** The part of the map a fitted view leaves as margin, as the viewer's own Fit does. */
@@ -341,13 +357,28 @@ export function resolveCamera(camera: ShotCamera, viewport: { width: number; hei
    *  at a tilt, so it knows better), or else as for a map seen flat from above. */
   const fit = (cols: number, rows: number) => (viewport.width <= 0 || viewport.height <= 0 ? 1
     : clamp(viewport.fit ? viewport.fit(cols, rows) : Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN));
+  /** Keep the view on the map: move the centre in from an edge so the ground fills most of the view (EDGE_SLACK). How much ground the view
+   *  takes in is asked of the viewport's own fit where it has one (the square of cells that fits at this zoom, which
+   *  holds however the camera is turned), or else reckoned as for a flat look from above by the narrower side of the
+   *  view. Only a camera on a cell or a unit moves: a region was asked for as it is. A view wider than the map has void beside it wherever it stands, so it is left where it was asked. */
+  const onMap = (x: number, y: number, zoom: number): CameraAt => {
+    if (viewport.width <= 0 || viewport.height <= 0) return { x, y, zoom };
+    let span = Math.min(viewport.width, viewport.height) / (viewport.cell * zoom);
+    if (viewport.fit) {
+      let lo = 0.5, hi = 4 * Math.max(map.width, map.height, span);
+      for (let k = 0; k < 30; k++) { const mid = (lo + hi) / 2; if (viewport.fit(mid, mid) > zoom) lo = mid; else hi = mid; }
+      span = lo;
+    }
+    const edge = span * EDGE_SLACK, keep = (v: number, size: number) => (span >= size ? v : Math.max(edge, Math.min(size - edge, v)));
+    return { x: keep(x, map.width), y: keep(y, map.height), zoom };
+  };
   if ('fit' in camera) {
     if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
     const r = camera.fit;
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: fit(r.width, r.height) };
+    return { x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: fit(r.width, r.height) }; // a region asked for is on the map already
   }
-  if ('follow' in camera) return unit ? { x: unit.x + 0.5, y: unit.y + 0.5, zoom: clamp(camera.zoom) } : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
-  return { x: camera.x + 0.5, y: camera.y + 0.5, zoom: clamp(camera.zoom) };
+  if ('follow' in camera) return unit ? onMap(unit.x + 0.5, unit.y + 0.5, clamp(camera.zoom)) : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
+  return onMap(camera.x + 0.5, camera.y + 0.5, clamp(camera.zoom));
 }
 
 // ---- the director ----
@@ -394,6 +425,9 @@ export interface DirectorState {
 export class Director {
   /** When each shot starts, and how long the whole cut is, in milliseconds. */
   readonly starts: number[];
+  /** The cut has a script (lines spoken by its cast): then the lines are its only words on screen, beside a quote; a
+   *  shot left silent shows no narration, and the notes are left to the explorer, so the picture is not buried in text. */
+  readonly scripted: boolean;
   readonly total: number;
   private ms = 0;
   private running = false;
@@ -401,6 +435,7 @@ export class Director {
   /** `file`: a validated shots file (see `validateShots`). */
   constructor(readonly file: ShotsFile) {
     this.starts = shotStarts(file);
+    this.scripted = file.shots.some((sh) => !!sh.lines?.length);
     this.total = cutMs(file);
   }
 
@@ -437,7 +472,7 @@ export class Director {
     // A shot that turns goes round evenly over its whole length, hold and reading time included.
     const a = shot.angle ?? {}, yaw = (a.yaw ?? SHOT_ANGLE.yaw) + (a.turn ?? 0) * (length > 0 ? into / length : 0);
     // A line is on from its start until the next begins (or the shot ends), so the caption does not blink between lines.
-    let line: DirectorState['line'] = null, caption = onTitle ? '' : shot.narration;
+    let line: DirectorState['line'] = null, caption = onTitle || this.scripted ? '' : shot.narration;
     if (!onTitle && !done && shot.lines?.length) {
       const starts = lineStarts(shot);
       let k = -1;
@@ -453,7 +488,7 @@ export class Director {
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
       card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
       hud: !onTitle && shot.hud !== false,
-      title: onTitle ? title : '', caption, line, notes: shot.notes ? [...shot.notes] : [],
+      title: onTitle ? title : '', caption, line, notes: shot.notes && !this.scripted ? [...shot.notes] : [],
       playing: false, done,
     };
   }

@@ -1,6 +1,7 @@
 // "Inside the agents" on a match's page: for each side, the bots its agent designed (as voxel portraits, with their
 // parts and how many it built), its wake-ups, model calls and spend, a line in its own words, the commits it pushed
-// during the match (each a link to that moment, and to the code at that commit), and its code at its final commit.
+// during the match (each a link to that moment, and to the code at that commit), its code as it finished the match,
+// the commits it made in the debrief and its code after them.
 // A short version goes in the column beside the viewer. Everything a model wrote goes on the page as text.
 import './agents.css';
 import { FACTION_COLOURS } from '../../../src/palette';
@@ -84,9 +85,13 @@ function commitRow(id: string, s: Side, c: PlacedCommit, goTo: (tick: number) =>
     h('a', { class: 'hash', href: diffPagePath(id, s.faction, c.hash), title: 'What this commit changed' }, c.hash.slice(0, 7)));
 }
 
+/** A button to the side's code at one commit: "Read its code as it finished the match, at 1a2b3c4". */
+const codeButton = (id: string, s: Side, commit: string, when: string): HTMLElement =>
+  h('p', { class: 'code' }, h('a', { class: 'button', href: codePagePath(id, s.faction, commit) }, 'Read its code'), ' ', h('span', { class: 'note' }, `${when}, at ${commit.slice(0, 7)}`));
+
 function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElement {
   const fleet = fleetOf(s, FLEET), inMatch = s.commits.filter((c) => !c.after), after = s.commits.filter((c) => c.after);
-  const final = finalCommit(s), q = s.quote;
+  const final = finalCommit(s), debriefed = after.at(-1)?.hash ?? null, q = s.quote;
   return h('article', { class: 'agent', style: `--c:${cssColour(s.colour)}` },
     h('h3', {}, s.model ? modelLabel(s.model) : 'House bot'),
     h('p', { class: 'effort' }, effortLine(s)),
@@ -94,9 +99,10 @@ function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElem
     q && s.model && h('blockquote', {}, h('p', {}, `“${q.text}”`), h('cite', {}, `${q.source}, ${matchClock(q.tick)}`)),
     s.repo && h('h4', {}, inMatch.length ? `${plural(inMatch.length, 'commit')} in the match` : 'No commits in the match'),
     inMatch.length ? h('ol', { class: 'commits' }, ...inMatch.map((c) => commitRow(id, s, c, goTo))) : null,
+    final && codeButton(id, s, final, 'as it finished the match'),
     after.length ? h('h4', {}, `${plural(after.length, 'commit')} after the match`) : null,
     after.length ? h('ol', { class: 'commits' }, ...after.map((c) => commitRow(id, s, c, goTo))) : null,
-    final && h('p', { class: 'code' }, h('a', { class: 'button', href: codePagePath(id, s.faction, final) }, 'Read its code'), ' ', h('span', { class: 'note' }, `as it ended the match, at ${final.slice(0, 7)}`)),
+    debriefed && codeButton(id, s, debriefed, 'after the debrief'),
   );
 }
 

@@ -99,13 +99,17 @@ describe('the render service', () => {
     const raw = await signalMatch(), gz = gzipSync(raw);
     const replays: Record<string, Uint8Array> = { '/api/matches/pic/replay': gz };
     const url = await listen(http.createServer((req, res) => {
-      if (req.url === '/api/matches/pic') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: '/api/matches/pic/replay', commentary: null })); }
+      if (req.url === '/api/matches/pic') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: '/api/matches/pic/replay', commentary: null, ticks: 700, rated: true,
+        factions: [{ name: 'A', adapter: 'devbox', model: 'anthropic/claude-opus-5.5', place: 0 }, { name: 'B', adapter: 'devbox', model: 'openai/gpt-6-luna', place: 1 }] })); }
+      if (req.url === '/api/players') { res.writeHead(200); return res.end(JSON.stringify({ players: [{ model: 'anthropic/claude-opus-5.5', label: 'Claude Opus 5.5' }] })); }
       if (req.url === '/api/matches/none') { res.writeHead(200); return res.end(JSON.stringify({ replayUrl: null })); }
       const body = replays[req.url!];
       res.writeHead(body ? 200 : 404); res.end(body ?? '');
     }));
     let given: { replay: Uint8Array; file: ShotsFile; size: { width: number; height: number } } | null = null;
-    const svc = renderService({ site: url, log: () => {}, still: async (replay, file, size) => { given = { replay, file, size }; return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
+    const drawn: string[] = [];
+    const svc = renderService({ site: url, log: () => {}, still: async (replay, file, size) => { given = { replay, file, size }; return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); },
+      card: async (html) => { drawn.push(html); return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
     const base = await listen(svc.server);
     const res = await fetch(`${base}/poster`, { method: 'POST', body: JSON.stringify({ match: 'pic' }) });
     expect([res.status, res.headers.get('content-type'), [...new Uint8Array(await res.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
@@ -118,6 +122,12 @@ describe('the render service', () => {
     const map = parseReplay(raw).header.map;
     expect(given!.size).toEqual({ width: 1280, height: 720 });
     expect(given!.file.shots[0]).toMatchObject({ from: parseReplay(raw).ticks[0].t, speed: 0, hud: false, camera: { fit: { x: 0, y: 0, width: map.width, height: map.height } } });
+    // The share card: the poster just made, with the result over it in the players' labels.
+    expect((await call(base, '/poster', { match: 'pic', view: 'card' })).status).toBe(200);
+    expect(drawn).toHaveLength(1);
+    expect(drawn[0]).toContain('Claude Opus 5.5');
+    expect(drawn[0]).toContain('>beat<');
+    expect(drawn[0]).toContain('orewars.ai · a 1-minute match · rated');
     expect((await call(base, '/poster', { match: 'pic', view: 'side' })).status).toBe(400);
     expect((await call(base, '/poster', { match: 'none' })).status).toBe(409);
     expect((await call(base, '/poster', { match: '../x' })).status).toBe(400);

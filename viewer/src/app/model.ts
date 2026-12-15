@@ -1,6 +1,6 @@
 // One model, ranked or not: its name and a line about it, its rating (or, before any rated series, its tentative
-// line from single matches), a graph of that line, its rated results (pairs of rated series, each linking to its
-// series) and its single matches (each linking to its match report).
+// line from single matches), a graph of that line, and its matches in one list: single matches (each linking to its
+// match report) and pairs of rated series (each linking to its series).
 import './fonts';
 import './app.css';
 import { spread } from '../../../src/server/ratings';
@@ -52,25 +52,27 @@ const deltaOf = (c: RatingChange): HTMLElement => {
 };
 const against = (c: RatingChange, players: Player[]): string => `v ${c.opponents.map((o) => modelName(String(o), players)).join(', ') || 'itself'}`;
 
-/** A rated result: a pair of setups from a series, which it opens. */
-function historyRow(c: RatingChange, players: Player[]): HTMLElement {
+const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew: 'Drew', lost: 'Lost' };
+
+/** One row of the model's matches: a single match (opens its report; one with a commentary says so) or a pair of a
+ *  rated series (opens the series). The change beside it is to the line the graph shows. */
+function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>): HTMLElement {
+  const word = RESULT_WORDS[c.result] ?? '';
   const href = c.series ? ROUTES.series(String(c.series)) : ROUTES.report(String(c.match));
+  const sub = h('span', { class: 'sub' }, `${c.series ? 'Series, as' : 'As'} ${c.factions.map(String).join(', ')}`);
+  if (!c.series && commentated.has(String(c.match))) sub.prepend(commentaryBadge(), ' ');
   return h('li', {}, h('a', { href, 'data-id': String(c.match) }, when(c.finished),
-    h('span', {}, against(c, players), c.series ? h('span', { class: 'sub' }, `Series, as ${c.factions.map(String).join(', ')}`) : null),
+    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, sub),
     deltaOf(c)));
 }
 
-const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew: 'Drew', lost: 'Lost' };
-
-/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. One
- *  with a commentary says so. */
-function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>): HTMLElement {
-  const word = RESULT_WORDS[c.result] ?? '';
-  const sub = h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`);
-  if (commentated.has(String(c.match))) sub.prepend(commentaryBadge(), ' ');
-  return h('li', {}, h('a', { href: ROUTES.report(String(c.match)), 'data-id': String(c.match) }, when(c.finished),
-    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, sub),
-    deltaOf(c)));
+/** Rated results and single matches as one list, newest first. A single match that is also rated shows once, with
+ *  its change to the rated line once the model is ranked (what the graph plots), else to its tentative line. */
+function oneList(history: RatingChange[], matches: RatingChange[], ranked: boolean): RatingChange[] {
+  const rated = new Map(history.map((c) => [String(c.match), c]));
+  const singles = matches.map((c) => (ranked && rated.has(String(c.match)) ? { ...c, before: rated.get(String(c.match))!.before, after: rated.get(String(c.match))!.after } : c));
+  const seen = new Set(matches.map((c) => String(c.match)));
+  return [...singles, ...history.filter((c) => !seen.has(String(c.match)))].sort((x, y) => y.finished - x.finished);
 }
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
@@ -111,11 +113,10 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
   // A graph of one or two dots, under a band wider than the chart, says nothing yet.
   drawGraph(settled ? results : [], !ranked);
-  $('history-box').hidden = page.history.length === 0;
-  $('history').replaceChildren(...page.history.map((c) => historyRow(c, players)));
   const commentated = new Set(Array.isArray(page.commentated) ? page.commentated.map(String) : []);
-  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players, commentated)));
-  $('matches-none').hidden = page.matches.length > 0;
+  const rows = oneList(page.history, page.matches, !!ranked);
+  $('matches').replaceChildren(...rows.map((c) => matchRow(c, players, commentated)));
+  $('matches-none').hidden = rows.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;
 }

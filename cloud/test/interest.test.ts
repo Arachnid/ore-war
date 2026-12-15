@@ -1,6 +1,6 @@
-// A finished match's interest score and pitch (interest.ts): worked out from the saved replay when the match ends,
+// A finished match's interest score, tagline and story (interest.ts): worked out from the saved replay when the match ends,
 // kept in the row and the API, and the commentary a match asked for above a threshold, started then or not at all.
-// The commentator is never shown the score or the pitch.
+// The commentator is never shown the score, the tagline or the story it writes.
 import { afterEach, describe, expect, it } from 'vitest';
 import { E, cleanUp, create, fake, info, push, until } from './helpers';
 import { afterwordRunnerName } from '../src/afterword';
@@ -33,25 +33,27 @@ async function playReal(id: string, models?: string[]): Promise<void> {
   await until(() => info(id), (m) => m.status === 'done', 'the match to finish');
 }
 
+const STORY = 'Both sides sent miners to the middle deposits at once. Red got there first and held the ore while Blue built fighters, then Blue pushed in at 2:10 and took the middle back for good.';
+
 describe('the interest score', () => {
-  it('is worked out when a match ends, from its replay alone when no pitch model can be called', async () => {
+  it('is worked out when a match ends, from its replay alone when no model can be called', async () => {
     const made = await create({ factions: SCRIPTED });
     await playReal(made.id);
     const scored = await until(() => row(made.id), (r) => r?.interest !== null, 'the score');
-    expect(scored!.pitch).toBeNull();
+    expect([scored!.auto_tagline, scored!.auto_story]).toEqual([null, null]);
     const kept = JSON.parse(scored!.interest_json as string);
-    expect(kept).toMatchObject({ score: scored!.interest, pitch: null, signals: { ticks: expect.any(Number), ending: expect.any(String) } });
+    expect(kept).toMatchObject({ score: scored!.interest, signals: { ticks: expect.any(Number), ending: expect.any(String) } });
     expect(kept.modelScore).toBeUndefined();
-    expect((await info(made.id)).interest).toEqual({ score: scored!.interest, pitch: null });
+    expect((await info(made.id)).interest).toEqual({ score: scored!.interest, tagline: null, story: null, author: null });
   });
 
-  it('asks a cheap model for a pitch and averages its score with the signals', async () => {
+  it('asks a cheap model for a score, tagline and story, and averages its score with the signals', async () => {
     const made = await create({ factions: SCRIPTED });
     await playReal(made.id, ['a/red', 'b/blue']);
     const asked: { url: string; body: Record<string, unknown>; meta: string | null }[] = [];
     const fetcher = (async (url: string, init: RequestInit) => {
       asked.push({ url, body: JSON.parse(init.body as string), meta: new Headers(init.headers).get('cf-aig-metadata') });
-      return Response.json({ choices: [{ message: { content: '{"score": 90, "pitch": "Miners race for the middle"}' } }], usage: { prompt_tokens: 3000, completion_tokens: 200 } });
+      return Response.json({ choices: [{ message: { content: JSON.stringify({ score: 90, tagline: 'Miners race for the middle', story: STORY }) } }], usage: { prompt_tokens: 3000, completion_tokens: 200 } });
     }) as unknown as typeof fetch;
     const env = { ...E, GATEWAY_ADMIN_TOKEN: 'token', CLOUDFLARE_ACCOUNT_ID: 'acct' };
     const interest = (await scoreMatch(env, made.id, fetcher))!;
@@ -59,13 +61,15 @@ describe('the interest score', () => {
     expect(asked[0].url).toContain('/compat/chat/completions');
     expect(asked[0].body.model).toBe('anthropic/claude-haiku-5.5');
     expect(JSON.parse(asked[0].meta!)).toEqual({ app: 'ore-wars', faction: 'interest', match: made.id });
-    expect(interest).toMatchObject({ pitch: 'Miners race for the middle', modelScore: 90, model: 'anthropic/claude-haiku-5.5', score: Math.round((interest.signalScore + 90) / 2) });
+    expect(interest).toMatchObject({ tagline: 'Miners race for the middle', story: STORY, modelScore: 90, model: 'anthropic/claude-haiku-5.5', score: Math.round((interest.signalScore + 90) / 2) });
     expect(interest.usd).toBeGreaterThan(0);
-    expect((await info(made.id)).interest).toEqual({ score: interest.score, pitch: 'Miners race for the middle' });
+    expect((await info(made.id)).interest).toEqual({ score: interest.score, tagline: 'Miners race for the middle', story: STORY, author: 'anthropic/claude-haiku-5.5' });
 
-    // A model that fails leaves the signals' score, with no pitch.
+    // A model that fails leaves the signals' score, with no words, and takes away the words an earlier score had.
     const failed = (await scoreMatch(env, made.id, (async () => new Response('down', { status: 500 })) as unknown as typeof fetch))!;
-    expect(failed).toMatchObject({ score: failed.signalScore, pitch: null });
+    expect(failed.score).toBe(failed.signalScore);
+    expect(failed.tagline).toBeUndefined();
+    expect((await info(made.id)).interest).toMatchObject({ tagline: null, story: null, author: null });
     expect(await scoreMatch(E, 'nosuchmatch00000')).toBeNull();
 
     // A match no model played is scored by its signals, with no call.
@@ -73,18 +77,18 @@ describe('the interest score', () => {
     await playReal(scripted.id);
     asked.length = 0;
     const plain = (await scoreMatch(env, scripted.id, fetcher))!;
-    expect([asked.length, plain.pitch, plain.score]).toEqual([0, null, plain.signalScore]);
+    expect([asked.length, plain.tagline, plain.score]).toEqual([0, undefined, plain.signalScore]);
   });
 
   it('never reaches a commentator: not in its form guide, not in what its runner is sent', async () => {
     const made = await create({ factions: SCRIPTED });
     await playReal(made.id);
-    await E.DB.prepare('UPDATE matches SET factions = ?, interest = 99, pitch = ?, interest_json = ? WHERE id = ?')
-      .bind(JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'a/red', place: 0 }, { name: 'Blue', adapter: 'devbox', model: 'b/blue', place: 1 }]), 'SECRET PITCH', '{"pitch":"SECRET PITCH"}', made.id).run();
+    await E.DB.prepare('UPDATE matches SET factions = ?, interest = 99, pitch = ?, auto_tagline = ?, auto_story = ?, interest_json = ? WHERE id = ?')
+      .bind(JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'a/red', place: 0 }, { name: 'Blue', adapter: 'devbox', model: 'b/blue', place: 1 }]), 'SECRET PITCH', 'SECRET TAGLINE', 'SECRET STORY', '{"tagline":"SECRET TAGLINE","story":"SECRET STORY"}', made.id).run();
     const form = await buildForm(E, [{ name: 'Red', model: 'a/red' }, { name: 'Blue', model: 'b/blue' }] as MatchFaction[], Date.now() + 1000, 'zzzzzzzzzzzzzzzz');
     expect(form.length).toBeGreaterThan(0);
-    // Not a bare /99/: a random match id or a timestamp can hold those digits (7rmhsm3995486d7d did).
-    expect(JSON.stringify(form)).not.toMatch(/SECRET|interest|:99\b/);
+    // 99 as a value of its own, not digits inside a timestamp or id.
+    expect(JSON.stringify(form)).not.toMatch(/SECRET|[:[,]99[,}\]]/);
   });
 });
 
