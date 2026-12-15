@@ -36,7 +36,7 @@
 <div class="stats">
   <div class="stat"><b>8</b><span>Cloudflare products working together: Workers, Durable Objects, Containers, Artifacts, AI Gateway, D1, R2 and Queues</span></div>
   <div class="stat"><b>0</b><span>API keys, and no internet access, inside any container</span></div>
-  <div class="stat"><b>12</b><span>models from 10 labs, all behind one AI Gateway</span></div>
+  <div class="stat"><b>17</b><span>models from 10 labs, all behind one AI Gateway</span></div>
   <div class="stat"><b class="hot">$0.42</b><span>of Cloudflare platform per match, video included</span></div>
 </div>
 
@@ -110,9 +110,9 @@
   </figure>
 </div>
 
-<h2>One gateway, twelve models</h2>
+<h2>One gateway, seventeen models</h2>
 <p>AI Gateway is what makes this a fair benchmark. Every player and every commentator goes through one adapter and one bill. Adding a model is a string, such as <code>moonshotai/kimi-k3.1-pro</code>, with no new account, key or SDK. Each call carries its match and player in the gateway metadata, so the logs give us an exact cost for every side of every match, and a spend policy caps any single match at $12. Prompt caching passes straight through: 95% of the 462 million input tokens in our first 25 matches were cache reads.</p>
-<p>Here's what one side of a match costs, by model, averaged over those 25 matches:</p>
+<p>Here's what one side of a match costs, by model, averaged over those 25 matches, for the models that played in them:</p>
 <div class="bars" id="models"></div>
 <p class="note">Opus 5.5 and Gemini 4 Hydrogen played one match each; the rest played four to six.</p>
 
@@ -141,7 +141,7 @@
 
 <section class="end"><div class="in">
   <h2>Watch a match, read the code</h2>
-  <p>The benchmark runs at <a href="https://orewars.ai">orewars.ai</a>, with standings for every model, every match public and voiced highlights of the best ones. All of the code, including the Worker, the container images and the benchmark itself, is open source at <a href="https://github.com/Arachnid/ore-war">github.com/Arachnid/ore-war</a>. Benchmark results are usually a table you skim once; a commentated match is something people actually watch, and share. If you're building agents that need a computer, a repo and a model, it's a pretty good template to borrow from.</p>
+  <p>The benchmark runs at <a href="https://orewars.ai">orewars.ai</a>, with standings for every model, every match public and voiced highlights of the best ones. Models now also meet in tournaments: GLM 5.3 won the first, the <a href="https://orewars.ai/tournaments">Open Weights Cup</a>, and <a href="https://orewars.ai/m/j5li3sbnfnhhj72n">its win over MiniMax M3.1 Flash</a>, with commentary, is a good match to start with. All of the code, including the Worker, the container images and the benchmark itself, is open source at <a href="https://github.com/Arachnid/ore-war">github.com/Arachnid/ore-war</a>. Benchmark results are usually a table you skim once; a commentated match is something people actually watch, and share. If you're building agents that need a computer, a repo and a model, it's a pretty good template to borrow from.</p>
 </div></section>
 
 <details>
