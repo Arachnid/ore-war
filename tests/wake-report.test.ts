@@ -93,7 +93,7 @@ describe('the factory line', () => {
     const { m, step, part, base } = await scene();
     const d = await addDesign(m, 0, IDLE);
     step(5);
-    expect(part('factory')).toBe('Factory since the last wake-up (5 ticks): built nothing; building 0 ticks, idle 5: queue empty 5.');
+    expect(part('factory')).toBe('Factory since the last wake-up (5 ticks): built nothing; building 0 ticks, idle 5: queue empty 5. Ore since the last wake-up: in 0, out 0.');
     base.ore = 0;
     m.apply([{ t: 'build', faction: 0, designId: d }]);
     step(4);
@@ -104,6 +104,34 @@ describe('the factory line', () => {
     step(200);
     const text = part('factory')!;
     expect(text).toMatch(/built nothing; building \d+ ticks, idle \d+: bot finished but no free cell beside the base to put it \d+/);
+  });
+});
+
+describe('the factory queue and the store\'s ore', () => {
+  it('says what each build waits for, when the one building is done, and where the ore went', async () => {
+    const { m, view, lib, step, base } = await scene();
+    const report = () => Object.fromEntries(observe(m, view, lib, { image: false }).parts!.map((p) => [p.key, p.text]));
+    const d = await addDesign(m, 0, IDLE);
+    m.apply([{ t: 'build', faction: 0, designId: d }, { t: 'build', faction: 0, designId: d }]);
+    const cost = m.state.factions[0].queue[0].cost, rate = m.rules.buildRate;
+    base.ore = cost - 1;
+    let r = report();
+    expect(r.queue).toContain("a build's ore and crystal are paid in full when it starts");
+    expect(r.queue).toMatch(new RegExp(`0  \\S+\\s+waiting for ore \\(needs ${cost} ore, has ${cost - 1}\\)`));
+    expect(r.queue).toMatch(new RegExp(`1  \\S+\\s+queued \\(${cost} ore\\)`));
+    // With the ore in store the first starts, paid in full at once.
+    base.ore = cost + 50;
+    step(3);
+    expect(base.ore).toBe(50);
+    const done = Math.min(3 * rate, cost);
+    r = report();
+    expect(r.queue).toContain(`building (paid): ${done} of ${cost} built, done about tick ${m.state.tick + Math.ceil((cost - done) / rate)}`);
+    expect(r.queue).toMatch(new RegExp(`1  \\S+\\s+queued \\(${cost} ore\\)`));
+    expect(r.factory).toContain(`Ore since the last wake-up: in 0, out ${cost} (paid for builds ${cost}).`);
+    // Cancelling the one building gives its ore back, and the next starts with it.
+    m.apply([{ t: 'cancel', faction: 0, index: 0 }]);
+    step(1);
+    expect(report().factory).toContain(`in ${cost} (back from cancelled builds ${cost}), out ${cost} (paid for builds ${cost}).`);
   });
 });
 

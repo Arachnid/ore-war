@@ -73,7 +73,7 @@ describe('simulateMatch', () => {
   it('queues the opening by hand, with its messages, before the base program builds anything', async () => {
     const lib = await Library.withExamples();
     const r = report(simulateMatch([side(lib, { base: null, blueprints: [], opening: [{ design: 'miner', count: 2 }, { design: 'relay', message: [8, 6] }] }), side(lib, { base: null, blueprints: [] })], { map: SMALL, ticks: 400 }));
-    expect(r.updates[0].text[0]).toMatch(/Factory queue:\n#  design  progress\n0  miner .*\n1  miner .*\n2  relay /);
+    expect(r.updates[0].text[0]).toMatch(/Factory queue \(one bot at a time[^\n]*:\n#  design  status\n0  miner .*\n1  miner\s+queued \(\d+ ore\)\n2  relay\s+queued /);
     expect(r.factions[0].built).toEqual({ miner: 2, relay: 1 });
     expect(r.factions[1].built).toEqual({});
   });

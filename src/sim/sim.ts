@@ -8,6 +8,7 @@ import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered, EnemyRow,
   Combat,
   FactoryTicks,
+  OreFlow,
   Hurt,
   RadioHealth,
 } from './types';
@@ -181,6 +182,9 @@ export class Match {
   lostTo = new Map<number, { id: number; faction: number; damage: number }[]>();
   /** Each faction's factory, tick by tick: running counts, like `combat`. */
   factory: FactoryTicks[] = [];
+  /** Each faction's base store of ore, where it came from and went: running counts, like `factory`. Agents worked out
+   *  their income by subtracting one report's store from the next (review of 2026-12-15). */
+  oreFlow: OreFlow[] = [];
   /** Each faction's radio reception: running counts, like `combat`. */
   radioHealth: RadioHealth[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
@@ -282,7 +286,7 @@ export class Match {
       if (c.t === 'cancel') {
         const item = f.queue[c.index];
         if (!item) return { ok: false, error: `no build at position ${c.index}` };
-        if (item.started) { base.ore += item.cost; base.crystal += item.crystal; }
+        if (item.started) { base.ore += item.cost; base.crystal += item.crystal; this.flow(base.faction).refunded += item.cost; }
         f.queue.splice(c.index, 1);
         return { ok: true };
       }
@@ -322,7 +326,7 @@ export class Match {
   private scrapAtDock(u: Unit, base: Unit, ev: SimEvent[]): void {
     if (u.towing) { const w = this.wreck(u.towing); if (w) w.carriedBy = 0; }
     const ore = Math.floor((u.cost * this.rules.scrapPct) / 100) + u.ore, crystal = u.cargoCrystal;
-    base.ore += ore; base.crystal += crystal;
+    base.ore += ore; base.crystal += crystal; this.flow(base.faction).salvaged += ore;
     this.state.factions[u.faction].events.push({ tick: this.state.tick, type: 'scrapped', id: u.id, x: u.x, y: u.y, amount: ore });
     ev.push({ type: 'scrapped', id: u.id, faction: u.faction, x: u.x, y: u.y });
     this.removeUnit(u);
@@ -369,7 +373,7 @@ export class Match {
       }
       if (x.cancel !== undefined) {
         const item = f.queue[x.cancel];
-        if (item) { if (item.started) { base.ore += item.cost; base.crystal += item.crystal; } f.queue.splice(x.cancel, 1); }
+        if (item) { if (item.started) { base.ore += item.cost; base.crystal += item.crystal; this.flow(base.faction).refunded += item.cost; } f.queue.splice(x.cancel, 1); }
       }
       if (x.build && f.queue.length < R.baseQueueMax) {
         const [slot, fw, message] = x.build;
@@ -449,6 +453,8 @@ export class Match {
       if (kind === ORE) {
         const a = Math.min(want, u.ore, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
         u.ore -= a; v.ore += a;
+        if (a > 0 && v.kind === 'base') this.flow(v.faction).unloaded += a;
+        if (a > 0 && u.kind === 'base') this.flow(u.faction).loaded += a;
       } else if (kind === CRYSTAL) {
         const have = u.kind === 'base' ? u.crystal : u.cargoCrystal;
         const a = Math.min(want, have, v.kind === 'bot' ? this.cargoFree(v) : Infinity);
@@ -561,7 +567,7 @@ export class Match {
       if (!this.canPay(u, cost)) continue;
       // On open radio a base pays in ore (rules.base.txOre; older replays have none): no ore, no word.
       const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
-      if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; }
+      if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; this.flow(u.faction).radio += txOre; }
       this.draw(u, this.perWt(cost));
       if (u.kind === 'base') (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 }).baseSent++;
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
@@ -910,6 +916,8 @@ export class Match {
 
   // ---------- internals ----------
 
+  private flow(fi: number): OreFlow { return (this.oreFlow[fi] ??= { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }); }
+
   private runFactories(rec: TickRecord): void {
     const s = this.state, R = this.rules;
     // The enemy bots as they stood before this tick's builds, so that a factory never dodges a bot another base built
@@ -924,7 +932,7 @@ export class Match {
       if (!item.started) {
         if (base.ore < item.cost) { ft.ore++; return; }
         if (base.crystal < item.crystal) { ft.crystal++; return; }
-        base.ore -= item.cost; base.crystal -= item.crystal; item.started = true;
+        base.ore -= item.cost; base.crystal -= item.crystal; item.started = true; this.flow(fi).builds += item.cost;
       }
       const done = item.progress >= item.cost;
       item.progress += R.buildRate;
@@ -1005,7 +1013,7 @@ export class Match {
     const s = this.state;
     const f = s.factions[base.faction];
     const ore = this.wreckValue(w);
-    base.ore += ore;
+    base.ore += ore; this.flow(base.faction).salvaged += ore;
     base.crystal += w.cargoCrystal;
     f.captures.push({ id: w.id, fromFaction: w.faction, designId: w.designId, partsDesign: w.partsDesign, firmware: w.firmware, memory: w.memory, globals: w.globals, tick: s.tick });
     // Only the receiving side hears about this. The wreck's original owner is told nothing.

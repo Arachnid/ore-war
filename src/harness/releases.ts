@@ -135,6 +135,8 @@ export const RELEASES: Release[] = [
       'If your last match was void (no debrief), you are told before the next one: that match\'s branch is kept, but the new one starts from `main` without its unmerged work.',
       'No unit hears its own transmissions, so radio_log never shows what your base sent; this was always so, and is now in the rules. Your wake-up report says how many words your base sent.',
       'A bot of yours taken over by another faction\'s flashing is now reported as "taken over at (x,y): flashed by …; it now runs their program", not "lost": it was not shot, and it lives on as theirs. The faction is named when your side could see the flasher.',
+      'Nothing changed in how the factory works; the report now says it plainly. One bot is built at a time; a build pays its whole ore and crystal when it starts, not when queued. The queue shows "building (paid): 76 of 200 built, done about tick N", "queued (200 ore)", and "waiting for ore (needs 200 ore, has 120)" only when the store is short.',
+      'The factory line now adds the ore your store took in and paid out since your last wake-up, by source (unloaded by bots, scrap and wrecks, cancelled builds; builds, radio, handed to bots).',
     ],
   },
 ];
@@ -147,7 +149,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'b767406e20c93537';
+export const AGENT_FINGERPRINT = '53ebdd84c760b629';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
