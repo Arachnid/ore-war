@@ -10,6 +10,7 @@ import { runMatch } from '../src/harness/match';
 import { systemPrompt } from '../src/harness/prompt';
 import { OpenCodeHarness } from '../src/devbox/opencode';
 import { budgetTokens } from '../src/harness/spend';
+import { budgetText } from '../src/harness/observe';
 
 const faultline = () => JSON.parse(readFileSync(join(__dirname, '../maps/faultline.json'), 'utf8'));
 const side = (name: string, make: () => Agent) => ({ name, model: 'test', prep: null, examples: true, makeAgent: make });
@@ -42,6 +43,26 @@ describe('the match token budget', () => {
     expect(r.wakes).toEqual([3, 6]);
     expect(r.ticks).toBe(600);
     expect(r.usage[0]).toMatchObject({ input: 900, output: 300 });
+  });
+
+  it('says what the last wake-up cost, how many more like it are left, and when the budget is running low', async () => {
+    const seen: { tick: number; text: string; left?: number }[] = [];
+    await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 600 }, matchTokens: 1000,
+      factions: [side('a', () => spender(300, 100, seen)), side('b', () => spender(0, 0, []))] });
+    expect(seen[0].text).not.toContain('Your last wake-up');
+    expect(seen[1].text).toContain('Your last wake-up (tick 0) cost 400 over 1 model call; what is left pays for about 1 more like it.');
+    expect(seen[1].text).not.toContain('RUNNING LOW');
+    expect(seen[2].text).toContain('Your last wake-up (tick 100) cost 400 over 1 model call; what is left pays for less than one more like it.');
+    expect(seen[2].text).toContain('RUNNING LOW: under 25% left.');
+  });
+
+  it('words the budget line for each stage of the match', () => {
+    expect(budgetText({ used: 0, total: 1_000_000 })).toBe('Token budget: 1M of 1M left for this match (prompt tokens not read from the cache, and output tokens). When it is spent your turn stops, even mid-work, you are woken no more, and your side plays on by its programs.');
+    expect(budgetText({ used: 512_000, total: 1_000_000, last: { tick: 2284, tokens: 196_000, calls: 18 } })).toContain('cost 196k over 18 model calls; what is left pays for about 2 more like it. Each model call re-reads your context');
+    expect(budgetText({ used: 800_000, total: 1_000_000 })).toContain('RUNNING LOW: under 25% left.');
+    expect(budgetText({ used: 950_000, total: 1_000_000 })).toContain('RUNNING LOW: under 10% left.');
+    // A wake-up that cost nothing (it failed) gives no rate.
+    expect(budgetText({ used: 10, total: 1000, last: { tick: 5, tokens: 0, calls: 0 } })).not.toContain('Your last wake-up');
   });
 
   it('counts each prompt token once: cache reads are free against the budget', async () => {

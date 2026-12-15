@@ -13,7 +13,9 @@ left them at your next match.
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
   it. A hit on your base always wakes you, at most once every 100 ticks. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
   each prompt token counts once, so a stable context is cheap after its first call); each wake-up report says how
-  much is left, and when it is spent your faction plays on by its programs alone. Plan for long stretches with nobody awake.
+  much is left and what your last wake-up cost. Each model call re-reads your context, so a wake-up of many calls
+  costs far more than a quiet one. When it gets low (25%, then 10%) an `orewar` answer warns you once each time; when
+  it is spent your turn stops where it is and your faction plays on by its programs alone. Plan for long stretches with nobody awake.
 - `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your

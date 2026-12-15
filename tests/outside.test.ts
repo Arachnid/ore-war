@@ -344,6 +344,46 @@ describe('turns outside the match keep the agent told', () => {
   });
 });
 
+describe('a match wake-up whose token budget runs low', () => {
+  it('warns once at 25% and once at 10% of the budget, at the end of its next orewar answers', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async (_p, _s, _t, onSpent) => {
+      outs.push((await sh(slot, 'ping')).out);
+      onSpent!(100_000); // 200k of 1M left: under 25%
+      outs.push((await sh(slot, 'ping')).out);
+      outs.push((await sh(slot, 'ping')).out);
+      onSpent!(220_000); // 80k left: under 10%
+      outs.push((await sh(slot, 'ping')).out);
+      outs.push((await sh(slot, 'ping')).out);
+      return {};
+    } } });
+    await agent.wake({ text: 'report', tokensLeft: 300_000, tokenBudget: 1_000_000 } as never, fakeTools());
+    expect(outs[0]).toBe('did ping');
+    expect(outs[1]).toBe('did ping\n\n[TOKEN BUDGET LOW: about 200,000 of 1,000,000 tokens left for this match (under 25%); this wake-up has spent 100,000 so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]');
+    expect(outs[2]).toBe('did ping');
+    expect(outs[3]).toMatch(/^did ping\n\n\[TOKEN BUDGET LOW: about 80,000 of 1,000,000 tokens left for this match \(under 10%\)/);
+    expect(outs[4]).toBe('did ping');
+    expect(slot.footer).toBeNull();
+  });
+
+  it('does not repeat what the report already said, and says nothing without a budget', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const run = (o: object) => new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async (_p, _s, _t, onSpent) => {
+      onSpent?.(10_000);
+      outs.push((await sh(slot, 'ping')).out);
+      return {};
+    } } }).wake({ text: 'report', ...o } as never, fakeTools());
+    await run({ tokensLeft: 200_000, tokenBudget: 1_000_000 }); // under 25% from the start: only 10% is news, not yet reached
+    await run({ tokensLeft: 105_000, tokenBudget: 1_000_000 }); // crosses 10%
+    await run({});
+    expect(outs[0]).toBe('did ping');
+    expect(outs[1]).toMatch(/under 10%/);
+    expect(outs[2]).toBe('did ping');
+  });
+});
+
 describe('what a setup turn must leave', () => {
   it('names what still looks like the starter, and nothing once it is all its own', () => {
     const start = starterSetup(7);

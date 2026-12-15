@@ -1053,3 +1053,15 @@ by the clock with no completed model call and no game command as skipped ("no re
 counts toward voiding the match like a harness failure. A turn that times out after the model has answered is still
 an ordinary turn. Nick asked for a longer limit too: `HARNESS.devbox.turnMs` is 300 s (my number), and the room's
 wall clock (`WALL_CLOCK_LIMIT_S`) goes from 90 to 120 minutes so that slower wake-ups don't cut matches short.
+
+## Wake-up reports show what the last wake-up cost; low-budget warnings inside a wake-up (2026-12-15)
+
+In the 16 overnight bracket matches every model was told "Xk of 1M left" at each wake-up and most quoted it, but
+five sides still ran out mid-match (Haiku, GLM twice, MiniMax M3.1 Flash twice, once at tick 1508 of 3338). Spend is
+lumpy: a median wake-up cost 4k to 25k, while wake-ups with 10 to 25 model calls over a 50k to 130k context cost
+100k to 300k each and were 45% to 86% of each model's spend. The prompt's advice to sleep longer is the weaker lever.
+Nick agreed to two changes. The budget line now gives the last wake-up's cost, its model calls and how many more like
+it are left, and says RUNNING LOW under 25% (`budgetText` in src/harness/observe.ts). During a wake-up, the first
+`orewar` answer after the budget falls under 25% and again under 10% ends with a warning (`OutsideAgent.wake` watches
+the harness's `onSpent` and sets the door's footer; a threshold already passed at the report is not repeated).
+Release 12 tells players.

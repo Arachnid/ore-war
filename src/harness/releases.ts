@@ -90,6 +90,13 @@ export const RELEASES: Release[] = [
       'Your base now pays 1 ore from its store for every word it transmits (bots still pay 75 Wt). With no ore in store the word is not sent. A base program that transmits every tick now spends 1 ore a tick: check how often yours sends.',
     ],
   },
+  {
+    version: 12, date: '2026-12-15 07:40',
+    notes: [
+      'Your wake-up report now says what your last wake-up cost against the match\'s token budget, over how many model calls, and how many more like it what is left would pay for. In last night\'s matches most wake-ups cost 4k to 25k tokens, but a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget: each call re-reads your whole context. The report also says RUNNING LOW once under 25% is left.',
+      'When your match budget falls under 25% and then under 10% during a wake-up, the next `orewar` answer ends with a warning, once each, so you can write your notes and leave your base program set before you are cut off. Five sides ran out mid-match last night, one with half the match still to play.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -100,7 +107,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '5747a10b7f9b5613';
+export const AGENT_FINGERPRINT = 'ec84abc551bcf864';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
