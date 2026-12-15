@@ -84,6 +84,9 @@ export interface FactionSpend {
   usage: Usage;
   /** List-price cost so far, prep included. 0 for a scripted faction; null when the model has no known price. */
   usd: number | null;
+  /** Wall-clock time its model's turns took so far, in ms: setup or update turn, wake-ups and debrief. Absent for a
+   *  side with no model, and in matches played before it was recorded (2026-12-15). */
+  ms?: number;
 }
 export interface MatchSummary {
   ticks: number;

@@ -102,6 +102,8 @@ export class Runner {
   private match: ValidMatch | null = null;
   /** What each dev-box faction's harness has reported spending, turn by turn. */
   private boxUsage: (Usage | null)[] = [];
+  /** Wall-clock ms each dev-box side's turns have taken, all its turns together (Nick, 2026-12-15: time beside cost). */
+  private boxMs: number[] = [];
   /** Where dev-box factions' `orewar` commands come in (GET/POST /door/... on the service). */
   readonly door = new TurnDoor();
   /** How the commentary stands; null when none was asked for, and until the match is over. */
@@ -126,6 +128,7 @@ export class Runner {
     const c = match.commentary;
     if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.boxUsage = match.factions.map((f) => (f.adapter === 'devbox' ? noUsage() : null));
+    this.boxMs = match.factions.map(() => 0);
     // Factions have no prep here, a dev box's repository is its preparation, except for a new player's setup turn.
     const model = match.factions.some((f) => f.box?.firstMatch || unseen(f).length);
     this.setPhase(model ? 'prep' : 'running');
@@ -189,7 +192,7 @@ export class Runner {
     const prices = this.o.prices ?? PRICES;
     return (this.match?.factions ?? []).map((f, i) => {
       const usage: Usage = { ...(this.boxUsage[i] ?? noUsage()) };
-      return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]) };
+      return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]), ...(f.adapter === 'devbox' ? { ms: this.boxMs[i] ?? 0 } : {}) };
     });
   }
   private total(): number { return this.spend().reduce((a, s) => a + (s.usd ?? 0), 0); }
@@ -293,7 +296,11 @@ export class Runner {
     if (box.repo) slot.repo = httpRepo(box.repo);
     const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
-    const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; } };
+    const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => {
+      const began = Date.now();
+      try { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; }
+      finally { this.boxMs[i] = (this.boxMs[i] ?? 0) + (Date.now() - began); }
+    } };
     this.secrets.push(box.token);
     return (this.boxes[i] = { slot, harness });
   }

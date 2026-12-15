@@ -300,7 +300,7 @@ describe('a model', () => {
   });
   it('shows its rating, a graph with an uncertainty band, and its matches newest first', async () => {
     api.matches[1].commentary = withCut(fakeId(106));
-    api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4 } };
+    api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4, ms: 2 * 3_000_000, timed: 2 } };
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
     await page.waitForSelector('#history a');
@@ -311,7 +311,7 @@ describe('a model', () => {
     expect(await page.locator('#spread').innerText()).toBe('±212');
     expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Won, drawn, lost 3-1-0 Rated results 4 Matches 3');
     // Spend per match in short rows, not one line that wraps.
-    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Model calls per match 48 Tokens per match 2.1M in · 18k out Cost per match $1.23');
+    expect((await page.locator('#facts').innerText()).replace(/\s+/g, ' ')).toContain('Model calls per match 48 Tokens per match 2.1M in · 18k out Cost per match $1.23 Model time per match 50 min');
     api.modelSpend = {};
     expect(await page.locator('#modelid').innerText()).toBe('claude-opus-5-5');
     expect(await page.locator('#about').isHidden()).toBe(true);
@@ -554,11 +554,12 @@ describe('a match report', () => {
     ] }] };
     const id = fakeId(107);
     api.matches[0].factions[1].model = null;
+    api.matches[0].spend![0].ms = 42 * 60_000; // its model's turns took 42 minutes, beside the cost
     await page.goto(`${api.url}/m/${id}`);
     await page.waitForSelector('#agents-sides .agent');
     const red = page.locator('#agents-sides .agent').first(), blue = page.locator('#agents-sides .agent').nth(1);
     expect(await red.locator('h3').innerText()).toBe('Claude Opus 5 5'); // no faction name under it: it only repeats the model's
-    expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42`);
+    expect(await red.locator('.effort').innerText()).toBe(`${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min`);
     expect(await red.locator('.fleet .bot').count()).toBeGreaterThan(0);
     expect(await red.locator('.fleet .bot b').first().innerText()).toBe('miner');
     expect(await red.locator('.fleet .bot').first().innerText()).toMatch(/\d+ built/);
@@ -581,7 +582,7 @@ describe('a match report', () => {
     expect(await blue.locator('h4').count()).toBe(0);
     expect(await blue.locator('.code').count()).toBe(0);
     // Beside the viewer: the short version.
-    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 2 commits`, 'House bot Example programs']);
+    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'House bot Example programs']);
     expect(await page.locator('#crew-list canvas').count()).toBeGreaterThan(1);
     expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);

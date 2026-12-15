@@ -9,7 +9,7 @@ import type { Replay } from '../../../src/replay/format';
 import { DEFAULT_LIVERY, type Livery } from '../../../src/look/types';
 import { agentsPath, codePagePath, diffPagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
 import { $, cssColour, h } from './dom';
-import { formatUsd, matchClock } from './format';
+import { durationText, formatUsd, matchClock } from './format';
 import { modelLabel } from './names';
 import { portrait } from './portrait';
 
@@ -19,7 +19,7 @@ const FLEET = 6, SHORT_FLEET = 4;
 /** What one side shows: its agent's work from the replay, its repository's commits placed in the match. */
 export interface Side {
   faction: number; name: string; model: string | null; colour: number; livery: Livery;
-  work: AgentWork; repo: AgentRepo | null; commits: PlacedCommit[]; usd: number | null;
+  work: AgentWork; repo: AgentRepo | null; commits: PlacedCommit[]; usd: number | null; /** wall-clock ms of its model's turns, when recorded */ ms: number | null;
   /** A line in its own words: from the replay, else a commit message, else none. */
   quote: AgentWork['quote'];
 }
@@ -34,7 +34,7 @@ export function sidesOf(replay: Replay, m: Pick<MatchInfo, 'factions' | 'spend'>
     return {
       faction: i, name: f.name, model: model === 'scripted' ? null : model,
       colour: style?.team ?? FACTION_COLOURS[i % FACTION_COLOURS.length], livery: style?.livery ?? DEFAULT_LIVERY,
-      work, repo, commits, usd: m.spend?.[i]?.usd ?? null, quote: work.quote ?? commitQuote(commits),
+      work, repo, commits, usd: m.spend?.[i]?.usd ?? null, ms: m.spend?.[i]?.ms ?? null, quote: work.quote ?? commitQuote(commits),
     };
   });
 }
@@ -51,7 +51,7 @@ const fleetOf = (s: Side, n: number): AgentDesign[] => {
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-/** "18 wake-ups (3 early) · 85 model calls · $1.49": the side's effort in one line. */
+/** "18 wake-ups (3 early) · 85 model calls · $1.49 · 42 min": the side's effort in one line. */
 export function effortLine(s: Side): string {
   if (!s.model) return 'No model: the example programs';
   const w = s.work;
@@ -59,6 +59,7 @@ export function effortLine(s: Side): string {
     `${plural(w.wakes, 'wake-up')}${w.early ? ` (${w.early} early)` : ''}`,
     plural(w.calls, 'model call'),
     s.usd !== null ? formatUsd(s.usd) : '',
+    typeof s.ms === 'number' && s.ms > 0 ? durationText(s.ms) : '',
   ].filter(Boolean).join(' · ');
 }
 

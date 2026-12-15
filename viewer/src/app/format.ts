@@ -34,6 +34,15 @@ export function spendTotal(spend: readonly FactionSpend[] | null | undefined): {
 
 export function formatUsd(usd: number): string { return `$${usd.toFixed(2)}`; }
 
+/** A wall-clock time, short: "40 s", "12 min", "1 h 5 min". */
+export function durationText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+}
+
 /** A token count, short: 950, 12k, 1.4M. */
 export function tokensText(n: number): string {
   if (n < 1000) return String(Math.round(n));
@@ -42,13 +51,14 @@ export function tokensText(n: number): string {
 }
 
 /** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
-export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { calls: string; tokens: string; cost: string } | null {
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number; ms?: number; timed?: number } | null): { calls: string; tokens: string; cost: string; time: string } | null {
   if (!s || s.matches <= 0) return null;
   const per = (n: number) => n / s.matches;
   return {
     calls: String(Math.round(per(s.calls))),
     tokens: `${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
     cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
+    time: s.timed && s.ms !== undefined ? durationText(s.ms / s.timed) : '–',
   };
 }
 /** "$1.23", "$1.23+" when some of it is unknown, "–" when none of it is known. */

@@ -81,6 +81,7 @@ describe('dev-box factions', () => {
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
     expect(spend.usage.calls).toBe(box.prompts.length);
     expect(spend.usage.input).toBe(1000 * box.prompts.length);
+    expect(spend.ms).toBeGreaterThanOrEqual(0); // wall-clock time of its turns, recorded beside the cost
     const replay = parseReplay(s.runner.replay()!);
     const red = replay.wakes.filter((w) => w.faction === 0);
     expect(red[0].commands.some((c) => c.t === 'build')).toBe(true);
