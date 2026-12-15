@@ -31,6 +31,8 @@ export interface DevBoxRef {
   seenVersion?: number;
   /** GET answers { commit, setup }: the match branch's head and the setup in it. */
   head?: string;
+  /** POST restarts the box, when its OpenCode stops answering health checks during a turn. */
+  restart?: string;
   /** A returning player whose last match was void, so had no debrief: that match's branch, whose work was never
    *  merged into main. It is told so before this match, which starts from main. */
   strandedBranch?: string;

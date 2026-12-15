@@ -88,6 +88,7 @@ describe('dev boxes', () => {
     const DEVBOX = { idFromName: (n: string) => (names.push(n), n), get: () => ({
       config: async () => ({ matchId: 'm 1' }),
       usage: async (m: string) => (m === 'm 1' ? { calls: 2, input: 9, output: 1, cacheRead: 0, cacheWrite: 0 } : null),
+      restart: async (m: string) => { if (m !== 'm 1') throw new Error('that box is not playing this match'); return { ms: 5 }; },
       fetch: async (r: Request) => (paths.push(new URL(r.url).pathname + new URL(r.url).search), new Response('hi')),
     }) } as unknown as DurableObjectNamespace;
     expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/session/ses_1/message?directory=%2Fwork'), { DEVBOX })).text()).toBe('hi');
@@ -96,6 +97,10 @@ describe('dev boxes', () => {
     expect((await boxFetch(new Request('http://box.internal/p1/m2/session'), { DEVBOX })).status).toBe(409);
     // The meter is answered by the box's Durable Object, not by the box.
     expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/_orewar/usage'), { DEVBOX })).json()).toEqual({ calls: 2, input: 9, output: 1, cacheRead: 0, cacheWrite: 0 });
+    expect(paths).toHaveLength(1);
+    // So is a restart, asked for when the box's OpenCode stops answering; only by POST.
+    expect(await (await boxFetch(new Request('http://box.internal/p1/m%201/_orewar/restart', { method: 'POST' }), { DEVBOX })).json()).toEqual({ ms: 5 });
+    expect((await boxFetch(new Request('http://box.internal/p1/m%201/_orewar/restart'), { DEVBOX })).status).toBe(405);
     expect(paths).toHaveLength(1);
     expect((await boxFetch(new Request('http://box.internal/nope'), { DEVBOX })).status).toBe(404);
   });

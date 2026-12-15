@@ -175,6 +175,82 @@ describe('a reply cut off at the output limit', () => {
   });
 });
 
+describe('health checks while a turn runs', () => {
+  /** An OpenCode that hangs (health and the turn unanswered) until /restart; then it answers, with `keeps` the session. */
+  function hangingBox(keeps: boolean) {
+    const seen: { method: string; path: string; body?: any }[] = [];
+    let up = false, sessions = 0, gone = 0;
+    const messages: unknown[] = [];
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        const path = req.url!.split('?')[0], body = raw ? JSON.parse(raw) : undefined;
+        seen.push({ method: req.method!, path, body });
+        const send = (v: unknown, status = 200) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(v)); };
+        if (path === '/restart') { up = true; if (!keeps) { messages.length = 0; gone = sessions; } return send({ ms: 1 }); }
+        if (req.method === 'POST' && path === '/session') return send({ id: `ses_${++sessions}` });
+        const sid = sessions > gone ? `ses_${sessions}` : 'none';
+        if (req.method === 'GET' && path === `/session/${sid}/message`) return send(messages);
+        if (path.startsWith('/session/') && path.endsWith('/message') && req.method === 'GET') return send({ message: 'no such session' }, 404);
+        if (path.endsWith('/abort')) return send(true);
+        if (!up) return; // hung: health and the turn go unanswered
+        if (path === '/global/health') return send({ healthy: true, version: '1' });
+        if (req.method === 'POST' && path === `/session/${sid}/message`) {
+          const m = { info: { id: `a${messages.length}`, role: 'assistant' }, parts: [{ type: 'text', text: 'carried on' }] };
+          messages.push({ info: { id: `u${messages.length}`, role: 'user' }, parts: [] }, m);
+          return send(m);
+        }
+        send({}, 404);
+      });
+    });
+    open = server;
+    return { seen, listen: () => new Promise<string>((ok) => server.listen(0, '127.0.0.1', () => ok(`http://127.0.0.1:${(server.address() as AddressInfo).port}`))) };
+  }
+  const fast = { everyMs: 20, timeoutMs: 30, fails: 3, restarts: 2, abortMs: 50 };
+
+  it('restarts a box that stops answering, tells the agent, and carries on in the same conversation', async () => {
+    const box = hangingBox(true);
+    const url = await box.listen();
+    const why: string[] = [];
+    const h = new OpenCodeHarness({ url, directory: '/work', model: 'm', restart: `${url}/restart`, onRestart: (w) => why.push(w), health: fast });
+    const r = await h.turn('wake up', new AbortController().signal);
+    expect(box.seen.filter((x) => x.path === '/restart')).toHaveLength(1);
+    expect(why[0]).toMatch(/^3 health checks failed, the last: no answer within 0 s$/);
+    const prompts = box.seen.filter((x) => x.method === 'POST' && x.path === '/session/ses_1/message').map((x) => x.body.parts[0].text);
+    expect(prompts[0]).toBe('wake up');
+    expect(prompts[1]).toMatch(/^\[Your dev box stopped answering \(3 health checks failed/);
+    expect(prompts[1]).toContain('Your conversation is kept.');
+    expect(prompts[1]).not.toContain('wake up');
+    expect(r.error).toBeUndefined();
+    expect(r.downMs).toBeGreaterThan(0);
+    expect(JSON.stringify(r.transcript)).toContain('dev box restarted: 3 health checks failed');
+    expect(JSON.stringify(r.transcript)).toContain('carried on');
+  });
+
+  it('starts a new conversation with the report again when the restart lost the old one', async () => {
+    const box = hangingBox(false);
+    const url = await box.listen();
+    const h = new OpenCodeHarness({ url, directory: '/work', model: 'm', restart: `${url}/restart`, health: fast });
+    // The box's disk did not keep the session: the old one answers 404 after the restart.
+    const r = await h.turn('wake up', new AbortController().signal);
+    const prompts = box.seen.filter((x) => x.method === 'POST' && /^\/session\/ses_\d\/message$/.test(x.path));
+    expect(prompts.at(-1)!.path).toBe('/session/ses_2/message');
+    expect(prompts.at(-1)!.body.parts[0].text).toContain('Your conversation could not be kept');
+    expect(prompts.at(-1)!.body.parts[0].text).toMatch(/\n\nwake up$/);
+    expect(r.error).toBeUndefined();
+  });
+
+  it('checks nothing without a restart address, and leaves a healthy box alone', async () => {
+    const fake = fakeOpenCode(async () => { await new Promise((ok) => setTimeout(ok, 150)); return { parts: [{ type: 'text', text: 'ok' }] }; });
+    open = fake.server;
+    const url = await fake.listen();
+    const h = new OpenCodeHarness({ url, directory: '/work', model: 'm', health: fast });
+    expect((await h.turn('go', new AbortController().signal)).downMs).toBeUndefined();
+    expect(fake.seen.some((x) => x.url.startsWith('/global/health'))).toBe(false);
+  });
+});
+
 describe('the fetch a turn goes through', () => {
   it('waits for an answer however long it takes to begin, and still stops when the turn is aborted', async () => {
     const { patientFetch } = await import('../src/devbox/opencode');

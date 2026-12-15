@@ -20,6 +20,8 @@ export interface HarnessTurn {
   compacted?: boolean;
   /** How long its conversation is at the end of the turn, in tokens, where the harness can say. */
   context?: number;
+  /** How long the harness's box was down and being restarted during the turn (ms). */
+  downMs?: number;
 }
 
 /** A harness session that lasts the whole match: one prompt per wake-up, in one conversation. */
@@ -179,6 +181,7 @@ export class OutsideAgent implements Agent {
       ...(r.usage ? { usage: r.usage } : {}),
       ...(r.compacted ? { compacted: true } : {}),
       ...(r.context ? { context: r.context } : {}),
+      ...(r.downMs ? { downMs: r.downMs } : {}),
     };
   }
 

@@ -53,7 +53,7 @@ function checkModel(f: Record<string, unknown>, what: string, who: string, o: Va
 /** Where a dev-box faction's harness is. Sent by the hosted app, which made the box; checked all the same. */
 function checkBox(b: unknown, what: string): DevBoxRef {
   if (!isObject(b)) return bad(`${what}: must be an object`);
-  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch', 'meter', 'repo', 'commit', 'firstMatch', 'head', 'seenVersion', 'strandedBranch'], what);
+  onlyKeys(b, ['url', 'token', 'setup', 'directory', 'branch', 'meter', 'repo', 'commit', 'firstMatch', 'head', 'restart', 'seenVersion', 'strandedBranch'], what);
   if (typeof b.url !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.url)) return bad(`${what}.url: must be an http(s) address`);
   if (typeof b.token !== 'string' || !/^[A-Za-z0-9_-]{16,200}$/.test(b.token)) return bad(`${what}.token: must be 16 to 200 letters, digits, "_" or "-"`);
   if (!isObject(b.setup) || b.setup.version !== 1 || !Array.isArray(b.setup.designs)) return bad(`${what}.setup: must be a setup (a prep file)`);
@@ -63,12 +63,13 @@ function checkBox(b: unknown, what: string): DevBoxRef {
   if (b.repo !== undefined && (typeof b.repo !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.repo))) return bad(`${what}.repo: must be an http(s) address`);
   if (b.commit !== undefined && (typeof b.commit !== 'string' || !/^[0-9a-f]{40}$/.test(b.commit))) return bad(`${what}.commit: must be a full commit id`);
   if (b.head !== undefined && (typeof b.head !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.head))) return bad(`${what}.head: must be an http(s) address`);
+  if (b.restart !== undefined && (typeof b.restart !== 'string' || !/^https?:\/\/[^\s]+$/.test(b.restart))) return bad(`${what}.restart: must be an http(s) address`);
   if (b.firstMatch !== undefined && typeof b.firstMatch !== 'boolean') return bad(`${what}.firstMatch: must be true or false`);
   if (b.firstMatch && !b.head) return bad(`${what}.firstMatch: needs head, to read the setup it makes`);
   if (b.seenVersion !== undefined && (typeof b.seenVersion !== 'number' || !Number.isInteger(b.seenVersion) || b.seenVersion < 0)) return bad(`${what}.seenVersion: must be a whole number`);
   if (b.seenVersion !== undefined && !b.head) return bad(`${what}.seenVersion: needs head, to read the setup an update turn leaves`);
   if (b.strandedBranch !== undefined && (typeof b.strandedBranch !== 'string' || !/^[A-Za-z0-9._/-]{1,100}$/.test(b.strandedBranch))) return bad(`${what}.strandedBranch: must be a branch name`);
-  return { url: b.url, token: b.token, ...(b.firstMatch ? { firstMatch: true } : {}), ...(b.seenVersion !== undefined ? { seenVersion: b.seenVersion } : {}), ...(b.head ? { head: b.head as string } : {}), setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}), ...(b.meter ? { meter: b.meter as string } : {}), ...(b.repo ? { repo: b.repo as string } : {}), ...(b.commit ? { commit: b.commit as string } : {}), ...(b.strandedBranch ? { strandedBranch: b.strandedBranch as string } : {}) };
+  return { url: b.url, token: b.token, ...(b.firstMatch ? { firstMatch: true } : {}), ...(b.seenVersion !== undefined ? { seenVersion: b.seenVersion } : {}), ...(b.head ? { head: b.head as string } : {}), ...(b.restart ? { restart: b.restart as string } : {}), setup: b.setup as unknown as PrepFile, ...(b.directory ? { directory: b.directory as string } : {}), ...(b.branch ? { branch: b.branch as string } : {}), ...(b.meter ? { meter: b.meter as string } : {}), ...(b.repo ? { repo: b.repo as string } : {}), ...(b.commit ? { commit: b.commit as string } : {}), ...(b.strandedBranch ? { strandedBranch: b.strandedBranch as string } : {}) };
 }
 
 /** The commentator a request asks for, with every budget filled in and none above the server's. */

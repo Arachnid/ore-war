@@ -26,8 +26,30 @@ export interface OpenCodeOptions {
   pollMs?: number;
   /** How often the session is read while a turn runs, for those watching (`live`), default LIVE.pollMs. For tests. */
   livePollMs?: number;
+  /** Where to POST to restart the box (the hosted app's RESTART_PATH). With it, the box's OpenCode is health-checked
+   *  while a turn runs, and the box restarted when it stops answering (see HEALTH). */
+  restart?: string;
+  /** Told why, each time the box is restarted. */
+  onRestart?: (why: string) => void;
+  /** HEALTH, for tests. */
+  health?: Partial<typeof HEALTH>;
   /** For tests. */
   fetch?: typeof fetch;
+}
+
+/**
+ * While a turn runs, the box's OpenCode is asked for its health (GET /global/health) every `everyMs`. After `fails`
+ * checks in a row that go unanswered within `timeoutMs` or answer anything but healthy, the box is restarted (its
+ * disk saved and put back), and the turn carries on in the same conversation with RESTARTED. At most `restarts` times
+ * a turn. Nick, 2026-12-15, after DeepSeek's turn sat silent for an hour in match 8wc4qfh0d0xwt6iv.
+ */
+export const HEALTH = { everyMs: 30_000, timeoutMs: 10_000, fails: 3, restarts: 2, abortMs: 30_000 };
+/** How long a restart may take: stopping the box (up to 2 min to save its disk) and starting it again. */
+const RESTART_WAIT_MS = 6 * 60_000;
+
+/** Told to the agent when its box was restarted in the middle of its turn. `lost`: its conversation did not survive. */
+export function restartedText(why: string, lost: boolean): string {
+  return `[Your dev box stopped answering (${why}) and was restarted. Whatever was running then was stopped, and /tmp is empty again; /work is as it was last saved, so check \`git status\`. ${lost ? 'Your conversation could not be kept: the wake-up report you were working on follows again.' : 'Your conversation is kept.'} The time the box was down is not charged to your time budget. Carry on with your turn.]`;
 }
 
 /**
@@ -77,25 +99,45 @@ export class OpenCodeHarness implements OutsideHarness {
 
   async turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void, live?: (steps: LiveStep[]) => void): Promise<HarnessTurn> {
     this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
-    const id = this.session;
-    const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
+    const first = this.session;
+    const before = new Set((await this.call<Message[]>('GET', `/session/${first}/message`)).map((m) => m.info.id));
     const [providerID, modelID] = [this.o.provider ?? 'orewar', this.o.model];
-    const stop = () => { void this.call('POST', `/session/${id}/abort`).catch(() => undefined); };
+    const stop = () => { void this.call('POST', `/session/${this.session}/abort`).catch(() => undefined); };
     if (signal.aborted) return {};
     signal.addEventListener('abort', stop, { once: true });
     let failed: string | undefined, spent = false;
     const watch = this.watchTokens(tokens, () => { spent = true; stop(); }, onSpent);
-    const follow = this.follow(id, before, live);
+    const follow = this.follow(before, live);
+    // The turn's request is let go here when the box is to be restarted (it may never answer), or a while after the
+    // turn is aborted if OpenCode has not answered it by then.
+    let cut = new AbortController();
+    const letGo = () => setTimeout(() => cut.abort(), this.health.abortMs);
+    signal.addEventListener('abort', letGo, { once: true });
+    const health = this.watchHealth(() => cut.abort());
     try {
-      for (let tries = 0, text = prompt; ; text = CUT_OFF) {
-        const reply = await this.call<Message | null>('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text }] });
+      for (let tries = 0, text = prompt; ;) {
+        let reply: Message | null = null;
+        try { reply = await this.call<Message | null>('POST', `/session/${this.session}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text }] }, cut.signal); }
+        catch (e) { if (!health.down()) throw e; }
+        const down = health.down();
+        if (down) {
+          cut = new AbortController();
+          if (signal.aborted || spent) break;
+          const r = await this.restartBox(down, health.restarts);
+          if (signal.aborted || spent) break;
+          text = restartedText(down, r.lost) + (r.lost ? `\n\n${prompt}` : '');
+          health.resume();
+          continue;
+        }
         if (signal.aborted || spent || reply?.info?.finish !== 'length' || reply.info.error || tries++ >= CUT_RETRIES) break;
+        text = CUT_OFF;
       }
     }
     catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
-    finally { signal.removeEventListener('abort', stop); watch(); follow(); }
+    finally { signal.removeEventListener('abort', stop); signal.removeEventListener('abort', letGo); watch(); follow(); health.stop(); }
 
-    const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
+    // After a restart that lost the conversation, the new session's messages are all this turn's.
+    const fresh = (await this.call<Message[]>('GET', `/session/${this.session}/message`)).filter((m) => this.session !== first || !before.has(m.info.id));
     const recorded = noUsage();
     const transcript = fresh.flatMap((m) => forReplay(m, recorded));
     if (spent) transcript.push({ role: 'system', content: [{ type: 'text', text: 'turn stopped: the token budget is spent' }] });
@@ -106,8 +148,54 @@ export class OpenCodeHarness implements OutsideHarness {
     // reports before it showed in full may be gone, so the next report shows it again.
     const compacted = fresh.some((m) => m.info.summary === true || m.parts.some((p) => p.type === 'compaction'));
     const context = conversationSize(fresh);
-    return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}), ...(context ? { context } : {}) };
+    if (health.restarts.length) transcript.push(...health.restarts.map((r) => ({ role: 'system', content: [{ type: 'text', text: `dev box restarted: ${r.why} (down ${Math.round(r.ms / 1000)} s)` }] })));
+    const downMs = health.restarts.reduce((a, r) => a + r.ms, 0);
+    return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}), ...(context ? { context } : {}), ...(downMs ? { downMs } : {}) };
   }
+
+  private get health(): typeof HEALTH { return { ...HEALTH, ...this.o.health }; }
+
+  /**
+   * Health checks while a turn runs (HEALTH). `down()` says why the box is taken for down once it is, and `cutOff` is
+   * called then; `resume()` checks again after a restart. Nothing without `restart`, or after `restarts` restarts.
+   */
+  private watchHealth(cutOff: () => void): { down: () => string | null; resume: () => void; stop: () => void; restarts: { why: string; ms: number }[] } {
+    const h = this.health, restarts: { why: string; ms: number }[] = [];
+    let why: string | null = null, fails = 0, busy = false, done = false, last = '';
+    const timer = this.o.restart ? setInterval(() => {
+      if (busy || done || why) return;
+      busy = true;
+      void this.http(`${this.o.url.replace(/\/$/, '')}/global/health`, { signal: AbortSignal.timeout(h.timeoutMs) })
+        .then(async (res) => { const b = res.ok ? await res.json().catch(() => null) as { healthy?: boolean } | null : null; if (b?.healthy !== true) throw new Error(res.ok ? 'not healthy' : `HTTP ${res.status}`); })
+        .then(() => { fails = 0; }, (e) => {
+          last = (e as Error)?.name === 'TimeoutError' ? `no answer within ${Math.round(h.timeoutMs / 1000)} s` : String((e as Error)?.message ?? e).slice(0, 100);
+          if (++fails >= h.fails && !done && restarts.length < h.restarts) { why = `${fails} health checks failed, the last: ${last}`; cutOff(); }
+        })
+        .finally(() => { busy = false; });
+    }, h.everyMs) : undefined;
+    return { down: () => why, resume: () => { why = null; fails = 0; }, stop: () => { done = true; clearInterval(timer); }, restarts };
+  }
+
+  /**
+   * Restarts the box (`why` it is taken for down) and waits for its OpenCode. The conversation is on the box's disk,
+   * which the restart saves and puts back; when the session is gone after all (the box could not save it), a new one
+   * is started. Records the restart in `restarts`.
+   */
+  private async restartBox(why: string, restarts: { why: string; ms: number }[]): Promise<{ lost: boolean }> {
+    const began = Date.now();
+    this.o.onRestart?.(why);
+    let lost = false;
+    try {
+      const res = await this.http(this.o.restart!, { method: 'POST', signal: AbortSignal.timeout(RESTART_WAIT_MS) });
+      if (!res.ok) throw new Error(`restart answered ${res.status}`);
+      try { await this.call<Message[]>('GET', `/session/${this.session}/message?limit=1`, undefined, AbortSignal.timeout(this.health.timeoutMs)); }
+      catch { lost = true; }
+    } catch (e) { restarts.push({ why, ms: Date.now() - began }); throw new Error(`the dev box stopped answering (${why}) and could not be restarted: ${(e as Error).message}`); }
+    if (lost) this.session = (await this.call<{ id: string }>('POST', '/session', {})).id;
+    restarts.push({ why, ms: Date.now() - began });
+    return { lost };
+  }
+
 
   /**
    * While a turn with a token limit runs, reads the meter every pollMs and calls `over` once the turn has spent its
@@ -138,13 +226,13 @@ export class OpenCodeHarness implements OutsideHarness {
    * few messages are read (`limit`), so a long match's session costs no more to read than a short one's. Answers
    * the function that stops it. Nothing without `live`.
    */
-  private follow(id: string, before: Set<string>, live?: (steps: LiveStep[]) => void): () => void {
+  private follow(before: Set<string>, live?: (steps: LiveStep[]) => void): () => void {
     if (!live) return () => undefined;
     let done = false, busy = false, said = '';
     const timer = setInterval(() => {
       if (busy || done) return;
       busy = true;
-      void this.call<Message[]>('GET', `/session/${id}/message?limit=${LIVE.steps}`).then((list) => {
+      void this.call<Message[]>('GET', `/session/${this.session}/message?limit=${LIVE.steps}`, undefined, AbortSignal.timeout(HEALTH.timeoutMs)).then((list) => {
         if (done || !Array.isArray(list)) return;
         const steps = liveSteps(list.filter((m) => !before.has(m.info?.id) && m.info?.role === 'assistant'));
         const key = JSON.stringify(steps);
