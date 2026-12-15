@@ -175,7 +175,7 @@ export const duration = (ms: number): string => {
 };
 
 /** What the match's token budget has been spent on so far, and what the last wake-up took. */
-export interface TokenBudget { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }
+export interface TokenBudget { used: number; total: number; last?: { tick: number; tokens: number; calls: number; compacted?: boolean; context?: number } }
 /** What the match's time budget (ms of real time) has been spent on so far, and what the last wake-up took. */
 export interface ClockBudget { used: number; total: number; last?: { tick: number; ms: number } }
 
@@ -186,7 +186,9 @@ const lowShare = (left: number, total: number): number | undefined =>
 /** The report's budget lines: for tokens and for time, what is left, what the last wake-up cost and how many more like
  *  it that is, and a warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a
  *  wake-up cost: most cost 4k to 25k tokens, while a few with 10 to 25 model calls cost 100k to 300k each and spent most
- *  of the budget. Either may be left out; with neither, nothing. */
+ *  of the budget. Many of those were their harness compacting the conversation (one uncached read of all of
+ *  it), which they blamed on their model calls: so a wake-up that compacted says so, and the line says how long the
+ *  conversation is. Either may be left out; with neither, nothing. */
 export function budgetText(b?: TokenBudget, c?: ClockBudget): string {
   const out: string[] = [];
   if (b) {
@@ -194,8 +196,9 @@ export function budgetText(b?: TokenBudget, c?: ClockBudget): string {
     out.push(`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`);
     if (b.last && b.last.tokens > 0) {
       const more = Math.floor(left / b.last.tokens);
-      out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+      out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. ${b.last.compacted ? 'Most of that was your harness compacting your conversation into a summary, which reads all of it once with nothing from the cache; wake-ups without a compaction cost far less.' : 'Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.'}`);
     }
+    if (b.last?.context) out.push(`Your conversation is now about ${tokens(b.last.context)} tokens long; when it grows too long for your model, your harness compacts it, at a cost of about its whole length.`);
     const low = lowShare(left, b.total);
     if (low !== undefined) out.push(`RUNNING LOW on tokens: under ${Math.round(low * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
   }

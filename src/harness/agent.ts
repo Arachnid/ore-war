@@ -16,6 +16,8 @@ export interface WakeRecord {
   usage?: Usage;
   /** The agent's harness compacted its conversation this wake-up: what earlier reports said may be gone from it. */
   compacted?: boolean;
+  /** How long the agent's conversation is after this wake-up, in tokens, where its harness can say. */
+  context?: number;
 }
 export interface Agent {
   readonly model: string;
