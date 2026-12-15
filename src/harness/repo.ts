@@ -124,13 +124,20 @@ export async function liveryFromRepo(snap: RepoSnapshot): Promise<{ livery?: Liv
   return { ...(m.livery ? { livery: m.livery } : {}), ...(m.baseLook ? { baseLook: m.baseLook } : {}) };
 }
 
-/** A player's fleet as a commit of its repository holds it, for its model page: its bot designs (parts and look, no
- *  sources), its colours, and one line of its notes. Throws RepoError for a repository with no readable manifest. */
+/** A player's fleet as a commit of its repository holds it, for its model page: the base program it plays with and
+ *  the bots that base builds (parts and look, no sources), its colours, and one line of its notes. The bots are the
+ *  ones the base's `slots` name, in slot order; a base with no slots falls back to the manifest's blueprints, and a
+ *  repository with neither lists every bot design. Throws RepoError for a repository with no readable manifest. */
 export interface Fleet { commit: string; livery?: Livery; designs: { name: string; kind: 'bot' | 'base'; parts: Parts | null; look?: Look }[]; notes: string }
 export async function fleetAt(snap: RepoSnapshot): Promise<Fleet> {
   const m = await manifestAt(snap);
-  const designs = m.designs.filter((d) => d && typeof d === 'object' && (d.kind === 'bot' || d.kind === 'base'))
-    .map((d) => ({ name: String(d.name), kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, ...(d.look ? { look: d.look } : {}) }));
+  const all = m.designs.filter((d) => d && typeof d === 'object' && (d.kind === 'bot' || d.kind === 'base'));
+  const base = all.find((d) => d.kind === 'base' && d.name === m.base);
+  const wanted = [base?.slots, m.blueprints].find((l) => Array.isArray(l) && l.length && l.every((s) => typeof s === 'string'));
+  const picked = wanted
+    ? [...(base ? [base] : []), ...[...new Set(wanted)].flatMap((n) => all.filter((d) => d.kind === 'bot' && d.name === n).slice(0, 1))]
+    : all.filter((d) => d.kind === 'bot' || d === base);
+  const designs = picked.map((d) => ({ name: String(d.name), kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, ...(d.look ? { look: d.look } : {}) }));
   let notes = '';
   try { notes = notesLine((await snap.read(checkPath(m.notes ?? NOTES, 'notes'))) ?? ''); } catch { /* no notes to show */ }
   return { commit: snap.commit, ...(m.livery ? { livery: m.livery } : {}), designs, notes };
