@@ -8,7 +8,7 @@
 // A line's text is a model's: it goes to the speech service as text, and its clip's name is made here.
 import { DurableObject } from 'cloudflare:workers';
 import type { ShotsFile } from '../../src/commentary/shots';
-import { clipName, mp3Ms } from '../../src/commentary/speech';
+import { clipName, mp3Ms, speakable } from '../../src/commentary/speech';
 import type { Env } from './env';
 import { releaseSlot, type Begun, type RenderJob } from './renders';
 
@@ -126,7 +126,7 @@ export async function voiceStep(env: Pick<Env, 'DB' | 'REPLAYS'>, p: Production,
   for (const [shot, line, text, voice] of lines.slice(p.voiced.length, p.voiced.length + BATCH)) {
     let bytes: Uint8Array, ms: number;
     try {
-      bytes = await speak(text, voice);
+      bytes = await speak(speakable(text), voice);
       ms = Math.round(mp3Ms(bytes));
     } catch (e) {
       p.tries++;

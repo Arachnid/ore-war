@@ -3,7 +3,7 @@
 // short labels pinned to units or cells, and, on a shot drawn as one faction saw the match, a badge saying whose eyes
 // these are. The director says which are up (DirectorState: hud, card, quote, callouts, view); this draws them. Every word here that a model or a player wrote goes on the page as text.
 import { RULES } from '../../src/config';
-import { quoteSource, shortModel } from '../../src/commentary/cards';
+import { quoteSource, quoteText, shortModel } from '../../src/commentary/cards';
 import type { DirectorState } from '../../src/commentary/shots';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
@@ -143,7 +143,7 @@ export class CutGraphics {
     // Spectator words: the model's short name, and where the words are from in match time.
     const first = this.model.replay.wakes.find((w) => w.faction === q.faction)?.tick, source = quoteSource(q.source, first);
     from.append(el('b', undefined, f.name), document.createTextNode(` · ${shortModel(f.model)}${source ? ` · ${source}` : ''}`));
-    this.quote.append(el('blockquote', undefined, `“${q.text.trim()}”`), from);
+    this.quote.append(el('blockquote', undefined, `“${quoteText(q.text)}”`), from);
   }
 
   private callouts(s: DirectorState, time: number): void {

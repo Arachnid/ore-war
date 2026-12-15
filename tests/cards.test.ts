@@ -1,6 +1,6 @@
 // The words on a cut's cards: quote sources in match time, short model names, the commentator's byline.
 import { describe, expect, it } from 'vitest';
-import { commentaryByline, quoteSource, shortModel } from '../src/commentary/cards';
+import { commentaryByline, quoteSource, quoteText, shortModel } from '../src/commentary/cards';
 
 describe('cut cards in spectator words', () => {
   it('names a model by its short name, and leaves a name without a maker alone', () => {
@@ -21,5 +21,13 @@ describe('cut cards in spectator words', () => {
     expect(quoteSource('notes, tick 1200')).toBe('notes, 2:00');
     expect(quoteSource(' program raider ')).toBe('program raider');
     expect(quoteSource('first wake-up', 0)).toBe('first wake-up');
+  });
+
+  it('takes the Markdown marks out of a quote and leaves its words', () => {
+    expect(quoteText('**THE KEY!!!** found it')).toBe('THE KEY!!! found it');
+    expect(quoteText('boarding is _farming_ captures')).toBe('boarding is farming captures');
+    expect(quoteText('call `read_capture` first')).toBe('call read_capture first');
+    expect(quoteText('## Plan\n- rush the middle')).toBe('Plan\nrush the middle');
+    expect(quoteText('a*b*c and snake_case_name stay')).toBe('a*b*c and snake_case_name stay');
   });
 });

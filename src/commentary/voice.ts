@@ -14,7 +14,7 @@ import { join } from 'node:path';
 import { HARNESS } from '../config';
 import type { GatewayConfig } from '../harness/adapters/gateway';
 import { cutMs, type CastMember, type ShotsFile } from './shots';
-import { clipName as name, cues, mp3Ms } from './speech';
+import { clipName as name, cues, mp3Ms, speakable } from './speech';
 
 export { cues, mp3Ms } from './speech';
 
@@ -92,7 +92,7 @@ export async function voiceCut(file: ShotsFile, tts: Tts, dir: string, o: VoiceO
       let bytes: Uint8Array;
       const fresh = !(was && was.voice === voice && was.text === line.text && was.model === tts.model && existsSync(path));
       if (fresh) {
-        bytes = await tts.speak(line.text, voice);
+        bytes = await tts.speak(speakable(line.text), voice);
         writeFileSync(path, bytes);
         said[clip] = { voice, text: line.text, model: tts.model };
         writeFileSync(record, JSON.stringify(said, null, 1));

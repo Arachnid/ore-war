@@ -24,3 +24,14 @@ export function quoteSource(source: string, firstWake?: number): string {
   return s.replace(/\bat tick (\d+)/gi, (_m, t: string) => (Number(t) === 0 ? 'at the start' : `at ${matchClock(Number(t))}`))
     .replace(/\btick (\d+)/gi, (_m, t: string) => matchClock(Number(t)));
 }
+
+/** A quote as a viewer reads it: the agents write Markdown, so its marks (**bold**, _stress_, `code`, a heading's #) go;
+ *  the words stay exactly as written. */
+export function quoteText(text: string): string {
+  return text.trim()
+    .replace(/(\*\*|__)(?=\S)([\s\S]*?\S)\1/g, '$2')
+    .replace(/(^|[\s(])([*_])(?=\S)([^*_\n]*?\S)\2(?=[\s.,;:!?)]|$)/g, '$1$3')
+    .replace(/`([^`\n]+)`/g, '$1')
+    .replace(/^#{1,6}\s+/gm, '')
+    .replace(/^\s*[-*]\s+/gm, '');
+}

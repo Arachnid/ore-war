@@ -372,6 +372,11 @@ describe('the writing tools', () => {
     expect(await refused(t, 'add_shot', { ...SHOT, narration: 'By tick 60 they move.' })).toContain('narration is for spectators: "tick 60"');
     expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: bot, text: `unit ${bot}` }] })).toContain('callouts[0].text is for spectators');
     expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'x', source: 'wake-up at tick 0' } })).toContain('quote.source is for spectators: "tick 0"');
+    // Lengths of time the match could not hold (ticks read as seconds), in the narration and in a note.
+    expect(await refused(t, 'add_shot', { ...SHOT, narration: 'It waits for the last 15 minutes.' })).toContain('"15 minutes" is longer than the whole match');
+    expect(await refused(t, 'add_note', { ...NOTE, text: 'Out of tokens for the remaining 30 minutes of match time.' })).toContain('"30 minutes" is longer than the whole match');
+    // A hex number on a quote card means nothing to a viewer.
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'key 0xD6C7DF20', source: 'first wake-up' } })).toContain('quote: it has a hex number in it');
     // Ids stay in the fields the tools read: a callout pinned to a unit, a shot following one.
     expect(await good(t, 'add_shot', { ...SHOT, camera: { follow: bot, zoom: 2 }, narration: 'Six seconds in, they move.', callouts: [{ unit: bot, text: 'Scout Alpha' }] })).toContain('added shot 1');
   });
