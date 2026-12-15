@@ -633,9 +633,12 @@ describe('a match report', () => {
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
     expect(await blue.locator('h4').count()).toBe(0);
     expect(await blue.locator('.code').count()).toBe(0);
-    // Beside the viewer: the short version.
-    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'House bot Example programs']);
-    expect(await page.locator('#crew-list canvas').count()).toBeGreaterThan(1);
+    // Beside the viewer: the short version, inside each side's own row (one box per side, not two).
+    await page.waitForSelector('#sides .crew');
+    expect((await page.locator('#sides .crew').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'Example programs']);
+    expect(await page.locator('#sides > li').count()).toBe(2);
+    expect(await page.locator('#sides canvas').count()).toBeGreaterThan(1);
+    expect(await page.locator('#crew-more').isVisible()).toBe(true);
     expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -733,8 +736,9 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#sides .live').allInnerTexts()).toEqual(['Base 840 hp · 7 bots · 3 kills', 'Base destroyed · 1 bot · 1 kill']);
     expect(await page.locator('#view-note').innerText()).toBe('Live · 4:17');
     expect(await page.locator('#kicker').innerText()).toMatch(/4:17 of 6:40/i);
-    await expect.poll(() => page.locator('#crew-list > li').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim())))
-      .toEqual(['Claude Opus 5 5 5 wake-ups so far · $0.15 · latest commit “Raiders wait for the heavies”', 'Claude Sonnet 5 5 4 wake-ups so far']);
+    await expect.poll(() => page.locator('#sides .crew').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim())))
+      .toEqual(['5 wake-ups so far · $0.15 · latest commit “Raiders wait for the heavies”', '4 wake-ups so far']);
+    expect(await page.locator('#sides > li').count()).toBe(2);
     expect(await page.locator('#crew-more').isHidden()).toBe(true); // the full section waits for the replay
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-live-desktop.png') });
