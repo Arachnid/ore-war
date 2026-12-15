@@ -19,6 +19,7 @@ import { parseReplay } from '../src/replay/reader';
 import { matchClock } from '../viewer/src/app/format';
 import { verifyReplay } from '../src/replay/verify';
 import type { GalleryPage, MatchInfo } from '../src/server/api';
+import type { MatchRequest } from '../src/server/protocol';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -113,9 +114,23 @@ const faction = (page: Page, n: number) => page.locator('fieldset.faction').nth(
 const info = async (id: string): Promise<MatchInfo> => (await fetch(`${hosted.url}/api/matches/${id}`)).json() as Promise<MatchInfo>;
 const gallery = async (): Promise<GalleryPage> => (await fetch(`${hosted.url}/api/matches`)).json() as Promise<GalleryPage>;
 
-/** Choose the map and the tick cap and press Start. The match is running from here on; its id is in the link offered. */
+/** The New match form offers only random maps and model sides; the stand-in box plays one model. So the request is
+ *  changed as it leaves the page: faultline, and every side after the first (or every side) played by the example
+ *  scripts, with no commentary. The rest of the way, the server's answer, the stop token kept and the link offered, is the form's own. */
+async function asLeaving(page: Page, scriptedFrom: number): Promise<void> {
+  await page.route('**/api/admin/matches', async (route) => {
+    const body = JSON.parse(route.request().postData()!) as MatchRequest;
+    body.map = 'faultline';
+    body.factions = body.factions.map((f, i) => (i >= scriptedFrom ? { name: i ? 'Scripted' : 'Examples', adapter: 'scripted' } : f));
+    if (scriptedFrom === 0) delete body.spendCapUsd;
+    delete body.commentary; // these matches are not about it (the commentary's own test is)
+    await route.continue({ postData: JSON.stringify(body) });
+  });
+}
+/** Set the tick cap and press Start. The match is running from here on; its id is in the link offered. */
 async function setUp(page: Page, tickCap: number): Promise<string> {
-  await page.locator('#maps input[value="faultline"]').check();
+  await expect.poll(() => page.locator('#maps canvas').count(), { timeout: 60_000 }).toBeGreaterThan(0);
+  await page.locator('#maps label.map:has(canvas) input').first().check();
   await page.locator('#tick-cap').fill(String(tickCap));
   await page.locator('#start').click();
   await page.waitForSelector('#done:not([hidden])', { timeout: 60_000 });
@@ -135,8 +150,8 @@ async function modelFaction(page: Page, model: StandIn): Promise<() => string> {
   page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
   await page.goto(`${hosted.url}/admin/new`);
   await page.waitForSelector('#maps input[name="map"]');
+  await asLeaving(page, 1);
   const red = faction(page, 1);
-  await red.locator('[data-f="adapter"]').selectOption('devbox');
   await red.locator('[data-f="pick"]').selectOption('__other');
   await red.locator('[data-f="model"]').fill(model.name);
   return () => posted;
@@ -149,7 +164,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const w = await watchedPage(context), page = w.page;
     await page.goto(`${hosted.url}/admin/new`);
     await page.waitForSelector('#maps input[name="map"]');
-    await faction(page, 1).locator('[data-f="adapter"]').selectOption('scripted');
+    await asLeaving(page, 0);
     const id = await setUp(page, 1500);
 
     // Nothing holds a scripted match back, so whether a browser would catch it still running is a matter of luck:
@@ -238,7 +253,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     const posted = await modelFaction(page, model);
     const id = await setUp(page, 9000); // far more than it will be let run
     await watch(page, id);
-    expect(JSON.parse(posted()).factions[0]).toEqual({ name: 'red', adapter: 'devbox', model: model.name });
+    expect(JSON.parse(posted()).factions[0]).toEqual({ name: model.name.split('/')[1], adapter: 'devbox', model: model.name }); // named after its model
 
     // Live: the mark says so, the creator has a Stop button, and the tick count climbs.
     // Three wake-ups answered: the match stands at its fourth, 300 ticks in.
@@ -278,7 +293,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.keyboard.press('End');
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#stop').isHidden()).toBe(true);
-    expect(await page.locator('#live').getAttribute('title')).toMatch(/Stand In Model \d+: unknown · Scripted: \$0\.00/); // no list price for this model; sides by their models' names
+    expect(await page.locator('#live').getAttribute('title')).toMatch(/stand-in-model-\d+: unknown · Scripted: \$0\.00/); // no list price for this model; the side is named after its model
     await expect.poll(async () => (await info(id)).status, { timeout: 60_000 }).toBe('done');
 
     // The replay verifies, and holds what the agent said with the door token scrubbed out of it.
