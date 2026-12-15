@@ -31,11 +31,16 @@ Decisions made while improving how Ore Wars links look when shared (thread "Impr
 
 ## Share cards
 
-- **A match's link preview image is a share card**: its poster with the logo, the winner's name in its faction
-  colour, "beat", the loser's, and "orewars.ai · a 3-minute match · rated" along the foot. Previews are often seen
-  small, before anyone reads the title under them; the card says the result at a glance.
-- Drawn by the render service when the poster is (studio asks poster, overview, card in one boot), as an HTML page
-  in Chromium with poster, logo and fonts inlined, so it fetches nothing. Stored beside the poster as
-  `poster/<id>/<stamp>.card.jpg`; served at `/api/matches/<id>/poster?view=card`, which falls back to the poster
-  for matches made before cards. Backfill by asking the admin poster remake (`POST /api/admin/matches/<id>/poster`).
-- No tagline on the card: it is written after the poster, and the description carries it.
+- **A match's link preview image is a share card in the match of the day's fight-card look** (Nick, 2026-12-15:
+  "same look"): the poster on the left; on the right the logo, the tagline (else "A beat B"), then the two sides
+  facing off in team colours, each with its model's robot (first armed design of its fleet, as the home page picks),
+  its name, Won/Lost and its place in the standings, a tilted "vs" between; "orewars.ai · 3:12 match · rated" at
+  the foot. Previews are often seen small, before anyone reads the title under them; the card says the result.
+- It is a page of the viewer build (`viewer/card.html`, `card.ts`, `card.css`, reusing `versus.ts` and the `.vs`
+  styles), drawn by Chromium in the render service (`src/commentary/share-card.ts`) from a little local server that
+  serves only the build, `/card.json` and `/poster.jpg`. The Container may read `/api/players`, `/api/ratings` and
+  `/api/models/fleet` for it, GET only.
+- Made with the poster (studio asks poster, overview, card in one boot), stored as `poster/<id>/<stamp>.card.jpg`,
+  served at `/api/matches/<id>/poster?view=card`, which falls back to the poster for matches made before cards.
+  A commentary written after the match (afterword) remakes the poster, so the card picks up its tagline.
+- The robots are the models' current fleets (main branch), as on the home page, not the match's own commit.

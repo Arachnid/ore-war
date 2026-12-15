@@ -3,6 +3,7 @@
 // short labels pinned to units or cells, and, on a shot drawn as one faction saw the match, a badge saying whose eyes
 // these are. The director says which are up (DirectorState: hud, card, quote, callouts, view); this draws them. Every word here that a model or a player wrote goes on the page as text.
 import { RULES } from '../../src/config';
+import { statItem, type Stat } from './icons';
 import { cardModelLine, quoteByline, quoteSource, quoteText } from '../../src/commentary/cards';
 import type { DirectorState } from '../../src/commentary/shots';
 import type { ReplayModel } from './model';
@@ -14,8 +15,11 @@ const STYLE = `
   #cut-score .name { font-weight: 700; font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
   #cut-score .hp { position: relative; height: 8px; margin: 5px 0 4px; background: #2a3038; border-radius: 2px; overflow: hidden; }
   #cut-score .hp i { position: absolute; inset: 0 auto 0 0; background: var(--c); }
-  #cut-score .stats { display: flex; flex-wrap: wrap; gap: 0 12px; max-width: 300px; font-size: 12px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #cut-score .stats { display: flex; flex-wrap: wrap; gap: 0 10px; max-width: 300px; font-size: 13px; color: var(--dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  #cut-score .stats .stat { display: inline-flex; align-items: center; gap: 3px; }
+  #cut-score .stats svg { flex: none; }
   #cut-score .stats b { color: var(--fg, #e8eaed); font-weight: 600; }
+  #cut-score .stats .fallen { color: #ef4444; font-weight: 600; }
   #cut-score .side.out { opacity: 0.55; }
   #cut-lower { position: absolute; left: 40px; bottom: 150px; z-index: 5; display: grid; gap: 2px; background: rgba(14, 16, 19, 0.9); border-left: 8px solid var(--c); padding: 10px 22px 12px 16px; pointer-events: none; max-width: 46%; }
   #cut-lower .name { font-size: 30px; font-weight: 800; letter-spacing: 0.01em; overflow-wrap: anywhere; }
@@ -40,25 +44,26 @@ const STYLE = `
     #cut-score { width: 94%; justify-content: center; }
     #cut-score .side { min-width: 0; flex: 1 1 0; }
     #cut-quote { width: 90%; top: 22%; }
-    #cut-quote.below-eyes { top: 30%; }
+    #cut-quote.below-eyes { top: 24%; }
     #cut-lower { left: 4%; max-width: 86%; bottom: 16%; }
     #cut-eyes { max-width: 90%; }
-    #cut-eyes .who { white-space: normal; text-align: center; overflow-wrap: anywhere; }
+    #cut-eyes .who { white-space: normal; text-align: center; overflow-wrap: anywhere; text-wrap: balance; }
     #cut-eyes { width: max-content; }
   }
   /* An upright recording is watched at the width of a phone: about half its own size, so the type is larger. */
   @media (orientation: portrait) and (min-width: 600px) {
     body.record #cut-score { top: 28px; }
-    body.record #cut-score .name { font-size: 24px; max-width: none; }
-    body.record #cut-score .hp { height: 12px; }
-    body.record #cut-score .stats { font-size: 18px; max-width: none; gap: 0 16px; }
+    body.record #cut-score .side { padding: 5px 10px 6px; }
+    body.record #cut-score .name { font-size: 21px; max-width: none; }
+    body.record #cut-score .hp { height: 10px; margin: 4px 0 4px; }
+    body.record #cut-score .stats { font-size: 17px; max-width: none; gap: 0 12px; }
     body.record #cut-quote blockquote { font-size: 34px; }
     body.record #cut-quote .from { font-size: 20px; }
     body.record #cut-lower .name { font-size: 46px; }
     body.record #cut-lower .model { font-size: 22px; }
-    body.record #cut-eyes { top: 170px; }
-    body.record #cut-eyes .who { font-size: 26px; }
-    body.record #cut-eyes .key { font-size: 18px; white-space: normal; }
+    body.record #cut-eyes { top: 140px; padding: 4px 14px 5px; }
+    body.record #cut-eyes .who { font-size: 22px; }
+    body.record #cut-eyes .key { font-size: 15px; white-space: normal; text-wrap: balance; text-align: center; }
     body.record #cut-callouts .call { font-size: 22px; padding: 4px 12px; }
   }
 `;
@@ -142,14 +147,11 @@ export class CutGraphics {
       side.root.classList.toggle('out', !f.alive);
       side.bar.style.width = `${Math.max(0, Math.min(100, (f.baseHp / this.maxHp) * 100))}%`;
       side.stats.replaceChildren();
-      // Bots taken over count only once there are some: most matches have none.
-      const items: [string, string][] = [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`], ['kills', `${f.kills}`], ['destroyed', `${f.destroyed}`]];
-      if (f.taken) items.push(['taken', `${f.taken}`]);
-      for (const [label, value] of items) {
-        const item = el('span', undefined, `${label} `);
-        item.append(el('b', undefined, value));
-        side.stats.append(item);
-      }
+      // Icons and numbers: the base's health is the bar, so it is not said again; a fallen base says so.
+      if (!f.alive) side.stats.append(el('span', 'fallen', 'base destroyed'));
+      const items: [Stat, string, number][] = [['ore', 'ore', f.ore], ['crystal', 'crystal', f.crystal], ['bots', 'bots', f.bots], ['kills', 'kills', f.kills], ['destroyed', 'ore value destroyed', f.destroyed]];
+      if (f.taken) items.push(['taken', 'bots taken over', f.taken]); // only once there are some: most matches have none
+      for (const [icon, label, value] of items) side.stats.append(statItem(icon, label, value));
     });
   }
 

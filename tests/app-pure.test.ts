@@ -13,6 +13,7 @@ import { ratingChart } from '../viewer/src/app/chart';
 import { byDay, fixtureTitle, past, runAtOf } from '../viewer/src/app/fixtures';
 import { MAX_SEED, makeRandomMap, newSeed, randomOptions, type RandomPick } from '../viewer/src/app/random-map';
 import { parseRandomMapName } from '../src/sim/mapgen';
+import { championOf, sideOutcome, standingText } from '../viewer/src/app/versus';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
@@ -848,5 +849,27 @@ describe('the file the top of a repository opens', () => {
     expect(await defaultFile(tree('orewar.json'), read(JSON.stringify({ base: null, designs: [] })))).toBe('orewar.json');
     expect(await defaultFile(tree('orewar.json'), read('{not json'))).toBe('orewar.json');
     expect(await defaultFile(tree('other.ts'), read(manifest))).toBeNull();
+  });
+});
+
+describe('the match of the day card', () => {
+  it('says each side won, lost or drew, and nothing for an unfinished match', () => {
+    expect([0, 1].map((p) => sideOutcome(p, [0, 1]))).toEqual(['Won', 'Lost']);
+    expect(sideOutcome(0, [0, 0])).toBe('Drew');
+    expect(sideOutcome(null, [null, 1])).toBe('');
+    expect(sideOutcome(1, [0, null])).toBe('');
+  });
+  it('stands an armed bot for a side, else its first bot, never its base', () => {
+    const d = (name: string, kind: 'bot' | 'base', weapon = 0) => ({ name, kind, parts: kind === 'bot' ? { weapon } as never : null });
+    expect(championOf([d('foreman', 'base'), d('miner', 'bot'), d('raider', 'bot', 2)])?.name).toBe('raider');
+    expect(championOf([d('foreman', 'base'), d('miner', 'bot')])?.name).toBe('miner');
+    expect(championOf([d('foreman', 'base')])).toBeNull();
+  });
+  it('gives a rated place and rating, an unranked rating, or nothing', () => {
+    const r = (model: string, rating: number) => ({ model, rating }) as never;
+    expect(standingText('b', [r('a', 1200), r('b', 1100)], [])).toBe('#2 · 1100');
+    expect(standingText('b', [r('a', 1100), r('b', 1100)], [])).toBe('=1 · 1100');
+    expect(standingText('c', [r('a', 1100)], [r('c', 990)])).toBe('Unranked · 990');
+    expect(standingText('d', [], [])).toBe('');
   });
 });

@@ -14,6 +14,9 @@ describe("the render service's way to the site", () => {
     expect((await at(`/api/matches/${made.id}/voice/s01-l01.mp3`)).status).toBe(404);
     expect((await at('/api/players')).status).toBe(200); // the players' names, for the share card
     expect((await at('/api/players/x')).status).toBe(403);
+    expect((await at('/api/ratings')).status).toBe(200); // the standings, for the card's places
+    expect((await at('/api/models/fleet?name=anthropic%2Fclaude-test')).status).not.toBe(403); // a model's robots
+    expect((await at('/api/ratings/model?name=x')).status).toBe(403);
     for (const path of ['/api/admin/matches', `/api/matches/${made.id}/stop`, '/api/matches', '/', `/api/matches/${made.id}/video`])
       expect((await at(path)).status, path).toBe(403);
     expect((await at(`/api/matches/${made.id}`, 'POST')).status).toBe(403);

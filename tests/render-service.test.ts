@@ -108,9 +108,9 @@ describe('the render service', () => {
       res.writeHead(body ? 200 : 404); res.end(body ?? '');
     }));
     let given: { replay: Uint8Array; file: ShotsFile; size: { width: number; height: number } } | null = null;
-    const drawn: string[] = [];
+    const drawn: { poster: number[]; data: import('../viewer/src/app/card').CardData }[] = [];
     const svc = renderService({ site: url, log: () => {}, still: async (replay, file, size) => { given = { replay, file, size }; return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); },
-      card: async (html) => { drawn.push(html); return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
+      card: async (poster, data) => { drawn.push({ poster: [...poster], data }); return new Uint8Array([0xff, 0xd8, 0xff, 0xd9]); } });
     const base = await listen(svc.server);
     const res = await fetch(`${base}/poster`, { method: 'POST', body: JSON.stringify({ match: 'pic' }) });
     expect([res.status, res.headers.get('content-type'), [...new Uint8Array(await res.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
@@ -126,9 +126,9 @@ describe('the render service', () => {
     // The share card: the poster just made, with the result over it in the players' labels.
     expect((await call(base, '/poster', { match: 'pic', view: 'card' })).status).toBe(200);
     expect(drawn).toHaveLength(1);
-    expect(drawn[0]).toContain('Claude Opus 5.5');
-    expect(drawn[0]).toContain('>beat<');
-    expect(drawn[0]).toContain('orewars.ai · a 1-minute match · rated');
+    expect(drawn[0].poster).toEqual([0xff, 0xd8, 0xff, 0xd9]); // the poster just made, not drawn again
+    expect(drawn[0].data).toMatchObject({ headline: 'Claude Opus 5.5 beat GPT 6 Luna', foot: 'orewars.ai · 1:10 match · rated',
+      sides: [{ label: 'Claude Opus 5.5', outcome: 'Won', fleet: null }, { label: 'GPT 6 Luna', outcome: 'Lost' }] });
     expect((await call(base, '/poster', { match: 'pic', view: 'side' })).status).toBe(400);
     expect((await call(base, '/poster', { match: 'none' })).status).toBe(409);
     expect((await call(base, '/poster', { match: '../x' })).status).toBe(400);

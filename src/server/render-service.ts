@@ -19,8 +19,7 @@
 import { createReadStream, mkdirSync, mkdtempSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { join } from 'node:path';
 import { gunzipSync } from 'node:zlib';
 import { replayDigest } from '../commentary/digest';
 import { openingReplay } from '../commentary/overview';
@@ -29,8 +28,12 @@ import { Previewer } from '../commentary/preview';
 import { render, type RenderOptions, type RenderResult } from '../commentary/render';
 import { parseReplay } from '../replay/reader';
 import type { ShotsFile } from '../commentary/shots';
-import { replayPath, type MatchInfo } from './api';
-import { cardAssets, cardHtml, cardSides, drawCard } from '../commentary/share-card';
+import type { MatchInfo } from './api';
+import { cardData, drawCard, type CardFacts } from '../commentary/share-card';
+import type { CardData } from '../../viewer/src/app/card';
+import type { Fleet } from '../harness/repo';
+import type { RatingsPage } from './ratings';
+import { fleetPath, replayPath } from './api';
 
 export interface RenderJob { state: 'idle' | 'rendering' | 'done' | 'failed'; match?: string; ms: number; total: number; error?: string; video?: string; bytes?: number }
 export interface RenderServiceOptions {
@@ -44,28 +47,26 @@ export interface RenderServiceOptions {
   record?: (o: RenderOptions, log: (line: string) => void) => Promise<RenderResult>;
   /** For tests: what takes a still of a one-shot cut of a replay (default the viewer in Chromium, preview.ts). */
   still?: (replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => Promise<Uint8Array>;
-  /** For tests: what draws a share card's page (default Chromium, share-card.ts). */
-  card?: (html: string) => Promise<Uint8Array>;
-  /** Where the card's logo and fonts are: the repository, or the image built from it. */
-  root?: string;
+  /** For tests: what draws a share card (default the viewer build's card page in Chromium, share-card.ts). */
+  card?: (poster: Uint8Array, data: CardData) => Promise<Uint8Array>;
 }
 
-/** The share card's foot: the site and what the match was. */
-export function cardFoot(info: Pick<MatchInfo, 'ticks' | 'rated'>): string {
-  const minutes = Math.max(1, Math.round(Number(info.ticks) / 10 / 60));
-  return ['orewars.ai', `a ${minutes}-minute match`, info.rated ? 'rated' : ''].filter(Boolean).join(' · ');
-}
-
-/** A match's share card: its poster with the result over it, in the players' labels. */
-export async function makeCard(site: string, id: string, poster: Uint8Array, draw: (html: string) => Promise<Uint8Array>, root: string, get: typeof fetch = fetch): Promise<Uint8Array> {
+export async function makeCard(site: string, id: string, poster: Uint8Array, draw: (poster: Uint8Array, data: CardData) => Promise<Uint8Array>, get: typeof fetch = fetch): Promise<Uint8Array> {
   const info = await (await okFrom(get, `${site}/api/matches/${id}`)).json() as MatchInfo;
-  // Labels are a nicety: without them a model is named by its tidied id.
-  let labels = new Map<string, string>();
-  try {
-    const players = (await (await okFrom(get, `${site}/api/players`)).json() as { players: { model: string; label: string }[] }).players;
-    labels = new Map(players.map((p) => [p.model, p.label]));
-  } catch { /* tidied ids */ }
-  return draw(cardHtml({ poster, sides: cardSides(info.factions, labels), foot: cardFoot(info) }, cardAssets(root)));
+  // The rest is a nicety: without labels a model is named by its tidied id; without a fleet its side has no robot.
+  const quiet = async <T>(path: string): Promise<T | null> => { try { return await (await okFrom(get, `${site}${path}`)).json() as T; } catch { return null; } };
+  const models = [...new Set(info.factions.map((f) => f.model).filter((m): m is string => !!m && m !== 'scripted'))];
+  const [players, ratings, fleets] = await Promise.all([
+    quiet<{ players: { model: string; label: string }[] }>('/api/players'),
+    quiet<Partial<RatingsPage>>('/api/ratings'),
+    Promise.all(models.map(async (m) => [m, await quiet<Fleet>(fleetPath(m))] as const)),
+  ]);
+  const facts: CardFacts = {
+    labels: new Map((players?.players ?? []).map((p) => [p.model, p.label])),
+    fleets: new Map(fleets),
+    ratings: ratings && Array.isArray(ratings.models) ? { models: ratings.models, unranked: Array.isArray(ratings.unranked) ? ratings.unranked : [] } : null,
+  };
+  return draw(poster, cardData(info, facts));
 }
 
 /** A JPEG of a cut's first shot, as the viewer draws it. */
@@ -140,7 +141,10 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
   const log = o.log ?? ((l: string) => console.log(l)), record = o.record ?? render;
   const still = o.still ?? ((replay: Uint8Array, file: ShotsFile, size: { width: number; height: number }) => viewerStill(o.dist, replay, file, size));
   let job: RenderJob = { state: 'idle', ms: 0, total: 0 }, posing = false;
-  const card = o.card ?? ((html: string) => drawCard(html)), root = o.root ?? join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+  const card = o.card ?? ((poster: Uint8Array, data: CardData) => {
+    if (!o.dist) throw new Error('no viewer build to draw the card with');
+    return drawCard(o.dist, poster, data);
+  });
   /** The last poster made, so that the card asked for next (the studio asks poster, overview, card) need not draw it again. */
   let lastPoster: { id: string; jpeg: Uint8Array } | null = null;
 
@@ -195,7 +199,7 @@ export function renderService(o: RenderServiceOptions): { server: http.Server; j
                 return made;
               }
               const poster = lastPoster?.id === id ? lastPoster.jpeg : await makePoster(o.site, id, still, o.fetcher, 'poster');
-              return makeCard(o.site, id, poster, card, root, o.fetcher);
+              return makeCard(o.site, id, poster, card, o.fetcher);
             })().finally(() => { posing = false; });
             log(`${view} ${body.match}: ${jpeg.length} bytes`);
             res.writeHead(200, { 'content-type': 'image/jpeg', 'content-length': String(jpeg.length) });

@@ -20,7 +20,9 @@ export function cardModelLine(name: string, model: string | null | undefined): s
 /** The words under a quote: the faction's name, its model where the name is not already the model, and where the words are from. */
 export function quoteByline(name: string, model: string | null | undefined, source: string): string[] {
   const label = model && model !== 'scripted' ? shortModel(model) : '';
-  return [name, label && !plainSideName(name, label) && !plainSideName(label, name) ? label : '', source].filter(Boolean);
+  // "MiniMax wake-up at 0:43" under "MiniMax M4" says the name twice: the source loses its leading name.
+  const first = name.trim().split(/\s+/)[0] ?? '', where = first && source.toLowerCase().startsWith(`${first.toLowerCase()} `) ? source.slice(first.length).trim() : source;
+  return [name, label && !plainSideName(name, label) && !plainSideName(label, name) ? label : '', where].filter(Boolean);
 }
 
 /** The title card's byline: "Commentary: Claude Opus 5.5", or nothing when there is no author. */

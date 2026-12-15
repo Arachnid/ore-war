@@ -13,3 +13,32 @@ export const ICONS = {
   on: svg(`${SPEAKER}<path d="M16 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`),
   off: svg(`${SPEAKER}<path d="M16 9l6 6M22 9l-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>`),
 };
+
+/** The scoreboard's stat icons, each in its own colour: small enough to sit inline with a number. */
+const stat = (body: string) => `<svg viewBox="0 0 16 16" width="1em" height="1em" aria-hidden="true">${body}</svg>`;
+export const STAT_ICONS = {
+  /** Ore: a rough nugget. */
+  ore: stat('<path d="M3 6l4-3 5 1 2 5-3 4-6 0-3-3z" fill="#d98a3d"/><path d="M7 3l1 5 6 1M8 8l-3 5" fill="none" stroke="#8a4f1a" stroke-width="1"/>'),
+  /** Crystal: a cut gem. */
+  crystal: stat('<path d="M8 1l5 6-5 8-5-8z" fill="#4cc3d9"/><path d="M3 7h10M8 1v14" fill="none" stroke="#1d7f93" stroke-width="1"/>'),
+  /** Bots on the map: a robot's head. */
+  bots: stat('<rect x="3" y="5" width="10" height="8" rx="2" fill="#cbd5e1"/><circle cx="6" cy="9" r="1.2" fill="#1a1410"/><circle cx="10" cy="9" r="1.2" fill="#1a1410"/><path d="M8 5V2" stroke="#cbd5e1" stroke-width="1.5"/><circle cx="8" cy="2" r="1.2" fill="#cbd5e1"/>'),
+  /** Enemy bots shot down: a crosshair. */
+  kills: stat('<circle cx="8" cy="8" r="5" fill="none" stroke="#ef4444" stroke-width="1.6"/><path d="M8 1v4M8 11v4M1 8h4M11 8h4" stroke="#ef4444" stroke-width="1.6"/>'),
+  /** The ore those bots had cost: a burst. */
+  destroyed: stat('<path d="M8 1l1.6 4 4.4-1.4-2.4 3.9 3.4 2.5-4.3.4.2 4.6L8 11.6 5.1 15l.2-4.6L1 10l3.4-2.5L2 3.6 6.4 5z" fill="#ffc107"/>'),
+  /** Enemy bots taken over by flashing: a bolt. */
+  taken: stat('<path d="M9 1L3 9h4l-1 6 7-9H9z" fill="#a78bfa"/>'),
+};
+
+export type Stat = keyof typeof STAT_ICONS;
+/** A stat as an icon and its number, saying what it is to a screen reader and on hover. Shared by the cut's
+ *  scoreboard and the explorer's faction cards, so the two read alike. */
+export function statItem(stat: Stat, label: string, value: number): HTMLElement {
+  const item = document.createElement('span'), num = document.createElement('b');
+  item.className = 'stat'; item.dataset.stat = stat; item.title = label; item.setAttribute('aria-label', `${label} ${value}`);
+  item.innerHTML = STAT_ICONS[stat]; // our own markup, no text from the match
+  num.textContent = String(value);
+  item.append(num);
+  return item;
+}

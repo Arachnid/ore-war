@@ -446,3 +446,42 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .sift .group a[aria-current="true"] { background: var(--text); color: #fff; font-weight: 600; }
 .sift a.toggle[aria-current="true"] { background: var(--accent); font-weight: 600; }
 @media (max-width: 560px) { .sift { gap: 10px 16px; } .sift a { padding: 6px 11px; } }
+
+/* The match of the day's fight card (versus.ts): the tagline leads, then the sides face each other, each in its
+   colour, with a robot its model designed, its name, the result and its place in the standings. Desktop: the playing
+   match on the left, all the words on the right. Phone: the tagline above the playing match, the card under it.
+   (Not class "side": a global .side rule belongs to the new-match form.) */
+.motd.fight { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-areas: "stage head" "stage card" "stage links"; align-items: start; align-content: center; gap: 0 40px; }
+.motd.fight > * { min-width: 0; }
+.motd.fight .stage { grid-area: stage; align-self: center; }
+.motd.fight .motd-head { grid-area: head; align-self: end; }
+.motd.fight .vs { grid-area: card; }
+.motd.fight .motd-foot { grid-area: links; }
+.motd.fight .motd-foot .kicker { margin: 0; }
+.motd .kicker .badge.rich { margin-left: 10px; vertical-align: baseline; }
+.motd .vs { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: stretch; margin: 16px 0 14px; }
+.motd .vs .fighter { display: flex; flex-direction: column; min-width: 0; border: 3px solid var(--text); border-top: 10px solid var(--team); background: var(--well); color: var(--text); text-decoration: none; text-align: center; }
+.motd .vs a.fighter:hover .who { text-decoration: underline; }
+.motd .vs .bot { display: grid; place-items: center; height: 116px; background: color-mix(in srgb, var(--team) 12%, var(--card)); overflow: hidden; }
+.motd .vs .bot canvas { display: block; max-height: 104px; max-width: 90%; }
+.motd .vs .lost .bot canvas { filter: grayscale(0.6) brightness(0.9); }
+.motd .vs .who { display: block; padding: 10px 10px 4px; font: 800 22px/1.05 var(--display); letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.motd .vs .line { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 4px 10px; margin-top: auto; padding: 4px 10px 12px; font: 13px/1.4 var(--mono); color: var(--dim); text-transform: uppercase; }
+.motd .vs .outcome { font-weight: 600; color: var(--text); padding: 1px 8px; border: 1px solid var(--text); }
+.motd .vs .won .outcome { background: var(--accent); }
+.motd .vs .rank:empty { display: none; }
+.motd .vs .v { align-self: center; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; margin: 0 -14px; background: var(--text); color: var(--accent); font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: -0.02em; transform: rotate(-6deg); }
+@media (max-width: 860px) {
+  .motd.fight { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "stage" "card" "links"; }
+  .motd.fight .stage { margin: 4px 0 0; }
+}
+@media (max-width: 640px) {
+  .motd .vs .bot { height: 88px; }
+  .motd .vs .bot canvas { max-height: 78px; }
+  .motd .vs .who { font-size: 18px; padding: 8px 6px 4px; }
+  .motd .vs .line { font-size: 11px; padding: 2px 6px 10px; gap: 4px 6px; }
+  .motd .vs .v { width: 40px; height: 40px; font-size: 17px; margin: 0 -10px; }
+  .motd.fight .links .button { flex: 1; }
+}
+/* No picture and nothing playing: the words take the whole width. */
+.motd.fight:has(> .stage[hidden]) { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "card" "links"; max-width: 760px; }
