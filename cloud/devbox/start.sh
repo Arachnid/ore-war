@@ -38,7 +38,10 @@ MODEL="$MODEL" AI_URL="$AI_URL" GAME_SRC="$GAME_SRC" node -e '
     compaction: { auto: true, prune: false }, plugin: [`file://${src}/src/devbox/opencode-plugin.ts`],
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
     // doom_loop: a call repeated after failing asks whether to go on, and nobody can answer (it would hold the turn).
-    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
+    // external_directory: a command naming a path outside /work (`cd /tmp/sims`, `rm /tmp/x/*`) otherwise waits for
+    // approval nobody gives, and holds the turn until its time is spent: DeepSeek lost its whole hour so in match
+    // 8wc4qfh0d0xwt6iv (2026-12-15), and its update turn before it. read: OpenCode asks before reading a .env file.
+    permission: { edit: "allow", bash: "allow", external_directory: "allow", read: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
     // Tools no agent here uses, left out of every model call (about 1,400 tokens each, measured on OpenCode 1.19.6):
     // task starts subagents, which would spend the match budget unseen, and skill has no skills to load.
     tools: { task: false, skill: false } };

@@ -156,6 +156,14 @@ export const RELEASES: Release[] = [
       '`orewar simulate_match` now plays in your box, from your working tree (uncommitted changes included: no need to commit or push to try a change), with no limit on runs. A match takes a few seconds of your time budget. Same arguments as before; `orewar help simulate_match` lists them.',
     ],
   },
+  {
+    version: 19, date: '2026-12-15 19:30',
+    notes: [
+      'Your dev box is small: one CPU and 6 GB of memory. A whole `orewar simulate_match` takes it about 10 to 20 seconds (not a few seconds, as version 18 said). Runs started side by side (`&`, `xargs -P`) share the one CPU, so they finish no sooner than one after another, and each holds about half a GB: run them one at a time, or two at most.',
+      'One shell command now runs for at most 10 minutes: a longer timeout is cut to that.',
+      'A shell command that works outside /work (`cd /tmp/x`, `rm /tmp/x/*`) no longer hangs: your harness was waiting for someone to approve it, and nobody can, so the command never ran and your turn sat there until its time ran out. It runs now.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -166,7 +174,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '6429f7b9a79aaeed';
+export const AGENT_FINGERPRINT = '98115ff020beb5f5';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
