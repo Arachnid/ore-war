@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import type { NotesFile } from '../src/commentary/notes';
 import type { ShotsFile } from '../src/commentary/shots';
-import { checkScript, coldOpen, spanText, talkShare, writeLines, writersPrompt } from '../src/commentary/writers';
+import { OUTRO_HOLD_MS, checkScript, coldOpen, spanText, talkShare, withOutro, writeLines, writersPrompt } from '../src/commentary/writers';
 import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
@@ -115,10 +115,42 @@ describe("the writers' room", () => {
     expect((back as { text: string }).text).toContain('note 3 is about tick 480, after shot 2');
     expect(r.dropped).toEqual([]);
     expect(r.file!.cast).toEqual(cast);
-    expect(r.file!.shots.map((s) => s.lines?.map((l) => l.text))).toEqual([undefined, ['Here we go.', 'Miners first.'], ['The raid!']]);
+    // and the closing shot, added after the cut: no lines, the closing card with no takeaways (no debriefs here)
+    expect(r.file!.shots.map((s) => s.lines?.map((l) => l.text))).toEqual([undefined, ['Here we go.', 'Miners first.'], ['The raid!'], undefined]);
+    expect(r.file!.shots[3]).toMatchObject({ from: replay.ticks.length - 1, to: replay.ticks.length - 1, speed: 0, camera: { fit: 'map' }, hud: false, outro: { takeaways: [] } });
     expect(r.file!.shots[2]).toMatchObject({ narration: 'The raid.', view: 1 });
     expect(r.calls).toBe(2);
     expect(r.usd).toBeCloseTo((2000 * 4 + 400 * 20) / 1e6, 6); // the catalogue price of Opus 5.5
+  });
+
+  it('closes on a card with each side\'s takeaway, copied from its debrief, and lines that may say how it ended', async () => {
+    const said = (text: string) => [{ role: 'user', content: [{ type: 'text', text: 'The match is over.' }] }, { role: 'assistant', content: [{ type: 'reasoning', text: 'Think.' }, { type: 'text', text }] }];
+    const debriefed: Replay = { ...replay, debriefs: [
+      { k: 'debrief', faction: 0, transcript: said('We won.\n\n**Next time**\n- Keep two miners on the far deposit, and build the guard before tick 300.') },
+      { k: 'debrief', faction: 1, transcript: said('We lost: our raid went in with half-empty batteries.') },
+    ] };
+    const closing = withOutro(shots, debriefed), last = closing.shots.length;
+    expect(withOutro(closing, debriefed)).toBe(closing); // once only
+    expect(closing.shots[3]).toEqual({ from: replay.ticks.length - 1, to: replay.ticks.length - 1, speed: 0, holdMs: OUTRO_HOLD_MS, camera: { fit: 'map' }, narration: '', hud: false, outro: { takeaways: [] } });
+    const p = writersPrompt({ replay: debriefed, notes, shots: closing, cast });
+    expect(p).toContain(`The last shot, shot ${last}, is the sign-off`);
+    expect(p).toContain('Keep two miners on the far deposit'); // its last words in the debrief, as written
+    expect(p).toContain('The closing card is up (see The closing).');
+    const first = { lines: [{ shot: 4, speaker: 1, text: 'Red takes it, and the lesson is in the miners.', notes: [3] }],
+      takeaways: [{ faction: 0, text: 'Keep two miners on the far deposit, and build the guard early.' }, { faction: 1, text: 'our raid went in with half-empty batteries' }, { faction: 1, text: 'again' }] };
+    const r1 = checkScript(first, closing, notes, cast, new Set(), undefined, undefined, debriefed);
+    expect(r1.lines[3]).toEqual([{ speaker: 1, text: 'Red takes it, and the lesson is in the miners.', notes: [3] }]); // after the end: any note
+    expect(r1.takeaways).toEqual([{ faction: 1, text: 'our raid went in with half-empty batteries' }]);
+    expect(r1.faults).toEqual([
+      'takeaway 1 (faction 0, "Keep two miners on the far deposit, and build the…"): those words are not in that side\'s debrief word for word: copy a stretch of it exactly',
+      'takeaway 3: faction 1 has a takeaway already',
+    ]);
+    const mended = { ...first, takeaways: [{ faction: 1, text: 'our raid went in with half-empty batteries' }, { faction: 0, text: 'Next time Keep two miners on the far deposit, and build the guard before tick 300.' }] };
+    const r = await writeLines({ replay: debriefed, notes, shots, adapter: model(first, mended), model: 'anthropic/claude-opus-5.5', cast });
+    // Markdown in the debrief does not count against the copy; the takeaways go on the card in faction order.
+    expect(r.file!.shots[3].outro).toEqual({ takeaways: [{ faction: 0, text: 'Next time Keep two miners on the far deposit, and build the guard before tick 300.' }, { faction: 1, text: 'our raid went in with half-empty batteries' }] });
+    expect(r.file!.shots[3].lines?.map((l) => l.text)).toEqual(['Red takes it, and the lesson is in the miners.']);
+    expect(checkScript({ lines: [], takeaways: 'x' }, closing, notes, cast).faults).toEqual(['takeaways must be a list of {faction, text}']);
   });
 
   it('drops what is still wrong after the second try, and fails with nothing to keep', async () => {

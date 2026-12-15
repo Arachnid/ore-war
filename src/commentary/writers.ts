@@ -17,7 +17,8 @@ import { formText, type Form } from './form';
 import type { Note, NotesFile } from './notes';
 import { SPECTATOR_RULE, botTable, engineFault, tally, type Tally } from './spectator';
 import { matchClock, nameBots, type BotNamer } from '../replay/bot-names';
-import { LINE_TIMING, SHOT_LIMITS, cutMs, lineMs, playMs, spoken, type CastMember, type Line, type ShotsFile } from './shots';
+import { LINE_TIMING, SHOT_LIMITS, cutMs, lineMs, playMs, spoken, type CastMember, type Line, type ShotsFile, type Takeaway } from './shots';
+import { debriefWords, inDebrief } from './quotes';
 
 /** The share of a film's running time the lines may fill before the writers are asked to leave more room. */
 export const TALK_SHARE = { aim: 0.65, most: 0.78 } as const;
@@ -43,6 +44,22 @@ export interface WritersResult {
   error?: string;
 }
 
+/** How long the closing card stays up past its lines, so it can be read. */
+export const OUTRO_HOLD_MS = 4000;
+/** How much of each side's debrief the writers are shown to pick its takeaway from. */
+const DEBRIEF_CHARS = 2400;
+
+/**
+ * The cut with its closing shot: a still of the whole map on the match's last tick, the scoreboard down and the closing card up (the
+ * result, and each side's takeaway once the writers pick them). A cut that has one already, or no shots, is as it was.
+ */
+export function withOutro(shots: ShotsFile, replay: Replay): ShotsFile {
+  const last = shots.shots[shots.shots.length - 1];
+  if (!last || last.outro) return shots;
+  const end = Math.max(0, replay.ticks.length - 1);
+  return { ...shots, shots: [...shots.shots, { from: end, to: end, speed: 0, holdMs: OUTRO_HOLD_MS, camera: { fit: 'map' }, narration: '', hud: false, outro: { takeaways: [] } }] };
+}
+
 /** A line as the model writes it: which shot, who, what, on what evidence. */
 interface Draft { shot: number; speaker: number; text: string; notes: number[] }
 
@@ -60,6 +77,16 @@ const TOOL: ToolDef = {
             speaker: { type: 'integer', description: 'The commentator, by number in the cast (from 0).' },
             text: { type: 'string', description: `What they say, at most ${SHOT_LIMITS.line} characters. Voice directions in square brackets, sparingly.` },
             notes: { type: 'array', items: { type: 'integer' }, description: 'The ids of the notes this line rests on. Empty only for a line that states no fact about the match.' },
+          },
+        },
+      },
+      takeaways: {
+        type: 'array', description: 'For the closing card: each side\'s takeaway, in its own words from its debrief.',
+        items: {
+          type: 'object', required: ['faction', 'text'],
+          properties: {
+            faction: { type: 'integer', description: 'The side, by number.' },
+            text: { type: 'string', description: `Words from that side's debrief, copied exactly (a stretch of it, not reworded), at most ${SHOT_LIMITS.takeaway} characters.` },
           },
         },
       },
@@ -134,6 +161,7 @@ ${o.shots.shots.map((sh, i) => {
     const what = sh.speed === 0 ? `a still on tick ${sh.from} (${matchClock(sh.from)})` : `ticks ${sh.from} to ${sh.to} (${matchClock(sh.from)} to ${matchClock(sh.to)}) at ${sh.speed} a second`;
     return [
       `Shot ${i + 1}${i === 0 && cold ? ' (the cold open)' : ''}: ${what}, ${secs(Math.max(playMs(sh) + (sh.holdMs ?? 0), 2000))} on screen. ${camera(sh, namer)}`,
+      sh.outro ? '    The closing card is up (see The closing).' : '',
       typeof sh.view === 'number' ? `    The map is drawn as ${clip(h.factions[sh.view]?.name ?? `faction ${sh.view}`, 40)} saw it, and labelled so: dark where it had never looked, only what it could see then shown live, enemies it had lost sight of as grey ghosts where it last saw them. Let the lines say whose eyes these are and what that side did not know.` : '',
       sh.narration.trim() ? `    The analyst's caption for it: ${sh.narration.trim()}` : '',
       sh.notes?.length ? `    It illustrates notes ${sh.notes.join(', ')}.` : '',
@@ -141,6 +169,16 @@ ${o.shots.shots.map((sh, i) => {
     ].filter(Boolean).join('\n');
   }).join('\n')}`);
 
+  if (o.shots.shots[o.shots.shots.length - 1]?.outro) {
+    const words = h.factions.map((f, i) => ({ f, i, said: debriefWords(o.replay, i)[0] ?? '' }));
+    s.push(`# The closing
+
+The last shot, shot ${o.shots.shots.length}, is the sign-off: a still of the whole map at the final moment, under a closing card that shows the result and, for each side, its takeaway from the match: what it says it learned or will do differently, in its own words. After the match each agent had a debrief: it looked back over the record and changed its code and notes for its next match. Its last words there are below. Pick each side's takeaway (in "takeaways"): a sentence or a stretch of one, copied word for word, at most ${SHOT_LIMITS.takeaway} characters, about a lesson or a change for next time rather than a recap of the result. Leave out a side with nothing of the kind.
+
+Then give the closing shot one to three lines: what each side is taking away from this one, and a sign-off. The match is over, so these lines may rest on any note, and say how it ended. Do not read the card out word for word.
+
+${words.map(({ f, i, said }) => `## ${i} ${clip(f.name, 40)}\n\n${said ? clip(said, DEBRIEF_CHARS) : '(no debrief: no takeaway for this side)'}`).join('\n\n')}`);
+  }
   if (o.instructions?.trim()) s.push(`# From the person who ordered this commentary\n\n${o.instructions.trim()}`);
   s.push(`Write the whole script, then hand it in with write_script, once.`);
   return s.join('\n\n');
@@ -154,11 +192,25 @@ function camera(sh: ShotsFile['shots'][number], namer: BotNamer): string {
 }
 
 /** Check a script against the cut, the cast and the notes. Gives the lines that pass, per shot, and a message for each that does not. */
-export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, cast: CastMember[], units: ReadonlySet<number> = new Set(), ticks?: number, counts?: Tally): { lines: Line[][]; faults: string[] } {
-  const lines: Line[][] = shots.shots.map(() => []), faults: string[] = [];
+export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, cast: CastMember[], units: ReadonlySet<number> = new Set(), ticks?: number, counts?: Tally, replay?: Replay): { lines: Line[][]; faults: string[]; takeaways: Takeaway[] } {
+  const lines: Line[][] = shots.shots.map(() => []), faults: string[] = [], takeaways: Takeaway[] = [];
+  const closing = shots.shots[shots.shots.length - 1]?.outro !== undefined;
+  const given = (input as { takeaways?: unknown })?.takeaways;
+  if (given !== undefined && !Array.isArray(given)) faults.push('takeaways must be a list of {faction, text}');
+  else if (Array.isArray(given) && closing && replay) given.forEach((t: unknown, i: number) => {
+    const at = `takeaway ${i + 1}`, d = t as Partial<Takeaway>;
+    const n = replay.header.factions.length;
+    if (!t || typeof t !== 'object' || !Number.isInteger(d.faction) || d.faction! < 0 || d.faction! >= n) { faults.push(`${at}: faction must be a side's number, 0 to ${n - 1}`); return; }
+    if (typeof d.text !== 'string' || !d.text.trim()) { faults.push(`${at}: text must say something`); return; }
+    const text = d.text.trim();
+    if (text.length > SHOT_LIMITS.takeaway) { faults.push(`${at} (faction ${d.faction}): ${text.length} characters; at most ${SHOT_LIMITS.takeaway}: take a shorter stretch`); return; }
+    if (takeaways.some((k) => k.faction === d.faction)) { faults.push(`${at}: faction ${d.faction} has a takeaway already`); return; }
+    if (!inDebrief(replay, d.faction!, text)) { faults.push(`${at} (faction ${d.faction}, "${clip(text, 50)}"): those words are not in that side's debrief word for word: copy a stretch of it exactly`); return; }
+    takeaways.push({ faction: d.faction!, text });
+  });
   const byId = new Map(notes.notes.map((n) => [n.id, n])), cold = coldOpen(shots);
   const raw = (input as { lines?: unknown })?.lines;
-  if (!Array.isArray(raw)) return { lines, faults: ['write_script needs "lines": a list of {shot, speaker, text, notes}'] };
+  if (!Array.isArray(raw)) return { lines, faults: [...faults, 'write_script needs "lines": a list of {shot, speaker, text, notes}'], takeaways };
   raw.forEach((l: unknown, i: number) => {
     const at = `line ${i + 1}`, d = l as Partial<Draft>;
     if (!l || typeof l !== 'object') { faults.push(`${at}: must be {shot, speaker, text, notes}`); return; }
@@ -174,25 +226,26 @@ export function checkScript(input: unknown, shots: ShotsFile, notes: NotesFile, 
     else for (const id of ids) {
       const n = byId.get(id as number);
       if (!n) why.push(`there is no note ${id}`);
-      else if (where >= 0 && !(where === 0 && cold) && noteTick(n) > reach(shots.shots[where])) why.push(`note ${id} is about tick ${noteTick(n)}, after shot ${where + 1} (which reaches tick ${reach(shots.shots[where])}): that gives away what happens later`);
+      else if (where >= 0 && !(where === 0 && cold) && !shots.shots[where].outro && noteTick(n) > reach(shots.shots[where])) why.push(`note ${id} is about tick ${noteTick(n)}, after shot ${where + 1} (which reaches tick ${reach(shots.shots[where])}): that gives away what happens later`);
     }
     if (why.length) { faults.push(`${at} (shot ${d.shot}, "${clip(String(d.text ?? ''), 50)}"): ${why.join('; ')}`); return; }
     if (lines[where].length >= SHOT_LIMITS.lines) { faults.push(`${at}: shot ${where + 1} has more than ${SHOT_LIMITS.lines} lines`); return; }
     lines[where].push({ speaker: d.speaker!, text: d.text!.trim(), notes: [...new Set(ids as number[])] });
   });
-  return { lines, faults };
+  return { lines, faults, takeaways };
 }
 
 /** Write the cut's spoken lines. Throws only on a bad argument; a model that fails ends with `error` set. */
 export async function writeLines(o: WritersOptions): Promise<WritersResult> {
   const cast = o.cast ?? HARNESS.commentary.cast.map((c) => ({ ...c }));
-  const system = writersPrompt({ replay: o.replay, notes: o.notes, shots: o.shots, cast, instructions: o.instructions, form: o.form });
+  const shots = withOutro(o.shots, o.replay);
+  const system = writersPrompt({ replay: o.replay, notes: o.notes, shots, cast, instructions: o.instructions, form: o.form });
   const usage = noUsage(), price = o.price ?? PRICES[o.model], transcript: Msg[] = [];
   const ids = new Set(o.replay.ticks.flatMap((t) => t.units.map((u) => u[0])));
   const counts = tally(o.replay);
   const messages: Msg[] = [{ role: 'user', content: [{ type: 'text', text: 'Here is the cut. Write the script and hand it in with write_script.' }] }];
   transcript.push(...messages);
-  let best: { lines: Line[][]; faults: string[] } | null = null, error: string | undefined;
+  let best: { lines: Line[][]; faults: string[]; takeaways: Takeaway[] } | null = null, error: string | undefined;
   for (let attempt = 0; attempt < 2; attempt++) {
     let content: Block[];
     try {
@@ -208,11 +261,11 @@ export async function writeLines(o: WritersOptions): Promise<WritersResult> {
       if (attempt === 0) { const m: Msg = { role: 'user', content: [{ type: 'text', text: 'Hand in the script with write_script.' }] }; messages.push(m); transcript.push(m); continue; }
       break;
     }
-    const checked = call.input === null ? { lines: o.shots.shots.map(() => []), faults: [`the arguments were not valid JSON: ${clip(call.badJson ?? '', 200)}`] } : checkScript(call.input, o.shots, o.notes, cast, ids, Math.max(0, o.replay.ticks.length - 1), counts);
+    const checked = call.input === null ? { lines: shots.shots.map(() => []), faults: [`the arguments were not valid JSON: ${clip(call.badJson ?? '', 200)}`], takeaways: [] } : checkScript(call.input, shots, o.notes, cast, ids, Math.max(0, o.replay.ticks.length - 1), counts, o.replay);
     // The mended script, unless it lost lines to faults the first did not have (a shorter script that only made room is the point).
     if (!best || count(checked.lines) >= count(best.lines) || checked.faults.length <= best.faults.length) best = checked;
     error = undefined;
-    const share = talkShare(o.shots, checked.lines);
+    const share = talkShare(shots, checked.lines);
     const crowded = share > TALK_SHARE.most ? `The lines fill about ${Math.round(share * 100)}% of the film's running time. Aim for about ${Math.round(TALK_SHARE.aim * 100)}%: cut the lines that only repeat what the picture or the line before says, and leave the decisive moment a few seconds of quiet.` : '';
     if (!checked.faults.length && !crowded) break;
     if (attempt === 0) {
@@ -223,7 +276,10 @@ export async function writeLines(o: WritersOptions): Promise<WritersResult> {
   }
   const cost = usd(usage, price);
   if (!best || !count(best.lines)) return { file: null, dropped: best?.faults ?? [], calls: usage.calls, usage, usd: cost, transcript, error: error ?? 'no line could be kept' };
-  const file: ShotsFile = { ...o.shots, cast, shots: o.shots.shots.map((s, i) => (best!.lines[i].length ? { ...s, lines: best!.lines[i] } : s)) };
+  const file: ShotsFile = { ...shots, cast, shots: shots.shots.map((s, i) => {
+    const said = best!.lines[i].length ? { ...s, lines: best!.lines[i] } : s;
+    return s.outro ? { ...said, outro: { takeaways: [...best!.takeaways].sort((a, b) => a.faction - b.faction) } } : said;
+  }) };
   return { file, dropped: best.faults, calls: usage.calls, usage, usd: cost, transcript, ...(error ? { error } : {}) };
 }
 

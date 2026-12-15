@@ -131,7 +131,7 @@ describe('dev boxes', () => {
       get: async () => { if (!exists) throw new Error('not found'); return fakeRepo(files); },
       create: async (name) => { created.push(name); exists = true; },
     };
-    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return booted.length === 1 ? { first: true } : { first: false, seen: 3 }; }, release: async (m: string, played: boolean) => { released.push(`${n} ${m} ${played}`); } }) } as unknown as DurableObjectNamespace;
+    const DEVBOX = { idFromName: (n: string) => n, get: (n: string) => ({ boot: async (cfg: unknown) => { booted.push(cfg); return booted.length === 1 ? { first: true } : { first: false, seen: 3 }; }, release: async (m: string, played: boolean, voided: boolean) => { released.push(`${n} ${m} ${played}${voided ? ' void' : ''}`); } }) } as unknown as DurableObjectNamespace;
     const deleted: string[] = [];
     const REPLAYS = { delete: async (k: string) => { deleted.push(k); } } as unknown as R2Bucket;
     const box = await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm1', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
@@ -160,7 +160,8 @@ describe('dev boxes', () => {
     expect(box.setup.designs.map((d) => d.name)).toEqual(starterSetup().designs.map((d) => d.name));
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1');
     await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1', false); // refused before it began: still new
-    expect(released).toEqual(['player:anthropic-claude-haiku-5-5 m1 true', 'player:anthropic-claude-haiku-5-5 m1 false']);
+    await releaseBox({ DEVBOX }, 'anthropic/claude-haiku-5.5', 'm1', true, true); // void: no debrief
+    expect(released).toEqual(['player:anthropic-claude-haiku-5-5 m1 true', 'player:anthropic-claude-haiku-5-5 m1 false', 'player:anthropic-claude-haiku-5-5 m1 true void']);
     await releaseBox({}, 'x', 'm1');
     await expect(bootBox({}, { matchId: 'm1', model: 'x', token: 't', deadline: 1 })).rejects.toThrow(/not set up/);
     expect(await artifactsSnapshot(fakeRepo(files), 'main').read('nope')).toBeNull();
@@ -206,5 +207,7 @@ describe('what a box remembers of its player', () => {
     expect(playerState({ usage: { calls: 1 } })).toEqual({ first: false, seen: BASELINE_VERSION });
     expect(playerState({ played: true })).toEqual({ first: false, seen: BASELINE_VERSION });
     expect(playerState({ played: true, seen: AGENT_VERSION })).toEqual({ first: false, seen: AGENT_VERSION });
+    // Its last match was void: the branch it left unmerged goes to the runner, which tells it before the next match.
+    expect(playerState({ played: true, seen: AGENT_VERSION, stranded: 'match/m0' })).toEqual({ first: false, seen: AGENT_VERSION, stranded: 'match/m0' });
   });
 });
