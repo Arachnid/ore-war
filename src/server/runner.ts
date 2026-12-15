@@ -11,7 +11,7 @@ import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, RULES } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { ModelAdapter } from '../harness/adapters/types';
-import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, unstyled, updateLastCall, updatePrompt } from '../devbox/debrief';
+import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, strandedNote, unstyled, updateLastCall, updatePrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
 import { RepoError } from '../harness/repo';
@@ -347,7 +347,7 @@ export class Runner {
       try { const left = unstyled(box.setup, (await readHead(box.head!)).setup); return left.length ? setupUnstyledPrompt(left) : null; }
       catch { return null; }
     };
-    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { repo: true, rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
     // The match's first wake-up then sends only what differs, as long as the session got the rules at all.
     if (r.transcript?.length) this.setupRules[i] = rules;
     await this.afterTurn(f, i, r, prompt, 'setup turn');
@@ -365,9 +365,9 @@ export class Runner {
     // Served to `orewar rules` during the turn. Not counted as seen: the match's first wake-up brings the whole rulebook.
     const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
     const tokens = HARNESS.devbox.updateTokens;
-    const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens });
+    const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens, ...(box.strandedBranch ? { stranded: box.strandedBranch } : {}) });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
-    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { repo: true, rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
     await this.afterTurn(f, i, r, prompt, 'update turn', AGENT_VERSION);
   }
 
@@ -401,7 +401,8 @@ export class Runner {
       ...((this.o.prices ?? PRICES)[f.model!] ? { price: (this.o.prices ?? PRICES)[f.model!] } : {}),
       ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
-        const opening = this.setupOver[i];
+        // A player whose last match was void hears where its work went: in its update turn if it had one, else here.
+        const opening = this.setupOver[i] ?? (box.strandedBranch ? strandedNote(box.strandedBranch) : undefined);
         const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.matchMs, silentMs: HARNESS.devbox.silentMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}), ...(this.setupRules[i] !== undefined ? { rulesSeen: this.setupRules[i] } : {}) });
         this.boxAgents.push({ agent, faction: i, setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
@@ -428,7 +429,7 @@ export class Runner {
       const won = fallen.filter((b) => b.by.includes(faction) && b.program).map((b) => ({ name: b.name, tick: b.tick, program: b.program! }));
       // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
       let practice: { tools: ToolExecutor; limit: number } | undefined;
-      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { rules: match.rules, ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { repo: true, rules: match.rules, ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
       const tokens = HARNESS.devbox.debriefTokens;
       const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}), record: !!(practice && replay) });

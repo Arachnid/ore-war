@@ -7,6 +7,7 @@ import { Library } from '../src/harness/library';
 import { AGENT_VERSION } from '../src/harness/releases';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
+import { strandedNote } from '../src/devbox/debrief';
 import { serve } from '../src/server/http';
 import type { StatusEvent } from '../src/server/protocol';
 import { validateMatchRequest } from '../src/server/validate';
@@ -149,7 +150,7 @@ describe('dev-box factions', () => {
     const box = await fakeBox(`${runner}/door`, made);
     const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
       map: 'faultline', seed: 2, rules: { tickCap: 100 },
-      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION - 1, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION - 1, head: `${box.url}/head`, strandedBranch: 'match/m0' } }, { name: 'blue', adapter: 'scripted' }],
     }) });
     expect(res.status, await res.clone().text()).toBe(202);
     await s.runner.done;
@@ -159,6 +160,9 @@ describe('dev-box factions', () => {
     expect(box.prompts[0]).toContain(`## Version ${AGENT_VERSION} (`);
     expect(box.prompts[0]).not.toContain(`## Version ${AGENT_VERSION - 1} (`);
     expect(box.prompts[0]).not.toContain('# Tests');
+    // Its last match was void: the update turn says where that work is, and the match does not say it again.
+    expect(box.prompts[0]).toContain(strandedNote('match/m0'));
+    expect(box.prompts[1]).not.toContain('was void');
     // Then the match, with the whole rulebook (they changed), saying the update turn is over and what it plays.
     expect(box.prompts[1]).toContain('(These rules are also at `orewar rules`.)');
     expect(box.prompts[1]).toContain(`Your update turn is over. The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
@@ -177,11 +181,14 @@ describe('dev-box factions', () => {
     const box = await fakeBox(`${runner}/door`, { commit: 'c'.repeat(40), setup });
     const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
       map: 'faultline', seed: 2, rules: { tickCap: 100 },
-      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION, head: `${box.url}/head`, strandedBranch: 'match/m0' } }, { name: 'blue', adapter: 'scripted' }],
     }) });
     expect(res.status, await res.clone().text()).toBe(202);
     await s.runner.done;
     expect(box.prompts[0]).not.toContain('update turn');
+    // Its last match was void, with no debrief: its first wake-up says where that work is.
+    expect(box.prompts[0]).toContain(strandedNote('match/m0'));
+    expect(box.prompts[0]).toContain('`git merge origin/match/m0`');
     expect(box.prompts[0]).toContain('(These rules are also at `orewar rules`.)');
     expect(parseReplay(s.runner.replay()!).setups ?? []).toEqual([]);
   });
@@ -210,8 +217,9 @@ describe('dev-box factions', () => {
     const req = (f: object) => ({ map: 'faultline', factions: [{ name: 'a', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', ...f }, { name: 'b', adapter: 'scripted' }] });
     const setup = { version: 1, designs: [] };
     expect(validateMatchRequest(req({ box: { url: 'http://box.internal/1/0', token: TOKEN, setup } }), o).factions[0].box?.url).toBe('http://box.internal/1/0');
+    expect(validateMatchRequest(req({ box: { url: 'http://x', token: TOKEN, setup, strandedBranch: 'match/m0' } }), o).factions[0].box?.strandedBranch).toBe('match/m0');
     for (const [box, msg] of [[undefined, /needs one/], [7, /must be an object/], [{ url: 'ftp://x', token: TOKEN, setup }, /url/], [{ url: 'http://x', token: 'short', setup }, /token/],
-      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/], [{ url: 'http://x', token: TOKEN, setup, meter: 'nope' }, /meter/]] as const)
+      [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/], [{ url: 'http://x', token: TOKEN, setup, meter: 'nope' }, /meter/], [{ url: 'http://x', token: TOKEN, setup, strandedBranch: 'a b' }, /strandedBranch/]] as const)
       expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
     expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
   });

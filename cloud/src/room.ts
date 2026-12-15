@@ -186,9 +186,9 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, repo, head, branch, commit, setup, first, seen } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          const { url, meter, repo, head, branch, commit, setup, first, seen, stranded } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
           // A new player gets a setup turn; a returning one behind on release notes, an update turn (the runner decides).
-          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}) };
+          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}), ...(stranded ? { strandedBranch: stranded } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
       }
@@ -638,7 +638,7 @@ export class MatchRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets()) if (!this.catching.has(ws)) this.close(ws);
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
-    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
+    await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0, !!m.void).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
   }
 
   /** Scores the finished match (interest.ts) and, if it asked for a commentary above a threshold and reached it,

@@ -8,7 +8,7 @@ import { runMatch } from '../src/harness/match';
 import { systemPrompt } from '../src/harness/prompt';
 import { ToolExecutor } from '../src/harness/tools';
 import { Library } from '../src/harness/library';
-import { MAX_LISTED, STOP_NOW, WakeSchedule, parsePlan, planText } from '../src/harness/wakes';
+import { MAX_LISTED, STOP_NOW, STOP_NOW_BOX, WakeSchedule, parsePlan, planText } from '../src/harness/wakes';
 import { parseReplay } from '../src/replay/reader';
 import type { WakeLine } from '../src/replay/format';
 import { Match } from '../src/sim/sim';
@@ -62,6 +62,16 @@ describe('end_turn plans the next wake-up', () => {
     expect(tools.ended).toBe(false);
     expect((await tools.call('end_turn', { next_wake: 60 })).text).toBe(`turn ended. Next wake-up ${planText({ every: 60 })}, and on a hit on your base no sooner than ${W.baseHitGap} ticks from now. ${STOP_NOW}`);
     expect(tools.wakePlan).toEqual({ every: 60 });
+  });
+
+  it('a dev box is told to run end_turn in its shell, last and alone, after pushing', () => {
+    // Haiku called end_turn as a tool of its harness; GLM ran git push after it; batched calls were cut off.
+    const budgets = { toolCallsPerWake: 10, outputTokensPerWake: 1000, maxTokensPerCall: 1000, contextTokens: 10_000 };
+    const rules = systemPrompt({ mode: 'match', budgets, repo: true });
+    expect(rules).toContain('run `orewar end_turn --next_wake <ticks>` in your shell: it is a command like the others, not a tool of your harness. Run it last and alone, after you have committed and pushed');
+    const agents = readFileSync(join(__dirname, '../cloud/devbox/AGENTS.md'), 'utf8').replace(/\s+/g, ' ');
+    expect(agents).toContain('Run `orewar end_turn` last and alone, after you have committed and pushed, not batched with other commands in one reply');
+    expect(STOP_NOW_BOX).toContain('Commit and push before end_turn, not after.');
   });
 });
 
@@ -128,11 +138,11 @@ describe('a base hit always wakes', () => {
     expect(s.due(W.minGap)).toBe(false);
     expect(s.due(W.baseHitGap - 1)).toBe(false);
     expect(s.due(W.baseHitGap)).toBe(true);
-    expect(s.reasons(W.baseHitGap)).toEqual(['your base took damage at tick 1']);
+    expect(s.reasons(W.baseHitGap)).toEqual([`your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
     m.state.factions[0].events.push({ tick: 3, type: 'wake', amount: 1 });
     s.afterTick(m);
     expect(s.due(W.minGap)).toBe(true);
-    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3', 'your base took damage at tick 1']);
+    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3', `your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
   });
 });
 

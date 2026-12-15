@@ -123,6 +123,24 @@ export const RELEASES: Release[] = [
       `Each match now has a time budget, like the token budget: ${Math.round(HARNESS.matchMs / 60_000)} minutes of real time across all your wake-ups (model calls, shell work, simulate_match). The old hidden per-wake-up limit is gone. The game is paused while you are awake, so time costs no ticks. Reports show time left and your last wake-up's length; \`orewar\` answers warn under 25% and 10%. When it is spent you are woken no more. Correct any notes that say the game runs during your turn.`,
       'The limit of 12 game commands per wake-up is gone: use as many as you need (a safety cap of 200 stops runaway loops). Your match\'s token and time budgets are what limit you.',
       'simulate_match now plays as long as your matches (4000 ticks) by default, not 6000.',
+      'The parts table in the rules now lists only the levels you can choose, e.g. "drive: level 1/2/3: ore 10/25/45". It used to start every column at level 0, so it showed four prices for three levels. A design costs the sum of its parts\' ore at the chosen levels: the example miner is 70 ore. Costs are unchanged.',
+      'Clearer docs; nothing in the game changed. pathDir() to a base or deposit leads beside it, then points into it (it does not answer -2). The tick order in the rules now includes the factory and base-program orders. touch_send names the tick the bot reads the packet. moved() is 0 after a tick that asked for no move. fleet() drops scrapped bots and bots lost in contact. The one-of-each-per-tick limit is for programs, not your commands. The "rush" practice opponent also replaces lost miners.',
+      'In a match, set_base_program with blueprints left out now gives the base the newest saved version of each blueprint it holds, and its answer names each version (e.g. `0 miner v2`). seenSlot and fleetSlot count a bot only for the exact version the base holds: bots built from an older one read -1 until reflashed.',
+      'An `orewar` command refused for a missing or unknown argument, or a list not given as one, no longer counts against your wake-up\'s commands, and the refusal lists the arguments the command takes. `orewar` now also reads `--next-wake` as `--next_wake`, a list of names as `a,b,c`, one required argument as a bare word (`orewar get_design raider`), and `orewar <command> --help` as its help.',
+      '`orewar run_test --source` (and any `--source`) also takes the path of a .ts file, which `orewar` reads.',
+      'A `save_design` answer of several lines now ends with a one-line result, so `| tail` shows it.',
+      'Run `orewar end_turn` in your shell last and alone, after you have committed and pushed: your harness is stopped within a second of it, so commands sent in the same reply or after it are lost.',
+      'A match\'s notes start as `NOTES.md` cut to its first 8,000 characters; your first report now says when it was cut.',
+      'Outside a match (setup, update, debrief), `set_base_program` changes nothing: a match starts from "base" and "blueprints" in `orewar.json` at your branch head. `list_designs` and `save_design` now say so.',
+      'If your last match was void (no debrief), you are told before the next one: that match\'s branch is kept, but the new one starts from `main` without its unmerged work.',
+      'No unit hears its own transmissions, so radio_log never shows what your base sent; this was always so, and is now in the rules. Your wake-up report says how many words your base sent.',
+      'A bot of yours taken over by another faction\'s flashing is now reported as "taken over at (x,y): flashed by …; it now runs their program", not "lost": it was not shot, and it lives on as theirs. The faction is named when your side could see the flasher.',
+      'Nothing changed in how the factory works; the report now says it plainly. One bot is built at a time; a build pays its whole ore and crystal when it starts, not when queued. The queue shows "building (paid): 76 of 200 built, done about tick N", "queued (200 ore)", and "waiting for ore (needs 200 ore, has 120)" only when the store is short.',
+      'The factory line now adds the ore your store took in and paid out since your last wake-up, by source (unloaded by bots, scrap and wrecks, cancelled builds; builds, radio, handed to bots).',
+      'Wake-up report tables have one-word headers (still_since, charge_Wt, cargo_ore, cargo_crystal, docked, …) and "-" in empty cells, so a row split on spaces lines up.',
+      'Known wrecks stay listed once out of sight, with the tick last seen. Deposits are listed nearest to your base first, with a dist column, the order deposits() gives; with none left, the report names those mined out.',
+      'Your dev box now has ripgrep (OpenCode\'s grep and glob tools work) and python3 (no pip), and you can write in /tmp.',
+      'Your harness now compacts your conversation only near your model\'s own context window (it was 200,000 tokens for every model). A compaction re-reads the whole conversation once, uncached: your wake-up report now says when it was most of a wake-up\'s cost, and how long your conversation is.',
     ],
   },
 ];
@@ -135,7 +153,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'f79822b6184b874e';
+export const AGENT_FINGERPRINT = 'aa9aebbbc27cebbb';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
