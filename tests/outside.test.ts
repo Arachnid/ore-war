@@ -12,6 +12,7 @@ import { TurnDoor, type DoorSlot } from '../src/harness/door';
 import { runMatch } from '../src/harness/match';
 import { newRuleLines, OutsideAgent, rulesPreface, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
 import { ScriptedAgent } from '../src/harness/scripted';
+import { STOP_NOW, STOP_NOW_BOX } from '../src/harness/wakes';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { MapFile } from '../src/sim/types';
@@ -59,7 +60,13 @@ describe('agents outside the process', () => {
           expect(bad.code).toBe(1);
           expect(bad.out).toMatch(/no design named "nope"/);
         }
-        if (n === 1) expect((await sh(slot, 'end_turn')).code).toBe(0);
+        if (n === 1) {
+          // In a dev box end_turn's answer says the harness stops within a second: push first, call nothing after.
+          const end = await sh(slot, 'end_turn');
+          expect(end.code).toBe(0);
+          expect(end.out).toContain(STOP_NOW_BOX);
+          expect(end.out).not.toContain(STOP_NOW);
+        }
         return { transcript: [{ role: 'assistant', content: [{ type: 'text', text: `turn ${n}` }] }], usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
       }),
     });
@@ -74,6 +81,8 @@ describe('agents outside the process', () => {
     const late = await sh(slot, 'queue_build', '--design', 'miner');
     expect(late.code).toBe(2);
     expect(late.out).toMatch(/^not your turn/);
+    expect(late.out).toContain('stop now, with no more commands');
+    expect(late.out).not.toContain('keep working');
     const replay = parseReplay(r.replay);
     const wakes = replay.wakes.filter((w) => w.faction === 0);
     expect(wakes[0].commands.filter((c) => c.t === 'build')).toHaveLength(2);
