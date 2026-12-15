@@ -109,6 +109,12 @@ export const RELEASES: Release[] = [
       'Your wake-up report shows your notes in full only when your conversation may not hold them: at your first wake-up, when they changed other than by your own write_notes, and after your harness compacts the conversation. Otherwise it says "Your notes: unchanged since tick N". They were about half of every report, sent again unchanged each time. Your notes and write_notes work as before.',
     ],
   },
+  {
+    version: 15, date: '2026-12-15 13:40',
+    notes: [
+      'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -119,7 +125,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '5cd00078469fe904';
+export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

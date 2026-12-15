@@ -8,7 +8,7 @@ import { runMatch } from '../src/harness/match';
 import { systemPrompt } from '../src/harness/prompt';
 import { ToolExecutor } from '../src/harness/tools';
 import { Library } from '../src/harness/library';
-import { MAX_LISTED, WakeSchedule, parsePlan, planText } from '../src/harness/wakes';
+import { MAX_LISTED, STOP_NOW, WakeSchedule, parsePlan, planText } from '../src/harness/wakes';
 import { parseReplay } from '../src/replay/reader';
 import type { WakeLine } from '../src/replay/format';
 import { Match } from '../src/sim/sim';
@@ -60,7 +60,7 @@ describe('end_turn plans the next wake-up', () => {
     expect(r.isError).toBe(true);
     expect(tools.wakePlan.every).toBe(RULES.wakeInterval);
     expect(tools.ended).toBe(false);
-    expect((await tools.call('end_turn', { next_wake: 60 })).text).toBe(`turn ended. Next wake-up ${planText({ every: 60 })}, and on a hit on your base no sooner than ${W.baseHitGap} ticks from now.`);
+    expect((await tools.call('end_turn', { next_wake: 60 })).text).toBe(`turn ended. Next wake-up ${planText({ every: 60 })}, and on a hit on your base no sooner than ${W.baseHitGap} ticks from now. ${STOP_NOW}`);
     expect(tools.wakePlan).toEqual({ every: 60 });
   });
 });

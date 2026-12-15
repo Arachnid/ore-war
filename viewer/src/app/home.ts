@@ -3,7 +3,7 @@ import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, commentaryBadge, h, richnessBadge } from './dom';
-import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
+import { autoplayOf, commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 import { versusCard } from './versus';
 
@@ -56,8 +56,9 @@ function resultRow(m: MatchInfo): HTMLElement {
   const detail = h('span', { class: 'sub' }, resultDetail(m));
   if (hasCommentary(m)) detail.prepend(commentaryBadge(), ' ');
   line.append(detail);
-  const pic = m.posterUrl ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
-  if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(m.posterUrl))}")`;
+  const still = m.posterUrl ?? m.overviewUrl;
+  const pic = still ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
+  if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(still))}")`;
   return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
     h('time', { class: 'when', datetime: date ? date.toISOString() : null }, date ? dayText.format(date) : ''), line, pic));
 }
@@ -220,13 +221,13 @@ function still(m: MatchInfo, pic: HTMLElement, stage: HTMLElement): void {
   pic.hidden = true;
   img.onload = img.onerror = null;
   img.removeAttribute('src');
-  if (!m.posterUrl) return;
+  if (!m.posterUrl && !m.overviewUrl) return;
   img.alt = `${String(m.map)}, the match's map`;
-  const poster = String(m.posterUrl), overview = new URL(poster, location.href);
-  overview.searchParams.set('view', 'overview');
+  const poster = m.posterUrl ? new URL(String(m.posterUrl), location.href).href : null, overview = new URL(String(m.overviewUrl ?? poster), location.href);
+  if (!m.overviewUrl) overview.searchParams.set('view', 'overview');
   img.onload = () => { pic.hidden = stage.hidden = false; };
   img.onerror = () => {
-    if (img.src === overview.href) { img.src = poster; return; }
+    if (img.src === overview.href && poster) { img.src = poster; return; }
     img.onload = img.onerror = null;
     pic.hidden = true;
     if ($('motd-play').hidden) stage.hidden = true;
@@ -242,7 +243,7 @@ async function results(): Promise<void> {
     // latest results may hold none. Without that list the page goes on without a feature.
     const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: 5 }).catch(() => null), loadModelNames()]);
     // On air: only a live match that will have a commentary.
-    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && commentaryComing(m));
+    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && !wrappingUp(m) && commentaryComing(m));
     onAir(live);
     if (!live) void nextUp();
     feature(featured ? matchOfTheDay(featured.matches) : null);

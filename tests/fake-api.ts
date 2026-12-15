@@ -213,7 +213,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
       // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
-      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      // `void=no` leaves out void matches, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', noVoid = url.searchParams.get('void') === 'no';
+      const kept = (m: MatchInfo) => (!modelsOnly || m.factions.every((f) => f.adapter !== 'scripted')) && !(noVoid && m.void);
       // `commentary=yes` keeps only the finished matches whose commentary left a cut; `limit` sets the page's size.
       const cutOnly = url.searchParams.get('commentary') === 'yes', size = Number(url.searchParams.get('limit')) || api.pageSize;
       // `min` keeps the matches scored at least that; `sort=interest` puts the richest first (unscored last), as the Worker does.
@@ -303,7 +305,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       }
       if (one[2] === '/poster' && method === 'GET') {
         // Any picture will do: a grey pixel, for the poster and for the overview beside it.
-        if (!match.posterUrl) return send(res, 404, { error: 'this match has no poster yet' });
+        if (url.searchParams.get('view') === 'overview' ? !match.overviewUrl && !match.posterUrl : !match.posterUrl) return send(res, 404, { error: 'this match has no poster yet' });
         res.writeHead(200, { 'content-type': 'image/png' });
         res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64'));
         return;

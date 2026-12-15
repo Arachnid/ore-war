@@ -7,34 +7,26 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { RICHNESS, commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
-import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
-import { mapNamed } from './random-map';
-
-/** The map files' index, fetched once, for the rows that have no poster yet. */
-let mapIndex: Promise<MapIndex | null> | null = null;
-const maps = (): Promise<MapIndex | null> => (mapIndex ??= fetch('/maps/index.json').then((r) => (r.ok ? r.json() as Promise<MapIndex> : null)).catch(() => null));
+import { RICHNESS, commentaryComing, hasCommentary, wrappingUp, mapLabel, matchClock, matchDate } from './format';
 
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
-const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary';
+/** Still being played. A match whose game is over (debriefs or commentary to come) is shown as the result it is. */
+const isLive = (m: MatchInfo) => (m.status === 'starting' || m.status === 'prep' || m.status === 'running' || m.status === 'commentary') && !wrappingUp(m);
 
 const thisYear = new Date().getFullYear();
 const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
 
-/** The match's poster, linking to its report; before it has one, its map drawn flat. A match with a commentary
- *  wears the microphone in the corner. */
+/** The match's poster, linking to its report; before it has one (a match being played), the voxel map as it
+ *  opened; before that, the empty box. Never the map drawn flat. A match with a commentary wears the microphone
+ *  in the corner. */
 function thumb(m: MatchInfo): HTMLElement {
   const link = h('a', { class: 'thumb', href: ROUTES.report(String(m.id)), tabindex: '-1', 'aria-hidden': 'true' });
   if (hasCommentary(m)) link.append(commentaryBadge(true));
-  if (m.posterUrl) link.append(h('img', { src: String(m.posterUrl), alt: '', loading: 'lazy', width: '1200', height: '630' }));
-  else {
-    void maps().then((index) => {
-      const map = mapNamed(index, String(m.map));
-      if (!map) return;
-      const canvas = h('canvas', { class: 'map', 'aria-label': describeMap(map) }) as HTMLCanvasElement;
-      drawPreview(canvas, mapPreview(map), 240);
-      link.append(canvas);
-    });
+  const src = m.posterUrl ? String(m.posterUrl) : m.overviewUrl ? String(m.overviewUrl) : null;
+  if (src) {
+    const img = h('img', { src, alt: '', loading: 'lazy', ...(m.posterUrl ? { width: '1200', height: '630' } : { width: '1280', height: '720' }) }) as HTMLImageElement;
+    img.addEventListener('error', () => img.remove(), { once: true });
+    link.append(img);
   }
   return link;
 }
@@ -72,12 +64,13 @@ function card(m: MatchInfo): HTMLElement {
   // A few words on the match: the commentary's when it wrote some, else those written when the match was scored.
   const tagline = m.commentary?.tagline || m.interest?.tagline;
   if (tagline) what.append(h('span', { class: 'tagline' }, String(tagline)));
-  if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
+  if (wrappingUp(m)) what.append(h('span', { class: 'status' }, m.status === 'commentary' ? STATUS.commentary : 'Over; wrapping up'));
+  else if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
   const cut = hasCommentary(m);
   // Said in words too: a commentated match, or a live one that will be.
-  const said = cut || (live && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
+  const said = cut || ((live || wrappingUp(m)) && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
   // How rich it is, when it reaches a tier: the stone and its name, the score in the tooltip.
   const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
   if (rich) said.unshift(rich, ' ');

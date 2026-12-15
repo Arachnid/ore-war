@@ -46,11 +46,11 @@ async function json<T>(doFetch: Fetch, url: string, init?: RequestInit): Promise
 
 const theFetch: Fetch = (input, init) => fetch(input, init);
 
-/** `tests`: also the matches a scripted faction played (tests, mostly); the public pages leave them out. */
+/** `tests`: also the matches a scripted faction played (tests, mostly), and void ones; the public pages leave them out. */
 export async function listMatches(cursor?: string | null, doFetch: Fetch = theFetch, tests = false, only: { commentary?: boolean; limit?: number; richest?: boolean; minInterest?: number } = {}): Promise<GalleryPage> {
   const query = new URLSearchParams();
   if (cursor) query.set('cursor', cursor);
-  if (!tests) query.set('scripted', 'no');
+  if (!tests) { query.set('scripted', 'no'); query.set('void', 'no'); }
   if (only.commentary) query.set('commentary', 'yes');
   if (only.richest) query.set('sort', 'interest');
   if (only.minInterest) query.set('min', String(only.minInterest));

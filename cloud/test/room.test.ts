@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { parseSse } from '../src/runner';
 import { sameText } from '../src/worker';
 import { devBoxAllowanceMs } from '../src/room';
+import { QUEUED } from './worker';
 import { HARNESS } from '../../src/config';
 import { CLOSING, E, MIDDLE, OPENING, cleanUp, create, fake, get, info, matchBody, play, post, push, roomOf, until, watch } from './helpers';
 
@@ -61,6 +62,8 @@ describe('when the runner fails', () => {
     expect(failed).toMatchObject({ error: 'faction Red: the endpoint answered 500', ticks: 2, replayUrl: `/api/matches/${made.id}/replay` });
     const object = await E.REPLAYS.get(`replays/${made.id}.replay.gz`);
     expect(await object!.text()).toContain('"k":"header"');
+    // The header came: the match's overview was put on the render queue, once.
+    expect(QUEUED.filter((j) => (j as { id?: string }).id === made.id)).toEqual([{ kind: 'overview', id: made.id }]);
     expect(object!.customMetadata).toMatchObject({ complete: 'false' });
     const replay = await get(`/api/matches/${made.id}/replay`);
     expect(replay.status).toBe(200);

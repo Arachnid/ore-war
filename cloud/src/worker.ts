@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
@@ -15,7 +15,7 @@ import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { oembed, withMeta } from './meta';
-import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, overviewStamp, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
 import { validateShots } from '../../src/commentary/shots';
@@ -32,7 +32,7 @@ interface Row {
   interest?: number | null; auto_tagline?: string | null; auto_story?: string | null; interest_json?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
-  poster_key?: string | null;
+  poster_key?: string | null; overview_key?: string | null;
 }
 
 const GALLERY_PAGE = 24;
@@ -71,7 +71,7 @@ function infoOf(row: Row): MatchInfo {
     id: row.id, status: row.status === 'running' ? 'starting' : row.status, created: row.created, finished: row.finished,
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
-    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
+    public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, overviewUrl: overviewUrlOf(row), error: row.error, void: row.void_reason ?? null,
     interest: typeof row.interest === 'number' ? { score: row.interest, tagline: row.auto_tagline ?? null, story: row.auto_story ?? null, author: row.auto_story || row.auto_tagline ? authorOf(row.interest_json) : null } : null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
@@ -294,15 +294,23 @@ async function subtitles(request: Request, env: Env, id: string): Promise<Respon
   return new Response(srt(checked.file), { headers });
 }
 
+/** Where a match's overview is kept: its own, or (rows from before it had one) beside its poster. */
+const overviewKey = (row: Pick<Row, 'poster_key' | 'overview_key'>): string | null => row.overview_key ?? (row.poster_key ? overviewKeyOf(row.poster_key) : null);
+/** The overview's address, stamped like the poster's; null before there is one. */
+export function overviewUrlOf(row: Pick<Row, 'id' | 'poster_key' | 'overview_key'>): string | null {
+  const key = overviewKey(row);
+  return key ? overviewPath(row.id, overviewStamp(key)) : null;
+}
+
 /** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
- *  poster's stamp, so it can be kept a long while. */
+ *  still's stamp, so it can be kept a long while. */
 async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
-  if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
   const view = new URL(request.url).searchParams.get('view'), overview = view === 'overview';
+  const key = row && (overview ? overviewKey(row) : row.poster_key);
+  if (!key) return fail(404, !row ? 'no such match' : overview ? 'this match has no overview yet' : 'this match has no poster yet');
   // The share card, where it was made; the poster itself where not (older matches), so a preview always has a picture.
-  const object = (view === 'card' ? await env.REPLAYS.get(cardKeyOf(row.poster_key)) : null)
-    ?? await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  const object = (view === 'card' && row?.poster_key ? await env.REPLAYS.get(cardKeyOf(row.poster_key)) : null) ?? await env.REPLAYS.get(key);
   if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }
@@ -414,7 +422,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
   // `?commentary=yes`: only matches whose commentary left a cut, the ones the front page may feature.
   const withCommentary = params.get('commentary') === 'yes';
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
+  // `?void=no`: no void matches (a side's model or harness could not be used, so there was no real game); the public
+  // pages ask for that, the admin's lists do not.
+  const noVoid = params.get('void') === 'no';
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (noVoid ? ' AND void_reason IS NULL' : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
   const rich = 'COALESCE(interest, -1)';
   const statement = byInterest
     ? (before
@@ -433,7 +444,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
     const limits = limitsOf(env);
     const running = (await env.DB.prepare(`SELECT * FROM matches WHERE public = 1 AND status = 'running' AND created > ?${modelsOnly ? noScripted : ''} ORDER BY created DESC LIMIT 20`).bind(liveSince(limits, Date.now())).all<Row>()).results;
     body.running = (await Promise.all(running.map(async (row) => (await room(env, row.id).info().catch(() => null)) ?? infoOf(row))))
-      .filter((m) => m.status !== 'done' && m.status !== 'failed');
+      .filter((m) => m.status !== 'done' && m.status !== 'failed' && !(noVoid && m.void));
   }
   return json(body);
 }

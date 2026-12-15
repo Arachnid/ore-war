@@ -9,6 +9,10 @@ import type { Match } from '../sim/sim';
 /** How the agent is told what wakes it early. */
 export const WAKE_TEXT = `Your base program wakes you sooner by calling wake(code), with any code of its choosing: you are woken no sooner than ${HARNESS.wake.minGap} ticks after your last wake-up, and the report begins with each call and its code (calls before then are kept and woken for together). So put what matters to you in your base program: a hit point drop, an enemy in survey(), a radio word your bots send, a queue run dry. Each wake-up spends your token budget, so a base program that calls wake() too often spends it for you.`;
 /** How the agent is told that a base hit always wakes it. */
+/** What end_turn's answer ends with in a match. Muse Spark Open, told only "turn ended", went on running `echo wait`
+ *  in the same turn until it was stopped, at every wake-up (match tp670z6jttybpggo, 2026-12-15). */
+export const STOP_NOW = 'Your turn is over: stop now, with no more commands of any kind (shell ones included). There is nothing to wait for: your next wake-up comes to you as a new message.';
+
 export const ALWAYS_TEXT = `A hit on your base always wakes you, even if your base program does not call wake(), but no sooner than ${HARNESS.wake.baseHitGap} ticks after your last wake-up.`;
 
 export interface WakePlan { every: number }
