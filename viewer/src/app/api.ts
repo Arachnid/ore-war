@@ -10,13 +10,15 @@ export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, Faction
 export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 import { tidyModelId } from './names';
-import { matchPagePath, modelPagePath, seriesPagePath } from '../../../src/pages';
+import { TOURNAMENTS_PAGE, matchPagePath, modelPagePath, seriesPagePath, tournamentPagePath } from '../../../src/pages';
+import { TOURNAMENTS_PATH, modelTournamentsPath, tournamentApiPath, type ModelTournamentsPage, type TournamentView, type TournamentsPage } from '../../../src/server/api';
+export type { ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
 
 export const API = '/api';
 
 /** The app's own addresses, in one place. `watch` is the viewer's live and explorer page; `cut` is that page
  *  playing the commentator's cut of the match. */
-export const ROUTES = { home: '/', series: seriesPagePath, gallery: '/matches', report: matchPagePath, model: modelPagePath, newMatch: '/admin/new', admin: '/admin', models: '/admin/models', watch: watchPath, cut: cutPath };
+export const ROUTES = { home: '/', series: seriesPagePath, gallery: '/matches', report: matchPagePath, model: modelPagePath, newMatch: '/admin/new', admin: '/admin', tournaments: TOURNAMENTS_PAGE, tournament: tournamentPagePath, models: '/admin/models', watch: watchPath, cut: cutPath };
 
 export class ApiError extends Error {
   constructor(message: string, readonly status: number) { super(message); }
@@ -226,4 +228,20 @@ export async function stopMatch(id: string, stopToken: string, doFetch: Fetch = 
   await json<unknown>(doFetch, `${API}/matches/${encodeURIComponent(id)}/stop`, {
     method: 'POST', headers: { authorization: `Bearer ${stopToken}` }, cache: 'no-store',
   });
+}
+
+/** Every tournament, newest first, and the series they belong to. */
+export async function listTournaments(doFetch: Fetch = theFetch): Promise<TournamentsPage> {
+  const page = await json<TournamentsPage>(doFetch, TOURNAMENTS_PATH, { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.tournaments) || !Array.isArray(page.series)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
+}
+/** One tournament, whole: standings, games, what is still to come. A 404 when there is no such tournament. */
+export const getTournament = (series: string, month: string, doFetch: Fetch = theFetch): Promise<TournamentView> =>
+  json<TournamentView>(doFetch, tournamentApiPath(series, month), { headers: { accept: 'application/json' } });
+/** Every tournament a model entered, with its place in each. */
+export async function modelTournaments(model: string, doFetch: Fetch = theFetch): Promise<ModelTournamentsPage> {
+  const page = await json<ModelTournamentsPage>(doFetch, modelTournamentsPath(model), { headers: { accept: 'application/json' } });
+  if (!page || !Array.isArray(page.tournaments)) throw new ApiError('The server sent an answer this page could not read.', 200);
+  return page;
 }

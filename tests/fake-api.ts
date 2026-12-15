@@ -15,6 +15,8 @@ import type { SeriesInfo } from '../src/server/series';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from '../viewer/src/app/endpoints';
 import type { MatchRatingsPage, ModelRating, ModelRatingPage, ModelSpend, RatingChange, RatingsPage } from '../src/server/ratings';
 import type { MatchRequest } from '../src/server/protocol';
+import type { Game, Tournament } from '../src/server/tournament';
+import { labelsFor, modelEntry, summaryOf, viewOf, type MatchFacts } from '../src/server/tournament-view';
 
 const MIME: Record<string, string> = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json', '.png': 'image/png', '.svg': 'image/svg+xml', '.woff2': 'font/woff2', '.woff': 'font/woff', '.wasm': 'application/wasm' };
 
@@ -71,6 +73,33 @@ export function cannedPublicPlayers(): Player[] {
     model, repo: model.replace(/[^a-z0-9]+/g, '-'), label, vendor, tier, enabled: true, note: null, description, created: Date.UTC(2026, 11, 13),
   });
   return [p('moonshotai/kimi-k3.1-pro', 'Kimi K3.1 Pro', 'Moonshot AI', 'mid', 'Mid-tier model from Moonshot AI.'), p('openai/gpt-6-luna', 'GPT-6 Luna', 'OpenAI', 'cheap', null)];
+}
+/** Two tournaments: the Frontier Cup of November, finished (Sonnet won the final), and the Open Weights Cup of
+ *  December, in its last Swiss round (one game live, one replaying a void match) with the final to come. */
+export function cannedTournaments(now = Date.now()): Tournament[] {
+  let n = 0;
+  const g = (stage: Game['stage'], round: number, slot: number, a: string, b: string | null, status: Game['status'], winner: string | null, matchId: string | null = null, over: Partial<Game> = {}): Game =>
+    ({ id: `g${++n}`, stage, round, slot, a, b, status, winner, matchId, fixtureId: null, replayOf: null, started: matchId ? now - 3_600_000 : null, note: null, ...over });
+  const schedule = { concurrent: 1, gapMinutes: 0, window: null, timeZone: 'Europe/London' };
+  const match = { map: 'random-2p', tickCap: null, spendCapUsd: null };
+  const [opus, sonnet, gpt, kimi] = ['anthropic/claude-opus-5.5', 'anthropic/claude-sonnet-5.5', 'openai/gpt-5.5', 'moonshotai/kimi-k3.1-pro'];
+  const frontier: Tournament = {
+    id: 't1', series: { slug: 'frontier-cup', name: 'Frontier Cup', description: 'the biggest models from each lab' }, month: '2026-11', name: 'Frontier Cup Nov 2026',
+    status: 'done', startAt: Date.UTC(2026, 10, 3, 9), created: Date.UTC(2026, 10, 1), finished: Date.UTC(2026, 10, 5, 20),
+    config: { entrants: [opus, sonnet, gpt, kimi], rounds: 2, playoff: 2, commentary: 'playoffs', schedule, match, earlier: null }, withdrawn: [], winner: sonnet,
+    games: [g('swiss', 1, 0, opus, kimi, 'done', opus, fakeId(101)), g('swiss', 1, 1, sonnet, gpt, 'done', sonnet, fakeId(102)), g('swiss', 2, 0, opus, sonnet, 'done', opus, fakeId(103)),
+      g('swiss', 2, 1, gpt, kimi, 'done', gpt, fakeId(104)), g('playoff', 1, 0, opus, sonnet, 'done', sonnet, fakeId(105))],
+  };
+  const [luna, glm, llama] = ['openai/gpt-6-luna', 'z-ai/glm-5.3', 'custom-lab/llama-4'];
+  const void1 = g('swiss', 2, 1, luna, llama, 'void', null, fakeId(106), { note: 'Void: provider outage' });
+  const open: Tournament = {
+    id: 't2', series: { slug: 'open-weights-cup', name: 'Open Weights Cup', description: 'open-weights and low-cost models' }, month: '2026-12', name: 'Open Weights Cup Dec 2026',
+    status: 'running', startAt: now - 86_400_000, created: now - 2 * 86_400_000, finished: null,
+    config: { entrants: [kimi, luna, glm, llama], rounds: 2, playoff: 2, commentary: 'playoffs', schedule: { ...schedule, concurrent: 2 }, match, earlier: null }, withdrawn: [], winner: null,
+    games: [g('swiss', 1, 0, kimi, luna, 'done', kimi, fakeId(107)), g('swiss', 1, 1, glm, llama, 'done', glm, fakeId(101)), g('swiss', 2, 0, kimi, glm, 'live', null, fakeId(200)),
+      void1, g('swiss', 2, 1, luna, llama, 'waiting', null, null, { replayOf: void1.id, note: 'Replay of a void match' })],
+  };
+  return [open, frontier];
 }
 /** A model's single matches, newest first: what each did to its tentative line. */
 export function cannedSingles(m: ModelRating): RatingChange[] {
@@ -153,6 +182,8 @@ export interface FakeApi {
   modelSpend: Record<string, ModelSpend>;
   /** The scheduled matches. `adminRefusal` makes every admin call answer with that status, as a server does to a
    *  request Cloudflare Access did not sign in (401) or with Access not set up (403). */
+  /** The tournaments (GET /api/tournaments and the rest), made with the format's own logic. */
+  tournaments: Tournament[];
   fixtures: Fixture[]; endpoints: (Endpoint & { key?: string })[]; players: Player[]; adminRefusal: { status: number; error: string } | null;
   /** A replay file served for every finished match; without one, a replay is a 501. */
   replay: Uint8Array | null;
@@ -196,7 +227,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), tournaments: cannedTournaments(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -254,6 +285,22 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         commentated: (tentative ? cannedSingles(tentative) : []).map((c) => c.match).filter((id) => api.matches.some((m) => m.id === id && m.status === 'done' && !!m.commentary?.shotsUrl)),
       };
       return send(res, 200, page);
+    }
+    if (path.startsWith('/api/tournaments') && method === 'GET') {
+      const now = Date.now(), values = new Map<string, Map<string, number>>(), shown = api.tournaments.filter((t) => t.status !== 'cancelled');
+      const labels = new Map([...cannedPlayers(), ...api.publicPlayers].map((p) => [p.model, p.label]));
+      if (path === '/api/tournaments') {
+        const series = [...new Map(shown.map((t) => [t.series.slug, t.series])).values()].sort((a, b) => a.name.localeCompare(b.name));
+        return send(res, 200, { tournaments: shown.map((t) => summaryOf(t, now, values)), series });
+      }
+      if (path === '/api/tournaments/model') {
+        const model = url.searchParams.get('name') ?? '', mine = shown.filter((t) => t.config.entrants.includes(model));
+        return send(res, 200, { tournaments: mine.map((t) => modelEntry(t, model, now, values)), labels: labelsFor(mine, labels) });
+      }
+      const t = shown.find((x) => path === `/api/tournaments/${x.series.slug}/${x.month}`);
+      if (!t) return send(res, 404, { error: 'no such tournament' });
+      const facts: MatchFacts = new Map(t.games.filter((x) => x.matchId).map((x) => [x.matchId!, { status: x.status === 'live' ? 'running' : 'done', commentary: x.stage === 'playoff', tagline: null, void: x.status === 'void' ? 'provider outage' : null }]));
+      return send(res, 200, viewOf(t, now, values, facts, labels));
     }
     if (path === '/api/series' && method === 'GET') return send(res, 200, { series: [cannedSeries()] });
     const oneSeries = /^\/api\/series\/([^/]+)$/.exec(path);

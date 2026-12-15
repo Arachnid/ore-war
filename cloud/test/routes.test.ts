@@ -40,6 +40,10 @@ describe('page addresses', () => {
     expect(at('/models/openai/gpt-6-luna')).toBe('/models');
     expect(at('/models')).toBe('/models');
     expect(at('/series/xyz')).toBe('/series');
+    expect(at('/tournaments')).toBe('/tournaments');
+    expect(at('/tournaments/open-weights-cup/2026-12')).toBe('/tournament');
+    expect(at('/tournaments/open-weights-cup/2026-12-2/')).toBe('/tournament');
+    expect(at('/tournaments/Bad/2026-12')).toBe('/tournaments/Bad/2026-12');
   });
   it('moves old query addresses to their paths, keeping the rest of the query', () => {
     const q = (path: string, query = '') => movedTo(path, new URLSearchParams(query));
