@@ -28,13 +28,9 @@
 .commits .hash { font: 13px var(--mono); color: var(--dim); }
 .agent .code { margin: 16px 0 0; }
 
-.crew { margin: 16px 0 0; }
-.crew > ul { list-style: none; margin: 0; padding: 0; border-top: 2px solid var(--text); }
-.crew > ul > li { display: flex; gap: 10px; align-items: center; padding: 8px 0 8px 10px; border-left: 6px solid var(--c); border-bottom: 1px solid var(--edge); }
-.crew > ul > li > span { min-width: 0; }
-.crew b { display: block; overflow-wrap: anywhere; }
-.crew small { display: block; font: 12px var(--mono); color: var(--dim); }
-.crew p { margin: 8px 0 0; font-size: 15px; }
+/* Each side's agent in short, under its row beside the viewer (match.ts sideRow). */
+.score .crew { flex-basis: 100%; display: flex; gap: 10px; align-items: center; min-width: 0; }
+.score .crew small { display: block; min-width: 0; font: 12px var(--mono); color: var(--dim); overflow-wrap: anywhere; }
 
 /* The model page's fleet: its repository's designs now, and a line of its notes. */
 #fleet-box { margin-bottom: 28px; }

@@ -347,7 +347,7 @@ export class Runner {
       try { const left = unstyled(box.setup, (await readHead(box.head!)).setup); return left.length ? setupUnstyledPrompt(left) : null; }
       catch { return null; }
     };
-    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
     // The match's first wake-up then sends only what differs, as long as the session got the rules at all.
     if (r.transcript?.length) this.setupRules[i] = rules;
     await this.afterTurn(f, i, r, prompt, 'setup turn');
@@ -367,7 +367,7 @@ export class Runner {
     const tokens = HARNESS.devbox.updateTokens;
     const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens });
     const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
-    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup), undefined, { rules: this.match!.rules }), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
     await this.afterTurn(f, i, r, prompt, 'update turn', AGENT_VERSION);
   }
 
@@ -386,7 +386,7 @@ export class Runner {
     }
     // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
     const at = this.boxStart[i]?.commit ?? box.commit;
-    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
+    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(). Your match's own token and time budgets apply now, not this turn's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
     this.setupLines.push({ k: 'setup', faction: i, transcript, ...(version !== undefined ? { update: version } : {}), ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
@@ -428,7 +428,7 @@ export class Runner {
       const won = fallen.filter((b) => b.by.includes(faction) && b.program).map((b) => ({ name: b.name, tick: b.tick, program: b.program! }));
       // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
       let practice: { tools: ToolExecutor; limit: number } | undefined;
-      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { rules: match.rules, ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
       const tokens = HARNESS.devbox.debriefTokens;
       const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}), record: !!(practice && replay) });

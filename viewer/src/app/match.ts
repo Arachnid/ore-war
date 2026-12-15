@@ -20,6 +20,10 @@ let viewer: WatchBox | null = null;
 let shown: MatchInfo | null = null;
 /** How a live match stands, as the viewer last told it; null for a finished one, or before the viewer has said. */
 let score: LiveScore | null = null;
+/** Each side's agent in short (agents-view.ts), by faction: shown under its row beside the viewer. */
+let crew: (HTMLElement | null)[] = [];
+/** The rating changes the rows were last drawn with, to draw them again with each side's agent. */
+let lastChanges: readonly RatingChange[] = [];
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'long', year: 'numeric' });
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
@@ -46,6 +50,7 @@ function sideRow(m: MatchInfo, i: number, places: string[], changes: readonly Ra
     h('span', { class: 'who' }, h('small', {}, sideNote(f)), h('a', { href: ROUTES.model(model), title: model }, modelLabel(f.model))),
     change && h('span', { class: `delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}` }, `${change.before} to ${change.after} (${delta > 0 ? '+' : ''}${delta})`),
     live && now ? h('span', { class: 'live' }, liveLine(now)) : null,
+    crew[i] ?? null,
   );
 }
 
@@ -94,6 +99,7 @@ const wrapUpWords = (m: MatchInfo): string => m.status === 'commentary' ? 'Over;
 
 /** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
 function head(m: MatchInfo, changes: readonly RatingChange[]): void {
+  lastChanges = changes;
   const date = matchDate(m), words = resultWords(m.factions).text, live = isLive(m);
   const headline = m.void ? String(m.void) : words || (live ? sideNames(m.factions).join(' v ') : STATUS[m.status] ?? (mapLabel(String(m.map)) ? `A match on ${mapLabel(String(m.map))}` : 'A match'));
   document.title = `Ore Wars: ${headline}`;
@@ -137,7 +143,7 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
   // The admin's commentary and video buttons, once the match is over and on record.
-  if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('crew').before(adminBox(m)); } });
+  if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('replay').closest('p')!.after(adminBox(m)); } });
   $('state').hidden = true;
   $('report').hidden = false;
 }
@@ -154,7 +160,9 @@ function onLive(m: MatchInfo, s: LiveScore): void {
   head(m, []);
   const id = String(m.id);
   void import('./agents-view').then((v) => {
-    v.drawLiveCrew(m.factions.map((f, i) => ({ model: f.model && f.model !== 'scripted' ? f.model : null, colour: FACTION_COLOURS[i % FACTION_COLOURS.length], wakes: s.sides[i]?.wakes ?? 0, usd: s.sides[i]?.usd ?? null, commit: commits[i] ?? null })));
+    if (score !== s) return;
+    crew = m.factions.map((f, i) => v.liveCrewOf({ model: f.model && f.model !== 'scripted' ? f.model : null, colour: FACTION_COLOURS[i % FACTION_COLOURS.length], wakes: s.sides[i]?.wakes ?? 0, usd: s.sides[i]?.usd ?? null, commit: commits[i] ?? null }));
+    head(m, []);
     if (Date.now() - commitsAsked < COMMITS_EVERY_MS || !m.factions.some((f) => f.adapter === 'devbox')) return;
     commitsAsked = Date.now();
     void v.getAgents(id).then((page) => {
@@ -182,7 +190,10 @@ const WRAP_UP_POLLS = 160, WRAP_UP_POLL_MS = 15_000;
 async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> {
   const [v, { loadReplay }] = await Promise.all([import('./agents-view'), import('./replay-file')]);
   const [replay, page] = await Promise.all([loadReplay(url), v.getAgents(id)]).catch(() => [null, null] as const);
-  if (replay) v.drawAgents(id, v.sidesOf(replay, m, page), (tick) => viewer?.goTo(tick));
+  if (!replay) return;
+  crew = v.drawAgents(id, v.sidesOf(replay, m, page), (tick) => viewer?.goTo(tick));
+  $('crew-more').hidden = crew.length === 0;
+  if (shown) head(shown, lastChanges);
 }
 
 /** Shows the match, and what comes with a finished one: its ratings, box score, agents and story. */
