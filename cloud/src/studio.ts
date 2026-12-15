@@ -18,6 +18,8 @@ export const SPEECH = { model: 'elevenlabs/eleven-v3', usdPerChar: 0.0001, forma
 const BATCH = 4, TRIES = 3, RETRY_MS = 15_000;
 /** The longest a render may take before the Container is destroyed regardless, and how often it is asked how it goes. */
 export const RENDER_LIFE_S = 90 * 60;
+/** How many times a video whose renderer was restarted in the middle of it (a deploy, say) goes back on the queue. */
+export const RENDER_RESTARTS = 2;
 const RENDER_POLL_MS = 20_000;
 /** The video's size: what the render service is asked for. Upright, for phones held the way people hold them (Nick's
  *  trial, 2026-12-15): as many pixels as 1280x720, so it takes as long to make; the viewer turns a wide map to fit. */
@@ -94,6 +96,8 @@ export interface Production {
   renderBy?: number;
   /** The render queue's slot the video is being made on. */
   slot?: number;
+  /** Times this video was put back on the queue because its renderer was restarted mid-way (RENDER_RESTARTS at most). */
+  restarts?: number;
   /** Lines voiced so far, in cut order: [shot, line, ms]. */
   voiced: [number, number, number][];
   characters: number; tries: number; error: string | null;
@@ -211,7 +215,7 @@ export class Studio extends DurableObject<Env> {
   async rerender(id: string, shotsKey: string): Promise<boolean> {
     const p = this.p;
     if (p && (p.state === 'voicing' || p.state === 'rendering' || p.state === 'queued')) return false;
-    this.p = p && p.id === id ? { ...p, error: null } : { id, shotsKey, stamp: 0, state: 'done', voicing: 'none', voiced: [], characters: 0, tries: 0, error: null };
+    this.p = p && p.id === id ? { ...p, error: null, restarts: 0 } : { id, shotsKey, stamp: 0, state: 'done', voicing: 'none', voiced: [], characters: 0, tries: 0, error: null };
     this.p.stamp = Date.now(); // a new video, at a new address
     await this.queueRender();
     return true;
@@ -382,7 +386,14 @@ export class Studio extends DurableObject<Env> {
     if (h.state === 'rendering' && Date.now() < p.renderBy!) { await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS); return; }
     if (h.state !== 'done') {
       await this.stopRender();
-      // A service that answers idle was started afresh: its Container was stopped or replaced in the middle of the job.
+      // A service that answers idle was started afresh: its Container was stopped or replaced in the middle of the job,
+      // as a deploy that rolls out a new render image does. Nothing was wrong with the cut: it goes back on the queue.
+      if (h.state === 'idle' && (p.restarts ?? 0) < RENDER_RESTARTS) {
+        p.restarts = (p.restarts ?? 0) + 1;
+        console.warn(`studio ${p.id}: the renderer was restarted in the middle of the video; queued again (${p.restarts} of ${RENDER_RESTARTS})`);
+        await this.freeSlot();
+        return this.queueRender();
+      }
       const why = h.state === 'rendering' ? 'the video took too long'
         : h.state === 'idle' ? 'the render service was restarted in the middle of the video (its Container was stopped or replaced)'
           : `the video failed: ${h.error ?? 'no reason given'}`;
