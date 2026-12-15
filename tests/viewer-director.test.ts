@@ -247,7 +247,7 @@ describe('viewer, director', () => {
     for (const id of ['top', 'transport', 'hud']) expect(await page.locator(`#${id}`).isVisible(), id).toBe(false);
     expect(await page.locator('#cut-title').innerText()).toBe(`${TITLE}\nCommentary: hand`);
     expect(await page.locator('#cut-caption').isVisible()).toBe(false);
-    expect(await page.locator('#cut-play').innerText()).toBe('Play');
+    expect(await page.locator('#cut-play').getAttribute('aria-label')).toBe('Play');
     expect(await page.locator('#cut-where').innerText()).toBe(`title · 0:00 / ${clock(total)}`);
     await frames();
     expect(await page.evaluate(() => (window as any).__cut)).toEqual({ done: false, shot: 0, ms: 0, total });
@@ -255,18 +255,31 @@ describe('viewer, director', () => {
 
     // Play, then pause in the first shot: the cut and the match both hold.
     await page.locator('#cut-play').click();
-    await when('d.director.playing && document.getElementById("cut-play").textContent === "Pause"');
+    await when('d.director.playing && document.getElementById("cut-play").getAttribute("aria-label") === "Pause"');
     await when('d.director.state.phase === "shot" && c.state.tick > 5 && c.state.playing && c.state.speed === 3', 'document.getElementById("cut-play").click()');
     await frames();
     expect(await page.locator('#cut-title').isVisible()).toBe(false);
     expect(await page.locator('#cut-caption').innerText()).toBe('Four bases wake.');
+    // The buttons are icons that still say what they do; captions are a toggle, remembered for the next visit.
+    for (const id of ['cut-play', 'cut-restart', 'cut-captions']) {
+      expect(await page.locator(`#${id} svg`).count(), id).toBe(1);
+      expect(await page.locator(`#${id}`).innerText(), id).toBe('');
+    }
+    expect(await page.locator('#cut-captions').getAttribute('aria-pressed')).toBe('true');
+    await page.locator('#cut-captions').click();
+    expect(await page.locator('#cut-captions').getAttribute('aria-pressed')).toBe('false');
+    expect(await page.locator('#cut-caption').isVisible()).toBe(false);
+    expect(await page.evaluate(() => localStorage.getItem('orewar.captions'))).toBe('off');
+    await page.locator('#cut-captions').click();
+    await expect.poll(() => page.locator('#cut-caption').isVisible()).toBe(true);
+    expect(await page.evaluate(() => localStorage.getItem('orewar.captions'))).toBe('on');
     const paused = await arena<{ ms: number; tick: number; want: number; playing: boolean }>('({ ms: d.director.state.ms, tick: c.state.tick, want: d.director.state.tick, playing: c.state.playing })');
     expect(paused.tick).toBe(paused.want);
     expect(paused.playing).toBe(false);
     expect(paused.tick).toBe(at.at(paused.ms).tick);
     await page.waitForTimeout(300);
     expect(await arena('({ ms: d.director.state.ms, tick: c.state.tick, want: d.director.state.tick, playing: c.state.playing })')).toEqual(paused);
-    expect(await page.locator('#cut-play').innerText()).toBe('Play');
+    expect(await page.locator('#cut-play').getAttribute('aria-label')).toBe('Play');
     expect(await page.locator('#cut-bar').getAttribute('data-phase')).toBe('shot');
     expect(await page.locator('#cut-bar').getAttribute('data-notes')).toBe('1,2');
     // Paused, the viewer is the explorer: what the user does to it stays.
@@ -311,7 +324,7 @@ describe('viewer, director', () => {
     await page.waitForFunction(() => (window as any).__cut.done === true);
     await frames();
     expect(await arena('[d.director.playing, c.state.playing, c.state.tick]')).toEqual([false, false, 139]);
-    expect(await page.locator('#cut-play').innerText()).toBe('Play');
+    expect(await page.locator('#cut-play').getAttribute('aria-label')).toBe('Play');
     expect(await page.locator('#cut-where').innerText()).toBe(`shot 3 / 3 · ${clock(total)} / ${clock(total)}`);
     await page.locator('#cut-play').click();
     await until(`d.director.playing && !d.director.state.done && d.director.state.ms < ${total - 1000}`);
