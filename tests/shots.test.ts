@@ -150,6 +150,20 @@ describe('validateShots', () => {
     expect(good(file([shot({ from: 100, to: 100, view: 2 })])).file.shots).toHaveLength(1);
   });
 
+  it('keeps a closing card, one takeaway a side, each held to its limit', () => {
+    const replay = { length: 100, factions: 2 };
+    const outro = { takeaways: [{ faction: 0, text: 'Keep the miners busy.' }, { faction: 1, text: 'Wake more often.' }] };
+    expect(good(file([shot({ outro })]), replay).file.shots[0].outro).toEqual(outro);
+    expect(good(file([shot({ outro: { takeaways: [] } })]), replay).file.shots[0].outro).toEqual({ takeaways: [] });
+    expect(errorsOf(file([shot({ outro: { takeaways: [{ faction: 2, text: 'x' }, { faction: 0, text: '' }, { faction: 0, text: 'y'.repeat(201) }] } })]), replay)).toEqual([
+      'shots[0].outro.takeaways[0].faction: there is no faction 2 (the replay has 2)',
+      'shots[0].outro.takeaways[1].text: must not be empty',
+      'shots[0].outro.takeaways[2].faction: faction 0 has a takeaway already',
+      'shots[0].outro.takeaways[2].text: 201 characters; at most 200',
+    ]);
+    expect(errorsOf(file([shot({ outro: 'the end' as never })]), replay)).toEqual(['shots[0].outro: must be {takeaways: [{faction, text}]}, one for each side at most']);
+  });
+
   it('refuses a cut longer than fifteen minutes', () => {
     const long = (n: number, title = '') => file(Array.from({ length: n }, () => shot({ from: 0, to: 0, speed: 0, holdMs: 20_000, narration: '' })), { title });
     expect(cutMs(good(long(45)).file)).toBe(SHOT_LIMITS.cutMs);
@@ -278,7 +292,7 @@ describe('Director', () => {
     expect(d.playing).toBe(false);
     expect(d.state).toEqual({
       phase: 'title', shot: 0, ms: 0, total: 11_000, shotMs: 0, shotLength: 3000, tick: 0, time: 0, moving: false, speed: 50,
-      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], card: null, quote: null, callouts: [], hud: false, playing: false, done: false,
+      camera: { fit: 'map' }, yaw: 0, tilt: 58, view: 'truth', select: null, title: 'The ridge', caption: '', line: null, notes: [1, 2], card: null, quote: null, callouts: [], hud: false, outro: null, playing: false, done: false,
     });
     // paused, time does not pass
     expect(d.advance(5000).ms).toBe(0);
@@ -330,6 +344,18 @@ describe('Director', () => {
     expect(d.advance(1000).ms).toBe(11_000);
     d.play();
     expect(d.state).toMatchObject({ phase: 'title', ms: 0, playing: true, done: false });
+  });
+
+  it('keeps the closing card up from its shot to the end', () => {
+    const outro = { takeaways: [{ faction: 0, text: 'Keep the miners busy.' }] };
+    const d = new Director({ ...cut, shots: [...cut.shots.slice(0, -1), { ...cut.shots[cut.shots.length - 1], outro }] });
+    expect(d.state.outro).toBeNull(); // on the title card
+    d.seek(cut.shots.length - 2);
+    expect(d.state.outro).toBeNull();
+    d.seek(cut.shots.length - 1);
+    expect(d.state.outro).toEqual(outro);
+    d.seekMs(d.total);
+    expect([d.state.done, d.state.outro]).toEqual([true, outro]);
   });
 
   it('pauses, toggles and restarts', () => {

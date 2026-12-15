@@ -130,7 +130,7 @@ describe('dev-box factions', () => {
     expect(box.said[0]).toMatch(/^Practice match 1 against mirror/);
     // Then the match: in the same session as the setup turn, so only the rule lines that differ, not the whole rulebook again.
     expect(box.prompts[1]).toMatch(/^The match's rules are the ones you were given at your setup turn, except/);
-    expect(box.prompts[1]).toContain('Per wake-up you have 12 game commands');
+    expect(box.prompts[1]).toContain('There is no ration of game commands: use as many as you need, up to a safety cap of 200 a wake-up');
     expect(box.prompts[1].length).toBeLessThan(box.prompts[0].length / 4);
     const replay = parseReplay(s.runner.replay()!);
     expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: made.commit });

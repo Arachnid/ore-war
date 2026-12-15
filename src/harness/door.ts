@@ -6,10 +6,11 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
-import type { ToolResult } from './tools';
+import { argProblem, unknownTool, type ToolResult } from './tools';
 import { Library } from './library';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
+import { STOP_NOW, STOP_NOW_BOX } from './wakes';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
 export type RepoReader = (commit: string) => RepoSnapshot;
@@ -77,14 +78,22 @@ export class DoorSlot {
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
     const tools = this.tools;
-    if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over; keep working on your repository if you like, and you will be woken again.' };
+    // It once said "keep working on your repository if you like": GLM 5.3 took that to run git after end_turn, and its
+    // harness was stopped mid-push (2026-12-15).
+    if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over: stop now, with no more commands of any kind. Your next wake-up comes to you as a new message.' };
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
+    // Arguments that do not fit the command are refused before it is counted, saying what it takes: a wrong guess at
+    // an argument's name must not cost a command (Muse spent all 12 of its first wake-up's on them, 2026-12-15).
+    const def = this.defs().find((d) => d.name === name);
+    const bad = def && argProblem(def, input ?? {}, '--');
+    if (bad) return { status: 200, isError: true, text: `not run (not counted): ${bad}` + footerText(this.footer) };
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
+    const text = name === 'end_turn' ? r.text.replace(STOP_NOW, STOP_NOW_BOX) : r.text;
+    return { status: 200, text: text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
@@ -92,10 +101,12 @@ export class DoorSlot {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
     if (name === 'simulate_match') return this.simulate(tools, repo, input);
     if (name === 'set_livery') return this.livery(tools, repo, input);
-    if (name !== 'save_design') return tools.call(name, input);
+    if (name !== 'save_design') {
+      const r = await tools.call(name, input);
+      // A command there is not is answered with the commands there are here: the game's own list has those above.
+      return r.isError && r.text.startsWith('unknown tool "') ? { isError: true, text: unknownTool(name, this.defs().map((d) => d.name)) } : r;
+    }
     const a = (input ?? {}) as Record<string, unknown>;
-    const extra = Object.keys(a).filter((k) => k !== 'name' && k !== 'commit');
-    if (extra.length) return { isError: true, text: `not saved: save_design takes only name and commit here (got ${extra.join(', ')}); everything else comes from orewar.json at that commit` };
     if (typeof a.name !== 'string' || !a.name) return { isError: true, text: 'not saved: name the design' };
     if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not saved: commit must be a full commit id (40 hex digits); `orewar save_design --name <design>` fills it in' };
     let d;
@@ -110,8 +121,6 @@ export class DoorSlot {
   /** set_livery with the livery and base look in orewar.json at a commit. */
   private async livery(tools: Toolbox, repo: RepoReader, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }> {
     const a = (input ?? {}) as Record<string, unknown>;
-    const extra = Object.keys(a).filter((k) => k !== 'commit');
-    if (extra.length) return { isError: true, text: `not set: set_livery takes only commit here (got ${extra.join(', ')}); the colours and base look come from "livery" and "baseLook" in orewar.json at that commit` };
     if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not set: commit must be a full commit id (40 hex digits); `orewar set_livery` fills it in' };
     let l;
     try { l = await liveryFromRepo(repo(a.commit)); } catch (e) {
