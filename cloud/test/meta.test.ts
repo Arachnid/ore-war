@@ -29,8 +29,8 @@ describe('link previews', () => {
       expect(await tags(path)).toMatchObject({
         'og:title': 'Kimi K9 beat Claude Opus 5.5 | Ore Wars',
         'og:description': 'Lone raider topples an idle base. Two AI models built robot armies and programmed them; watch a 2-minute match.',
-        'og:image': 'https://ore.example/api/matches/meta000000000001/poster?v=77',
-        'og:image:alt': 'Kimi K9 v Claude Opus 5.5: a moment from the match',
+        'og:image': 'https://ore.example/api/matches/meta000000000001/poster?view=card&amp;v=77', // as the attribute has it
+        'og:image:alt': 'Kimi K9 beat Claude Opus 5.5: a moment from the match',
         'og:type': 'website',
         'og:url': 'https://ore.example/m/meta000000000001',
         canonical: 'https://ore.example/m/meta000000000001',
@@ -85,7 +85,7 @@ describe('link previews', () => {
     expect(res.headers.get('access-control-allow-origin')).toBe('*');
     expect(await res.json()).toMatchObject({
       version: '1.0', type: 'video', provider_name: 'Ore Wars', title: 'Kimi K9 beat Claude Opus 5.5', width: 480, height: 270,
-      thumbnail_url: 'https://ore.example/api/matches/meta000000000008/poster?v=77',
+      thumbnail_url: 'https://ore.example/api/matches/meta000000000008/poster?view=card&v=77',
       html: '<iframe src="https://ore.example/m/meta000000000008?frame=small" width="480" height="270" title="Kimi K9 beat Claude Opus 5.5" frameborder="0" allow="autoplay; fullscreen" allowfullscreen loading="lazy"></iframe>',
     });
     await insert('meta000000000009', { public: 0 });

@@ -197,14 +197,20 @@ describe('the studio', () => {
     expect((await get(`/api/matches/${id}/poster`)).status).toBe(404);
     await studio(id).poster(id);
     await runDurableObjectAlarm(studio(id));
-    // The poster, then in the same boot the overview the front page shows while the match loads.
-    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 1, asked: [`POST /poster {"match":"${id}","view":"poster"}`, `POST /poster {"match":"${id}","view":"overview"}`] });
+    // The poster, then in the same boot the overview the front page shows while the match loads, and the share card.
+    expect(await renderer(id).look()).toEqual({ booted: 1, halted: 1, asked: [`POST /poster {"match":"${id}","view":"poster"}`, `POST /poster {"match":"${id}","view":"overview"}`, `POST /poster {"match":"${id}","view":"card"}`] });
     const url = (await info(id)).posterUrl as string;
     expect(url).toMatch(new RegExp(`^/api/matches/${id}/poster\\?v=\\d+$`));
     const pic = await get(url);
     expect([pic.status, pic.headers.get('content-type'), [...new Uint8Array(await pic.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
     const overview = await get(`${url}&view=overview`);
     expect([overview.status, overview.headers.get('content-type'), [...new Uint8Array(await overview.arrayBuffer())]]).toEqual([200, 'image/jpeg', [0xff, 0xd8, 0xff, 0xd9]]);
+    const card = await get(`${url}&view=card`);
+    expect([card.status, card.headers.get('content-type')]).toEqual([200, 'image/jpeg']);
+    // A match from before share cards: the poster stands in for its card.
+    const stamp = /v=(\d+)/.exec(url)![1];
+    await E.REPLAYS.delete(`poster/${id}/${stamp}.card.jpg`);
+    expect([...new Uint8Array(await (await get(`${url}&view=card`)).arrayBuffer())]).toEqual([0xff, 0xd8, 0xff, 0xd9]);
     // A render service that will not make one leaves the match as it was.
     await renderer(id).posterIs(null);
     expect((await post(`/api/admin/matches/${id}/poster`, {})).status).toBe(202);

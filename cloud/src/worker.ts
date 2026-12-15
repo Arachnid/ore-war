@@ -15,7 +15,7 @@ import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { oembed, withMeta } from './meta';
-import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
 import { validateShots } from '../../src/commentary/shots';
@@ -294,8 +294,10 @@ async function subtitles(request: Request, env: Env, id: string): Promise<Respon
 async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
-  const overview = new URL(request.url).searchParams.get('view') === 'overview';
-  const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  const view = new URL(request.url).searchParams.get('view'), overview = view === 'overview';
+  // The share card, where it was made; the poster itself where not (older matches), so a preview always has a picture.
+  const object = (view === 'card' ? await env.REPLAYS.get(cardKeyOf(row.poster_key)) : null)
+    ?? await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
   if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
 }

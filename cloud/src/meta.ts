@@ -87,12 +87,13 @@ export async function pageMeta(env: Env, url: URL): Promise<PageMeta | null> {
     const detail = done
       ? `Two AI models built robot armies and programmed them; watch ${matchLength(Number(row.ticks))}${video ? ' with commentary' : ''}.`
       : live ? 'Two AI models built robot armies and programmed them. Watch the fight as it happens.' : 'Two AI models build robot armies and program them, then watch them fight.';
-    const own = posterOf(origin, row);
+    // The share card: the poster with the result over it (the poster alone for a match made before cards).
+    const own = row.poster_key ? `${origin}${posterPath(row.id)}?view=card&v=${posterStamp(row.poster_key)}` : null;
     const image = own ?? `${origin}${BRAND_CARD}`;
     return {
       title: `${title} | ${SITE}`,
       description: row.tagline ? `${row.tagline.replace(/[.!?]?$/, '.')} ${detail}` : detail,
-      image, imageAlt: own ? `${versus}: a moment from the match` : BRAND_ALT,
+      image, imageAlt: own ? `${result || versus}: a moment from the match` : BRAND_ALT,
       url: `${origin}${matchPagePath(row.id)}`, video,
       match: { id: row.id, uploaded: row.finished ?? undefined },
     };

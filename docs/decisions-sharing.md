@@ -28,3 +28,14 @@ Decisions made while improving how Ore Wars links look when shared (thread "Impr
 - **Share button** beside Full screen on the match page. On a touch device with a system share sheet it opens that
   (that is where people's apps are). Elsewhere a panel: the link with Copy, post to X / Bluesky / Reddit (intent
   links, no scripts or tracking from those sites), Copy embed code, and Download the video when there is one.
+
+## Share cards
+
+- **A match's link preview image is a share card**: its poster with the logo, the winner's name in its faction
+  colour, "beat", the loser's, and "orewars.ai · a 3-minute match · rated" along the foot. Previews are often seen
+  small, before anyone reads the title under them; the card says the result at a glance.
+- Drawn by the render service when the poster is (studio asks poster, overview, card in one boot), as an HTML page
+  in Chromium with poster, logo and fonts inlined, so it fetches nothing. Stored beside the poster as
+  `poster/<id>/<stamp>.card.jpg`; served at `/api/matches/<id>/poster?view=card`, which falls back to the poster
+  for matches made before cards. Backfill by asking the admin poster remake (`POST /api/admin/matches/<id>/poster`).
+- No tagline on the card: it is written after the poster, and the description carries it.
