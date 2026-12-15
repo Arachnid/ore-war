@@ -164,10 +164,13 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
         const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
-          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd) });
+          program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
         let record: WakeRecord;
+        const notesBefore = side.lib.notes;
         try { record = await side.agent.wake(obs, side.tools); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
+        // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
+        if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
         return { side, obs, record, woken };
       }));
       started = true;
@@ -177,6 +180,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         schedules[fi].woke(tick, side.tools.wakePlan);
         if (record.skipped) { skipped++; skippedBy[fi]++; firstFailed[fi] ||= wakes[fi] === 1; side.view.undeliver(); side.view.failed.push(tick); } // what it was shown is shown again next time
         else side.view.failed = [];
+        if (record.compacted) side.view.notesShown = undefined;
         for (const dm of side.tools.dms) sides[dm.to].view.inbox.push({ from: fi, text: dm.text, tick });
         const line: WakeLine = {
           k: 'wake', tick, faction: fi,

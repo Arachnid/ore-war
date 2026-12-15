@@ -12,7 +12,7 @@ import { budgetTokens, type Usage } from './spend';
 const addUsageTo = (a: Usage | undefined, b: Usage): Usage => (a ? { calls: a.calls + b.calls, input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output } : { ...b });
 
 /** What a harness reports of one turn. `error`: the turn was lost (the harness or its model failed). */
-export interface HarnessTurn { transcript?: unknown[]; usage?: Usage; error?: string }
+export interface HarnessTurn { transcript?: unknown[]; usage?: Usage; error?: string; /** It compacted the conversation during the turn. */ compacted?: boolean }
 
 /** A harness session that lasts the whole match: one prompt per wake-up, in one conversation. */
 export interface OutsideHarness {
@@ -79,6 +79,7 @@ export function budgetWarning(left: number, total: number, share: number, spentT
 
 export class OutsideAgent implements Agent {
   readonly model: string;
+  readonly keepsContext = true;
   private woken = false;
   constructor(private o: OutsideAgentOptions) { this.model = o.model; if (o.system) o.slot.rulebook = o.system; }
 
@@ -129,6 +130,7 @@ export class OutsideAgent implements Agent {
       transcript, ...(skipped ? { skipped } : {}), calls,
       tokens: { input: r.usage?.input ?? 0, output: r.usage?.output ?? 0 },
       ...(r.usage ? { usage: r.usage } : {}),
+      ...(r.compacted ? { compacted: true } : {}),
     };
   }
 

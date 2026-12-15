@@ -74,6 +74,9 @@ export class FactionView {
   readonly still = new Map<number, { x: number; y: number; since: number }>();
   /** Every own linked bot: where it stands and since when it has stood there. */
   readonly here = new Map<number, { x: number; y: number; since: number }>();
+  /** The notes as the last report delivered showed them in full, and its tick; cleared when the agent's conversation
+   *  may have lost them. */
+  notesShown?: { text: string; tick: number };
   /** Ticks of wake-ups that failed (the agent's model did not answer) since the last report that was delivered. */
   failed: number[] = [];
   /** The match's running counts for this side (shots, hits taken, factory, radio) as the last report read them: each
@@ -189,6 +192,9 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   /** What the agent knows of how another faction's bot was built, by the design it was built as: only what it has
    *  learned from a wreck it studied with read_capture. Left out, nothing. */
   studied?: (partsDesign: number) => string | undefined;
+  /** The agent keeps earlier reports in its conversation: notes are shown in full only when they are new or changed
+   *  since the last report showed them (they were about half of every report, re-sent unchanged at every wake-up). */
+  notesOnce?: boolean;
 }): Observation {
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
@@ -333,7 +339,12 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   if (f.captures.length) put('captures', `Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
   put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
-  put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
+  const notesWere = view.notesShown;
+  if (opts.notesOnce && lib.notes && notesWere?.text === lib.notes) put('notes', `Your notes: unchanged since tick ${notesWere.tick} (shown in full in that wake-up, or written by you in it).`);
+  else {
+    put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
+    view.notesShown = { text: lib.notes, tick: s.tick };
+  }
 
   const obs: Observation = { tick: s.tick, text: parts.map((p) => p.text).join('\n\n'), data, parts, ...(opts.budget ? { tokensLeft: Math.max(0, opts.budget.total - opts.budget.used) } : {}) };
   if (opts.image) obs.png = drawMap(m, view, seen);
@@ -342,7 +353,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   view.inbox = [];
   view.lastWake = s.tick;
   view.read = counts;
-  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.read = was; view.undeliver = () => {}; };
+  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.read = was; view.notesShown = notesWere; view.undeliver = () => {}; };
   return obs;
 }
 

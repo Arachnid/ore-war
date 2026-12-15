@@ -110,6 +110,35 @@ describe('agents outside the process', () => {
     expect(slot.rulebook).toBe(now);
   });
 
+  it('shows its notes in full only when its conversation may not hold them: first, after a change of its own, after compaction', async () => {
+    const slot = door.slot();
+    const prompts: string[] = [];
+    const agent = new OutsideAgent({ model: 'outside', slot, budgets: { toolCallsPerWake: 4 }, turnMs: 30_000, system: 'RULES',
+      harness: harness(async (prompt, _signal, n) => {
+        prompts.push(prompt);
+        if (n === 0) await sh(slot, 'write_notes', '--text', 'plan A');
+        await sh(slot, 'end_turn');
+        return n === 2 ? { compacted: true } : {};
+      }) });
+    await runMatch({
+      map, seed: 4, sites: [0, 1], rules: { tickCap: 500 },
+      factions: [
+        { name: 'box', model: 'outside', prep: null, makeAgent: () => agent },
+        { name: 'scripted', model: 'scripted', prep: null, makeAgent: () => new ScriptedAgent(async () => {}) },
+      ],
+    });
+    const notes = prompts.map((p) => p.slice(p.indexOf('Your notes')));
+    const tick = (i: number) => /Wake-up at tick (\d+)/.exec(prompts[i])![1];
+    expect(prompts.length).toBeGreaterThanOrEqual(5);
+    expect(notes[0]).toBe('Your notes:\n(empty)');
+    // It wrote them itself at its first wake-up, so they are in its conversation.
+    expect(notes[1]).toBe(`Your notes: unchanged since tick ${tick(0)} (shown in full in that wake-up, or written by you in it).`);
+    expect(notes[2]).toBe(notes[1]);
+    // Its harness compacted the conversation in the third: shown in full again, then not.
+    expect(notes[3]).toBe('Your notes:\nplan A');
+    expect(notes[4]).toBe(`Your notes: unchanged since tick ${tick(3)} (shown in full in that wake-up, or written by you in it).`);
+  });
+
   it('opens its first wake-up only with the opening, such as word that the setup turn is over', async () => {
     const slot = door.slot();
     const prompts: string[] = [];

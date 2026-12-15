@@ -132,3 +132,26 @@ describe('observation map image', () => {
     expect(at(20 * C + 2, 8 * C + 2)).not.toBe(FACTION_COLOURS[0]);
   });
 });
+
+describe('observation report: notes', () => {
+  it('shows notes in full every time unless asked to show them once, and again when changed or taken back', async () => {
+    const { lib, view, step, m } = await scene();
+    lib.notes = 'keep the miners home';
+    const see = (notesOnce?: boolean) => observe(m, view, lib, { image: false, ...(notesOnce ? { notesOnce } : {}) }).text;
+    expect(see()).toContain('Your notes:\nkeep the miners home');
+    expect(see()).toContain('Your notes:\nkeep the miners home');
+    const at = m.state.tick;
+    expect(see(true)).toMatch(new RegExp(`Your notes: unchanged since tick ${at} \\(`));
+    step(3);
+    view.undeliver(); // a lost wake-up: what it showed is shown again, and the notes as they were
+    expect(see(true)).toMatch(new RegExp(`Your notes: unchanged since tick ${at} \\(`));
+    lib.notes = 'attack at 900';
+    expect(see(true)).toContain('Your notes:\nattack at 900');
+    expect(see(true)).toContain('Your notes: unchanged since');
+    view.notesShown = undefined; // the harness compacted its conversation
+    expect(see(true)).toContain('Your notes:\nattack at 900');
+    lib.notes = '';
+    expect(see(true)).toContain('Your notes:\n(empty)');
+    expect(see(true)).toContain('Your notes:\n(empty)');
+  });
+});

@@ -69,6 +69,15 @@ describe('OpenCode as the harness', () => {
     expect(JSON.stringify(r2.transcript)).not.toContain('did first');
   });
 
+  it('says when OpenCode compacted the conversation during the turn', async () => {
+    const fake = fakeOpenCode(async (text) => ({ parts: text === 'long' ? [{ type: 'compaction', auto: true }, { type: 'text', text: 'summary' }, step(1, 1)] : [{ type: 'text', text: 'ok' }, step(1, 1)] }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen() + '/', directory: '/work', model: 'm' });
+    expect((await h.turn('short', new AbortController().signal)).compacted).toBeUndefined();
+    expect((await h.turn('long', new AbortController().signal)).compacted).toBe(true);
+    expect((await h.turn('short', new AbortController().signal)).compacted).toBeUndefined();
+  });
+
   it('aborts the session when the game ends the turn, and does not call that a failure', async () => {
     const fake = fakeOpenCode(async (_t, abort) => { await abort; return { parts: [{ type: 'text', text: 'ok' }], error: { name: 'MessageAbortedError', data: { message: 'Aborted' } } }; });
     open = fake.server;
