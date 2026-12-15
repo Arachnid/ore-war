@@ -260,7 +260,7 @@ describe('the API client', () => {
     const seen: string[] = [];
     const f = async (url: string) => { seen.push(url); return new Response(JSON.stringify({ matches: [], cursor: null })); };
     await listMatches(null, f); await listMatches('a/b', f); await listMatches(null, f, true); await listMatches(null, f, false, { commentary: true, limit: 5 });
-    expect(seen).toEqual(['/api/matches?scripted=no', '/api/matches?cursor=a%2Fb&scripted=no', '/api/matches?', '/api/matches?scripted=no&commentary=yes&limit=5']);
+    expect(seen).toEqual(['/api/matches?scripted=no&void=no', '/api/matches?cursor=a%2Fb&scripted=no&void=no', '/api/matches?', '/api/matches?scripted=no&void=no&commentary=yes&limit=5']);
     await expect(listMatches(null, answer(200, { nope: 1 }))).rejects.toThrow(/could not read/);
     await expect(listMatches(null, answer(200, 'not json'))).rejects.toThrow(/could not read/);
   });

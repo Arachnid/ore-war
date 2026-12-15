@@ -355,6 +355,19 @@ describe('the gallery', () => {
     expect(await ids('?scripted=no')).toEqual(['a000000000000000']);
     await E.DB.exec('DELETE FROM matches');
   });
+  it('leaves out void matches, when asked', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key, void_reason) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, ?, 1, 'h', 'k', ?)");
+    const factions = JSON.stringify([{ name: 'a', adapter: 'devbox', model: 'x/a', place: 0 }, { name: 'b', adapter: 'devbox', model: 'x/b', place: 1 }]);
+    await E.DB.batch([
+      insert.bind('a000000000000000', 5000, factions, null),
+      insert.bind('b000000000000000', 5001, factions, 'Void: b never answered.'),
+    ]);
+    const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
+    expect(await ids('')).toEqual(['b000000000000000', 'a000000000000000']); // the admin's list keeps them
+    expect(await ids('?scripted=no&void=no')).toEqual(['a000000000000000']);
+    expect(await ids('?void=no&sort=interest')).toEqual(['a000000000000000']);
+    await E.DB.exec('DELETE FROM matches');
+  });
   it('keeps to the matches whose commentary left a cut, when asked', async () => {
     const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key, commentary, shots_key) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, ?, 1, 'h', 'k', ?, ?)");
     const factions = JSON.stringify([{ name: 'a', adapter: 'devbox', model: 'x/a', place: 0 }, { name: 'b', adapter: 'devbox', model: 'x/b', place: 1 }]);
