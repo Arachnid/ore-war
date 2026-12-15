@@ -6,7 +6,7 @@ import type { ShotsFile } from '../../src/commentary/shots';
 import { srt } from '../../src/commentary/subtitles';
 import { audioOf, linesOf, voiceStep, voicedFile, voicedKeyOf, voicePrefixOf, type Production } from '../src/studio';
 import { BASE, E, app, get, info, post } from './helpers';
-import { rendererName, slotRendererName } from '../src/studio';
+import { RENDER_RESTARTS, rendererName, slotRendererName } from '../src/studio';
 import { consumeRenders, OVERVIEW_TRIES, RENDER_TRIES, queueOverview, type RenderJob } from '../src/renders';
 
 /** Hand one job to the render queue's consumer, as the queue would on its `attempts`th try; what it did with it. */
@@ -188,16 +188,30 @@ describe('the studio', () => {
     expect(await renderer(id).look()).toMatchObject({ halted: 1 });
   });
 
-  it('says so when the render service was restarted in the middle of a video', async () => {
+  it('puts a video back on the queue when its renderer was restarted in the middle of it, twice, then says so', async () => {
     const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = () => E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
     const id = 'studio0000000031', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
     await renderer().reset();
     await studio(id).start(id, key);
     await runDurableObjectAlarm(studio(id));
+    for (let k = 1; k <= RENDER_RESTARTS; k++) {
+      expect(await deliver(id)).toBe('ack');
+      expect(await studio(id).status()).toMatchObject({ state: 'rendering', slot: 0 });
+      await renderer().restart(); // a deploy replaced its Container
+      await runDurableObjectAlarm(studio(id));
+      // Back on the queue, its slot given back, the video still coming.
+      expect(await studio(id).status()).toMatchObject({ state: 'queued', restarts: k });
+      expect(await slots()).toEqual([{ slot: 0, match: null }, { slot: 1, match: null }]);
+      expect(await info(id)).toMatchObject({ commentary: { video: 'rendering', videoError: null } });
+    }
     await deliver(id);
     await renderer().restart();
     await runDurableObjectAlarm(studio(id));
     expect(await info(id)).toMatchObject({ commentary: { video: 'failed', videoError: 'the render service was restarted in the middle of the video (its Container was stopped or replaced)' } });
+    // Asked again, it has its restarts back.
+    await renderer().reset();
+    expect(await studio(id).rerender(id, key)).toBe(true);
+    expect(await studio(id).status()).toMatchObject({ state: 'queued', restarts: 0 });
   });
 
   it('makes a finished match\'s poster, keeps it and serves it, then stops the renderer; the admin can ask again', async () => {
