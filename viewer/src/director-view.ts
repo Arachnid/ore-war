@@ -8,7 +8,7 @@
 // The elements and their styles are made here, so the page itself does not change.
 import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
-import { Director, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { CameraSpring, Director, playSpeed, resolveCamera, uprightTurn, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
@@ -97,6 +97,9 @@ export class DirectorView {
   /** Faction views for the shots of a recording are still being worked out (see `warm`). */
   private warming = false;
   private warmed = false;
+  /** The camera on a followed unit, and the shot and moment of the cut it was last stepped to. */
+  private readonly spring = new CameraSpring();
+  private springAt = { shot: -1, ms: 0 };
   /** The notes the shot on screen names: marked on the map and listed over the caption (cut-notes.ts). */
   private notes: CutNotes;
   /** The scoreboard, faction cards, quote cards and callouts (cut-graphics.ts). */
@@ -317,7 +320,12 @@ export class DirectorView {
     const yaw = ((s.yaw + uprightTurn({ width, height }, map)) % 360 + 540) % 360 - 180;
     if (Math.abs(had.yaw - yaw) > 1e-9 || had.tilt !== s.tilt) ctl.setAngle(yaw, s.tilt);
     const unit = 'follow' in s.camera ? this.unitAt(s.camera.follow, playing ? s.time : s.tick) : null;
-    const cam = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
+    const want = resolveCamera(s.camera, { width, height, cell: CELL, fit: (cols, rows) => this.scene.fitBox(cols, rows) }, map, unit), have = ctl.state.camera;
+    // A followed unit is followed on a spring, stepped by the cut's clock (so a video is the same every time it is
+    // made); a new shot, a seek or a camera that follows nothing goes straight to its place.
+    const glide = unit !== null && s.phase === 'shot' && s.shot === this.springAt.shot;
+    const cam = glide ? this.spring.step(want, s.ms - this.springAt.ms) : this.spring.snap(want);
+    this.springAt = { shot: s.phase === 'shot' ? s.shot : -1, ms: s.ms };
     if (cam.x !== have.x || cam.y !== have.y || cam.zoom !== have.zoom) ctl.setCamera(cam.x, cam.y, cam.zoom);
 
     // Text from the shots file: as text.
