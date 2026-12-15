@@ -218,7 +218,8 @@ export class Ui {
       });
       items.push(li);
     }
-    $('feed').replaceChildren(h('h3', {}, 'Events'), items.length ? h('ul', {}, ...items) : h('div', { class: 'hint' }, 'Nothing yet.'));
+    // Its own part of the feed: what the agents are doing now, while a live match waits on them, sits above it (activity-view.ts).
+    $('feed-events').replaceChildren(h('h3', {}, 'Events'), items.length ? h('ul', {}, ...items) : h('div', { class: 'hint' }, 'Nothing yet.'));
   }
 
   private showSource(designId: number): void {

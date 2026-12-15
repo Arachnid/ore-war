@@ -4,6 +4,7 @@ import type { CommentaryStatus } from '../../src/server/protocol';
 import type { NotesFile } from '../../src/commentary/notes';
 import type { FactionSight, Inspection, ResimSource } from './resim-client';
 
+import type { AgentActivity } from '../../src/harness/live';
 import { filterEvents, type TimelineEvent, type TimelineFilter } from './timeline';
 export const TICKS_PER_SECOND = 10;
 export const ZOOM_MIN = 0.1, ZOOM_MAX = 8;
@@ -48,6 +49,9 @@ export interface LiveState {
   error: string | null;
   /** The connection to the source is up (false while it is being re-made). */
   connected: boolean;
+  /** The agents woken at the newest wake-up whose turns are not in the replay yet: what each is doing while the
+   *  match waits for it (src/harness/live.ts). Empty or absent when the match waits on nobody. */
+  agents?: AgentActivity[];
 }
 /** While following, playback is never slower than this many times normal speed... */
 const FOLLOW_MIN_SPEED = 1;

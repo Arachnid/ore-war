@@ -4,6 +4,7 @@
 // dev box that is our AI Gateway, through the box's outbound handler.
 import { Agent, fetch as undiciFetch } from 'undici';
 import type { HarnessTurn, OutsideHarness } from '../harness/outside';
+import { LIVE, callText, newest, tail, type LiveStep } from '../harness/live';
 import { budgetTokens, noUsage, type Usage } from '../harness/spend';
 
 export interface OpenCodeOptions {
@@ -23,6 +24,8 @@ export interface OpenCodeOptions {
   meter?: string;
   /** How often the meter is read while a turn with a token limit runs, default 2 s. For tests. */
   pollMs?: number;
+  /** How often the session is read while a turn runs, for those watching (`live`), default LIVE.pollMs. For tests. */
+  livePollMs?: number;
   /** For tests. */
   fetch?: typeof fetch;
 }
@@ -72,7 +75,7 @@ export class OpenCodeHarness implements OutsideHarness {
     return (await res.json()) as T;
   }
 
-  async turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void): Promise<HarnessTurn> {
+  async turn(prompt: string, signal: AbortSignal, tokens?: number, onSpent?: (spent: number) => void, live?: (steps: LiveStep[]) => void): Promise<HarnessTurn> {
     this.session ??= (await this.call<{ id: string }>('POST', '/session', {})).id;
     const id = this.session;
     const before = new Set((await this.call<Message[]>('GET', `/session/${id}/message`)).map((m) => m.info.id));
@@ -82,6 +85,7 @@ export class OpenCodeHarness implements OutsideHarness {
     signal.addEventListener('abort', stop, { once: true });
     let failed: string | undefined, spent = false;
     const watch = this.watchTokens(tokens, () => { spent = true; stop(); }, onSpent);
+    const follow = this.follow(id, before, live);
     try {
       for (let tries = 0, text = prompt; ; text = CUT_OFF) {
         const reply = await this.call<Message | null>('POST', `/session/${id}/message`, { model: { providerID, modelID }, parts: [{ type: 'text', text }] });
@@ -89,7 +93,7 @@ export class OpenCodeHarness implements OutsideHarness {
       }
     }
     catch (e) { if (!signal.aborted && !spent) failed = (e as Error).message; }
-    finally { signal.removeEventListener('abort', stop); watch(); }
+    finally { signal.removeEventListener('abort', stop); watch(); follow(); }
 
     const fresh = (await this.call<Message[]>('GET', `/session/${id}/message`)).filter((m) => !before.has(m.info.id));
     const recorded = noUsage();
@@ -127,6 +131,30 @@ export class OpenCodeHarness implements OutsideHarness {
     return () => { done = true; clearInterval(timer); };
   }
 
+  /**
+   * While a turn runs, reads the newest messages of the session every livePollMs and tells `live` the turn's newest
+   * steps whenever they change: text and reasoning as they stream in, tools as they start and finish. Only the last
+   * few messages are read (`limit`), so a long match's session costs no more to read than a short one's. Answers
+   * the function that stops it. Nothing without `live`.
+   */
+  private follow(id: string, before: Set<string>, live?: (steps: LiveStep[]) => void): () => void {
+    if (!live) return () => undefined;
+    let done = false, busy = false, said = '';
+    const timer = setInterval(() => {
+      if (busy || done) return;
+      busy = true;
+      void this.call<Message[]>('GET', `/session/${id}/message?limit=${LIVE.steps}`).then((list) => {
+        if (done || !Array.isArray(list)) return;
+        const steps = liveSteps(list.filter((m) => !before.has(m.info?.id) && m.info?.role === 'assistant'));
+        const key = JSON.stringify(steps);
+        if (key === said) return;
+        said = key;
+        live(steps);
+      }).catch(() => undefined).finally(() => { busy = false; });
+    }, this.o.livePollMs ?? LIVE.pollMs);
+    return () => { done = true; clearInterval(timer); };
+  }
+
   private async readMeter(): Promise<Partial<Usage> | null> {
     try {
       const res = await this.http(this.o.meter!);
@@ -146,6 +174,21 @@ export class OpenCodeHarness implements OutsideHarness {
     this.metered = now as Usage;
     return grew;
   }
+}
+
+/** The newest steps of a turn's assistant messages, oldest first, for those watching it live. */
+export function liveSteps(messages: Message[]): LiveStep[] {
+  const steps: LiveStep[] = [];
+  for (const m of messages) for (const p of m.parts ?? []) {
+    if (p.type === 'text' && p.text) steps.push({ kind: 'say', text: tail(p.text, LIVE.text) });
+    else if (p.type === 'reasoning' && p.text) steps.push({ kind: 'think', text: tail(p.text, LIVE.text) });
+    else if (p.type === 'tool') {
+      const status = p.state?.status, out = p.state?.output ?? p.state?.error;
+      steps.push({ kind: 'tool', tool: p.tool ?? 'tool', text: callText(p.tool ?? '', p.state?.input),
+        state: status === 'completed' ? 'done' : status === 'error' ? 'error' : 'running', ...(out ? { out: tail(String(out), LIVE.out) } : {}) });
+    }
+  }
+  return newest(steps);
 }
 
 /** One OpenCode message in the replay's transcript shape (as the built-in loop writes it), counting its tokens. */
