@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { Combat, EnemyRow, FactoryTicks, Hurt, OwnRow, RadioHealth, Remembered } from '../sim/types';
+import type { Combat, EnemyRow, FactionEvent, FactoryTicks, Hurt, OwnRow, RadioHealth, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
@@ -401,11 +401,13 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
 }
 
 /** A lost bot, for the report: its design, and what destroyed it when shots did (only shots that hit it on its last
- *  tick count; a bot taken over by flashing is not shot). */
-function lostLine(m: Match, view: FactionView, e: { id?: number; x?: number; y?: number }, studied?: (partsDesign: number) => string | undefined): string {
+ *  tick count), or that it was taken over by flashing. Review of 2026-12-15: a flashed bot read "lost at (x,y)", and
+ *  agents took it for shot down and lost matches on it. */
+function lostLine(m: Match, view: FactionView, e: FactionEvent, studied?: (partsDesign: number) => string | undefined): string {
   const design = view.designOf.get(e.id!) ?? '?';
   const by = m.lostTo.get(e.id!);
   const name = (i: number) => `${m.state.factions[i]?.name ?? '?'} (faction ${i})`;
+  if (e.flashed) return `unit ${e.id} (${design}) taken over at (${e.x},${e.y}): flashed by ${e.faction === undefined ? 'another faction (the flasher was not in sight)' : name(e.faction)}; it now runs their program`;
   if (!by?.length) return `unit ${e.id} (${design}) lost at (${e.x},${e.y})`;
   const shooters = new Map<number, { faction: number; hits: number; damage: number; perHit: number }>();
   for (const b of by) { const x = shooters.get(b.id) ?? { faction: b.faction, hits: 0, damage: 0, perHit: 0 }; x.hits++; x.damage += b.damage; x.perHit = b.damage; shooters.set(b.id, x); }

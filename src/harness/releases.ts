@@ -134,6 +134,7 @@ export const RELEASES: Release[] = [
       'Outside a match (setup, update, debrief), `set_base_program` changes nothing: a match starts from "base" and "blueprints" in `orewar.json` at your branch head. `list_designs` and `save_design` now say so.',
       'If your last match was void (no debrief), you are told before the next one: that match\'s branch is kept, but the new one starts from `main` without its unmerged work.',
       'No unit hears its own transmissions, so radio_log never shows what your base sent; this was always so, and is now in the rules. Your wake-up report says how many words your base sent.',
+      'A bot of yours taken over by another faction\'s flashing is now reported as "taken over at (x,y): flashed by …; it now runs their program", not "lost": it was not shot, and it lives on as theirs. The faction is named when your side could see the flasher.',
     ],
   },
 ];

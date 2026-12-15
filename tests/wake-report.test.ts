@@ -66,6 +66,28 @@ describe('what hit the side', () => {
   });
 });
 
+describe('a bot taken over by flashing', () => {
+  it('is reported taken over, not lost, and names the flasher\'s faction only when the side could see it', async () => {
+    const { m, view, step, part } = await scene();
+    m.rules.flashMaxCharge = 100;
+    const mine = await addDesign(m, 0, IDLE, { antenna: 1 });
+    const victim = m.spawn(0, mine, 4, 3);
+    step(1); // in contact from its first tick
+    const virus = await addDesign(m, 1, `export function tick(): void { flash(${victim.id}); }`);
+    m.spawn(1, virus, 5, 3);
+    step(m.rules.flashTicks + 1);
+    expect(victim.faction).toBe(1);
+    const events = part('events')!;
+    expect(events).toContain(`unit ${victim.id} (${m.designs[mine].name}) taken over at (4,3): flashed by f1 (faction 1); it now runs their program`);
+    expect(events).not.toContain('lost at');
+    // Unseen flasher: the faction is not named.
+    view.undeliver();
+    const e = m.state.factions[0].events.find((x) => x.type === 'lost' && x.id === victim.id)!;
+    delete e.faction;
+    expect(part('events')).toContain('flashed by another faction (the flasher was not in sight)');
+  });
+});
+
 describe('the factory line', () => {
   it('counts building, an empty queue, waiting for ore, and a finished bot with nowhere to go', async () => {
     const { m, step, part, base } = await scene();

@@ -445,7 +445,7 @@ describe('observation', () => {
     expect(read.text).toMatch(/marker = (7|14|21)\b/);
   });
 
-  it('a bot in contact that another faction takes over is reported lost and leaves the list; its tools stop answering for it', async () => {
+  it('a bot in contact that another faction takes over is reported taken over and leaves the list; its tools stop answering for it', async () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
@@ -454,7 +454,7 @@ describe('observation', () => {
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) lost at \\(3,3\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) taken over at \\(3,3\\): flashed by f1 \\(faction 1\\); it now runs their program`));
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
