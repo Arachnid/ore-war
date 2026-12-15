@@ -3,6 +3,7 @@
 //
 //   orewar help [command]                 what there is, or one command's arguments
 //   orewar rules                          the rules of the game, as given at the first wake-up
+//   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text
 //   orewar <command> '<json object>'      the same, with every argument at once
 //
@@ -15,13 +16,14 @@ import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ToolDef } from '../harness/adapters/types';
 import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
+import { EXAMPLES } from '../harness/examples';
 import { checkPath } from '../harness/repo';
 
 type Out = (text: string) => void;
 interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface Schema { properties?: Record<string, { type?: string | string[]; description?: string; enum?: unknown[] }>; required?: string[] }
 
-const USAGE = 'usage: orewar help [command] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
+const USAGE = 'usage: orewar help [command] | orewar rules | orewar examples [name] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
   const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
@@ -32,6 +34,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   };
 
   const [cmd, ...rest] = argv;
+  if (cmd === 'examples') return examples(rest[0], out);
   if (cmd === 'rules') {
     try {
       const r = await request('/rules');
@@ -87,6 +90,17 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   }
   if (r.status !== 200) return 2;
   return r.json.isError ? 1 : 0;
+}
+
+/** `orewar examples [name]`: the list, or one example design's parts and source, as the game has it now. Needs no game. */
+function examples(name: string | undefined, out: Out): number {
+  const e = name === undefined ? undefined : EXAMPLES.find((x) => x.name === name);
+  if (!e) {
+    out([...(name === undefined ? [] : [`no example "${name}".`]), 'usage: orewar examples <name>. Examples:', ...EXAMPLES.map((x) => `  ${x.name.padEnd(9)} ${x.kind}  ${x.about}`)].join('\n'));
+    return name === undefined ? 0 : 2;
+  }
+  out([`// ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}${e.slots ? ` blueprint slots ${JSON.stringify(e.slots)}` : ''}`, `// ${e.about}`, e.source].join('\n'));
+  return 0;
 }
 
 /**

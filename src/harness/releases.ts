@@ -90,6 +90,12 @@ export const RELEASES: Release[] = [
       'Your base now pays 1 ore from its store for every word it transmits (bots still pay 75 Wt). With no ore in store the word is not sent. A base program that transmits every tick now spends 1 ore a tick: check how often yours sends.',
     ],
   },
+  {
+    version: 12, date: '2026-12-15 07:35',
+    notes: [
+      'The rules now list the example designs without their source, which was over half their length and part of every model call you made. `orewar examples <name>` prints one example\'s source as the game has it today. Nothing about the examples has changed.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -100,7 +106,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '5747a10b7f9b5613';
+export const AGENT_FINGERPRINT = 'c9700a71693fca71';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

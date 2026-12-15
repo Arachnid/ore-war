@@ -44,6 +44,18 @@ const exampleTest = (design: string) => `export function run(): void {
   printi(1, unitCargoOre(b));
 }`;
 
+/**
+ * The example designs for an agent with a repository: what each is, without its source. The sources were over half of
+ * the rulebook (56,000 of 106,000 characters, about 14,000 tokens), sent at the first wake-up of every match and then
+ * carried in every model call; the agent's repository and `orewar examples` hold them.
+ */
+function exampleList(): string {
+  const shared = new Map<string, string>();
+  for (const e of EXAMPLES) if (!shared.has(e.source)) shared.set(e.source, e.name);
+  return `Their source, as the game has it today (with the shared signing key in place of yours): \`orewar examples <name>\`.\n\n` +
+    EXAMPLES.map((e) => `- ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}: ${e.about}${shared.get(e.source) !== e.name ? ` Same program as ${shared.get(e.source)}.` : ''}`).join('\n');
+}
+
 /** Shown instead of the example designs: how the language looks, with no behaviour worth copying. It compiles. */
 export const LANGUAGE_NOTES = `let turns: i32 = 0;                          // module-level: keeps its value between ticks
 const recent = new StaticArray<i32>(8);       // fixed-size array: cheap
@@ -245,7 +257,7 @@ ${o.examples === false
   ? `# Starting point\n\nYour library is empty. No bot, no base program and no radio scheme is supplied: your faction has exactly the designs you write. A base with no program still builds what you queue.\n\nThese fragments show shapes the compiler accepts. They are notes on the language, not a bot:\n\`\`\`ts\n${LANGUAGE_NOTES}\n\`\`\``
   : `# Example designs\n\n${o.repo
     ? 'Your repository started with these (its starter setup), with a signing key made for your repository alone. They work, and they are a starting point, not a strategy. What is on main now is yours and may differ: orewar.json is the record. Every new player starts from the same designs, so expect opponents whose bots still run them.'
-    : 'These are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.'}\n\n${EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
+    : 'These are in your library already. They work, and they are a starting point, not a strategy. Every faction has the same ones, including the same signing key.'}\n\n${o.repo ? exampleList() : EXAMPLES.map((e) => `## ${e.name} (${e.kind})${e.parts ? ` parts ${JSON.stringify(e.parts)}` : ''}\n${e.about}\n\`\`\`ts\n${e.source}\n\`\`\``).join('\n\n')}`}
 
 # Looks
 
