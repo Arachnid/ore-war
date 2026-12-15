@@ -290,7 +290,7 @@ describe('a model', () => {
     api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
     await page.goto(`${api.url}/models/claude-opus-5-5`);
     await page.waitForSelector('#fleet .bot');
-    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(expect.arrayContaining(['miner', 'fighter']));
+    expect(await page.locator('#fleet .bot b').allInnerTexts()).toEqual(['miner', 'relay', 'raider', 'heavy']);
     expect(await page.locator('#fleet canvas.portrait').count()).toBe(await page.locator('#fleet .bot').count());
     expect(await page.locator('#fleet-line').innerText()).toBe('“Raiders <b>wait</b> for the second wake-up.”');
     expect(errors).toEqual([]);
