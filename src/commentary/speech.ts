@@ -2,6 +2,19 @@
 // each line's clip, and where each line is heard. (A shot whose lines run long is slowed as it plays: shots.ts playSpeed.) voice.ts does the rest in Node.
 import { lineStarts, shotStarts, type ShotsFile } from './shots';
 
+/**
+ * A line as the speech service should read it. Match times are written "4:17" for the captions; read aloud that
+ * comes out as "four seventeen" or "four-one-seven", so it is said as "4 minutes 17" ("40 seconds", "3 minutes").
+ * The captions keep the line as written.
+ */
+export function speakable(text: string): string {
+  return text.replace(/(^|[^\d:.])(\d{1,2}):([0-5]\d)(?![\d:])/g, (_m, before: string, m: string, s: string) => {
+    const min = Number(m), sec = Number(s);
+    const said = min === 0 ? `${sec} second${sec === 1 ? '' : 's'}` : sec === 0 ? `${min} minute${min === 1 ? '' : 's'}` : `${min} minute${min === 1 ? '' : 's'} ${sec}`;
+    return before + said;
+  });
+}
+
 /** A line's clip: named for its shot and line, never for anything a model wrote. */
 export const clipName = (shot: number, line: number): string => `s${String(shot + 1).padStart(2, '0')}-l${String(line + 1).padStart(2, '0')}.mp3`;
 

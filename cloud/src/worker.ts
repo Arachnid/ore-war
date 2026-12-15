@@ -18,6 +18,8 @@ import { withMeta } from './meta';
 import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
+import { validateShots } from '../../src/commentary/shots';
+import { srt } from '../../src/commentary/subtitles';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -273,6 +275,20 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   return new Response(object.body, { headers });
 }
 
+/** The words of a match's video as SRT, made from its cut as the renderer makes them (subtitles.ts): beside the video
+ *  for a site or a player that takes them as a file; the MP4 has them inside as well. `?download=1` saves it. */
+async function subtitles(request: Request, env: Env, id: string): Promise<Response> {
+  const row = await rowOf(env, id);
+  if (!row?.video_key || !row.shots_key) return fail(404, row ? 'this match has no video' : 'no such match');
+  const object = await env.REPLAYS.get(row.shots_key);
+  if (!object) return fail(404, 'the cut is gone');
+  const checked = validateShots(await object.json());
+  if (!checked.ok) return fail(500, 'the cut cannot be read');
+  const headers: Record<string, string> = { 'content-type': 'application/x-subrip; charset=utf-8', 'x-content-type-options': 'nosniff', 'cache-control': 'no-cache' };
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.srt"`;
+  return new Response(srt(checked.file), { headers });
+}
+
 /** The match's poster (studio.ts), or with ?view=overview the whole map as it opens. Its address carries the
  *  poster's stamp, so it can be kept a long while. */
 async function poster(request: Request, env: Env, id: string): Promise<Response> {
@@ -408,8 +424,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
  *  quick. The rated table counts series only; the tentative one adds every finished public match (tentativeCounts).
  *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
 async function ratings(env: Env): Promise<Standings> {
+  // A void match (a side was not really in it) counts in neither table, even one voided after it finished and was
+  // marked rated.
   const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string; public: number; rated: number } & SeriesRow>([
-    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
+    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL AND void_reason IS NULL ORDER BY finished, id"),
     env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
   ]);
   const singles = matches.results.map((row) => ({ row, m: { id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] } satisfies RatedMatch }));
@@ -624,10 +642,11 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
   // Link-preview fetchers ask some files with HEAD first (size and type): the poster and the video answer it.
   if (action === '/video' && (method === 'GET' || method === 'HEAD')) return headless(method, await video(request, env, id));
+  if (action === '/subtitles' && method === 'GET') return subtitles(request, env, id);
   if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 

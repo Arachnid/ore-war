@@ -141,6 +141,8 @@ export const shotsPath = (id: string): string => `/api/matches/${id}/shots`;
 export const voicePath = (id: string): string => `/api/matches/${id}/voice/`;
 /** A cut's video, once made. */
 export const videoPath = (id: string): string => `/api/matches/${id}/video`;
+/** The words of a cut's video, as SRT. */
+export const subtitlesPath = (id: string): string => `/api/matches/${id}/subtitles`;
 export const posterPath = (id: string): string => `/api/matches/${id}/poster`;
 /** `GET` answers an AgentsPage: what each side's agent pushed to its match branch. */
 export const agentsPath = (id: string): string => `/api/matches/${id}/agents`;

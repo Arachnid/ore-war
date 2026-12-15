@@ -46,6 +46,12 @@ body.stacked #cut-bar span { min-width: 0; }
 /* The map keeps its shape (a little wider than tall) and the room left over goes to the words under it. */
 body.stacked #stage { flex: none; aspect-ratio: 4 / 3; max-height: 62vh; }
 body.stacked #below { flex: 1 1 auto; overflow-y: auto; }
+/* Held upright, the map takes the height the phone gives it (the cut turns a wide map to run up the screen, shots.ts
+   uprightTurn), and the words and controls under it take only the room they need. */
+@media (orientation: portrait) {
+  body.stacked #stage { flex: 1 1 auto; aspect-ratio: auto; max-height: none; min-height: 45vh; }
+  body.stacked #below { flex: 0 1 auto; max-height: 45vh; }
+}
 body.stacked #cut-lower { left: 8px; bottom: 8px; max-width: 80%; }
 body.stacked #cut-lower .name { font-size: 22px; }
 body.stacked #cut-quote { padding: 10px 12px; border-left-width: 5px; }
@@ -79,8 +85,12 @@ body.layout-small #cut-quote, body.layout-small #cut-notes, body.layout-small #w
 body.layout-small #small-hit { display: block; position: absolute; inset: 0; z-index: 20; width: 100%; height: 100%; padding: 0; margin: 0; border: 0; background: transparent; cursor: zoom-in; }
 body.layout-small #small-hit:focus-visible { outline: 3px solid var(--accent); outline-offset: -3px; }
 #small-chip { position: absolute; left: 10px; top: 10px; background: var(--accent); color: #1a1410; padding: 5px 8px; font: 600 12px/1 "IBM Plex Mono", ui-monospace, monospace; letter-spacing: 0.06em; }
-body.layout-small #cut-caption { bottom: 56px; font-size: 14px; padding: 5px 12px; max-width: 88%; }
-body.layout-small #cut-title h1 { font-size: 24px; }
+body.layout-small #cut-caption { bottom: 56px; font-size: 14px; padding: 5px 12px; max-width: 88%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; } /* one line: the small viewer is a glance, not a read */
+body.layout-small #cut-title h1 { font-size: 24px; padding-bottom: 6px; }
+body.layout-small #cut-title { gap: 8px; }
+body.layout-small #cut-title .logo { height: 28px; }
+body.layout-small #cut-title .versus { font-size: 14px; }
+body.layout-small #cut-title .by { display: none; }
 body.layout-small #cut-eyes { display: none !important; } /* little room: the caption tells the story */
 /* Little room: the caption tells the story; the score cards are for full screen, and so are the rings round a shot's
    chosen units (notes-view.ts draws none here). */

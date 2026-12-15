@@ -204,7 +204,10 @@ describe('home', () => {
     await page.frameLocator('#motd-play iframe').locator('title').evaluate(() => window.parent.postMessage({ oreWar: 'expand' }, location.origin));
     await page.waitForURL(`${api.url}/m/${id}`);
 
+    // A video plays there only for a match with no replay to play (the video is upright, for phones).
     api.matches[0].commentary = withCut(id, { videoUrl: `/api/matches/${id}/video.mp4` });
+    const replayUrl = api.matches[0].replayUrl;
+    api.matches[0].replayUrl = null as never;
     // The video is held back until the test has looked, then refused.
     let refuse = (): void => {};
     const held = new Promise<void>((ok) => { refuse = ok; });
@@ -219,6 +222,7 @@ describe('home', () => {
     refuse();
     await expect.poll(() => page.locator('#motd-play').isHidden()).toBe(true);
     expect(await page.locator('#motd-pic').isVisible()).toBe(true);
+    api.matches[0].replayUrl = replayUrl;
 
     // A match with no overview shows its poster instead.
     await page.route(/view=overview/, (r) => r.fulfill({ status: 404, contentType: 'application/json', body: '{}' }));
@@ -473,6 +477,7 @@ describe('a match report', () => {
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${id}?frame=small`);
     expect(await page.locator('#watchbox').isVisible()).toBe(true);
     expect(await page.locator('#video').getAttribute('href')).toBe(`/api/matches/${id}/video`);
+    expect(await page.locator('#subtitles').getAttribute('href')).toBe(`/api/matches/${id}/subtitles?download=1`);
     expect(await page.locator('#replay').getAttribute('href')).toBe(`/api/matches/${id}/replay`);
     // The story leads: the tagline and the summary, with the notes folded under them until asked for.
     expect(await page.locator('#tagline').innerText()).toBe('Early fighters, dry factory');
@@ -610,6 +615,7 @@ describe('a match report', () => {
     expect(await page.locator('#headline').innerText()).toBe('Claude Sonnet 5 5 and GPT X drew');
     expect(await page.locator('#sides .delta').count()).toBe(0);
     expect(await page.locator('#story').isHidden()).toBe(true);
+    expect(await page.locator('#subtitles').isHidden()).toBe(true);
     expect(await page.locator('#video').isHidden()).toBe(true);
     await page.goto(`${api.url}/m/${fakeId(104)}`);
     await page.waitForSelector('#sides li');

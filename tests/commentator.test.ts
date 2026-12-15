@@ -29,7 +29,7 @@ const lastText = (req: CompleteRequest): string => req.messages[req.messages.len
 let bytes: Uint8Array, replay: Replay, digest: string;
 let bot: number, base: number, last: number;
 const NOTE = { tick: 20, kind: 'protocol', title: 'The word that starts the walk', text: 'The caller sends one word and the listener walks east for good.', confidence: 'seen', evidence: ['tick 20: the caller sent 0xbeef on channel 2'] };
-const SHOT = { from: 10, to: 60, speed: 25, camera: { fit: 'map' }, narration: 'Two bots wait beside the red base.' };
+const SHOT = { from: 10, to: 60, speed: 25, camera: { x: 3, y: 3, zoom: 2 }, narration: 'Two bots wait beside the red base.' };
 
 beforeAll(async () => {
   bytes = await signalMatch();
@@ -282,16 +282,16 @@ describe('the writing tools', () => {
 
   it('takes a camera angle on a shot, lists it, and clears it with null', async () => {
     const t = tools();
-    expect(await good(t, 'add_shot', { ...SHOT, angle: { yaw: 90, tilt: 30, turn: 40 } })).toContain('whole map, from yaw 90 tilt 30 turning 40; 2.0 s on screen');
+    expect(await good(t, 'add_shot', { ...SHOT, angle: { yaw: 90, tilt: 30, turn: 40 } })).toContain('cell (3,3) at zoom 2, from yaw 90 tilt 30 turning 40; 2.0 s on screen');
     expect(t.draft.shots[0].angle).toEqual({ yaw: 90, tilt: 30, turn: 40 });
-    expect(await good(t, 'edit_shot', { shot: 1, angle: { tilt: 80 } })).toContain('whole map, from yaw 0 tilt 80; ');
-    expect(await good(t, 'list_shots')).toContain('whole map, from yaw 0 tilt 80; ');
+    expect(await good(t, 'edit_shot', { shot: 1, angle: { tilt: 80 } })).toContain('cell (3,3) at zoom 2, from yaw 0 tilt 80; ');
+    expect(await good(t, 'list_shots')).toContain('cell (3,3) at zoom 2, from yaw 0 tilt 80; ');
     expect(await refused(t, 'edit_shot', { shot: 1, angle: { tilt: 5 } })).toContain('angle.tilt: must be from 20 (low over the ground) to 89 (straight down) degrees');
     expect(t.draft.shots[0].angle).toEqual({ tilt: 80 });
-    expect(await good(t, 'edit_shot', { shot: 1, angle: null })).toContain('at 25/s; whole map; 2.0 s on screen');
+    expect(await good(t, 'edit_shot', { shot: 1, angle: null })).toContain('at 25/s; cell (3,3) at zoom 2; 2.0 s on screen');
     expect(t.draft.shots[0].angle).toBeUndefined();
     expect(t.draft.files().shots!.shots[0]).not.toHaveProperty('angle');
-    expect(await good(t, 'add_shot', { ...SHOT, angle: {} })).toContain('whole map; 2.0 s on screen'); // an angle that says nothing is the plain view
+    expect(await good(t, 'add_shot', { ...SHOT, angle: {} })).toContain('cell (3,3) at zoom 2; 2.0 s on screen'); // an angle that says nothing is the plain view
   });
 
   it('holds a commentary to its number of notes and shots', async () => {
@@ -372,6 +372,11 @@ describe('the writing tools', () => {
     expect(await refused(t, 'add_shot', { ...SHOT, narration: 'By tick 60 they move.' })).toContain('narration is for spectators: "tick 60"');
     expect(await refused(t, 'add_shot', { ...SHOT, callouts: [{ unit: bot, text: `unit ${bot}` }] })).toContain('callouts[0].text is for spectators');
     expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'x', source: 'wake-up at tick 0' } })).toContain('quote.source is for spectators: "tick 0"');
+    // Lengths of time the match could not hold (ticks read as seconds), in the narration and in a note.
+    expect(await refused(t, 'add_shot', { ...SHOT, narration: 'It waits for the last 15 minutes.' })).toContain('"15 minutes" is longer than the whole match');
+    expect(await refused(t, 'add_note', { ...NOTE, text: 'Out of tokens for the remaining 30 minutes of match time.' })).toContain('"30 minutes" is longer than the whole match');
+    // A hex number on a quote card means nothing to a viewer.
+    expect(await refused(t, 'add_shot', { ...SHOT, quote: { faction: 0, text: 'key 0xD6C7DF20', source: 'first wake-up' } })).toContain('quote: it has a hex number in it');
     // Ids stay in the fields the tools read: a callout pinned to a unit, a shot following one.
     expect(await good(t, 'add_shot', { ...SHOT, camera: { follow: bot, zoom: 2 }, narration: 'Six seconds in, they move.', callouts: [{ unit: bot, text: 'Scout Alpha' }] })).toContain('added shot 1');
   });
@@ -408,7 +413,7 @@ describe('the writing tools', () => {
     expect(await refused(tools(), 'add_shot', { ...SHOT, notes: [1] })).toBe('error: notes: there is no note 1. There are no notes yet: add the note first');
 
     // A good one: what it shows, how long it is on screen, where the cut stands against the aim.
-    expect(await good(t, 'add_shot', SHOT)).toBe('added shot 1 of 1: ticks 10-60 at 25/s; whole map; 2.0 s on screen. The cut is now 1 shot, 0 min 2 s (the aim is 6 to 20 shots and 2 to 6 minutes).');
+    expect(await good(t, 'add_shot', SHOT)).toBe('added shot 1 of 1: ticks 10-60 at 25/s; cell (3,3) at zoom 2; 2.0 s on screen. The cut is now 1 shot, 0 min 2 s (the aim is 6 to 20 shots and 2 to 6 minutes).');
     // Things worth knowing that are not faults: a dropped field, a unit not on the map, narration longer than the shot.
     const hint = await good(t, 'add_shot', { from: 0, to: 5, speed: 0, camera: { follow: bot, zoom: 2, tilt: 1 }, select: bot, narration: 'n'.repeat(100), view: 'truth' });
     expect(hint).toContain('still on tick 0; following unit');
@@ -422,6 +427,14 @@ describe('the writing tools', () => {
     expect(moving).toContain('its ticks and hold take 1.5 s but the narration needs 5.0 s to read, so even slowed as far as a shot is (to 67% of its speed) the last frame waits 3.0 s');
     const slowed = await good(t, 'add_shot', { from: 0, to: 79, speed: 20, camera: { fit: 'map' }, narration: 'n'.repeat(100) });
     expect(slowed).toContain('the narration takes longer to read than the ticks take, so the shot plays at 80% of its speed');
+    // a side with nothing on the map has a dark view
+    const gone: Replay = { ...replay, ticks: replay.ticks.map((k, i) => (i === 10 ? { ...k, units: k.units.filter((u) => u[2] !== 1) } : k)) };
+    const dark = new CommentatorTools(new Analyst(gone), new Draft(gone, digest, 'tester'));
+    expect(await refused(dark, 'add_shot', { ...SHOT, speed: 0, view: 1 })).toBe('error: view: faction 1 has nothing on the map at tick 10, so its view is dark; show the truth instead');
+    expect(await good(dark, 'add_shot', { ...SHOT, speed: 0, view: 0 })).toContain('as faction 0 saw it');
+    // the whole map twice at most: past that every bot is a speck
+    await good(t, 'add_shot', { ...SHOT, camera: { fit: 'map' } });
+    expect(await refused(t, 'add_shot', { ...SHOT, camera: { fit: 'map' } })).toContain('error: camera: the cut already has 2 whole-map shots');
     expect(await good(t, 'add_shot', { from: 30, to: 40, speed: 5, camera: { fit: { x: 2, y: 2, width: 6, height: 6 } }, narration: '', select: base })).toContain('region (2,2) 6x6; unit');
     expect(await good(t, 'add_shot', { from: 30, to: 40, speed: 5, camera: { x: 3, y: 5, zoom: 2 }, narration: '' })).toContain('cell (3,5) at zoom 2; 2.2 s on screen');
   });
@@ -454,7 +467,7 @@ describe('the writing tools', () => {
     await good(t, 'add_shot', { ...SHOT, narration: 'C' });
     await good(t, 'set_title', { text: 'Three signals' });
 
-    expect(await good(t, 'edit_shot', { shot: 2, speed: 10, holdMs: null, view: null, select: null, notes: null })).toBe('changed shot 2 of 3: ticks 10-60 at 10/s; whole map; 5.1 s on screen. The cut is now 3 shots, 0 min 11 s with the title card (the aim is 6 to 20 shots and 2 to 6 minutes).');
+    expect(await good(t, 'edit_shot', { shot: 2, speed: 10, holdMs: null, view: null, select: null, notes: null })).toBe('changed shot 2 of 3: ticks 10-60 at 10/s; cell (3,3) at zoom 2; 5.1 s on screen. The cut is now 3 shots, 0 min 11 s with the title card (the aim is 6 to 20 shots and 2 to 6 minutes).');
     expect(t.draft.shots[1]).toEqual({ ...SHOT, speed: 10, narration: 'B' });
     expect(await good(t, 'edit_shot', { shot: 3, position: 1 })).toMatch(/^moved shot 3 to shot 1 of 3: /);
     expect(t.draft.shots.map((s) => s.narration)).toEqual(['C', 'A', 'B']);
@@ -474,12 +487,12 @@ describe('the writing tools', () => {
     const list = (await good(t, 'list_shots')).split('\n');
     expect(list[0]).toBe('Title: "Three signals" (its card is up for 2.0 s). The cut is now 3 shots, 0 min 11 s with the title card (the aim is 6 to 20 shots and 2 to 6 minutes). In playing order; list_shots with a shot number shows one in full.');
     expect(list.slice(1)).toEqual([
-      '1. starts 0:02, lasts 2.0 s, ends 0:04: ticks 10-60 at 25/s; whole map; "A"',
-      '2. starts 0:04, lasts 5.1 s, ends 0:09: ticks 10-60 at 10/s; whole map; "B"',
-      '3. starts 0:09, lasts 2.0 s, ends 0:11: ticks 10-60 at 25/s; whole map; "C2"',
+      '1. starts 0:02, lasts 2.0 s, ends 0:04: ticks 10-60 at 25/s; cell (3,3) at zoom 2; "A"',
+      '2. starts 0:04, lasts 5.1 s, ends 0:09: ticks 10-60 at 10/s; cell (3,3) at zoom 2; "B"',
+      '3. starts 0:09, lasts 2.0 s, ends 0:11: ticks 10-60 at 25/s; cell (3,3) at zoom 2; "C2"',
     ]);
     await good(t, 'edit_shot', { shot: 1, narration: '' });
-    expect(await good(t, 'list_shots')).toContain('whole map; no narration');
+    expect(await good(t, 'list_shots')).toContain('cell (3,3) at zoom 2; no narration');
     expect(JSON.parse(await good(t, 'list_shots', { shot: 2 }))).toEqual({ ...SHOT, speed: 10, narration: 'B' });
     expect(await refused(t, 'list_shots', { shot: 9 })).toContain('shot must be a whole number from 1 to 3');
     expect(await good(t, 'remove_shot', { shot: 1 })).toBe('removed shot 1; the shots after it moved up one. The cut is now 2 shots, 0 min 9 s with the title card (the aim is 6 to 20 shots and 2 to 6 minutes).');

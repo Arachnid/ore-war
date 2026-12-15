@@ -7,7 +7,7 @@ import { beforeAll, describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import type { NotesFile } from '../src/commentary/notes';
 import type { ShotsFile } from '../src/commentary/shots';
-import { checkScript, coldOpen, writeLines, writersPrompt } from '../src/commentary/writers';
+import { checkScript, coldOpen, spanText, talkShare, writeLines, writersPrompt } from '../src/commentary/writers';
 import type { CompleteRequest, Completion, ModelAdapter } from '../src/harness/adapters/types';
 import type { Replay } from '../src/replay/format';
 import { parseReplay } from '../src/replay/reader';
@@ -53,7 +53,8 @@ describe("the writers' room", () => {
     expect(p).toContain('Shot 3: ticks 200 to 260 (0:20 to 0:26) at 20 a second, 3.0 s on screen. The area from (0,0), 10 by 10 cells. Seen through faction 1\'s eyes (fog of war).');
     expect(p).toMatch(/The map is drawn as .* saw it, and labelled so: dark where it had never looked/);
     expect(p).toContain('Notes known by now: 1, 2.');
-    expect(p).toContain('[2] tick 200-260, combat, seen: Blue raid fails');
+    expect(p).toContain('[2] tick 200-260 (0:20 to 0:26, 6 s), combat, seen: Blue raid fails');
+    expect(p).toContain('[1] tick 10 (at 0:01), economy');
     expect(p).not.toContain('Red wins at tick 500.'); // the summary gives the result away
     expect(p).toMatch(/\n\d+ = \w+'s Miner Alpha \("\w+'s first miner"\), from 0:\d\d\n/); // the id-to-name table
   });
@@ -130,5 +131,46 @@ describe("the writers' room", () => {
     expect(none).toMatchObject({ file: null, error: 'the model did not hand in a script', calls: 2 });
     const broken: ModelAdapter = { complete: async () => { throw new Error('503 from upstream'); } };
     expect(await writeLines({ replay, notes, shots, adapter: broken, model: 'm', cast })).toMatchObject({ file: null, error: 'the model could not be called: 503 from upstream' });
+  });
+
+  it('says spans of ticks in match time, minutes and seconds', () => {
+    expect(spanText(1508)).toBe('at 2:30');
+    expect(spanText(1508, 3338)).toBe('2:30 to 5:33, 3 min 3 s');
+    expect(spanText(2280, 2880)).toBe('3:48 to 4:48, 1 min');
+    expect(spanText(1054, 1260)).toBe('1:45 to 2:06, 21 s');
+  });
+
+  it('turns down lengths of time the match could not hold, and counts of ticks', () => {
+    const r = checkScript({ lines: [
+      { shot: 2, speaker: 0, text: 'It stands there for the last fifteen minutes!', notes: [] },
+      { shot: 2, speaker: 1, text: 'One word every 64 ticks.', notes: [] },
+      { shot: 2, speaker: 0, text: 'Half a minute of quiet.', notes: [] },
+    ] }, shots, notes, cast, new Set(), 600);
+    expect(r.faults).toHaveLength(2);
+    expect(r.faults[0]).toContain('"fifteen minutes" is longer than the whole match, which is 1:00 long');
+    expect(r.faults[1]).toContain('"64 ticks" (say it in seconds');
+    expect(r.lines[1].map((l) => l.text)).toEqual(['Half a minute of quiet.']);
+  });
+
+  it('asks once for room when the lines would fill the film, and keeps the shorter script', async () => {
+    const long = 'x'.repeat(140);
+    const crowded = { lines: [{ shot: 1, speaker: 0, text: long, notes: [] }, { shot: 2, speaker: 1, text: long, notes: [] }, { shot: 3, speaker: 0, text: long, notes: [] }] };
+    const roomy = { lines: [{ shot: 1, speaker: 0, text: 'Look at that.', notes: [] }] };
+    expect(talkShare(shots, [[{ speaker: 0, text: long }], [{ speaker: 1, text: long }], [{ speaker: 0, text: long }]])).toBeGreaterThan(0.78);
+    const m = model(crowded, roomy);
+    const r = await writeLines({ replay, notes, shots, adapter: m, model: 'm', cast });
+    expect(m.asked).toHaveLength(2);
+    expect((m.asked[1].messages.at(-1)!.content[0] as { text: string }).text).toMatch(/The lines fill about \d+% of the film's running time\. Aim for about 65%/);
+    expect(r.file!.shots[0].lines).toEqual([{ speaker: 0, text: 'Look at that.', notes: [] }]);
+  });
+
+  it('gives the tale of the tape its place after the cold open, when there is a form guide', () => {
+    const form = [{ faction: 'Red', model: 'a/red', played: 12, won: 9, recent: [], meetings: [{ opponent: 'Blue', played: 1, won: 0, lost: 1, drew: 0 }] },
+      { faction: 'Blue', model: 'b/blue', played: 1, won: 1, recent: [], meetings: [{ opponent: 'Red', played: 1, won: 1, lost: 0, drew: 0 }] }];
+    const p = writersPrompt({ replay, notes, shots, cast, form });
+    expect(p).toContain('# The tale of the tape');
+    expect(p).toContain('over the shot that sets the scene (shot 2)');
+    expect(writersPrompt({ replay, notes, shots, cast })).not.toContain('# The tale of the tape');
+    expect(p).toContain('no "how did it come to this", "let\'s rewind"');
   });
 });
