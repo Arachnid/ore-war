@@ -303,7 +303,7 @@ describe('a model', () => {
     api.modelSpend = { 'claude-opus-5-5': { matches: 4, calls: 190, input: 8_400_000, output: 72_000, usd: 4.92, priced: 4, ms: 2 * 3_000_000, timed: 2 } };
     await page.goto(`${api.url}/`);
     await page.locator('#standings-rows a', { hasText: 'Claude Opus 5 5' }).click();
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(new URL(page.url()).pathname + new URL(page.url()).search).toBe('/models/claude-opus-5-5');
     expect(await page.locator('#name').innerText()).toBe('Claude Opus 5 5');
     expect(await page.locator('#rating').innerText()).toBe('1104');
@@ -319,18 +319,17 @@ describe('a model', () => {
     expect((await page.locator('#graph polygon').getAttribute('points'))!.split(' ')).toHaveLength(8);
     expect(await page.locator('#graph circle').count()).toBe(4);
     expect(await page.locator('#graph').getAttribute('aria-label')).toBe('Rating from 1014 to 1104 over 4 rated results, with its uncertainty');
-    expect(await page.locator('#history a').count()).toBe(4);
-    expect(await page.locator('#history a').first().getAttribute('href')).toBe(`/series/${fakeId(700)}`);
-    expect(await page.locator('#history a').first().innerText()).toContain('Series, as red');
-    expect(await page.locator('#history a').nth(1).getAttribute('href')).toBe(`/m/${fakeId(102)}`);
-    expect(await page.locator('#history .delta').allInnerTexts()).toEqual(['+30', '-20', '+30', '-20']);
-    // Its single matches too, which are not rated: each opens its report.
-    const singles = await page.locator('#matches a').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(singles.map((t) => t.replace(/^\S+ \S+ /, ''))).toEqual(['Won v Gemini 3.5 Flash As red +20', 'Drew v Scripted COMMENTARY As red +20', 'Lost v Scripted As red +20']);
-    // The one with a commentary says so.
-    expect(await page.locator('#matches li').nth(1).locator('.badge.commentary').count()).toBe(1);
+    // Rated results and single matches in one list, newest first.
+    const rows = await page.locator('#matches a').evaluateAll((els) => els.map((e) => `${e.getAttribute('href')} ${(e as HTMLElement).innerText.replace(/\s+/g, ' ').trim().replace(/^\S+ \S+ /, '')}`));
+    expect(rows).toEqual([
+      `/m/${fakeId(107)} Won v Gemini 3.5 Flash As red +20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`,
+      `/m/${fakeId(106)} Drew v Scripted COMMENTARY As red +20`, `/m/${fakeId(105)} Lost v Scripted As red +20`,
+      `/m/${fakeId(102)} Lost v GPT X As red -20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`, `/m/${fakeId(100)} Lost v GPT X As red -20`,
+    ]);
+    // Only the one with a commentary says so.
+    expect(await page.locator('#matches li').nth(2).locator('.badge.commentary').count()).toBe(1);
     expect(await page.locator('#matches .badge').count()).toBe(1);
-    expect(await page.locator('#matches a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#history-box').count()).toBe(0);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -340,7 +339,7 @@ describe('a model', () => {
   it('fits a phone, the graph scrolling in its own box', async () => {
     await page.setViewportSize({ width: 390, height: 800 });
     await page.goto(`${api.url}/models/claude-sonnet-5-5`);
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-model-mobile.png'), fullPage: true });
   });
@@ -359,7 +358,6 @@ describe('a model', () => {
     // Two matches: the rating plainly, said to be unsettled; no ± and no graph of two dots.
     expect((await page.locator('#spread').innerText()).toLowerCase()).toBe('2 matches: not settled yet');
     expect(await page.locator('#graph-box').isHidden()).toBe(true);
-    expect(await page.locator('#history-box').isHidden()).toBe(true);
     expect(await page.locator('#matches a').count()).toBe(2);
     expect(await page.locator('#matches a').first().innerText()).toContain('v Gemini 3.5 Flash');
     expect(errors).toEqual([]);
@@ -414,7 +412,7 @@ describe('a model', () => {
     await expect.poll(() => page.locator('#state [role="alert"]').innerText()).toBe('Could not load the model. the database is asleep');
     api.ratingsError = null;
     await page.locator('#state button').click();
-    await page.waitForSelector('#history a');
+    await page.waitForSelector('#matches a');
     expect(await page.locator('#name').innerText()).toBe('Scripted');
   });
 });
@@ -422,7 +420,7 @@ describe('a model', () => {
 describe('a series', () => {
   it('opens from a model result and shows model and pair verdicts', async () => {
     await page.goto(`${api.url}/models/claude-opus-5-5`);
-    await page.locator('#history a').first().click();
+    await page.locator('#matches a[href^="/series/"]').first().click();
     await page.waitForSelector('#series:not([hidden])');
     expect(await page.locator('#headline').innerText()).toBe('claude-opus-5-5 v claude-sonnet-5-5 v gpt-x');
     expect((await page.locator('#kicker').innerText()).toLowerCase()).toContain('2 maps · 32 games a pair');
