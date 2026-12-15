@@ -5,10 +5,10 @@ import './fonts';
 import './app.css';
 import './admin-nav';
 import { spread } from '../../../src/server/ratings';
-import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
+import { ApiError, ROUTES, getModelRating, listMatches, publicPlayers, modelName, type MatchInfo, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
 import { $, commentaryBadge, h } from './dom';
-import { spendPerMatch } from './format';
+import { spendPerMatch, wrappingUp } from './format';
 import { fleetPath } from '../../../src/server/api';
 import { modelNameOf } from '../../../src/pages';
 import type { Fleet } from '../../../src/harness/repo';
@@ -76,6 +76,27 @@ function oneList(history: RatingChange[], matches: RatingChange[], ranked: boole
   return [...singles, ...history.filter((c) => !seen.has(String(c.match)))].sort((x, y) => y.finished - x.finished);
 }
 
+/** A match the model is playing now (or that is over and wrapping up, not yet on record): the top of its list, with
+ *  no change to its line yet. The ratings only know finished matches, so these come from the gallery's live list. */
+function liveRow(m: MatchInfo, name: string, players: Player[]): HTMLElement {
+  const own = m.factions.filter((f) => f.model === name), others = m.factions.filter((f) => f.model !== name);
+  const over = wrappingUp(m);
+  const word = over ? 'Just finished' : m.status === 'running' ? 'Live now' : 'Starting now';
+  const versus = `v ${others.map((f) => (f.model && f.model !== 'scripted' ? modelName(f.model, players) : 'Scripted')).join(', ') || 'itself'}`;
+  return h('li', { class: over ? 'now over' : 'now' }, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) }, when(m.created),
+    h('span', {}, h('b', {}, word), ` ${versus}`, h('span', { class: 'sub' }, `As ${own.map((f) => String(f.name)).join(', ')}`)),
+    h('span', { class: 'delta' }, over ? 'not on record yet' : 'watch')));
+}
+
+/** The public matches the model is in that are still going (or wrapping up), from the gallery's first page. */
+async function liveMatches(name: string): Promise<MatchInfo[]> {
+  try {
+    // With tests: a match against the example programs is one of its matches here too (its list shows them).
+    const page = await listMatches(null, undefined, true, { limit: 1 });
+    return (page.running ?? []).filter((m) => m.status !== 'done' && m.status !== 'failed' && Array.isArray(m.factions) && m.factions.some((f) => f.model === name));
+  } catch { return []; }
+}
+
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
 /** Short rows, each a figure per match: one long line of them wraps badly beside its label. */
@@ -87,7 +108,7 @@ function perMatch(page: ModelRatingPage): HTMLElement[] {
 /** Below this many results a line is a guess: its rating is shown plainly, with no ± and no graph. */
 const SETTLED = 3;
 
-function show(page: ModelRatingPage, id: string, players: Player[]): void {
+function show(page: ModelRatingPage, id: string, players: Player[], live: readonly MatchInfo[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
@@ -116,8 +137,11 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   drawGraph(settled ? results : [], !ranked);
   const commentated = new Set(Array.isArray(page.commentated) ? page.commentated.map(String) : []);
   const rows = oneList(page.history, page.matches, !!ranked);
-  $('matches').replaceChildren(...rows.map((c) => matchRow(c, players, commentated)));
-  $('matches-none').hidden = rows.length > 0;
+  // Ones already on record show once, as on record.
+  const recorded = new Set(rows.map((c) => String(c.match)));
+  const now = live.filter((m) => !recorded.has(String(m.id))).sort((x, y) => y.created - x.created);
+  $('matches').replaceChildren(...now.map((m) => liveRow(m, id, players)), ...rows.map((c) => matchRow(c, players, commentated)));
+  $('matches-none').hidden = rows.length + now.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;
 }
@@ -149,10 +173,10 @@ async function load(): Promise<void> {
   if (!name) { state.replaceChildren(h('p', {}, 'No model named.'), standings); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
   try {
-    const [page, players] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => [])]);
-    show(page, name, players);
+    const [page, players, live] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => []), liveMatches(name)]);
+    show(page, name, players, live);
     // A model that has not played has no repository yet, so no fleet to ask for.
-    if (page.history.length || page.matches.length) void showFleet(name);
+    if (page.history.length || page.matches.length || live.length) void showFleet(name);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

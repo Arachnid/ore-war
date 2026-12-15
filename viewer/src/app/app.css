@@ -500,3 +500,6 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .admin-box { border: 1px dashed var(--edge); padding: 12px 14px; margin: 16px 0; }
 .admin-box .row { display: flex; flex-wrap: wrap; gap: 8px; }
 .admin-box p { margin: 8px 0 0; }
+
+/* A model's match still being played (model.ts liveRow): at the top of its list, marked live. */
+.results .now:not(.over) b::before { content: '● '; color: var(--bad); }
