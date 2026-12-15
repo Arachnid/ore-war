@@ -575,7 +575,11 @@ describe('a match report', () => {
     expect(await rows.nth(0).locator('.msg').innerText()).toBe('Miners first');
     expect(await rows.nth(2).locator('.when').innerText()).toBe('after');
     expect(await rows.nth(0).locator('.hash').getAttribute('href')).toBe(`/m/${id}/commit/0/${a}`); // what it changed
-    expect(await red.locator('.code a').getAttribute('href')).toBe(`/m/${id}/code/0/${b}`);
+    // Its code as it finished the match sits before the commits after it; its code after the debrief sits after them.
+    expect(await red.locator('.code a').evaluateAll((as) => as.map((a) => a.getAttribute('href')))).toEqual([`/m/${id}/code/0/${b}`, `/m/${id}/code/0/${after}`]);
+    expect((await red.locator('.code .note').allInnerTexts())).toEqual([`as it finished the match, at ${b.slice(0, 7)}`, `after the debrief, at ${after.slice(0, 7)}`]);
+    expect(await red.locator('.code, h4, ol.commits').evaluateAll((els) => els.map((e) => e.tagName === 'P' ? 'code' : e.tagName === 'H4' ? 'h4' : 'commits')))
+      .toEqual(['h4', 'commits', 'code', 'h4', 'commits', 'code']);
     // The house bot: no model, no repository.
     expect(await blue.locator('h3').innerText()).toBe('House bot');
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
