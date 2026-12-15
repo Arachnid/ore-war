@@ -1129,7 +1129,7 @@ Nick: "a total wall clock limit per match, instead of a 5 minute limit per turn,
 wherever tokens left are. The review of every hosted match's thinking traces (report linked from the project) found the
 unstated per-wake-up limit (180 s, then 300 s) the costliest confusion: 120+ wake-ups were cut off after doing some work,
 and several sides wrote false rules into their notes ("the game runs in real time while I think"). Now each side has
-`HARNESS.matchMs` (30 minutes) of real time over all its match wake-ups, measured by the match's clock from each report
+`HARNESS.matchMs` (60 minutes) of real time over all its match wake-ups, measured by the match's clock from each report
 to the end of the turn; spent, it is woken no more, as for tokens (setup, update and debrief turns keep their own time).
 A wake-up may last what is left of it. The report's budget part gives time left, the last wake-up's length and how many
 more like it fit; `orewar` answers warn once under 25% and once under 10%, as for tokens; the rules and AGENTS.md say so,

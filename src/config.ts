@@ -269,9 +269,11 @@ export const HARNESS = {
   // this is the only thing its time costs it. Nick, 2026-12-15: "a total wall clock limit per match, instead of a 5
   // minute limit per turn, just like the token limit" (wake-ups cut off by the old 180-300 s limit, which no agent was
   // told of, were the costliest confusion in the traces of 2026-12-14/15). Past sides took 9-45 minutes of model time a
-  // match; 30 minutes is my choice. Spent, it is woken no more and its side plays on by its programs. Two sides woken
-  // one after the other then hold a match for an hour of model time at most, well inside WALL_CLOCK_LIMIT_S.
-  matchMs: 30 * 60_000,
+  // match under those limits; most wake-ups took 15 s to 3 minutes (M4 and Kimi about 66 s over 13-15 wake-ups, Luna 14 s
+  // over 77), M3.1 Flash about 4.5 minutes. Nick (14:54) found 30 minutes low against the 3-hour match limit: 60 minutes.
+  // Spent, it is woken no more and its side plays on by its programs. Two sides woken one after the other then take at
+  // most two hours of model time, inside WALL_CLOCK_LIMIT_S (3 hours) with room for the game itself.
+  matchMs: 60 * 60_000,
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },

@@ -192,9 +192,9 @@ describe('the match time budget', () => {
   });
 
   it('is HARNESS.matchMs by default, and stated in the rules', () => {
-    expect(HARNESS.matchMs).toBe(30 * 60_000);
+    expect(HARNESS.matchMs).toBe(60 * 60_000);
     const rules = systemPrompt({ mode: 'match', budgets: HARNESS, repo: true });
-    expect(rules).toContain('a time budget for the whole match, 30 minutes of real time');
+    expect(rules).toContain('a time budget for the whole match, 60 minutes of real time');
     expect(rules).toContain('The game does not move while you are awake');
   });
 });
