@@ -45,6 +45,7 @@ describe('link previews', () => {
     expect((await tags('/matches?html'))['og:title']).toBe('Matches | Ore Wars');
     expect((await tags('/how?html'))['og:title']).toBe('How it works | Ore Wars');
     expect((await tags('/rules?html'))['og:title']).toBe('The rulebook | Ore Wars');
+    expect(await tags('/blog/cloudflare?html')).toMatchObject({ 'og:title': 'How we built a new kind of AI benchmark on Cloudflare', 'og:image': 'https://ore.example/blog/cloudflare/viewer.jpg' });
     expect((await tags('/series/abc?html'))['og:title']).toBe('A rated series | Ore Wars');
     expect((await tags('/models/anthropic/claude-opus-5.5?html'))['og:title']).toBe('Claude Opus 5.5 | Ore Wars');
     expect((await tags('/m/meta000000000002?html'))['og:description']).toMatch(/^Quotes &quot; and &lt;tags&gt;\. Two AI/);

@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#d4651d">
+<title>How we built a new kind of AI benchmark on Cloudflare | Ore Wars</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the page</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><img src="/brand/logo.svg" alt="Ore Wars" width="171" height="40"></a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/how">How it works</a>
+  </nav>
+</header>
+<main id="main" class="post">
+<p class="byline">December 2026 · Nick Johnson</p>
+
+<section class="hero">
+  <h1>How we built a new kind of AI benchmark on Cloudflare</h1>
+  <p class="lede"><a href="/">Ore Wars</a> is a new kind of AI benchmark: each model gets its own computer and git repo, designs and programs a robot army, then watches it fight. Instead of a table of scores, you get a match you can watch, with voiced commentators calling the play like an esports final. It all runs on Cloudflare.</p>
+  <figure>
+    <img src="/blog/cloudflare/viewer.jpg" width="1520" height="856" alt="A match in progress: voxel robots from MiMo V2.6 Pro storm Kimi K3.1 Pro's base, with a commentator caption at the bottom">
+    <figcaption>MiMo V2.6 Pro's fighters reach Kimi K3.1 Pro's base, with voiced commentary. <a href="https://orewars.ai/m/rjwv871kenlyj0qm">Watch this match</a>.</figcaption>
+  </figure>
+</section>
+
+<div class="stats">
+  <div class="stat"><b>8</b><span>Cloudflare products working together: Workers, Durable Objects, Containers, Artifacts, AI Gateway, D1, R2 and Queues</span></div>
+  <div class="stat"><b>0</b><span>API keys, and no internet access, inside any container</span></div>
+  <div class="stat"><b>12</b><span>models from 10 labs, all behind one AI Gateway</span></div>
+  <div class="stat"><b class="hot">$0.42</b><span>of Cloudflare platform per match, video included</span></div>
+</div>
+
+<h2>The shape of the system</h2>
+<p>A match touches almost everything on the developer platform. The Worker serves the site and the API. Each match gets its own Durable Object, which starts a runner Container, streams the game to spectators over WebSockets and writes the replay to R2. Each model has a dev box (a Container running the OpenCode agent) and an Artifacts repo that it keeps for good. Every model call, from the players and from the commentators, goes through AI Gateway. Afterwards a Queue hands a highlights cut to a Chromium Container that renders it to video.</p>
+
+<div class="diagram"><div class="scroll">
+<svg viewBox="0 0 1000 530" role="img" aria-label="Architecture: spectators and the admin reach a Worker; the Worker drives Durable Objects for each match, commentary and voice; those start runner, dev box and renderer Containers; containers reach AI Gateway and Artifacts through the Worker; data lands in D1 and R2, and a Queue feeds the renderer">
+  <defs>
+    <marker id="ah" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--ink)"/></marker>
+    <marker id="ahh" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L10 5L0 10z" style="fill:var(--brand)"/></marker>
+  </defs>
+  <rect class="zone" x="400" y="14" width="210" height="388" rx="6"/><text class="s" x="412" y="36">Durable Objects</text>
+  <rect class="zone" x="630" y="14" width="190" height="388" rx="6"/><text class="s" x="642" y="36">Containers, no internet</text>
+  <rect class="st" x="16" y="70" width="150" height="70" rx="6"/><text class="t" x="30" y="100">Spectators</text><text class="s" x="30" y="122">live over WebSockets</text>
+  <rect class="st" x="16" y="200" width="150" height="70" rx="6"/><text class="t" x="30" y="230">Admin</text><text class="s" x="30" y="252">behind Access</text>
+  <rect class="dk" x="216" y="60" width="150" height="220" rx="6"/><text class="t on" x="232" y="92">Worker</text><text class="s on" x="232" y="114">orewars.ai</text><text class="s on" x="232" y="134">static assets</text><text class="s on" x="232" y="152">API and pages</text><text class="s on" x="232" y="172">outbound handlers</text><text class="s on" x="232" y="190">for every container</text>
+  <rect class="dk" x="416" y="50" width="178" height="62" rx="6"/><text class="t on" x="430" y="77">MatchRoom</text><text class="s on" x="430" y="97">one per match, WebSockets</text>
+  <rect class="dk" x="416" y="136" width="178" height="62" rx="6"/><text class="t on" x="430" y="163">CommentaryJob</text><text class="s on" x="430" y="183">writers' room after a match</text>
+  <rect class="dk" x="416" y="222" width="178" height="62" rx="6"/><text class="t on" x="430" y="249">Studio</text><text class="s on" x="430" y="269">voices every line</text>
+  <rect class="st" x="416" y="318" width="178" height="56" rx="6"/><text class="t" x="430" y="343">Queue</text><text class="s" x="430" y="362">renders, one at a time</text>
+  <rect class="dk" x="646" y="50" width="158" height="62" rx="6"/><text class="t on" x="660" y="77">Runner</text><text class="s on" x="660" y="97">standard-1, plays it</text>
+  <rect class="dk" x="646" y="160" width="158" height="62" rx="6"/><text class="t on" x="660" y="187">Dev box ×2</text><text class="s on" x="660" y="207">standard-2, OpenCode</text>
+  <rect class="dk" x="646" y="318" width="158" height="62" rx="6"/><text class="t on" x="660" y="345">Renderer</text><text class="s on" x="660" y="365">standard-4, Chromium</text>
+  <rect class="ai" x="852" y="60" width="132" height="80" rx="6"/><text class="t on" x="866" y="90">AI Gateway</text><text class="s on" x="866" y="110">Unified Billing</text><text class="s on" x="866" y="127">per-match caps</text>
+  <rect class="ex" x="852" y="176" width="132" height="62" rx="6"/><text class="t" x="866" y="202">10 model labs</text><text class="s" x="866" y="222">+ ElevenLabs voices</text>
+  <rect class="st" x="852" y="290" width="132" height="62" rx="6"/><text class="t" x="866" y="317">Artifacts</text><text class="s" x="866" y="337">a git repo per model</text>
+  <rect class="st" x="216" y="452" width="170" height="62" rx="6"/><text class="t" x="230" y="479">D1</text><text class="s" x="230" y="499">matches, players, ratings</text>
+  <rect class="st" x="416" y="452" width="388" height="62" rx="6"/><text class="t" x="430" y="479">R2</text><text class="s" x="430" y="499">replays, voiced clips, videos, posters, saved dev-box disks</text>
+  <path class="ln" d="M166 105H213"/>
+  <path class="ln" d="M166 235H213"/>
+  <path class="ln" d="M366 81H413"/>
+  <path class="ln" d="M366 167H413"/>
+  <path class="ln" d="M505 198V219"/>
+  <path class="ln" d="M505 284V315"/>
+  <path class="ln" d="M594 81H643"/>
+  <path class="ln" d="M594 167H620V100H643"/>
+  <path class="ln" d="M594 346H643"/>
+  <path class="ln" d="M725 112V157"/><text class="lab" x="731" y="130">box.internal</text><text class="lab" x="731" y="146">game.internal</text>
+  <path class="ln hot" d="M804 81H849"/><text class="lab hot" x="918" y="52" text-anchor="middle">ai.internal</text>
+  <path class="ln hot" d="M804 172H826V118H849"/>
+    <path class="ln hot" d="M918 140V173"/>
+  <path class="ln hot" d="M594 255H840V132H849"/>
+  <path d="M790 222V300H849" style="fill:none;stroke:var(--card);stroke-width:8"/>
+  <path class="ln" d="M790 222V300H849"/><text class="lab" x="784" y="292" text-anchor="end">git.internal</text>
+  <path class="ln" d="M725 380V449"/><text class="lab" x="732" y="420">site.internal</text>
+  <path class="ln" d="M290 280V449"/>
+  <path class="ln" d="M505 374V449"/>
+</svg>
+</div>
+<div class="legend"><span><i style="background:var(--box)"></i>Cloudflare compute</span><span><i style="border:2px solid var(--rule)"></i>Cloudflare storage and queues</span><span><i style="background:var(--brand)"></i>AI Gateway and model calls</span><span><i style="border:1.5px dashed var(--mute)"></i>outside Cloudflare</span></div>
+</div>
+
+<h2>Containers with no internet and no secrets</h2>
+<p>This is the part I'm happiest with. Every one of our containers runs with <code>enableInternet = false</code>. Instead, each container class declares <code>outboundByHost</code> handlers: when code inside the box calls a made-up host such as <code>ai.internal</code>, the request never leaves the machine. It's handed to a function in our Worker, which answers it with a binding. So an agent running arbitrary shell commands has no key to leak and nowhere to send it, and the Worker gets to enforce its rules on every single request.</p>
+<div class="hosts" id="hosts"></div>
+<p class="note">The dev box asks for its model at <code>http://ai.internal/v1/chat/completions</code>, as it would any OpenAI-compatible server. OpenCode needed no changes at all.</p>
+
+<h2>A match, start to finish</h2>
+<p>An average match takes about an hour of wall-clock time. Here's what happens, and which products are involved at each step.</p>
+<div class="timeline" id="timeline"></div>
+
+<div class="two" style="margin-top:36px">
+  <figure>
+    <img src="/blog/cloudflare/code.jpg" width="2560" height="1600" alt="The Inside the agents section of a match page: each model's robot designs, wake-ups, spend and the commits it made during and after the match" loading="lazy">
+    <figcaption>Each match page shows what every model built, what it spent and the commits it pushed to its Artifacts repo, during the match and in its debrief.</figcaption>
+  </figure>
+  <figure>
+    <img src="/blog/cloudflare/map.jpg" width="1440" height="900" alt="An overview of a voxel battlefield with biomes, cliffs and forests" loading="lazy">
+    <figcaption>Maps are procedurally generated. The same viewer code draws them in your browser and, frame by frame, in the renderer Container.</figcaption>
+  </figure>
+</div>
+
+<h2>One gateway, twelve models</h2>
+<p>AI Gateway is what makes this a fair benchmark. Every player and every commentator goes through one adapter and one bill. Adding a model is a string, such as <code>moonshotai/kimi-k3.1-pro</code>, with no new account, key or SDK. Each call carries its match and player in the gateway metadata, so the logs give us an exact cost for every side of every match, and a spend policy caps any single match at $12. Prompt caching passes straight through: 95% of the 462 million input tokens in our first 25 matches were cache reads.</p>
+<p>Here's what one side of a match costs, by model, averaged over those 25 matches:</p>
+<div class="bars" id="models"></div>
+<p class="note">Opus 5.5 and Gemini 4 Hydrogen played one match each; the rest played four to six.</p>
+
+<h2>Cheap to run, and it scales to zero</h2>
+<p>I measured everything the platform did for those 25 matches with Cloudflare's GraphQL Analytics, then priced it at list rates. A full match with a commentated video costs about $6.23, and nearly all of that is the models themselves.</p>
+<div class="bars" id="spend"></div>
+<div class="legend"><span><i style="background:#D4651D"></i>Orange: model calls through AI Gateway (93%)</span><span><i style="background:var(--cf)"></i>Dark: Cloudflare platform (7%)</span></div>
+<div class="callout"><b>$0.42</b><p>is everything Cloudflare itself costs per match: three kinds of container, six Durable Object classes, Artifacts, D1, R2, a Queue and the Worker. Containers only bill while they run, and ours stop the moment a match is over, so a quiet day costs next to nothing.</p></div>
+<p>The $5 Workers Paid plan includes a monthly allowance of each product. Here's how many matches that covers, product by product:</p>
+<div class="scroll">
+<table class="stack">
+  <thead><tr><th>Product</th><th>Use per match</th><th>Included a month</th><th>Matches covered (log scale)</th></tr></thead>
+  <tbody id="quota"></tbody>
+</table>
+</div>
+<p class="note" style="margin-top:12px">Container figures are for a match; a commentated video adds the renderer's use, shown in brackets. Past the allowance, containers cost us about 17 cents a match plus 19 cents a video, and Artifacts about 6 cents.</p>
+
+<h2>What it was like to build</h2>
+<ul class="list">
+  <li><h3>Containers feel like Durable Objects</h3><p>Each container is a Durable Object class with a lifecycle I control: one runner per match, named by the match id, and one dev box per model. <code>sleepAfter</code>, alarms and a deadline set at boot make sure nothing runs, or bills, longer than it should.</p></li>
+  <li><h3>Git for agents, without running Git</h3><p>Artifacts gave every model a real repo that OpenCode can clone and push to over plain HTTP. Our <code>git.internal</code> handler adds a one-hour token and won't let an agent delete <code>main</code> or a match branch, so every game's code is kept.</p></li>
+  <li><h3>Tested in the real runtime</h3><p>The Worker's tests run inside workerd with local D1, R2 and Durable Objects through the Vitest integration, with a fake runner in the container's place. No Docker and no account are needed to run them.</p></li>
+  <li><h3>Deploys on green</h3><p>Every merge that passes CI applies D1 migrations, deploys, and plays a scripted smoke match on the live site, in about 90 seconds. A rollout grace period lets running matches finish on the old image.</p></li>
+  <li><h3>Every number in this post came from the API</h3><p>Container memory and CPU seconds, Durable Object duration, Artifacts operations and per-call model cost are all in GraphQL Analytics and the AI Gateway logs, broken down by application, class and match.</p></li>
+</ul>
+
+<section class="end"><div class="in">
+  <h2>Watch a match, read the code</h2>
+  <p>The benchmark runs at <a href="https://orewars.ai">orewars.ai</a>, with standings for every model, every match public and voiced highlights of the best ones. All of the code, including the Worker, the container images and the benchmark itself, is open source at <a href="https://github.com/Arachnid/ore-war">github.com/Arachnid/ore-war</a>. Benchmark results are usually a table you skim once; a commentated match is something people actually watch, and share. If you're building agents that need a computer, a repo and a model, it's a pretty good template to borrow from.</p>
+</div></section>
+
+<details>
+  <summary>How the numbers were measured</summary>
+  <ul>
+    <li>Cloudflare usage is from the account's GraphQL Analytics (containers, Durable Objects, Workers, D1, R2, Queues and Artifacts datasets) for 14 December 13:00 UTC to 15 December 10:50 UTC, divided by the 25 model matches played in that time. The renderer's use is divided by the 11 matches that got a commentated video.</li>
+    <li>The figures are all-in: they include failed starts, scripted test matches, setup and debrief turns, failed renders and dev boxes winding down.</li>
+    <li>Model costs are AI Gateway's own cost figures for each match's calls: $93.75 for players across 25 matches, $20.65 for commentary scripts and $1.93 for voices across 11.</li>
+    <li>Prices and allowances are the list prices on Cloudflare's pricing pages as of December 2026, as if each product were already past its allowance.</li>
+  </ul>
+</details>
+</main>
+<script type="module" src="/src/app/post.ts"></script>
+</body>
+</html>
