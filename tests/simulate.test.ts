@@ -170,7 +170,7 @@ describe('simulateMatch', () => {
     const lib = await Library.withExamples();
     const idle = side(lib, { base: null, blueprints: [] });
     expect(report(simulateMatch([idle, idle], { map: SMALL, ticks: HARNESS.simulate.maxTicks + 5000 })).ticks).toBe(HARNESS.simulate.maxTicks);
-    expect(report(simulateMatch([idle, idle], { map: SMALL })).ticks).toBe(HARNESS.simulate.defaultTicks);
+    expect(report(simulateMatch([idle, idle], { map: SMALL })).ticks).toBe(RULES.tickCap);
     expect(report(simulateMatch([idle, idle], { map: SMALL, ticks: 0 })).ticks).toBe(1);
   });
 
@@ -182,6 +182,11 @@ describe('simulateMatch', () => {
     const t = new ToolExecutor(lib, undefined, { rules: { tickCap: 700 } });
     expect(t.defs().find((d) => d.name === 'simulate_match')!.description).toContain('default 700 (the length of your matches)');
     expect((await t.call('simulate_match', { opponent: 'mirror' })).text).toContain('The match ran 700 ticks.');
+  });
+
+  it('is as long as a standard match when nothing sets a length (the dev box: review #12)', () => {
+    const def = new ToolExecutor(new Library()).defs().find((d) => d.name === 'simulate_match')!;
+    expect(def.description).toContain(`default ${RULES.tickCap} (the length of your matches)`);
   });
 
   it('counts bots scrapped by a base, bots taken by flashing and what is hauled in', async () => {
@@ -258,7 +263,7 @@ describe('the simulate_match tool', () => {
     expect(await bad({ updates_every: 'often' })).toBe('updates_every must be a whole number, 0 or more');
     expect(await bad({ site: 3 })).toBe('not played. site must be 0 or 1');
     expect(await bad({ opponent: 'nobody' })).toBe('opponent must be "examples", "rush" or "mirror"');
-    expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 design names');
+    expect(await bad({ blueprints: 'miner' })).toBe('blueprints must be a list of at most 16 names: blueprints ["a","b","c"]');
     expect(await bad({ base: 4 })).toBe('base must be the name of a saved base design');
     expect(await bad({ base: 'nope' })).toBe('not played. your setup: no design named "nope"');
     expect(await bad({ opening: 'miner' })).toBe('opening must be a list of at most 10 builds');

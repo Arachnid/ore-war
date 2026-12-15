@@ -569,6 +569,7 @@ export class Match {
       const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
       if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; this.flow(u.faction).radio += txOre; }
       this.draw(u, this.perWt(cost));
+      if (u.kind === 'base') (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 }).baseSent++;
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
     }
@@ -630,10 +631,14 @@ export class Match {
     for (const x of flashed) {
       const v = x.target, from = v.faction;
       if (from !== x.faction) {
-        // To its old owner this is a death: said if the bot was in contact, and not otherwise. The new owner
-        // hears of it only through a bot of its own that was in contact, and sees the bot once it is linked.
+        // To its old owner this is a loss: said if the bot was in contact, and not otherwise, with how it went (its
+        // link carried the overwrite) and by whom when the flasher stood where the old owner could see it. The new
+        // owner hears of it only through a bot of its own that was in contact, and sees the bot once it is linked.
         const was = s.factions[from], now = s.factions[x.faction];
-        if (v.linked && was.alive) was.events.push({ tick: t, type: 'lost', id: v.id, x: v.x, y: v.y });
+        if (v.linked && was.alive) {
+          const seen = this.cellSeenBy(from, x.by.x, x.by.y);
+          was.events.push({ tick: t, type: 'lost', id: v.id, x: v.x, y: v.y, flashed: true, ...(seen ? { faction: x.faction } : {}) });
+        }
         if (x.byLinked && now.alive) now.events.push({ tick: t, type: 'seized', id: v.id, x: v.x, y: v.y, fromFaction: from, by: x.by.id });
         v.faction = x.faction; v.believed = x.designId; v.linked = false; v.lastLinked = null;
         const known = this.maps.get(v.id)!, news: number[] = [];
@@ -656,7 +661,7 @@ export class Match {
         if (!got.length) continue;
         this.radioIn.set(u.id, got);
         if (u.kind === 'base' || u.linked) {
-          const rh = (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0 });
+          const rh = (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 });
           for (const g of got) {
             rh.heard++;
             const on = txs.filter((x) => x.ch === g.ch);

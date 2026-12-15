@@ -154,4 +154,17 @@ describe('observation report: notes', () => {
     expect(see(true)).toContain('Your notes:\n(empty)');
     expect(see(true)).toContain('Your notes:\n(empty)');
   });
+
+  it('says when the notes a match started with are NOTES.md cut short, while they stand as cut', async () => {
+    const { view, m } = await scene();
+    const long = 'x'.repeat(HARNESS.notesChars + 2541);
+    const lib = await Library.fromFile({ version: 1, model: 'm', baseProgram: null, designs: [], tests: [], notes: long });
+    expect(lib.notes).toHaveLength(HARNESS.notesChars);
+    const see = () => observe(m, view, lib, { image: false }).text;
+    expect(see()).toContain(`Your notes (from NOTES.md, ${(HARNESS.notesChars + 2541).toLocaleString('en-US')} characters, cut to the first ${HARNESS.notesChars.toLocaleString('en-US')}):\nxxx`);
+    lib.notes = 'rewritten with write_notes';
+    expect(see()).toContain('Your notes:\nrewritten with write_notes');
+    // Notes that fit are not said to be cut.
+    expect((await Library.fromFile({ version: 1, model: 'm', baseProgram: null, designs: [], tests: [], notes: 'short' })).notesCut).toBeNull();
+  });
 });

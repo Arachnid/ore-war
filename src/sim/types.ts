@@ -79,8 +79,11 @@ export interface FactionEvent {
   ore?: number; crystal?: number;
   /** the own unit that did it (for 'sighted': that saw it) */
   by?: number;
-  /** 'sighted': the faction and kind of the unit seen */
+  /** 'sighted': the faction and kind of the unit seen; 'lost' with `flashed`: the faction that flashed it, when its
+   *  side could see the flasher */
   faction?: number; kind?: 'bot' | 'base';
+  /** 'lost': the bot was taken over by another faction's flashing, not destroyed */
+  flashed?: boolean;
 }
 /** A line a unit's program logged while its faction could hear it: the base's always, a bot's while it was in radio contact. */
 export interface FactionLog { tick: number; id: number; text: string }
@@ -164,5 +167,6 @@ export interface FactoryTicks { building: number; empty: number; ore: number; cr
 export interface OreFlow { unloaded: number; salvaged: number; refunded: number; builds: number; radio: number; loaded: number }
 /** Radio words a faction's base and linked bots heard (see Match.radioHealth): `garbled`
  *  were two or more words sent on one channel in one tick, heard XORed; `ownTx` of those were in a tick and on a
- *  channel its own side was sending on. */
-export interface RadioHealth { heard: number; garbled: number; ownTx: number }
+ *  channel its own side was sending on. `baseSent`: words the faction's base sent, which nobody on its side hears back
+ *  (no unit hears its own transmissions). */
+export interface RadioHealth { heard: number; garbled: number; ownTx: number; baseSent: number }

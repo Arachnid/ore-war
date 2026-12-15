@@ -66,6 +66,28 @@ describe('what hit the side', () => {
   });
 });
 
+describe('a bot taken over by flashing', () => {
+  it('is reported taken over, not lost, and names the flasher\'s faction only when the side could see it', async () => {
+    const { m, view, step, part } = await scene();
+    m.rules.flashMaxCharge = 100;
+    const mine = await addDesign(m, 0, IDLE, { antenna: 1 });
+    const victim = m.spawn(0, mine, 4, 3);
+    step(1); // in contact from its first tick
+    const virus = await addDesign(m, 1, `export function tick(): void { flash(${victim.id}); }`);
+    m.spawn(1, virus, 5, 3);
+    step(m.rules.flashTicks + 1);
+    expect(victim.faction).toBe(1);
+    const events = part('events')!;
+    expect(events).toContain(`unit ${victim.id} (${m.designs[mine].name}) taken over at (4,3): flashed by f1 (faction 1); it now runs their program`);
+    expect(events).not.toContain('lost at');
+    // Unseen flasher: the faction is not named.
+    view.undeliver();
+    const e = m.state.factions[0].events.find((x) => x.type === 'lost' && x.id === victim.id)!;
+    delete e.faction;
+    expect(part('events')).toContain('flashed by another faction (the flasher was not in sight)');
+  });
+});
+
 describe('the factory line', () => {
   it('counts building, an empty queue, waiting for ore, and a finished bot with nowhere to go', async () => {
     const { m, step, part, base } = await scene();
@@ -122,6 +144,18 @@ describe('radio health', () => {
     m.spawn(1, them, base.x + 4, base.y);
     step(4);
     expect(part('radio')).toMatch(/Of \d+ words your base and linked bots heard, \d+ were garbled: two or more words sent on one channel in one tick, heard XORed together \(bearing -1\); \d+ of them on a channel and in a tick your own side was sending\./);
+  });
+
+  // A base never hears itself, and players took its silent radio_log to mean their base program never ran (trace
+  // review, 2026-12-15): the report counts what it sent.
+  it('says how many words the base sent, which its own radio_log never shows', async () => {
+    const { m, step, part, base } = await scene();
+    const prog = await addDesign(m, 0, 'export function tick(): void { transmit(2, 7); }', {}, 'base');
+    expect(m.apply([{ t: 'baseProgram', faction: 0, designId: prog }])[0].ok).toBe(true);
+    base.ore = 3;
+    step(5);
+    expect(m.state.factions[0].heard).toEqual([]);
+    expect(part('radio')).toBe('Radio: 0 word(s) heard by your base since the last wake-up. Your base sent 3 word(s), which radio_log does not show: no unit hears its own.');
   });
 });
 

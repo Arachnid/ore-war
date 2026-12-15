@@ -44,11 +44,12 @@ export const BASELINE_VERSION = 1;
 /**
  * What a box remembers of its player, as boot answers it. A player that has never played a match here is new: its
  * first match begins with a setup turn. (Boxes from before `played` was kept have counted usage, so they are not new.)
- * A returning player answers the newest release it has seen, for an update turn if it is behind.
+ * A returning player answers the newest release it has seen, for an update turn if it is behind, and `stranded`, the
+ * branch of its last match if that match was void: it had no debrief, so nothing on it was merged into main.
  */
-export function playerState(kept: { played?: boolean; usage?: unknown; seen?: number }): { first: boolean; seen?: number } {
+export function playerState(kept: { played?: boolean; usage?: unknown; seen?: number; stranded?: string }): { first: boolean; seen?: number; stranded?: string } {
   if (!kept.played && !kept.usage) return { first: true };
-  return { first: false, seen: kept.seen ?? BASELINE_VERSION };
+  return { first: false, seen: kept.seen ?? BASELINE_VERSION, ...(kept.stranded ? { stranded: kept.stranded } : {}) };
 }
 
 /** The Artifacts binding, declared as loosely as this file uses it. */
@@ -113,12 +114,12 @@ export class DevBox extends Container<Env> {
    * Start the box for a match, and wait until OpenCode answers. A box still busy with another match before that
    * match's deadline refuses; one left over from an earlier match is stopped (its disk saved) and started afresh.
    */
-  async boot(cfg: BoxConfig): Promise<{ first: boolean; seen?: number }> {
+  async boot(cfg: BoxConfig): Promise<{ first: boolean; seen?: number; stranded?: string }> {
     const prev = await this.config();
     // A new repository is a new player, whatever this box remembers of an earlier one.
-    if (cfg.fresh) await this.ctx.storage.delete(['played', 'usage', 'seen']);
-    const kept = await this.ctx.storage.get(['played', 'usage', 'seen']);
-    const state = playerState({ played: kept.get('played') as boolean | undefined, usage: kept.get('usage'), seen: kept.get('seen') as number | undefined });
+    if (cfg.fresh) await this.ctx.storage.delete(['played', 'usage', 'seen', 'stranded']);
+    const kept = await this.ctx.storage.get(['played', 'usage', 'seen', 'stranded']);
+    const state = playerState({ played: kept.get('played') as boolean | undefined, usage: kept.get('usage'), seen: kept.get('seen') as number | undefined, stranded: kept.get('stranded') as string | undefined });
     if (prev && prev.matchId !== cfg.matchId && Date.now() < prev.deadline && this.running) throw new Error(`busy: it is playing match ${prev.matchId}`);
     await this.ctx.storage.put('config', cfg);
     // Before anything that can hang: however this goes, the box is stopped at the deadline.
@@ -150,13 +151,17 @@ export class DevBox extends Container<Env> {
     return u;
   }
 
-  /** The match is over: stop the box (it saves its disk) and let the next match have it. Only that match's call counts. */
-  async release(matchId: string, played = true): Promise<void> {
+  /** The match is over: stop the box (it saves its disk) and let the next match have it. Only that match's call counts.
+   *  `voided`: the match was void, so it had no debrief: its branch is remembered until a match is played to the end,
+   *  so that the next one can tell the player its work there was never merged into main. */
+  async release(matchId: string, played = true, voided = false): Promise<void> {
     const cfg = await this.config();
     if (!cfg || cfg.matchId !== matchId) return;
     await this.ctx.storage.put('config', { ...cfg, deadline: 0 });
     // Only a match that began counts: one refused or failed before its first line leaves the player new.
     if (played) await this.ctx.storage.put({ played: true, seen: cfg.version ?? AGENT_VERSION });
+    if (voided) await this.ctx.storage.put('stranded', cfg.branch);
+    else if (played) await this.ctx.storage.delete('stranded');
     await this.shutDown(matchId);
   }
 
@@ -312,7 +317,7 @@ export async function headRead(repo: ArtifactsRepo, branch: string, model: strin
 
 /** What the room tells the runner about a dev-box faction. `commit`: what its match branch started from. `first`:
  *  a new player, given a setup turn before the match; `head` is where the runner reads what that turn made. */
-export interface BootedBox { url: string; meter: string; repo: string; head: string; branch: string; commit: string; setup: PrepFile; first: boolean; /** A returning player: the newest release it has seen. */ seen?: number }
+export interface BootedBox { url: string; meter: string; repo: string; head: string; branch: string; commit: string; setup: PrepFile; first: boolean; /** A returning player: the newest release it has seen. */ seen?: number; /** The branch of its last match, which was void. */ stranded?: string }
 
 /**
  * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
@@ -332,19 +337,20 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
     await env.REPLAYS?.delete(diskKey(repo));
   }
   const branch = matchBranch(o.matchId);
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<{ first?: boolean; seen?: number } | void> };
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<{ first?: boolean; seen?: number; stranded?: string } | void> };
   const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline, version: AGENT_VERSION, ...(fresh ? { fresh } : {}) });
   const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
   // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));
   if (!commit) throw new Error(`the repository of ${o.model} has no commit on ${branch} or main`);
-  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first, ...(!booted?.first && booted?.seen !== undefined ? { seen: booted.seen } : {}) };
+  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first, ...(!booted?.first && booted?.seen !== undefined ? { seen: booted.seen } : {}), ...(!booted?.first && booted?.stranded ? { stranded: booted.stranded } : {}) };
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. `played`:
- *  the match began (its replay has lines), so the player is no longer new and gets no setup turn again. */
-export async function releaseBox(env: DevBoxEnv, model: string, matchId: string, played = true): Promise<void> {
+ *  the match began (its replay has lines), so the player is no longer new and gets no setup turn again. `voided`: it
+ *  was void, with no debrief, so its next match tells it its branch was never merged into main. */
+export async function releaseBox(env: DevBoxEnv, model: string, matchId: string, played = true, voided = false): Promise<void> {
   if (!env.DEVBOX) return;
-  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repoName(model)))) as unknown as { release(matchId: string, played: boolean): Promise<void> };
-  await box.release(matchId, played);
+  const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repoName(model)))) as unknown as { release(matchId: string, played: boolean, voided: boolean): Promise<void> };
+  await box.release(matchId, played, voided);
 }
