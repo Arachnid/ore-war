@@ -5,11 +5,15 @@
 import { HARNESS } from '../../src/config';
 import { PRICES, usd } from '../../src/harness/spend';
 import { INTEREST_SYSTEM, combine, interestSignals, interestInput, readInterest, type Interest } from '../../src/commentary/interest';
-import { parseReplay } from '../../src/replay/reader';
+import { parseReplaySkipping } from '../../src/replay/reader';
 import { valueTally } from '../../src/replay/tally';
 import { sideNames, tidyModelId } from '../../src/model-name';
 import { AI_URL, aiFetch, usageOf } from './ai';
 import type { Env } from './env';
+
+/** What scoring a match leaves out of its replay: interestSignals, interestInput and valueTally read none of it. */
+export const SCORE_SKIPS = ['mem', 'hash', 'debrief', 'setup'] as const;
+export const SCORE_TICK_FIELDS = ['t', 'units', 'ev', 'shots'] as const;
 
 /** Scores match `id` from its replay in R2 and writes the row. Null when it has no replay. Never throws for a failed
  *  model call: the signals' score stands then, with no tagline or story. */
@@ -18,7 +22,9 @@ export async function scoreMatch(env: Env, id: string, fetcher: typeof fetch = f
   if (!row?.replay_key) return null;
   const object = await env.REPLAYS.get(row.replay_key);
   if (!object) return null;
-  const replay = parseReplay(new Uint8Array(await object.arrayBuffer()));
+  // Without the bots' memories and with only the parts of each tick the scores read: a whole 4,000-tick replay does
+  // not fit in a Durable Object's memory (the room that scores it was reset over and over, 2026-12-15).
+  const replay = parseReplaySkipping(new Uint8Array(await object.arrayBuffer()), SCORE_SKIPS, SCORE_TICK_FIELDS);
   const signals = interestSignals(replay);
   const C = HARNESS.interest;
   let answer: ReturnType<typeof readInterest> = null, spent: number | null | undefined;

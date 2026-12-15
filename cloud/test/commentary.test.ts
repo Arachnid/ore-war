@@ -109,6 +109,28 @@ describe('a match with a commentary', () => {
     expect(JSON.parse(await (await get(`/api/matches/${made.id}/notes`)).text()).summary).toBe('A quiet match.');
     expect(await (await get(`/api/matches/${made.id}/shots`)).json()).toEqual({ error: 'this match has no shots' });
   });
+
+  it('a finish tried again keeps the voiced shots file, and does not score the match again', async () => {
+    // jvy5527rkpzdigur, 2026-12-15: the room was reset (out of memory) after writing the row, so its alarm finished
+    // the match again; by then the studio had pointed the row at the voiced shots, and the retry put the plain ones back.
+    const made = await create({ commentary: COMMENTARY });
+    await fake(made.id).setFiles({ notes: NOTES, shots: SHOTS });
+    await push(made.id, [...OPENING, ...MIDDLE, ...MATCH_OVER, WRITTEN]);
+    await until(() => info(made.id), (m) => m.status === 'done', 'done');
+    const voiced = `replays/${made.id}.shots.voiced.77.json`;
+    await E.DB.prepare('UPDATE matches SET shots_key = ?, interest = 12345 WHERE id = ?').bind(voiced, made.id).run();
+    // As if the room had been reset in the middle of its finish: still finishing, its alarm tries again.
+    const scored = await runInDurableObject(roomOf(made.id), (room) => {
+      const m = (room as any).meta;
+      m.state = 'finishing';
+      (room as any).save();
+      return m.scored;
+    });
+    expect(scored).toBe(true);
+    await runDurableObjectAlarm(roomOf(made.id));
+    await until(() => runInDurableObject(roomOf(made.id), (room) => (room as any).meta.state), (s) => s === 'done', 'finished again');
+    expect(await row(made.id)).toMatchObject({ status: 'done', notes_key: `replays/${made.id}.notes.json`, shots_key: voiced, interest: 12345 });
+  });
 });
 
 describe('when the commentary goes wrong', () => {
