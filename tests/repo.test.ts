@@ -213,6 +213,27 @@ describe("a player's fleet, for its model page", () => {
     expect(odd.designs).toHaveLength(fleet.designs.length);
     await expect(fleetAt(snapOf({}))).rejects.toBeInstanceOf(RepoError);
   });
+  it("shows only the base program and the bots its slots name, in slot order", async () => {
+    const files = repoFiles(starterSetup());
+    const m = JSON.parse(files.get(MANIFEST)!) as { base: string | null; blueprints?: string[]; designs: { name: string; kind: string; slots?: string[] }[] };
+    const read = async (man: unknown) => fleetAt(snapOf({ [MANIFEST]: JSON.stringify(man) }));
+    const names = (f: Awaited<ReturnType<typeof fleetAt>>) => f.designs.map((d) => d.name);
+    // The starter base is foreman: its slots, not the other example bots or bases.
+    expect(names(await read(m))).toEqual(['foreman', 'miner', 'relay', 'raider', 'heavy']);
+    // Switch the base to rusher: only its bots.
+    expect(names(await read({ ...m, base: 'rusher' }))).toEqual(['rusher', 'miner', 'fighter']);
+    // A slot naming a design that is not there is skipped; a repeated one shows once.
+    const odd = { ...m, designs: m.designs.map((d) => (d.name === 'rusher' ? { ...d, slots: ['fighter', 'ghost', 'fighter', 'miner'] } : d)), base: 'rusher' };
+    expect(names(await read(odd))).toEqual(['rusher', 'fighter', 'miner']);
+    // A base with no slots: the manifest's blueprints.
+    const noSlots = { ...m, base: 'rusher', blueprints: ['raider', 'miner'], designs: m.designs.map((d) => (d.name === 'rusher' ? { ...d, slots: undefined } : d)) };
+    expect(names(await read(noSlots))).toEqual(['rusher', 'raider', 'miner']);
+    // Neither slots nor blueprints, or no base: every bot (and the base, if any).
+    const bare = { ...noSlots, blueprints: undefined };
+    const bots = m.designs.filter((d) => d.kind === 'bot').map((d) => d.name);
+    expect(names(await read(bare)).sort()).toEqual(['rusher', ...bots].sort());
+    expect(names(await read({ ...bare, base: null })).sort()).toEqual([...bots].sort());
+  });
   it('picks a line of notes that reads as a sentence, cut short', () => {
     expect(notesLine('')).toBe('');
     expect(notesLine('# Only a heading\n\n```\ncode\n```')).toBe('');
