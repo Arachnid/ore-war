@@ -4,14 +4,15 @@
 // a game waits while one of its models is busy exactly as any fixture does (busy.ts).
 import {
   ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, type ApiError, type CreateTournamentBody, type EarlierMatch, type EarlierPage, type MatchStatus,
-  type ModelTournament, type ModelTournamentsPage, type TournamentGame, type TournamentSeries, type TournamentSummary, type TournamentView, type TournamentsPage,
+  type ModelTournamentsPage, type TournamentSeries, type TournamentView, type TournamentsPage,
 } from '../../src/server/api';
 import type { MatchRequest } from '../../src/server/protocol';
 import {
-  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, monthOf, places, slugOf, stageLabel, standings, startable, tournamentName, upcoming,
+  HHMM, MONTH_KEY, PLAYOFF_SIZES, SERIES_SLUG, advance, commentaryFor, monthOf, slugOf, stageLabel, startable, tournamentName,
   type CommentaryPlan, type Game, type GameStatus, type PlayoffSize, type ScheduleSettings, type Stage, type Tournament, type TournamentConfig, type TournamentStatus, type Withdrawal,
 } from '../../src/server/tournament';
 import { fittingCap } from '../../src/harness/estimate';
+import { labelsFor, modelEntry, summaryOf, viewOf, type MatchFacts } from '../../src/server/tournament-view';
 import { tournamentPagePath } from '../../src/pages';
 import { accessGate } from './admin';
 import { limitsOf, type Env } from './env';
@@ -27,7 +28,6 @@ interface MRow { id: string; status: 'running' | 'done' | 'failed'; finished: nu
 /** The most entrants, rounds and earlier matches a tournament may have. */
 export const LIMITS = { entrants: 32, rounds: 9, earlier: 100, concurrent: 4, gapMinutes: 24 * 60, seriesName: 60, description: 200 } as const;
 /** How long a match is taken to last when expected times are worked out (most take 40-120 minutes). */
-const MATCH_MS = 100 * 60_000;
 
 const json = (body: unknown, status = 200): Response => Response.json(body, { status, headers: { 'cache-control': 'no-store' } });
 const fail = (status: number, error: string, headers: Record<string, string> = {}): Response =>
@@ -86,37 +86,11 @@ async function labelsOf(env: Env): Promise<Map<string, string>> {
   return new Map((await env.DB.prepare('SELECT model, label FROM players').all<{ model: string; label: string }>()).results.map((p) => [p.model, p.label]));
 }
 
-function summaryOf(t: Tournament, now: number, values: Map<string, Map<string, number>>): TournamentSummary {
-  const final = t.games.find((g) => g.stage === 'playoff' && g.winner === t.winner && t.winner !== null && !t.games.some((h) => h.round > g.round && h.stage === 'playoff'));
-  const runnerUp = t.status === 'done' && final && final.b ? (final.winner === final.a ? final.b : final.a) : t.status === 'done' && t.config.playoff === 0 ? standings(t, values)[1]?.model ?? null : null;
-  const real = (g: Game) => g.b !== null && g.status !== 'void' && g.status !== 'dropped';
-  const played = t.games.filter((g) => real(g) && g.status === 'done').length;
-  const next = upcoming(t, now, MATCH_MS);
-  return {
-    id: t.id, series: t.series, month: t.month, name: t.name, path: tournamentPagePath(t.series.slug, t.month), status: t.status,
-    startAt: t.startAt, finished: t.finished, entrants: t.config.entrants, winner: t.winner, runnerUp,
-    played, total: played + t.games.filter((g) => real(g) && g.status !== 'done').length + next.filter((s) => s.status === 'planned').length,
-    next: next[0] ?? null, rounds: t.config.rounds, playoff: t.config.playoff,
-  };
+/** What each game's match shows on the pages. */
+function factsOf(matches: Map<string, MRow>): MatchFacts {
+  return new Map([...matches].map(([id, m]) => [id, { status: (m.status === 'running' ? 'running' : m.status) as MatchStatus, commentary: !!m.shots_key, tagline: m.tagline ?? m.auto_tagline ?? null, void: m.void_reason }]));
 }
-
-function viewOf(t: Tournament, now: number, matches: Map<string, MRow>, labels: Map<string, string>): TournamentView {
-  const values = valuesOf(matches);
-  const placed = places(t, values);
-  const games: TournamentGame[] = t.games.map((g) => {
-    const m = g.matchId ? matches.get(g.matchId) : undefined;
-    return {
-      ...g, label: stageLabel(g, t.config.playoff),
-      match: m ? { status: (m.status === 'running' ? 'running' : m.status) as MatchStatus, commentary: !!m.shots_key, tagline: m.tagline ?? m.auto_tagline ?? null, void: m.void_reason } : null,
-    };
-  });
-  const c = t.config;
-  return {
-    ...summaryOf(t, now, values), created: t.created, commentary: c.commentary, schedule: c.schedule, match: c.match, earlier: c.earlier, withdrawn: t.withdrawn,
-    standings: standings(t, values), places: c.entrants.map((model) => ({ model, place: placed.get(model)?.place ?? null, shared: placed.get(model)?.shared ?? false })),
-    games, upcoming: upcoming(t, now, MATCH_MS), labels: Object.fromEntries(c.entrants.map((m) => [m, labels.get(m) ?? m.split('/').pop() ?? m])),
-  };
-}
+const viewWith = (t: Tournament, now: number, matches: Map<string, MRow>, labels: Map<string, string>): TournamentView => viewOf(t, now, valuesOf(matches), factsOf(matches), labels);
 
 // ---- Making one -------------------------------------------------------------------------------------------------
 
@@ -266,7 +240,7 @@ async function create(request: Request, env: Env, now: number): Promise<Response
   ];
   await env.DB.batch(statements);
   const [t] = await load(env, 'id = ?', id);
-  return json(viewOf(t, now, await matchesOf(env, [t]), await labelsOf(env)), 201);
+  return json(viewWith(t, now, await matchesOf(env, [t]), await labelsOf(env)), 201);
 }
 
 // ---- Admin actions ----------------------------------------------------------------------------------------------
@@ -305,7 +279,7 @@ async function act(request: Request, env: Env, id: string, action: string, now: 
     return fail(404, 'not found');
   }
   const [after] = await load(env, 'id = ?', id);
-  return json(viewOf(after, now, await matchesOf(env, [after]), await labelsOf(env)));
+  return json(viewWith(after, now, await matchesOf(env, [after]), await labelsOf(env)));
 }
 
 // ---- The API ----------------------------------------------------------------------------------------------------
@@ -325,21 +299,13 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
       const model = url.searchParams.get('name') ?? '';
       const ts = (await load(env, "status != 'cancelled'")).filter((t) => t.config.entrants.includes(model));
       const matches = await matchesOf(env, ts), values = valuesOf(matches), labels = await labelsOf(env);
-      const out: ModelTournament[] = ts.map((t) => {
-        const row = standings(t, values).find((r) => r.model === model)!, p = places(t, values).get(model);
-        const swissRank = standings({ ...t, games: t.games.filter((g) => g.stage !== 'playoff') }, values).findIndex((r) => r.model === model) + 1;
-        const playoff = t.games.filter((g) => g.stage === 'playoff' && (g.a === model || g.b === model) && g.status !== 'void' && !t.games.some((h) => h.replayOf === g.id))
-          .sort((x, y) => x.round - y.round).map((g) => ({ label: stageLabel(g, t.config.playoff), opponent: (g.a === model ? g.b : g.a)!, won: g.status === 'done' || g.status === 'dropped' ? g.winner === model : null }));
-        return { tournament: summaryOf(t, now, values), place: p?.place ?? null, shared: p?.shared ?? false, swiss: { wins: row.wins + row.byes, draws: row.draws, losses: row.losses, rank: swissRank }, playoff, withdrawn: row.withdrawn };
-      });
-      const all = new Set(ts.flatMap((t) => t.config.entrants));
-      return json({ tournaments: out, labels: Object.fromEntries([...all].map((m) => [m, labels.get(m) ?? m.split('/').pop() ?? m])) } satisfies ModelTournamentsPage);
+      return json({ tournaments: ts.map((t) => modelEntry(t, model, now, values)), labels: labelsFor(ts, labels) } satisfies ModelTournamentsPage);
     }
     const one = /^\/api\/tournaments\/([^/]+)\/([^/]+)$/.exec(path);
     if (!one || !SERIES_SLUG.test(one[1]) || !MONTH_KEY.test(one[2])) return fail(404, 'no such tournament');
     const [t] = await load(env, "series = ? AND month = ? AND status != 'cancelled'", one[1], one[2]);
     if (!t) return fail(404, 'no such tournament');
-    return json(viewOf(t, now, await matchesOf(env, [t]), await labelsOf(env)));
+    return json(viewWith(t, now, await matchesOf(env, [t]), await labelsOf(env)));
   }
   const admin = await accessGate(request, env);
   if ('status' in admin) return fail(admin.status, admin.error);
@@ -349,7 +315,7 @@ export async function tournamentsApi(request: Request, env: Env, path: string, n
     const ts = await load(env);
     const matches = await matchesOf(env, ts), labels = await labelsOf(env);
     const series = (await env.DB.prepare('SELECT * FROM tournament_series ORDER BY name').all<SRow>()).results.map(({ slug, name, description }) => ({ slug, name, description }));
-    return json({ tournaments: ts.map((t) => viewOf(t, now, matches, labels)), series });
+    return json({ tournaments: ts.map((t) => viewWith(t, now, matches, labels)), series });
   }
   if (path === `${ADMIN_TOURNAMENTS_PATH}/earlier`) {
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });

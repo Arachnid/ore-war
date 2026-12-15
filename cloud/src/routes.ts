@@ -10,7 +10,7 @@
 //   `/admin/<page>` the admin page built as `admin-<page>.html` (behind Cloudflare Access with /admin); its own files are
 //                  linked relative to it, so `/admin/<file>` is `/<file>`.
 // Everything else is a file's own path. The old query addresses of pages redirect to these: `movedTo`.
-import { movedPage } from '../../src/pages';
+import { movedPage, tournamentOf } from '../../src/pages';
 
 export const MATCH_ID = /^[a-z0-9]{16}$/;
 const ADMIN_PAGE = /^[a-z]+\/?$/;
@@ -47,6 +47,7 @@ export function pagePath(path: string, query: URLSearchParams, viewer: string, h
     const rest = path.slice('/admin/'.length);
     return ADMIN_PAGE.test(rest) ? `/admin-${rest.replace(/\/$/, '')}` : `/${rest}`;
   }
+  if (path.startsWith('/tournaments/')) return tournamentOf(path) ? '/tournament' : path;
   if (/^\/(models|series)\/./.test(path)) return path.startsWith('/models/') ? '/models' : '/series';
   if (path === '/index.html') return viewer;
   if (path === '/') return ['match', 'replay', 'live'].some((k) => query.has(k)) ? viewer : home;

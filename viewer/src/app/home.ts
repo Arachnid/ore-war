@@ -1,12 +1,14 @@
 // The front page: the standings, what is on air, and the latest results.
 import './fonts';
 import './app.css';
+import './tournaments.css';
 import './admin-nav';
-import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
+import { ROUTES, listTournaments, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player, type TournamentSummary } from './api';
 import { $, commentaryBadge, h, richnessBadge } from './dom';
 import { autoplayOf, commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 import { versusCard } from './versus';
+import { winChips, winsByModel } from './tourney';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
@@ -16,10 +18,18 @@ const FEATURE_CANDIDATES = 40;
 /** The standings: the table and the match of the day's card both use them. Asked for again when the table retries. */
 let ratings = listRatings(), ratingsUsed = false;
 
-function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
+type Wins = Map<string, TournamentSummary[]>;
+/** A model's name in the standings, with a crown chip for each tournament it won. */
+function who(model: string, players: Player[], wins: Wins): HTMLElement {
+  const won = wins.get(model) ?? [];
+  return h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players)),
+    won.length ? h('span', { class: 'crowns' }, ...winChips(won, ROUTES.model(model))) : null);
+}
+
+function standingRow(m: ModelRating, place: string, players: Player[], wins: Wins): HTMLElement {
   return h('tr', {},
     h('td', { class: 'pos' }, place),
-    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, modelName(String(m.model), players))),
+    who(String(m.model), players, wins),
     h('td', { class: 'num rating', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
     h('td', { class: 'num hm' }, String(m.matches)),
@@ -27,11 +37,10 @@ function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElem
 }
 
 /** A model with no rated series yet: its tentative place and line. The uncertainty is on its page (and on hover). */
-function unrankedRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
-  const model = String(m.model);
+function unrankedRow(m: ModelRating, place: string, players: Player[], wins: Wins): HTMLElement {
   return h('tr', {},
     h('td', { class: 'pos' }, place),
-    h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players))),
+    who(String(m.model), players, wins),
     h('td', { class: 'num rating tentative', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
     h('td', { class: 'num hm' }, String(m.matches)),
@@ -78,10 +87,13 @@ async function standings(): Promise<void> {
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading standings…'));
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
-    const [page, players] = await Promise.all([ratingsUsed ? (ratings = listRatings()) : ((ratingsUsed = true), ratings), publicPlayers().catch((): Player[] => [])]);
+    // Tournaments only add crowns: without them the table stands.
+    const [page, players, tournaments] = await Promise.all([ratingsUsed ? (ratings = listRatings()) : ((ratingsUsed = true), ratings), publicPlayers().catch((): Player[] => []),
+      listTournaments().then((t) => t.tournaments).catch((): TournamentSummary[] => [])]);
+    const wins = winsByModel(tournaments);
     // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
     const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
-    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players)));
+    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players, wins)));
     const rated = page.models.length > 0, tentative = page.unranked.length > 0;
     table.hidden = note.hidden = !rated;
     // While nothing is rated, the tentative table is the standings: no empty box above it.
@@ -90,7 +102,7 @@ async function standings(): Promise<void> {
     $('unranked-title').textContent = rated ? 'Unranked' : 'Provisional standings';
     const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
     const idle = players.filter((p) => !listed.has(p.model)).map((p) => p.model);
-    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, waits[i], players)));
+    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, waits[i], players, wins)));
     $('unranked-table').hidden = $('unranked-note').hidden = !tentative;
     $('idle').hidden = idle.length === 0;
     $('idle-names').replaceChildren(...idleLine(idle, players));

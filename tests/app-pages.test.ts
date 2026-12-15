@@ -11,7 +11,7 @@ import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/script
 import { parseReplay } from '../src/replay/reader';
 import type { MapFile } from '../src/sim/types';
 import { open } from './helpers';
-import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, fakeId, startFakeApi, type FakeApi } from './fake-api';
+import { cannedMatches, cannedPlayers, cannedSuggestions, cannedPublicPlayers, cannedRatings, cannedUnranked, cannedRunning, cannedTournaments, fakeId, startFakeApi, type FakeApi } from './fake-api';
 import { copyViewerDist } from './viewer-build';
 
 const root = join(__dirname, '..');
@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null; api.admin = false; api.videoPosts.length = 0;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.tournaments = cannedTournaments(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null; api.admin = false; api.videoPosts.length = 0;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -510,6 +510,107 @@ describe('a series', () => {
   });
 });
 
+describe('tournaments', () => {
+  it('lists every tournament by series, with the open one under "Now" and the winner crowned', async () => {
+    await page.goto(`${api.url}/tournaments`);
+    await page.waitForSelector('#all-rows tr');
+    expect(await page.locator('#top nav a[aria-current="page"]').innerText()).toBe('Tournaments');
+    expect(await page.locator('#open-title').innerText()).toBe('Now');
+    const card = page.locator('#open .t-card');
+    expect(await card.count()).toBe(1);
+    expect(await card.getAttribute('href')).toBe('/tournaments/open-weights-cup/2026-12');
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(/● Round 2 4 models · 5 matches Open Weights Cup Dec 2026 Round 2: playing now Kimi K3.1 Pro VS GLM 5.3/i);
+    const rows = await page.locator('#all-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(rows).toEqual(['Frontier Cup the biggest models from each lab', 'Nov 2026 Claude Sonnet 5.5 Claude Opus 5.5 4 5 Nov 3 – 5', 'Open Weights Cup open-weights and low-cost models', expect.stringMatching(/^Dec 2026 Round 2: playing now 4 2\/5 \w+ \d+ –$/)]);
+    expect(await page.locator('#all-rows .winner svg.crown').count()).toBe(1);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-tournaments.png'), fullPage: true });
+  });
+
+  it('hides "Now" with nothing open, and reads "Now and next" with two', async () => {
+    api.tournaments = cannedTournaments().filter((t) => t.status === 'done');
+    await page.goto(`${api.url}/tournaments`);
+    await page.waitForSelector('#all-rows tr');
+    expect(await page.locator('#open-box').isHidden()).toBe(true);
+    const [open, done] = cannedTournaments();
+    api.tournaments = [open, done, { ...open, id: 't3', month: '2027-01', name: 'Open Weights Cup Jan 2027', status: 'scheduled', startAt: Date.now() + 30 * 86_400_000, games: [] }];
+    await page.goto(`${api.url}/tournaments`);
+    await page.waitForSelector('#all-rows tr');
+    expect(await page.locator('#open-title').innerText()).toBe('Now and next');
+    expect(await page.locator('#open .t-card').count()).toBe(2);
+    expect(await page.locator('#open .t-card').nth(1).innerText()).toContain('Starts ');
+  });
+
+  it('shows one under way: the live game, the final to come, standings and each round with its void replay', async () => {
+    await page.goto(`${api.url}/tournaments/open-weights-cup/2026-12`);
+    await page.waitForSelector('#tournament:not([hidden])');
+    expect(await page.locator('#headline').innerText()).toBe('Open Weights Cup Dec 2026');
+    expect(await page.locator('#tag').innerText()).toMatch(/● round 2/i);
+    expect((await page.locator('#hero').innerText()).replace(/\s+/g, ' ')).toMatch(/round 2 · playing now Kimi K3.1 Pro v GLM 5.3 Watch live/i);
+    expect(await page.locator('#hero a').getAttribute('href')).toBe(`/m/${fakeId(200)}`);
+    expect(await page.locator('#how').innerText()).toContain('The top 2 by wins meet in the final.');
+    expect((await page.locator('#bracket').innerText()).replace(/\s+/g, ' ')).toMatch(/^Final 1st v 2nd Expected /i);
+    expect(await page.locator('#standings-rows tr').count()).toBe(4);
+    expect(await page.locator('#standings-rows tr').first().innerText()).not.toContain('entry order');
+    const r2 = page.locator('#rounds > div').nth(1);
+    expect(await r2.locator('.m').evaluateAll((els) => els.map((e) => e.className))).toEqual(['m live', 'm void', 'm soon']);
+    expect(await r2.locator('.m.void').innerText()).toContain('Void: provider outage');
+    expect(await r2.locator('.m.soon').innerText()).toContain('Replay of a void match');
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-tournament-open.png'), fullPage: true });
+  });
+
+  it('crowns the winner of a finished one, with places and the head-to-head tiebreak', async () => {
+    await page.goto(`${api.url}/tournaments/frontier-cup/2026-11`);
+    await page.waitForSelector('#tournament:not([hidden])');
+    expect(await page.locator('#tag').innerText()).toMatch(/finished/i);
+    expect((await page.locator('#hero').innerText()).replace(/\s+/g, ' ')).toMatch(/winner Claude Sonnet 5.5 Beat Claude Opus 5.5 in the final. Watch the final/i);
+    const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(rows).toEqual(['1 Claude Opus 5.5 2-0 Runner-up', '2 Claude Sonnet 5.5 1-1 Ahead on head-to-head WINNER', '3 GPT-5.5 1-1 3rd', '4 Kimi K3.1 Pro 0-2 4th']);
+    expect(await page.locator('#bracket .m.final .w').innerText()).toContain('✓ Claude Sonnet 5.5');
+    expect(await page.locator('#bracket a.m').getAttribute('href')).toBe(`/m/${fakeId(105)}`);
+  });
+
+  it('fits a phone', async () => {
+    await page.setViewportSize({ width: 390, height: 800 });
+    for (const path of ['/tournaments', '/tournaments/open-weights-cup/2026-12']) {
+      await page.goto(`${api.url}${path}`);
+      await page.waitForSelector(path === '/tournaments' ? '#all-rows tr' : '#tournament:not([hidden])');
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
+    }
+    await page.screenshot({ path: join(root, 'out/app-tournament-mobile.png'), fullPage: true });
+  });
+
+  it('crowns a winner in the standings, folding past two into "×N more", and lists its tournaments on its page', async () => {
+    const [open, done] = cannedTournaments();
+    const won = (month: string, finished: number) => ({ ...done, id: `w${month}`, month, name: `Frontier Cup ${month}`, winner: 'claude-opus-5-5', finished, config: { ...done.config, entrants: ['claude-opus-5-5', ...done.config.entrants.slice(1)] }, games: done.games.map((g) => ({ ...g, a: g.a === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.a, b: g.b === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.b, winner: g.stage === 'playoff' ? 'claude-opus-5-5' : g.winner === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.winner })) });
+    api.tournaments = [open, won('2026-09', 3), won('2026-10', 2), won('2026-11', 1)];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    const chips = page.locator('#standings-rows tr').first().locator('.crowns a');
+    expect(await chips.allInnerTexts()).toEqual(['Frontier Cup 2026-09', 'Frontier Cup 2026-10', '×1 more']);
+    expect(await chips.first().getAttribute('href')).toBe('/tournaments/frontier-cup/2026-09');
+    expect(await chips.last().getAttribute('href')).toBe('/models/claude-opus-5-5');
+    expect(await page.locator('#standings-rows tr').nth(1).locator('.crowns').count()).toBe(0);
+    await page.screenshot({ path: join(root, 'out/app-standings-crowns.png') });
+    await page.goto(`${api.url}/models/claude-opus-5-5`);
+    await page.waitForSelector('#tournaments-rows tr');
+    expect(await page.locator('#crowns .chip').count()).toBe(3);
+    expect(await page.locator('#facts').innerText()).toMatch(/Tournaments\s+3 won · 3 entered/);
+    const rows = await page.locator('#tournaments-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(rows[0]).toMatch(/^Frontier Cup 2026-09 4 models · .+ WINNER 2-0 · 1st Beat Claude Sonnet 5.5 in the final$/);
+    // Its tournament games carry their round in its list of matches.
+    expect(await page.locator(`#matches a[data-id="${fakeId(105)}"] .t-tag`).first().innerText()).toMatch(/frontier cup · final/i);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-model-tournaments.png'), fullPage: true });
+  });
+
+  it('says so for an unknown tournament', async () => {
+    await page.goto(`${api.url}/tournaments/frontier-cup/2030-01`);
+    await expect.poll(() => page.locator('#state').innerText()).toContain('No such tournament.');
+  });
+});
+
 describe('a match report', () => {
   it('shows the result, the rating changes and the commentary with links into the viewer', async () => {
     const id = fakeId(107);
@@ -842,7 +943,7 @@ describe("a side's code", () => {
     await page.waitForSelector('#tree li');
     expect(await page.locator('#title').innerText()).toBe("Claude Opus 5 5's code");
     expect(await page.locator('#tree a').allInnerTexts()).toEqual(['bots/', 'NOTES.md']);
-    expect(await page.locator('#top nav a').allInnerTexts()).toEqual(['Standings', 'Matches', 'How it works']);
+    expect(await page.locator('#top nav a').allInnerTexts()).toEqual(['Standings', 'Matches', 'Tournaments', 'How it works']);
     // The top folder opens the notes under its list, rather than stopping at the names; a file's row stays a plain row.
     await expect.poll(() => page.locator('#file').innerText()).toContain('Mine first.');
     expect(await page.locator('#opened a').getAttribute('href')).toBe(`/m/${id}/code/0/${commit}/NOTES.md`);

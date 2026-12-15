@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<link rel="icon" type="image/svg+xml" href="/favicon.svg">
+<link rel="icon" type="image/png" sizes="32x32" href="/brand/favicon-32.png">
+<link rel="apple-touch-icon" href="/apple-touch-icon.png">
+<link rel="manifest" href="/site.webmanifest">
+<meta name="theme-color" content="#d4651d">
+<title>Ore Wars: tournament</title>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the tournament</a>
+<header id="top">
+  <a id="brand" href="/" data-route="home"><img src="/brand/logo.svg" alt="Ore Wars" width="171" height="40"></a>
+  <nav aria-label="Pages">
+    <a href="/" data-route="home">Standings</a>
+    <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/tournaments" aria-current="page">Tournaments</a>
+    <a href="/how">How it works</a>
+  </nav>
+</header>
+<main id="main">
+  <div id="state" class="state" aria-live="polite"><p>Loading…</p></div>
+  <article id="tournament" hidden>
+    <p class="kicker"><a href="/tournaments">Tournaments</a> / <span id="series-name"></span></p>
+    <div class="t-head"><h1 id="headline"></h1><span id="tag" class="t-tag"></span></div>
+    <p id="summary" class="lede"></p>
+    <section class="t-top">
+      <div id="hero" class="t-hero" hidden></div>
+      <div class="t-how"><b>How this one runs</b><p id="how"></p></div>
+    </section>
+    <section id="playoffs-box" aria-labelledby="playoffs-title" hidden>
+      <h2 id="playoffs-title">Playoffs</h2>
+      <div id="bracket" class="bracket"></div>
+    </section>
+    <section aria-labelledby="standings-title">
+      <h2 id="standings-title">Standings</h2>
+      <div class="scroll"><table class="t-table">
+        <thead><tr><th scope="col">#</th><th scope="col">Model</th><th scope="col" class="num">Swiss W-L</th><th scope="col">Tiebreak</th><th scope="col">Result</th></tr></thead>
+        <tbody id="standings-rows"></tbody>
+      </table></div>
+    </section>
+    <section aria-labelledby="rounds-title">
+      <div class="rounds-head">
+        <h2 id="rounds-title">Swiss rounds</h2>
+        <div class="t-legend"><span><i></i>Decided</span><span><i class="live"></i>Playing</span><span><i class="void"></i>Void, replayed</span><span><i class="soon"></i>To come</span></div>
+      </div>
+      <div id="rounds" class="rounds"></div>
+    </section>
+  </article>
+</main>
+<noscript><p style="padding:16px">This page needs JavaScript to show a tournament.</p></noscript>
+<script type="module" src="/src/app/tournament.ts"></script>
+</body>
+</html>

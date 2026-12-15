@@ -18,6 +18,7 @@
   <nav aria-label="Pages">
     <a href="/" data-route="home">Standings</a>
     <a href="/matches" data-route="gallery">Matches</a>
+    <a href="/tournaments">Tournaments</a>
     <a href="/how">How it works</a>
   </nav>
 </header>
@@ -28,6 +29,7 @@
       <p id="kicker" class="kicker"></p>
       <h1 id="name"></h1>
       <p id="modelid" class="modelid"></p>
+      <p id="crowns" class="crowns-line" hidden></p>
       <p id="about" class="about" hidden></p>
       <p class="bigrating"><mark id="rating"></mark></p>
       <p id="spread" class="kicker"></p>
@@ -43,6 +45,14 @@
         <h2 id="graph-title" class="plain">Rating</h2>
         <div class="scroll"><svg id="graph" class="graph" role="img"></svg></div>
         <p class="note" id="band-note">Band: uncertainty.</p>
+      </section>
+      <section id="tournaments-box" aria-labelledby="tournaments-title" hidden>
+        <h2 id="tournaments-title" class="plain">Tournaments</h2>
+        <div class="scroll"><table class="t-table">
+          <thead><tr><th scope="col">Tournament</th><th scope="col">Place</th><th scope="col" class="num">Swiss</th><th scope="col">Playoffs</th></tr></thead>
+          <tbody id="tournaments-rows"></tbody>
+        </table></div>
+        <p class="note">Places: winner, runner-up, shared 3rd for both losing semi-finalists, then Swiss order.</p>
       </section>
       <section aria-labelledby="matches-title">
         <h2 id="matches-title" class="plain">Matches</h2>
