@@ -4,7 +4,11 @@ import { runningModelMatches, waitForMatches } from '../scripts/wait-for-matches
 const match = (id: string, status: string, adapters: string[]) => ({ id, status, factions: adapters.map((adapter) => ({ name: adapter, adapter })) });
 const site = (...lists: object[][]) => {
   let n = 0;
-  const f = (async () => Response.json({ matches: lists[Math.min(n++, lists.length - 1)] })) as unknown as typeof fetch;
+  // Like the site: what is on now comes under `running`, finished matches under `matches`.
+  const f = (async () => {
+    const list = lists[Math.min(n++, lists.length - 1)] as { status: string }[];
+    return Response.json({ matches: list.filter((m) => m.status !== 'running'), running: list.filter((m) => m.status === 'running') });
+  }) as unknown as typeof fetch;
   return { f, calls: () => n };
 };
 

@@ -55,7 +55,9 @@ jobs:
       # boxes and likely be void. Wait (up to 5.5 h) until none is running; a deploy by hand does not wait.
       - name: Wait for running model matches
         if: github.event_name != 'workflow_dispatch'
-        run: npx tsx scripts/wait-for-matches.ts "$ORE_WAR_SITE" 330
+        # (A commit from before the script existed has nothing to wait with: this workflow runs from master's newest
+        # copy but checks out the commit whose CI finished.)
+        run: if [ -f scripts/wait-for-matches.ts ]; then npx tsx scripts/wait-for-matches.ts "$ORE_WAR_SITE" 330; fi
       - run: npm run build:viewer
       # Before the Worker that reads them. Each migration is applied once; this does nothing when none is new.
       - name: D1 migrations
