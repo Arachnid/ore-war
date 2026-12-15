@@ -24,7 +24,7 @@ const tl: [string,string,string,string[]][]=[
  ['Render','about 20 min','A Queue hands the cut to a Chromium container that draws every frame and encodes the MP4.',['Queues','Containers','R2']]];
 document.getElementById('timeline')!.innerHTML=tl.map(([t,d,p,tags])=>`<div class="tl"><h3>${esc(t)}</h3><div class="d">${esc(d)}</div><p>${esc(p)}</p><div class="tags">${tags.map(x=>`<span class="tag${x==='AI Gateway'?' ai':''}">${esc(x)}</span>`).join('')}</div></div>`).join('');
 
-const models: [string,number][]=[['GLM 5.3',5.69],['MiMo V2.6 Pro',4.56],['Kimi K3.1 Pro',3.37],['Gemini 4 Hydrogen',2.59],['Claude Opus 5.5',2.46],['Muse Spark Open',2.17],['MiniMax M4',0.83],['MiniMax M3.1 Flash',0.60],['Qwen 3.8 Max',0.34],['DeepSeek V4.1 Flash',0.23],['Claude Haiku 5.5',0.18],['GPT-6 Luna',0.17]];
+const models: [string,number][]=[['GLM 5.3',5.69],['MiMo V2.6 Pro',4.56],['Kimi K3.1 Pro',3.37],['Gemini 4 Hydrogen',2.59],['Claude Opus 5.5',2.46],['Muse Spark Open',2.17],['MiniMax M4',0.83],['MiniMax M3.1 Flash',0.60],['DeepSeek V4.1 Flash',0.23],['Claude Haiku 5.5',0.18],['GPT-6 Luna',0.17]];
 const mm=models[0][1];
 document.getElementById('models')!.innerHTML=models.map(([n,v])=>`<div class="row" title="${esc(n)}: $${v.toFixed(2)} a side"><div class="l">${esc(n)}</div><div class="track"><div class="bar ai" style="width:${v/mm*100}%"></div></div><div class="v">$${v.toFixed(2)}</div></div>`).join('');
 
