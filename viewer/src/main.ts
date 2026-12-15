@@ -12,6 +12,7 @@ import { offerCut, settled } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ReplayModel } from './model';
 import { loadModelNames } from './app/names';
+import { wrappingUp } from './app/format';
 import { NotesView } from './notes-view';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
@@ -85,10 +86,13 @@ async function start(bytes: Uint8Array): Promise<void> {
   });
 }
 
+/** How long a page on a match wrapping up waits for its commentary: debriefs and commentary can take half an hour. */
+const WRAP_UP_POLLS = 160, WRAP_UP_POLL_MS = 15_000;
+
 /** A hosted match followed live has ended with a commentary. Once the server has its files: offer the cut, and
  *  show the notes over the match, checked against the saved replay (the page has only had its lines so far). */
-async function afterCommentary(id: string): Promise<void> {
-  const c = (await settled(id))?.commentary;
+async function afterCommentary(id: string, tries?: number, waitMs?: number): Promise<void> {
+  const c = (await settled(id, tries, waitMs))?.commentary;
   if (!c) return;
   if (c.shotsUrl) offerCut(id, !!c.notesUrl, !!c.voiceUrl);
   if (!c.notesUrl) return;
@@ -247,6 +251,13 @@ async function watch(id: string): Promise<void> {
       return;
     }
     say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
+    return;
+  }
+  // The game is over and its replay saved or to be had, though the agents' debriefs or the commentary go on: played
+  // from the start like any finished match, not followed at its end. Its cut is offered once it is written.
+  if (info && wrappingUp(info) && info.replayUrl) {
+    await load(info.replayUrl);
+    if (info.commentary && info.commentary.state !== 'failed') void afterCommentary(id, WRAP_UP_POLLS, WRAP_UP_POLL_MS);
     return;
   }
   // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
