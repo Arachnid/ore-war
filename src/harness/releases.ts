@@ -115,6 +115,12 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 16, date: '2026-12-15 14:46',
+    notes: [
+      'simulate_match now plays as long as your matches (4000 ticks) by default, not 6000.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -125,7 +131,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
+export const AGENT_FINGERPRINT = 'efc27ef92d224b2a';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
