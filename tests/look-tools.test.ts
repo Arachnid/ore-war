@@ -105,7 +105,7 @@ describe('set_look', () => {
     expect((await tools.call('set_look', { design: 'nope', look: PLAIN() })).text).toBe('no design named "nope" in your library. Saved: hq');
     expect((await tools.call('set_look', { design: 7, look: PLAIN() })).isError).toBe(true);
     expect((await tools.call('set_look', { design: 'hq', look: PLAIN() })).text).toBe('"hq" is a base program, which has no look; set the look of your base with set_livery');
-    expect((await tools.call('set_look', { design: 'hq' })).text).toBe('missing argument "look"');
+    expect((await tools.call('set_look', { design: 'hq' })).text).toBe('missing argument "look". set_look takes design (required), look (required)');
   });
 });
 

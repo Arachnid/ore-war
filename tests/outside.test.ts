@@ -235,6 +235,44 @@ describe('agents outside the process', () => {
     expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
   });
 
+  it('in a match with a time budget, a wake-up may last what is left of it, and no longer', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return { usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
+    }) });
+    const t0 = Date.now();
+    const w = await agent.wake({ text: 'report', msLeft: 40, msBudget: 1_800_000 } as never, fakeTools());
+    expect(Date.now() - t0).toBeLessThan(5_000);
+    expect(w.skipped).toBeUndefined();
+    expect(JSON.stringify(w.transcript)).toMatch(/the time budget for this match is spent/);
+  });
+
+  it('stops a wake-up whose model has said nothing by silentMs, and counts it lost', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, silentMs: 30, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return {};
+    }) });
+    const w = await agent.wake({ text: 'report', msLeft: 1_800_000, msBudget: 1_800_000 } as never, fakeTools());
+    expect(w.skipped).toBe('no reply from the model within 0 s');
+    expect(JSON.stringify(w.transcript)).toMatch(/no reply from the model within 0 s/);
+  });
+
+  it('lets a wake-up run past silentMs once its model has answered', async () => {
+    const slot = door.slot();
+    let aborted = false;
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, silentMs: 20, harness: { turn: async (_p, signal, _t, onSpent) => {
+      onSpent!(500);
+      await new Promise((ok) => setTimeout(ok, 80));
+      aborted = signal.aborted;
+      return { usage: { calls: 1, input: 500, cacheRead: 0, cacheWrite: 0, output: 0 } };
+    } } });
+    const w = await agent.wake({ text: 'report', msLeft: 1_800_000, msBudget: 1_800_000 } as never, fakeTools());
+    expect(aborted).toBe(false);
+    expect(w.skipped).toBeUndefined();
+  });
+
   it('counts a turn lost when the harness fails before doing anything', async () => {
     const slot = door.slot();
     const failing = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async () => ({ error: 'model said no' })) });
@@ -399,6 +437,23 @@ describe('a match wake-up whose token budget runs low', () => {
     expect(slot.footer).toBeNull();
   });
 
+  it('warns the same way when the match time budget runs low', async () => {
+    const slot = door.slot();
+    const outs: string[] = [];
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: { turn: async () => {
+      outs.push((await sh(slot, 'ping')).out);
+      await new Promise((ok) => setTimeout(ok, 120)); // 300 ms left of 1 s at the start: under 25% after 50 ms
+      outs.push((await sh(slot, 'ping')).out);
+      outs.push((await sh(slot, 'ping')).out);
+      return {};
+    } } });
+    await agent.wake({ text: 'report', msLeft: 300, msBudget: 1_000, tokensLeft: 900_000, tokenBudget: 1_000_000 } as never, fakeTools());
+    expect(outs[0]).toBe('did ping');
+    expect(outs[1]).toMatch(/^did ping\n\n\[TIME BUDGET LOW: about \d+ s of 1 s left for this match \(under 25%\); this wake-up has taken \d+ s so far\./);
+    expect(outs[1]).not.toContain('TOKEN BUDGET');
+    expect(outs[2]).toBe('did ping');
+  });
+
   it('does not repeat what the report already said, and says nothing without a budget', async () => {
     const slot = door.slot();
     const outs: string[] = [];
@@ -458,6 +513,45 @@ describe('the orewar command line', () => {
     expect(() => parseArgs(['{bad'], schema)).toThrow(/not valid JSON/);
     expect(() => parseArgs(['n', '3'], schema)).toThrow(/expected --argument/);
     expect(() => parseArgs(['--n'], schema)).toThrow(/needs a value/);
+  });
+
+  it('reads arguments as models write them: dashes for underscores, lists of names, a bare word for the one required', () => {
+    const schema = { properties: { design: { type: 'string' }, blueprints: { type: 'array', items: { type: 'string' } }, next_wake: { type: 'integer' } }, required: ['design'] };
+    expect(parseArgs(['--next-wake', '40'], schema)).toEqual({ next_wake: 40 });
+    expect(parseArgs(['--design', 'base', '--blueprints', 'miner,raider, scout'], schema)).toEqual({ design: 'base', blueprints: ['miner', 'raider', 'scout'] });
+    expect(parseArgs(['--blueprints', '[miner,raider]'], schema)).toEqual({ blueprints: ['miner', 'raider'] });
+    expect(parseArgs(['--blueprints', '["miner"]'], schema)).toEqual({ blueprints: ['miner'] });
+    expect(parseArgs(['--blueprints', 'miner'], schema)).toEqual({ blueprints: ['miner'] });
+    expect(parseArgs(['base', '--blueprints', 'miner'], schema)).toEqual({ design: 'base', blueprints: ['miner'] });
+    // The commit orewar fills in is not one a bare word could be.
+    expect(parseArgs(['scout'], { properties: { name: { type: 'string' }, commit: { type: 'string' } }, required: ['name', 'commit'] })).toEqual({ name: 'scout' });
+    expect(() => parseArgs(['base', 'more'], schema)).toThrow(/expected --argument, got "more"/);
+  });
+
+  it('answers `orewar <command> --help` with its help, running nothing', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    slot.open(tools, 5);
+    const h = await sh(slot, 'ping', '--help');
+    expect(h.code).toBe(0);
+    expect(h.out).toMatch(/^orewar ping\n/);
+    expect(tools.names).toEqual([]);
+    expect(slot.calls).toBe(0);
+    slot.close();
+  });
+
+  it('does not count a call whose arguments do not fit, and says what the command takes', async () => {
+    const slot = door.slot();
+    const tools = fakeTools();
+    slot.open(tools, 1);
+    const bad = await sh(slot, 'ping', '--m', '3');
+    expect(bad.code).toBe(1);
+    expect(bad.out).toBe('not run (not counted): unknown argument "m". ping takes --n, --s');
+    expect(slot.calls).toBe(0);
+    expect(tools.names).toEqual([]);
+    expect((await sh(slot, 'ping', '--n', '3')).out).toMatch(/^did ping/); // the one command is still there
+    expect(slot.calls).toBe(1);
+    slot.close();
   });
 
   it('prints the example designs\' source, which the rules list without it, with no game to ask', async () => {

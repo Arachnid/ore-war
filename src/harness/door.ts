@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
-import { unknownTool, type ToolResult } from './tools';
+import { argProblem, unknownTool, type ToolResult } from './tools';
 import { Library } from './library';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
@@ -81,6 +81,11 @@ export class DoorSlot {
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
+    // Arguments that do not fit the command are refused before it is counted, saying what it takes: a wrong guess at
+    // an argument's name must not cost a command (Muse spent all 12 of its first wake-up's on them, 2026-12-15).
+    const def = this.defs().find((d) => d.name === name);
+    const bad = def && argProblem(def, input ?? {}, '--');
+    if (bad) return { status: 200, isError: true, text: `not run (not counted): ${bad}` + footerText(this.footer) };
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
@@ -98,8 +103,6 @@ export class DoorSlot {
       return r.isError && r.text.startsWith('unknown tool "') ? { isError: true, text: unknownTool(name, this.defs().map((d) => d.name)) } : r;
     }
     const a = (input ?? {}) as Record<string, unknown>;
-    const extra = Object.keys(a).filter((k) => k !== 'name' && k !== 'commit');
-    if (extra.length) return { isError: true, text: `not saved: save_design takes only name and commit here (got ${extra.join(', ')}); everything else comes from orewar.json at that commit` };
     if (typeof a.name !== 'string' || !a.name) return { isError: true, text: 'not saved: name the design' };
     if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not saved: commit must be a full commit id (40 hex digits); `orewar save_design --name <design>` fills it in' };
     let d;
@@ -114,8 +117,6 @@ export class DoorSlot {
   /** set_livery with the livery and base look in orewar.json at a commit. */
   private async livery(tools: Toolbox, repo: RepoReader, input: unknown): Promise<{ text: string; isError?: boolean; png?: Uint8Array }> {
     const a = (input ?? {}) as Record<string, unknown>;
-    const extra = Object.keys(a).filter((k) => k !== 'commit');
-    if (extra.length) return { isError: true, text: `not set: set_livery takes only commit here (got ${extra.join(', ')}); the colours and base look come from "livery" and "baseLook" in orewar.json at that commit` };
     if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not set: commit must be a full commit id (40 hex digits); `orewar set_livery` fills it in' };
     let l;
     try { l = await liveryFromRepo(repo(a.commit)); } catch (e) {
