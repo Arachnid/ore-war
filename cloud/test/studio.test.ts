@@ -163,7 +163,10 @@ describe('the studio', () => {
     expect([whole.status, whole.headers.get('content-type'), whole.headers.get('accept-ranges'), [...new Uint8Array(await whole.arrayBuffer())]]).toEqual([200, 'video/mp4', 'bytes', bytes]);
     const part = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video?download=1`, { headers: { range: 'bytes=10-19' } }));
     expect([part.status, part.headers.get('content-range'), part.headers.get('content-disposition'), [...new Uint8Array(await part.arrayBuffer())]])
-      .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-war-${id}.mp4"`, bytes.slice(10, 20)]);
+      .toEqual([206, 'bytes 10-19/1000', `attachment; filename="ore-wars-${id}.mp4"`, bytes.slice(10, 20)]);
+    // Link-preview fetchers may ask with HEAD first: the size and type, no body.
+    const head = await (await import('./helpers')).app.fetch(new Request(`https://ore.example/api/matches/${id}/video`, { method: 'HEAD' }));
+    expect([head.status, head.headers.get('content-type'), head.headers.get('content-length'), (await head.arrayBuffer()).byteLength]).toEqual([200, 'video/mp4', '1000', 0]);
   });
 
   it('says why a video failed, and the cut stands', async () => {

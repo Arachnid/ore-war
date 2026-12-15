@@ -262,7 +262,7 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   const object = await env.REPLAYS.get(row.video_key, m ? { range: request.headers } : {});
   if (!object) return fail(404, 'the video is gone');
   const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=3600' };
-  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.mp4"`;
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-wars-${id}.mp4"`;
   const r = (object as R2ObjectBody & { range?: { offset?: number; length?: number } }).range;
   if (m && r && r.offset !== undefined && r.length !== undefined) {
     headers['content-range'] = `bytes ${r.offset}-${r.offset + r.length - 1}/${object.size}`;
@@ -282,6 +282,13 @@ async function poster(request: Request, env: Env, id: string): Promise<Response>
   const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
   if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
+}
+
+/** The response as it is for GET; for HEAD its status and headers alone. */
+function headless(method: string, res: Response): Response {
+  if (method !== 'HEAD') return res;
+  void res.body?.cancel();
+  return new Response(null, { status: res.status, headers: res.headers });
 }
 
 /** The match's replay header, for the calls about its sides' repositories. */
@@ -615,8 +622,9 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
-  if (action === '/video' && method === 'GET') return video(request, env, id);
-  if (action === '/poster' && method === 'GET') return poster(request, env, id);
+  // Link-preview fetchers ask some files with HEAD first (size and type): the poster and the video answer it.
+  if (action === '/video' && (method === 'GET' || method === 'HEAD')) return headless(method, await video(request, env, id));
+  if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
   if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
