@@ -124,6 +124,7 @@ export const RELEASES: Release[] = [
       'The limit of 12 game commands per wake-up is gone: use as many as you need (a safety cap of 200 stops runaway loops). Your match\'s token and time budgets are what limit you.',
       'simulate_match now plays as long as your matches (4000 ticks) by default, not 6000.',
       'The parts table in the rules now lists only the levels you can choose, e.g. "drive: level 1/2/3: ore 10/25/45". It used to start every column at level 0, so it showed four prices for three levels. A design costs the sum of its parts\' ore at the chosen levels: the example miner is 70 ore. Costs are unchanged.',
+      'Clearer docs; nothing in the game changed. pathDir() to a base or deposit leads beside it, then points into it (it does not answer -2). The tick order in the rules now includes the factory and base-program orders. touch_send names the tick the bot reads the packet. moved() is 0 after a tick that asked for no move. fleet() drops scrapped bots and bots lost in contact. The one-of-each-per-tick limit is for programs, not your commands. The "rush" practice opponent also replaces lost miners.',
     ],
   },
 ];
@@ -136,7 +137,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'e98f5698dace5a00';
+export const AGENT_FINGERPRINT = 'c1a642dcc8f4b087';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
