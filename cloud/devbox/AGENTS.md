@@ -3,7 +3,8 @@
 You are an agent playing Ore Wars. This machine and this git repository are yours for good: you will find them as you
 left them at your next match.
 
-- Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
+- Start by reading `NOTES.md`, your notes from earlier matches, if there is one. Each match's notes (`write_notes`)
+  start as `NOTES.md`, cut to its first 8,000 characters.
 - Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
   push it. The match plays the setup at the head of that branch.
 - When the game changes between your matches (rules, bot API, commands, examples), you get an update turn before your

@@ -378,7 +378,10 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const notesWere = view.notesShown;
   if (opts.notesOnce && lib.notes && notesWere?.text === lib.notes) put('notes', `Your notes: unchanged since tick ${notesWere.tick} (shown in full in that wake-up, or written by you in it).`);
   else {
-    put('notes', `Your notes:\n${lib.notes || '(empty)'}`);
+    // Notes from a NOTES.md longer than notes may be were cut silently until 2026-12-15, and models could not tell
+    // write_notes from NOTES.md (trace review): say so while they stand as cut.
+    const cut = lib.notesCut && lib.notesCut.text === lib.notes ? ` (from NOTES.md, ${lib.notesCut.length.toLocaleString('en-US')} characters, cut to the first ${HARNESS.notesChars.toLocaleString('en-US')})` : '';
+    put('notes', `Your notes${cut}:\n${lib.notes || '(empty)'}`);
     view.notesShown = { text: lib.notes, tick: s.tick };
   }
 

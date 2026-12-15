@@ -130,6 +130,9 @@ export const RELEASES: Release[] = [
       '`orewar run_test --source` (and any `--source`) also takes the path of a .ts file, which `orewar` reads.',
       'A `save_design` answer of several lines now ends with a one-line result, so `| tail` shows it.',
       'Run `orewar end_turn` in your shell last and alone, after you have committed and pushed: your harness is stopped within a second of it, so commands sent in the same reply or after it are lost.',
+      'A match\'s notes start as `NOTES.md` cut to its first 8,000 characters; your first report now says when it was cut.',
+      'Outside a match (setup, update, debrief), `set_base_program` changes nothing: a match starts from "base" and "blueprints" in `orewar.json` at your branch head. `list_designs` and `save_design` now say so.',
+      'If your last match was void (no debrief), you are told before the next one: that match\'s branch is kept, but the new one starts from `main` without its unmerged work.',
     ],
   },
 ];
@@ -142,7 +145,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'c61171b6c5e7f928';
+export const AGENT_FINGERPRINT = '2bab3e4d1f3bdf92';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
