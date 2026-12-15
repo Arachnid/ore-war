@@ -59,7 +59,8 @@ export class DoorSlot {
   private onOver: (() => void) | null = null;
   /** Where its designs come from, for a faction that plays from its repository. */
   repo: RepoReader | null = null;
-  /** A line added to every answer while it is set: what a turn outside the match has left. */
+  /** A line added to every answer while it is set (unless it gives ''): what a turn outside the match has left, or a
+   *  match wake-up's warning that its token budget is low. */
   footer: (() => string) | null = null;
 
   open(tools: Toolbox, limit: number, onOver?: () => void): void {
@@ -83,7 +84,7 @@ export class DoorSlot {
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + (this.footer ? `\n\n${this.footer()}` : ''), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
+    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */
@@ -170,3 +171,6 @@ export class TurnDoor {
     };
   }
 }
+
+/** A footer's text as it ends an answer: nothing when there is none, or it has nothing to say this time. */
+const footerText = (footer: (() => string) | null): string => { const t = footer?.() ?? ''; return t ? `\n\n${t}` : ''; };

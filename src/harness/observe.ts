@@ -28,7 +28,12 @@ export interface Observation {
   tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[];
   /** Tokens the agent may still spend in this match, when it has a budget. */
   tokensLeft?: number;
+  /** The match's whole token budget, when it has one: what a harness measures its low-budget warnings against. */
+  tokenBudget?: number;
 }
+
+/** Shares of the match's token budget below which the agent is warned, once each, partway through a wake-up. */
+export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
 /** A side's running counts kept by the match (Match.combat, hurt, factory, radioHealth), copied. */
 export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; radio: RadioHealth }
@@ -150,6 +155,21 @@ export class FactionView {
 /** A token count, short: 950, 12k, 1.4M. */
 const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_000_000 ? `${Math.round(n / 1000)}k` : `${+(n / 1_000_000).toFixed(2)}M`);
 
+/** The report's budget line: what is left, what the last wake-up cost and how many more like it that is, and a
+ *  warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a wake-up cost:
+ *  most cost 4k to 25k, while a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget. */
+export function budgetText(b: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }): string {
+  const left = Math.max(0, b.total - b.used);
+  const out = [`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`];
+  if (b.last && b.last.tokens > 0) {
+    const more = Math.floor(left / b.last.tokens);
+    out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+  }
+  if (left < b.total * BUDGET_WARNINGS[0]) out.push(`RUNNING LOW: under ${Math.round((left < b.total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : BUDGET_WARNINGS[0]) * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
+  out.push('When it is spent your turn stops, even mid-work, you are woken no more, and your side plays on by its programs.');
+  return out.join(' ');
+}
+
 const table = (rows: (string | number)[][]): string => {
   const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => String(r[i]).length)));
   return rows.map((r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd()).join('\n');
@@ -160,8 +180,9 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   image: boolean; oneShot?: boolean;
   /** In a match: when it asked to be woken, and why it was woken now if early (the triggers that fired). */
   wake?: { plan: WakePlan; woken: string[] };
-  /** The match's token budget: how much the agent has spent of it so far. */
-  budget?: { used: number; total: number };
+  /** The match's token budget: how much the agent has spent of it so far, and what its last wake-up cost (left out
+   *  before the first, or when that one cost nothing). */
+  budget?: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } };
   /** How the report names the program of a unit, by design id (in a match: its version, and whether a newer one is
    *  saved). Left out, the design's name. */
   program?: (designId: number) => string;
@@ -185,7 +206,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   if (view.failed.length) put('failed', `YOUR LAST ${view.failed.length > 1 ? `${view.failed.length} WAKE-UPS` : 'WAKE-UP'} FAILED (at tick${view.failed.length > 1 ? 's' : ''} ${view.failed.join(', ')}): your model did not answer, so nothing was done then. This report covers everything since tick ${view.lastWake}.`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
-  if (opts.budget) put('budget', `Token budget: ${tokens(Math.max(0, opts.budget.total - opts.budget.used))} of ${tokens(opts.budget.total)} left for this match (prompt tokens not read from the cache, and output tokens). When it is spent you are woken no more, and your side plays on by its programs.`);
+  if (opts.budget) put('budget', budgetText(opts.budget));
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };

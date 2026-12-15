@@ -1088,3 +1088,15 @@ only those facts. Answers with tick talk, unit ids or impossible lengths of time
 checks) lose that field but keep the score. The pages use the commentary's tagline and story when there is one, else
 these: the match page's "How it happened" (signed with the model, no "Full analysis"), the matches list and the home
 results. A commentator still never sees any of it (the form guide test now plants a tagline and story too).
+
+## Wake-up reports show what the last wake-up cost; low-budget warnings inside a wake-up (2026-12-15)
+
+In the 16 overnight bracket matches every model was told "Xk of 1M left" at each wake-up and most quoted it, but
+five sides still ran out mid-match (Haiku, GLM twice, MiniMax M3.1 Flash twice, once at tick 1508 of 3338). Spend is
+lumpy: a median wake-up cost 4k to 25k, while wake-ups with 10 to 25 model calls over a 50k to 130k context cost
+100k to 300k each and were 45% to 86% of each model's spend. The prompt's advice to sleep longer is the weaker lever.
+Nick agreed to two changes. The budget line now gives the last wake-up's cost, its model calls and how many more like
+it are left, and says RUNNING LOW under 25% (`budgetText` in src/harness/observe.ts). During a wake-up, the first
+`orewar` answer after the budget falls under 25% and again under 10% ends with a warning (`OutsideAgent.wake` watches
+the harness's `onSpent` and sets the door's footer; a threshold already passed at the report is not repeated).
+Release 13 tells players.

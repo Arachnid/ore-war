@@ -6,7 +6,7 @@ import { STANDING_PERMISSION } from '../devbox/debrief';
 import type { Budgets } from '../config';
 import type { Agent, Toolbox, WakeRecord } from './agent';
 import type { DoorSlot } from './door';
-import type { Observation } from './observe';
+import { BUDGET_WARNINGS, type Observation } from './observe';
 import { budgetTokens, type Usage } from './spend';
 
 const addUsageTo = (a: Usage | undefined, b: Usage): Usage => (a ? { calls: a.calls + b.calls, input: a.input + b.input, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite, output: a.output + b.output } : { ...b });
@@ -71,6 +71,12 @@ export function rulesPreface(system: string, seen?: string): string {
   return `The match's rules are the ones you were given at your setup turn${lines.length ? ', except that these lines now replace or add to them' : ''}. The whole text is at \`orewar rules\`.${lines.length ? `\n\n${lines.join('\n')}` : ''}`;
 }
 
+/** The warning a match wake-up's `orewar` answer ends with when its token budget falls below `share`. */
+export function budgetWarning(left: number, total: number, share: number, spentThisWake: number): string {
+  const n = (v: number) => Math.round(v).toLocaleString('en-US');
+  return `[TOKEN BUDGET LOW: about ${n(left)} of ${n(total)} tokens left for this match (under ${Math.round(share * 100)}%); this wake-up has spent ${n(spentThisWake)} so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]`;
+}
+
 export class OutsideAgent implements Agent {
   readonly model: string;
   private woken = false;
@@ -93,9 +99,24 @@ export class OutsideAgent implements Agent {
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
     const prompt = !this.woken && this.o.system ? `${rulesPreface(this.o.system, this.o.rulesSeen)}\n\n${STANDING_PERMISSION}\n\n---\n\n${opening}${obs.text}` : `${!this.woken ? opening : ''}${obs.text}`;
     this.woken = true;
-    try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft); }
+    // Warned once at each share of the match's budget it falls below during this wake-up, at the end of its next
+    // `orewar` answer: so it can write its notes and leave its base program set before the budget cuts it off.
+    let spent = 0;
+    const warned = new Set<number>();
+    const left = () => Math.max(0, (obs.tokensLeft ?? 0) - spent);
+    if (obs.tokensLeft !== undefined && obs.tokenBudget) {
+      const total = obs.tokenBudget;
+      for (const share of BUDGET_WARNINGS) if (obs.tokensLeft < total * share) warned.add(share); // the report already said so
+      this.o.slot.footer = () => {
+        const crossed = BUDGET_WARNINGS.filter((share) => !warned.has(share) && left() < total * share);
+        if (!crossed.length) return '';
+        for (const share of crossed) warned.add(share);
+        return budgetWarning(left(), total, crossed[crossed.length - 1], spent);
+      };
+    }
+    try { r = await this.o.harness.turn(prompt, stop.signal, obs.tokensLeft, (n) => { spent = n; }); }
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
-    finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); }
+    finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); this.o.slot.footer = null; }
     const calls = this.o.slot.calls;
     // A harness stopped by the game has not failed: its turn was simply over. One stopped by the clock before its model
     // answered even once has: nothing of the side's own played that wake-up, so it counts toward voiding the match
