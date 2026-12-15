@@ -109,6 +109,15 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
   return { text: `${and(won)} beat ${and(rest)}`, winners: won };
 }
 
+/** Whether a match's game is over though the match is not yet on record as done: the agents' debriefs or the
+ *  commentary still to come. Its result (each side's place) and its replay are already had, so it is shown as
+ *  finished, played from its replay, not followed live. */
+export function wrappingUp(m: Pick<MatchInfo, 'status' | 'factions' | 'replayUrl' | 'void'>): boolean {
+  if (m.status !== 'running' && m.status !== 'commentary') return false;
+  const factions = Array.isArray(m.factions) ? m.factions : [];
+  return !!m.replayUrl && (!!m.void || (factions.length > 0 && factions.every((f) => typeof f.place === 'number')));
+}
+
 /** Whether a finished match has a commentary to watch: its cut (the shots) is saved. Only these are featured. */
 export function hasCommentary(m: Pick<MatchInfo, 'status' | 'commentary'>): boolean {
   return m.status === 'done' && !!m.commentary?.shotsUrl;

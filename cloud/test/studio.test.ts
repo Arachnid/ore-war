@@ -188,6 +188,18 @@ describe('the studio', () => {
     expect(await renderer(id).look()).toMatchObject({ halted: 1 });
   });
 
+  it('says so when the render service was restarted in the middle of a video', async () => {
+    const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = () => E.RENDERER.get(E.RENDERER.idFromName(slotRendererName(0)));
+    const id = 'studio0000000031', key = await matchWith(id, { ...FILE, shots: [FILE.shots[1]] });
+    await renderer().reset();
+    await studio(id).start(id, key);
+    await runDurableObjectAlarm(studio(id));
+    await deliver(id);
+    await renderer().restart();
+    await runDurableObjectAlarm(studio(id));
+    expect(await info(id)).toMatchObject({ commentary: { video: 'failed', videoError: 'the render service was restarted in the middle of the video (its Container was stopped or replaced)' } });
+  });
+
   it('makes a finished match\'s poster, keeps it and serves it, then stops the renderer; the admin can ask again', async () => {
     const studio = (id: string) => E.STUDIO.get(E.STUDIO.idFromName(id)), renderer = (id: string) => E.RENDERER.get(E.RENDERER.idFromName(rendererName(id)));
     const id = 'studio0000000007';

@@ -142,7 +142,7 @@ describe('home', () => {
     expect(await page.locator('#motd').isHidden()).toBe(true);
     expect(await page.locator('#onair').isHidden()).toBe(true);
     expect(await page.locator('#results .badge').count()).toBe(0);
-    expect(api.requests).toContain('GET /api/matches?scripted=no&commentary=yes&limit=5');
+    expect(api.requests).toContain('GET /api/matches?scripted=no&void=no&commentary=yes&limit=5');
     // An older match with a commentary is featured over newer ones without; a scheduled match with one is next.
     api.matches[1].commentary = withCut(fakeId(106));
     api.fixtures.push(fixture(961, soon + 60_000, 'anthropic/claude-opus-5.5'));
@@ -690,6 +690,30 @@ describe('a match report', () => {
     expect(await page.locator('#sides .place').count()).toBe(0); // no "–" for a place not yet decided
     expect(await page.locator('#watchbox').isVisible()).toBe(true); // followed live in the small viewer
     expect(await page.locator('#viewer-frame').getAttribute('src')).toBe(`/m/${fakeId(108)}?frame=small`);
+  });
+
+  it('shows a match whose game is over as finished while its commentary is written: played from the start, not live', async () => {
+    const id = fakeId(108);
+    api.replay = replay;
+    Object.assign(api.running[0], { status: 'commentary', ticks: 4000, replayUrl: `/api/matches/${id}/replay`, commentary: { state: 'running', model: 'claude-opus-5-5', usd: 0.1, error: null, notesUrl: null, shotsUrl: null } });
+    api.running[0].factions[0].place = 0; api.running[0].factions[1].place = 1;
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#sides li');
+    expect(await page.locator('#headline').innerText()).toBe('red beat blue');
+    expect(await page.locator('#kicker').innerText()).toMatch(/over; commentary being written · /i);
+    expect(await page.locator('#sides .place').count()).toBe(2); // places, not a live score
+    // The box score is read from the saved replay, as for any finished match.
+    await page.waitForSelector('#box-rows tr', SLOW);
+    // The small viewer plays the replay from its start, not the live feed at its end.
+    const frame = page.frame({ url: /frame=small/ })!;
+    await frame.waitForFunction(() => (window as any).__arena?.frame, undefined, { timeout: 60_000 });
+    expect(await frame.evaluate(() => (window as any).__arena.live)).toBeNull();
+    expect(await page.locator('#view-note').innerText()).toBe('');
+    // In the gallery's running list it is a result too, with no "Watch live".
+    await page.goto(`${api.url}/matches`);
+    await page.waitForSelector('#running li');
+    expect(await page.locator('#running li .status').innerText()).toMatch(/over; commentary being written/i);
+    expect(await page.locator('#running li .button').innerText()).toBe('Full match');
   });
 
   it('shows a live match as it stands: the score in the side boxes, the clock, and the agents so far', async () => {

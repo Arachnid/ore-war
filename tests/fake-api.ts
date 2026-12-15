@@ -217,7 +217,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
       // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
-      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      // `void=no` leaves out void matches, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', noVoid = url.searchParams.get('void') === 'no';
+      const kept = (m: MatchInfo) => (!modelsOnly || m.factions.every((f) => f.adapter !== 'scripted')) && !(noVoid && m.void);
       // `commentary=yes` keeps only the finished matches whose commentary left a cut; `limit` sets the page's size.
       const cutOnly = url.searchParams.get('commentary') === 'yes', size = Number(url.searchParams.get('limit')) || api.pageSize;
       // `min` keeps the matches scored at least that; `sort=interest` puts the richest first (unscored last), as the Worker does.

@@ -351,7 +351,11 @@ export class Studio extends DurableObject<Env> {
     if (h.state === 'rendering' && Date.now() < p.renderBy!) { await this.ctx.storage.setAlarm(Date.now() + RENDER_POLL_MS); return; }
     if (h.state !== 'done') {
       await this.stopRender();
-      return this.videoRow('failed', (h.state === 'rendering' ? 'the video took too long' : `the video failed: ${h.error ?? 'no reason given'}`).slice(0, 300));
+      // A service that answers idle was started afresh: its Container was stopped or replaced in the middle of the job.
+      const why = h.state === 'rendering' ? 'the video took too long'
+        : h.state === 'idle' ? 'the render service was restarted in the middle of the video (its Container was stopped or replaced)'
+          : `the video failed: ${h.error ?? 'no reason given'}`;
+      return this.videoRow('failed', why.slice(0, 300));
     }
     try {
       const res = await r.fetch(new Request('http://render/video'));
