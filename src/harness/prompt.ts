@@ -25,12 +25,16 @@ export interface PromptOptions {
 }
 
 // The levels a new design may have. The antenna's levels above `top`, and its ranges, are only for older replays.
-const partsTable = (): string => PART_NAMES.map((n) => {
+// Each column lists only the levels a design can choose, under a header naming them: the table used to print every
+// column from level 0 under "levels 1..3", so "drive: ore cost 0/10/25/45" read as level 1 costing nothing, and
+// models priced the miner at 40 or 60 ore (it costs 70; trace review, 2026-12-15).
+export const partsTable = (): string => PART_NAMES.map((n) => {
   const p = PARTS[n] as Record<string, unknown>;
-  const top = typeof p.top === 'number' ? p.top : (p.cost as number[]).length - 1;
-  const cut = (v: number[]) => v.slice(0, top + 1).join('/');
-  const cols = Object.entries(p).filter(([k, v]) => k !== 'min' && k !== 'top' && k !== 'cost' && !(n === 'antenna' && k === 'range') && (k !== 'crystal' || (v as number[]).slice(0, top + 1).some((c) => c > 0))).map(([k, v]) => `${k} ${cut(v as number[])}`);
-  return `- ${n}: levels ${p.min}..${top}; ore cost ${cut(p.cost as number[])}${cols.length ? '; ' + cols.join('; ') : ''}${n === 'antenna' ? ' (1: radio and the link, across the whole map)' : ''}`;
+  const min = p.min as number, top = typeof p.top === 'number' ? p.top : (p.cost as number[]).length - 1;
+  const cut = (v: number[]) => v.slice(min, top + 1).join('/');
+  const cols = Object.entries(p).filter(([k, v]) => k !== 'min' && k !== 'top' && k !== 'cost' && !(n === 'antenna' && k === 'range') && (k !== 'crystal' || (v as number[]).slice(min, top + 1).some((c) => c > 0))).map(([k, v]) => `${k} ${cut(v as number[])}`);
+  const none = min > 0 ? '' : n === 'armour' ? ` (level 0: no plating, but ${PARTS.armour.hp[0]} hit points)` : ' (level 0: none)';
+  return `- ${n}: level ${Array.from({ length: top - min + 1 }, (_, i) => min + i).join('/')}${none}: ore ${cut(p.cost as number[])}${cols.length ? '; ' + cols.join('; ') : ''}${n === 'antenna' ? ' (1: radio and the link, across the whole map)' : ''}`;
 }).join('\n');
 
 const exampleTest = (design: string) => `export function run(): void {
@@ -177,7 +181,7 @@ ${oneShot
 
 A design is a parts list plus a program. Parts, by level:
 ${partsTable()}
-armour level 0 still has ${PARTS.armour.hp[0]} hit points. moveEvery is ticks per step. A plant's watts and a battery's capacity (in watt-ticks) are explained under Energy; weapon energy is watt-ticks per shot. crystal is what a level takes from your crystal store, on top of its ore.
+A design's ore cost is the sum of its parts' ore at the levels chosen. moveEvery is ticks per step. A plant's watts and a battery's capacity (in watt-ticks) are explained under Energy; weapon energy is watt-ticks per shot. crystal is what a level takes from your crystal store, on top of its ore.
 
 - The factory builds one bot at a time, ${R.buildRate} ore of cost per tick, taking the design's ore and crystal when the build starts, and waiting while the store is short of either. A new bot appears next to the base, with its battery full: ${R.spawn === 'safe' ? 'on the free cell farthest from the enemy bots your base can see, or, when it sees none, on the side facing away from the middle of the map' : 'on the side facing the middle of the map when that cell is free'}. The factory waits, with the bot finished inside, while all 8 cells around the base are taken: keep your own bots from parking there.
 - Energy. Every bot has a power plant and a battery, and nothing else powers it: there is no fuel, and energy cannot be mined, carried or handed over. The plant makes a fixed number of watts (W) every tick, by its level, into the battery; the battery holds a number of watt-ticks (Wt), by its level, and no more (charge() reads it). One watt for one tick is one watt-tick. What each thing takes from the battery: a step moved ${R.moveEnergy} Wt, so a drive moving at its full speed draws ${W.drive.slice(1).join('/')} W by level; thinking 1 Wt per ${R.stepsPerWt} program steps, so a cpu using every step draws ${W.cpu.slice(1).join('/')} W by level, and a program that ends its tick early draws less; a shot ${W.weapon.slice(1).join('/')} Wt by weapon level; a transmission ${R.txFlat} Wt; flashing ${R.flashPower} W. Sitting still, seeing, listening, mining and being linked take nothing.
