@@ -71,8 +71,8 @@ export interface MatchSetup {
   clock?: () => number;
   /** Pause for outages: a wake-up lost to what looks like an outage of the model's provider (WakeRecord.outage) is not
    *  counted as failed. The game holds at that tick, and after a wait (`backoffMs`, one per try, the last repeated)
-   *  the side is woken again with the same report, until it answers or it has been held up `ms` in all over the
-   *  match. Then the match ends there, `stopped` 'provider-outage': void, before more is spent on it. Left out, or
+   *  the side is woken again with the same report, until it answers or the game has been held `ms` in all over
+   *  the match (all sides together). Then the match ends there, `stopped` 'provider-outage': void, before more is spent on it. Left out, or
    *  `ms` 0: a lost wake-up is counted as failed at once, as before. */
   pause?: OutagePause;
 }
@@ -213,7 +213,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           pausedMs[fi] += now() - triedAt;
           const wait = pause.backoffMs[Math.min(k, pause.backoffMs.length - 1)] ?? 0;
           const why = setup.shouldStop?.();
-          if (why || pausedMs[fi] + wait >= pause.ms) { if (why) stopped ||= why; else if (outage === undefined) outage = fi; break; }
+          if (why || pausedMs.reduce((a, b) => a + b, 0) + wait >= pause.ms) { if (why) stopped ||= why; else if (outage === undefined) outage = fi; break; }
           side.view.undeliver();
           held = record.skipped; steps = []; tell('working');
           const slept = now();

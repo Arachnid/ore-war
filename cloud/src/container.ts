@@ -22,8 +22,9 @@ export class RunnerContainer extends Container<Env> implements RunnerTarget {
     // The room destroys the Container when the match is over. `sleepAfter` and the deadline set at boot are the
     // backstops if it never does. `sleepAfter` alone is not enough: a request in flight that never ends holds it off.
     const limits = limitsOf(env);
-    // The room's deadline can be later by a dev-box match's allowance for its setup or update turn and debriefs.
-    const lifeS = Math.ceil((limits.wallClockMs + limits.stopGraceMs + Math.max(HARNESS.devbox.setupMs, HARNESS.devbox.updateMs) + HARNESS.devbox.debriefMs) / 1000) + 600;
+    // The room's deadline can be later by a dev-box match's allowance for its setup or update turn and debriefs, and
+    // for pauses while a model's provider is down.
+    const lifeS = Math.ceil((limits.wallClockMs + limits.stopGraceMs + Math.max(HARNESS.devbox.setupMs, HARNESS.devbox.updateMs) + HARNESS.devbox.debriefMs + HARNESS.devbox.outage.ms) / 1000) + 600;
     super(ctx, env, { sleepAfter: lifeS });
     this.lifeS = lifeS;
   }

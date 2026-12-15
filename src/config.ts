@@ -284,13 +284,14 @@ export const HARNESS = {
   // about 45% of its calls in match tp670z6jttybpggo; at 0.75 s it gets one at most.
   // outage: a wake-up lost before the model answered at all, to anything but a request it would refuse again (no reply
   // in turnMs, a 5xx or 429, a dropped connection), holds the game instead of counting as failed, and the side is
-  // woken again after 30 s, 1 min, then every 2 min, for up to 45 minutes in all per side and match; past that the
-  // match ends there as void, before more is spent on it (src/harness/match.ts pause). Nick asked, 2026-12-15, after
-  // the GLM v MiMo semi-final kwz4c14q7c704b3g was voided: MiMo's provider hung 10 minutes and answered 503 from
-  // 13:28 to 14:04 (one call got through at 13:45), then 429, and 10 of its 18 wake-ups were lost. 45 minutes covers
-  // that outage and keeps a long match inside its 3-hour wall clock; the waits are my choice.
+  // woken again with the same report after 30 s, then waits doubling to 15 minutes, for up to 6 hours in all per match
+  // (all sides together); past that the match ends there as void (src/harness/match.ts pause). The room's deadline,
+  // the runner's life and a running match's hold on its boxes grow by `ms`; a fixture's booking span does not.
+  // Nick, 2026-12-15, after the GLM v MiMo semi-final kwz4c14q7c704b3g was voided (MiMo's provider hung 10 minutes and
+  // answered 503 from 13:28 to 14:04, then 429; 10 of its 18 wake-ups lost): "up to 6 hours, with exponential
+  // backoff. We're throwing away a lot of work when we void a match." The 15-minute cap on a wait is my choice.
   devbox: { turnMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000,
-    outage: { ms: 45 * 60_000, backoffMs: [30_000, 60_000, 120_000] } },
+    outage: { ms: 6 * 3600_000, backoffMs: [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] } },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

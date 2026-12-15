@@ -1,6 +1,7 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
+import { HARNESS } from '../../src/config';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
@@ -84,7 +85,7 @@ const room = (env: Env, id: string) => env.ROOM.get(env.ROOM.idFromName(id));
 const rowOf = (env: Env, id: string): Promise<Row | null> => env.DB.prepare('SELECT * FROM matches WHERE id = ?').bind(id).first<Row>();
 
 /** A row is live for as long as its room could still be running it; older "running" rows are leftovers and hold no slot. */
-const liveSince = (limits: Limits, now: number): number => now - limits.wallClockMs - limits.stopGraceMs - 300_000;
+const liveSince = (limits: Limits, now: number): number => now - limits.wallClockMs - limits.stopGraceMs - HARNESS.devbox.outage.ms - 300_000;
 
 /** `POST /api/matches` (anyone: scripted factions only) and `POST /api/admin/matches` (the admin: any factions and a
  *  commentary). Every model call spends the account's AI credits, so only the admin, signed in through Cloudflare

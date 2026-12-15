@@ -146,7 +146,7 @@ describe('the clock and eviction', () => {
   it('gives a match with dev boxes time for a setup turn and the debriefs on top of the limit', async () => {
     const meta = async (id: string) => runInDurableObject(roomOf(id), (room) => { const m = (room as unknown as { meta: { created: number; deadline: number } }).meta; return m.deadline - m.created; });
     const boxed = await create(), plain = await create({ factions: [{ name: 'Red', adapter: 'scripted' }, { name: 'Blue', adapter: 'scripted' }] });
-    expect((await meta(boxed.id)) - (await meta(plain.id))).toBe(HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs);
+    expect((await meta(boxed.id)) - (await meta(plain.id))).toBe(HARNESS.devbox.setupMs + HARNESS.devbox.debriefMs + HARNESS.devbox.outage.ms);
     expect(devBoxAllowanceMs({ factions: [{ name: 'a', adapter: 'scripted' }] })).toBe(0);
   });
 

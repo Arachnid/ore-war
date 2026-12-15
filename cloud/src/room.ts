@@ -114,6 +114,12 @@ export const beforeMatchMs = (): number => Math.max(HARNESS.devbox.setupMs, HARN
 export function devBoxAllowanceMs(request: Pick<MatchRequest, 'factions'>): number {
   return request.factions.some((f) => f.adapter === 'devbox') ? beforeMatchMs() + HARNESS.devbox.debriefMs : 0;
 }
+/** How long a match with dev boxes may be held for outages of its models' providers (HARNESS.devbox.outage), on top of
+ *  its deadline. Not in a fixture's booking span (busy.ts), which would keep a model from any other fixture for hours:
+ *  only a match that is really paused holds its boxes that long. */
+export function outageAllowanceMs(request: Pick<MatchRequest, 'factions'>): number {
+  return request.factions.some((f) => f.adapter === 'devbox') ? HARNESS.devbox.outage.ms : 0;
+}
 
 export class MatchRoom extends DurableObject<Env> {
   private meta: Meta | undefined;
@@ -159,7 +165,7 @@ export class MatchRoom extends DurableObject<Env> {
     const players = request.factions.filter((f) => f.adapter === 'devbox').map((f) => repoName(f.model ?? ''));
     if (new Set(players).size < players.length) return { ok: false, status: 400, error: 'a dev-box player can play only one faction in a match' };
     this.meta = {
-      id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs + devBoxAllowanceMs(request),
+      id: init.id, created: init.created, deadline: init.created + this.limits.wallClockMs + devBoxAllowanceMs(request) + outageAllowanceMs(request),
       map: request.map, seed: request.seed, tickCap: request.rules?.tickCap ?? null, public: init.public,
       factions: request.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null })),
       state: 'starting', phase: 'starting', tick: 0, spend: null, spendUsd: null,
