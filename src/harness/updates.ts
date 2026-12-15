@@ -12,7 +12,7 @@ export const UPDATES_KEY =
   'After the first update, a part that reads the same as in the update before is left out, deposits are listed only when their amount as last seen changes, and map rows only when more of them is known.';
 
 /** What to write when a part that was there is there no longer. */
-const GONE: Partial<Record<ReportPart['key'], string>> = { lost: 'Out of contact: none', wrecks: 'Wrecks in sight now: none' };
+const GONE: Partial<Record<ReportPart['key'], string>> = { lost: 'Out of contact: none', wrecks: 'Wrecks known: none' };
 
 /** One faction's updates at one interval. Several can share a view: each keeps its own "since the last update". */
 export class UpdateLog {

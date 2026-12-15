@@ -369,7 +369,7 @@ describe('observation', () => {
     expect(o.data.own).toEqual([expect.objectContaining({ id: scout.id, linked: true, x: 7, y: 2 })]);
     expect(o.data.enemies.map((e) => e.id)).toEqual([seen.id]);
     expect(o.text).not.toMatch(new RegExp(`^${hidden.id} `, 'm'));
-    expect(o.text).toMatch(/10 +2 +ore +50 +now/);
+    expect(o.text).toMatch(/10 +2 +ore +50 +\d+ +now/);
   });
 
   it('shows an own unit with no radio link where it is, while the base can see it', async () => {
@@ -460,7 +460,7 @@ describe('observation', () => {
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
     // Its battery is shown as a percentage, as seenCharge gives it to programs.
     expect(o.data.enemies.find((u) => u.id === mine.id)!.charge).toBe(m.chargePct(m.unit(mine.id)!));
-    expect(o.text).toMatch(/in sight now \(charge %/);
+    expect(o.text).toMatch(/in sight now \(charge_pct/);
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
     // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
     // tick it is linked to its new base, wherever it is, and in that faction's report.
@@ -508,7 +508,7 @@ describe('observation', () => {
     step(1);
     m.state.deposits[0].amount = 20;                       // mined by someone else, unseen
     step(5);
-    expect(see().text).toMatch(/10 +2 +ore +50 +tick 3\b/);
+    expect(see().text).toMatch(/10 +2 +ore +50 +\d+ +tick 3\b/);
   });
 
   it('shows notes, messages, the queue and the radio count', async () => {

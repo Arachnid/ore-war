@@ -4,8 +4,8 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { Combat, EnemyRow, FactionEvent, FactoryTicks, Hurt, OreFlow, OwnRow, RadioHealth, Remembered } from '../sim/types';
-import { KIND, visibleFrom, type Seen } from '../sim/vision';
+import type { Combat, EnemyRow, FactionEvent, FactoryTicks, Hurt, OreFlow, OwnRow, RadioHealth, Remembered, RememberedWreck } from '../sim/types';
+import { KIND, nearestFirst, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
 
@@ -63,6 +63,10 @@ export class FactionView {
   readonly designOf = new Map<number, string>();
   /** Other factions' units, where and when last seen (those in sight now included). */
   readonly enemies = new Map<number, EnemyRow>();
+  /** Wrecks, where and when last seen (those in sight now included). */
+  readonly wrecks = new Map<number, RememberedWreck>();
+  /** Deposits the side has seen mined out, and the tick it saw it, so that the report can say why none are left. */
+  readonly minedOut = new Map<number, { x: number; y: number; tick: number }>();
   inbox: { from: number; text: string; tick: number }[] = [];
   lastWake = 0;
   /** How many cells of the map were known at the last report. */
@@ -95,7 +99,9 @@ export class FactionView {
    *  this takes a copy, so that a view is still what was known at the tick it was last brought up to. */
   track(m: Match): void {
     const mem = m.recall(this.faction);
-    this.own.clear(); this.deposits.clear(); this.enemies.clear();
+    for (const [key, d] of this.deposits) if (!mem.deposits.has(key)) this.minedOut.set(key, { x: d.x, y: d.y, tick: m.state.tick });
+    this.own.clear(); this.deposits.clear(); this.enemies.clear(); this.wrecks.clear();
+    for (const [id, w] of mem.wrecks) this.wrecks.set(id, { ...w });
     for (const [id, row] of mem.own) { this.own.set(id, { ...row }); this.designOf.set(id, row.design); }
     for (const [id, row] of mem.enemies) this.enemies.set(id, { ...row });
     for (const [key, d] of mem.deposits) this.deposits.set(key, { ...d });
@@ -207,9 +213,12 @@ export function budgetText(b?: TokenBudget, c?: ClockBudget): string {
   return out.join(' ');
 }
 
+/** A table with aligned columns. An empty cell is shown as '-', so that splitting a row on spaces keeps its columns
+ *  (review of 2026-12-15: blank cells shifted the columns agents read). */
 const table = (rows: (string | number)[][]): string => {
-  const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => String(r[i]).length)));
-  return rows.map((r) => r.map((c, i) => String(c).padEnd(w[i])).join('  ').trimEnd()).join('\n');
+  const cell = (c: string | number) => (c === '' ? '-' : String(c));
+  const w = rows[0].map((_c, i) => Math.max(...rows.map((r) => cell(r[i]).length)));
+  return rows.map((r) => r.map((c, i) => cell(c).padEnd(w[i])).join('  ').trimEnd()).join('\n');
 };
 
 /** Build the wake-up report for one faction. Consumes its inbox and advances its "since last wake-up" mark. */
@@ -258,34 +267,31 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
       : 'Factory queue: empty');
   }
 
-  const linked: (string | number)[][] = [['id', 'design', 'program', 'x', 'y', 'here since', 'hp', 'charge Wt', 'ore', 'cargo crystal', 'at base']];
-  const lostContact: (string | number)[][] = [['id', 'design', 'last x', 'last y', 'last contact']];
+  // Headers are single words, so that a row split on spaces lines up with them.
+  const linked: (string | number)[][] = [['id', 'design', 'program', 'x', 'y', 'still_since', 'hp', 'charge_Wt', 'cargo_ore', 'cargo_crystal', 'docked']];
+  const lostContact: (string | number)[][] = [['id', 'design', 'last_x', 'last_y', 'last_contact']];
   for (const row of [...view.own.values()].sort((a, b) => a.id - b.id)) {
     const u = row.linked ? m.unit(row.id) : undefined;
     data.own.push({ ...row });
     if (u && base) {
-      const at = view.here.get(u.id), still = at && at.x === u.x && at.y === u.y && s.tick - at.since >= HARNESS.stillInReport ? `tick ${at.since}` : '';
-      linked.push([u.id, row.design, program(u.programDesign), u.x, u.y, still, u.hp, m.chargeOf(u), u.ore, u.cargoCrystal, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
+      const at = view.here.get(u.id), still = at && at.x === u.x && at.y === u.y && s.tick - at.since >= HARNESS.stillInReport ? at.since : '';
+      linked.push([u.id, row.design, program(u.programDesign), u.x, u.y, still, u.hp, m.chargeOf(u), u.ore, u.cargoCrystal, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : 'no']);
     }
     else lostContact.push([row.id, row.design, row.x, row.y, row.tick === s.tick ? 'in sight now' : `tick ${row.tick}`]);
   }
-  put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}). design: what it was built as; program: what it runs now; here since: the tick since which it has not moved, when that is ${HARNESS.stillInReport} ticks or more:\n${table(linked)}` : 'Your linked units: none');
+  put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}). design: what it was built as; program: what it runs now; still_since: the tick since which it has not moved, when that is ${HARNESS.stillInReport} ticks or more; docked: beside your base; '-': none:\n${table(linked)}` : 'Your linked units: none');
   if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
-  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp', 'charge %']];
-  const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y', 'ore if delivered', 'crystal']];
+  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp', 'charge_pct']];
   for (const v of seen.sort((a, b) => a.id - b.id)) {
     if ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction !== fi) {
       const kind = v.kind === KIND.BASE ? 'base' : 'bot';
       const bot = v.kind === KIND.BOT ? m.unit(v.id) : undefined, charge = bot ? m.chargePct(bot) : undefined;
       foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp, charge ?? '']);
       data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp, ...(charge === undefined ? {} : { charge }) });
-    } else if (v.kind === KIND.WRECK) {
-      const w = s.wrecks.find((x) => x.id === v.id);
-      wrecks.push([v.id, name(v.faction), v.x, v.y, w ? m.wreckValue(w) : '?', w?.cargoCrystal ?? '?']);
     }
   }
-  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge %: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
+  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge_pct: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
   // Out of sight now: bases first, then the most recently seen.
   const gone = lastSeen(view, s.tick);
   if (gone.length) {
@@ -294,12 +300,21 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     put('lastseen', `Other factions' units last seen, out of sight now (${gone.length}${shown.length < gone.length ? `, ${shown.length} shown: bases, then the latest seen` : ''}). A bot may have moved on or been destroyed since; it is dropped when your side sees its wreck, and a base when its site is seen empty:\n` +
       table([['id', 'faction', 'kind', 'x', 'y', 'hp', 'seen'], ...shown.map((e) => [e.id, name(e.faction), e.kind, e.x, e.y, e.hp, `tick ${e.tick}`])]));
   }
-  if (wrecks.length > 1) put('wrecks', `Wrecks in sight now (a wreck delivered to your base gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo):\n${table(wrecks)}`);
+  // Wrecks as last seen, like other factions' units: the latest seen first. Review of 2026-12-15: a wreck dropped out
+  // of the report as soon as it was out of sight.
+  const wrecks = [...view.wrecks.values()].sort((a, b) => b.tick - a.tick || a.id - b.id), wrecksShown = wrecks.slice(0, HARNESS.lastSeenInReport);
+  if (wrecks.length) put('wrecks', `Wrecks known (${wrecks.length}${wrecksShown.length < wrecks.length ? `, the ${wrecksShown.length} latest seen shown` : ''}; ore_if_delivered: ${m.rules.scrapPct}% of its build cost plus its cargo, as last seen; one out of sight may have been towed away since, and is dropped when its cell is seen empty):\n` +
+    table([['id', 'built_by', 'x', 'y', 'ore_if_delivered', 'crystal', 'seen'], ...wrecksShown.map((w) => [w.id, name(w.faction), w.x, w.y, w.ore, w.crystal, w.tick === s.tick ? 'now' : `tick ${w.tick}`])]));
 
-  const deps = [...view.deposits.values()].sort((a, b) => a.y - b.y || a.x - b.x);
+  // Nearest to the base first, the order the base program's deposits() gives (review of 2026-12-15: sorted by y and
+  // x, the report did not match the API's "as your agent's report has them").
+  const near = base ? nearestFirst(base.x, base.y, m.map) : undefined, d2 = (d: { x: number; y: number }) => (base ? (d.x - base.x) ** 2 + (d.y - base.y) ** 2 : 0);
+  const deps = [...view.deposits.values()].map((d) => ({ d, seen: { kind: d.kind === 'ore' ? KIND.ORE : KIND.CRYSTAL, id: 0, faction: -1, x: d.x, y: d.y, hp: d.amount, d2: d2(d) } }))
+    .sort((a, b) => (near ? near(a.seen, b.seen) : a.d.y - b.d.y || a.d.x - b.d.x)).map((x) => x.d);
+  const mined = [...view.minedOut.values()].sort((a, b) => a.tick - b.tick);
   put('deposits', deps.length
-    ? 'Deposits known (amount as last seen):\n' + table([['x', 'y', 'kind', 'amount', 'seen'], ...deps.map((d) => [d.x, d.y, d.kind, d.amount, d.tick === s.tick ? 'now' : `tick ${d.tick}`])])
-    : 'Deposits known: none yet');
+    ? 'Deposits known (amount as last seen; dist: straight-line distance from your base; nearest first):\n' + table([['x', 'y', 'kind', 'amount', 'dist', 'seen'], ...deps.map((d) => [d.x, d.y, d.kind, d.amount, Math.round(Math.sqrt(d2(d))), d.tick === s.tick ? 'now' : `tick ${d.tick}`])])
+    : mined.length ? `Deposits known: none left (mined out: ${mined.slice(-8).map((d) => `(${d.x},${d.y}) at tick ${d.tick}`).join(', ')}${mined.length > 8 ? `, and ${mined.length - 8} earlier` : ''})` : 'Deposits known: none yet');
 
   const box = knownBox(m, fi);
   if (box) {
@@ -337,7 +352,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     .sort((x, y) => y[1].damage - x[1].damage || x[0] - y[0]);
   if (hurt.length) {
     const rows = hurt.slice(0, HARNESS.hurtInReport).map(([id, h]) => [id, name(h.faction), h.hits, h.damage, h.perHit, h.kills, opts.studied?.(h.partsDesign) ?? '']);
-    put('hurt', `Shots that hit your base or your linked bots since the last wake-up, by the unit that fired (per hit: its last hit; destroyed: your bots that died on a tick it hit them; built as: only for a design you have studied in a wreck)${hurt.length > rows.length ? `; the ${rows.length} that did most damage of ${hurt.length}` : ''}:\n${table([['shooter', 'faction', 'hits', 'damage', 'per hit', 'destroyed', 'built as'], ...rows])}`);
+    put('hurt', `Shots that hit your base or your linked bots since the last wake-up, by the unit that fired (per_hit: its last hit; destroyed: your bots that died on a tick it hit them; built_as: only for a design you have studied in a wreck)${hurt.length > rows.length ? `; the ${rows.length} that did most damage of ${hurt.length}` : ''}:\n${table([['shooter', 'faction', 'hits', 'damage', 'per_hit', 'destroyed', 'built_as'], ...rows])}`);
   }
   const ft = minus(counts.factory, was.factory);
   if (base && m.factory[fi]) {
@@ -360,7 +375,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     .sort((x, y) => (x[0] < y[0] ? -1 : 1));
   if (fights.length) {
     const why = (c: { range: number; sight: number; charge: number; gone: number }) => [[c.range, 'out of range'], [c.sight, 'no clear line'], [c.charge, 'too little charge'], [c.gone, 'target gone']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ') || '';
-    put('combat', `Shots at units by your linked bots since the last wake-up (a shot that does not land does no damage and costs no energy):\n${table([['design', 'ordered', 'landed', 'damage', 'did not land'], ...fights.map(([d, c]) => [d, c.ordered, c.landed, c.damage, why(c)])])}`);
+    put('combat', `Shots at units by your linked bots since the last wake-up (a shot that does not land does no damage and costs no energy):\n${table([['design', 'ordered', 'landed', 'damage', 'not_landed_why'], ...fights.map(([d, c]) => [d, c.ordered, c.landed, c.damage, why(c)])])}`);
   }
 
   const heard = f.heard.filter((h) => h.tick >= view.lastWake);

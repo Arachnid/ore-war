@@ -81,7 +81,8 @@ export class WakeSchedule {
     if (tick >= this.nextAt) return [];
     const out = this.calls.map((c) => `your base program called wake(${c.code}) at tick ${c.tick}`);
     if (this.called > this.calls.length) out.push(`and ${this.called - this.calls.length} more wake() calls, the last at tick ${this.lastCall}`);
-    if (this.hit !== null) out.push(`your base took damage at tick ${this.hit}`);
+    // Review of 2026-12-15: "took damage at tick 560" read at a later wake-up as a hit just now.
+    if (this.hit !== null) out.push(`your base took damage at tick ${this.hit}, the first hit since your last wake-up (a hit wakes you no sooner than ${HARNESS.wake.baseHitGap} ticks after your last wake-up)`);
     return out;
   }
 

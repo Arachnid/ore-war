@@ -138,11 +138,11 @@ describe('a base hit always wakes', () => {
     expect(s.due(W.minGap)).toBe(false);
     expect(s.due(W.baseHitGap - 1)).toBe(false);
     expect(s.due(W.baseHitGap)).toBe(true);
-    expect(s.reasons(W.baseHitGap)).toEqual(['your base took damage at tick 1']);
+    expect(s.reasons(W.baseHitGap)).toEqual([`your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
     m.state.factions[0].events.push({ tick: 3, type: 'wake', amount: 1 });
     s.afterTick(m);
     expect(s.due(W.minGap)).toBe(true);
-    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3', 'your base took damage at tick 1']);
+    expect(s.reasons(W.minGap)).toEqual(['your base program called wake(1) at tick 3', `your base took damage at tick 1, the first hit since your last wake-up (a hit wakes you no sooner than ${W.baseHitGap} ticks after your last wake-up)`]);
   });
 });
 

@@ -97,7 +97,7 @@ export const BOT_API: ApiFn[] = [
   f('fleetCharge(i: i32): i32', 'Base only. Watt-ticks in the battery of bot i, or -1 if it is out of contact.'),
   f('fleetOre(i: i32): i32', 'Base only. Ore in the cargo of bot i, or -1 if it is out of contact.'),
   f('fleetCargoCrystal(i: i32): i32', 'Base only. Crystal in the cargo of bot i, or -1 if it is out of contact.'),
-  f('deposits(): i32', 'Base only. List the deposits your faction knows of, as your agent\'s report has them: each as last seen by the base or a bot in contact, nearest to the base first. One seen to be mined out is dropped. Returns how many; read them with the deposit* calls until you call deposits() again.'),
+  f('deposits(): i32', 'Base only. List the deposits your faction knows of, in the order of your agent\'s report: each as last seen by the base or a bot in contact, nearest to the base first by straight-line distance. One seen to be mined out is dropped. Returns how many; read them with the deposit* calls until you call deposits() again.'),
   f('depositKind(i: i32): i32', 'Base only. ORE or CRYSTAL.'),
   f('depositX(i: i32): i32', 'Base only. x of deposit i.'),
   f('depositY(i: i32): i32', 'Base only. y of deposit i.'),

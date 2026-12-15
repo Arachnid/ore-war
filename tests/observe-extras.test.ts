@@ -50,8 +50,8 @@ describe('observation report: events, radio and wrecks', () => {
     const value = Math.floor(w.cost * m.rules.scrapPct / 100) + 12;
     expect(m.wreckValue(w)).toBe(value);
     const part = see().parts!.find((p) => p.key === 'wrecks')!.text;
-    expect(part).toContain(`gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo`);
-    expect(part).toMatch(new RegExp(`^${bot.id} +f1 \\(faction 1\\) +${w.x} +${w.y} +${value} +4$`, 'm'));
+    expect(part).toContain(`ore_if_delivered: ${m.rules.scrapPct}% of its build cost plus its cargo`);
+    expect(part).toMatch(new RegExp(`^${bot.id} +f1 \\(faction 1\\) +${w.x} +${w.y} +${value} +4 +now$`, 'm'));
   });
 
   it('tallies its linked bots\' shots by design, with why those that did not land missed, once', async () => {

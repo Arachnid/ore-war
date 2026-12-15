@@ -95,8 +95,12 @@ export interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amo
 /** What a faction's side remembers of the match: what its agent's report is drawn from, and what its base's program can ask. */
 /** A unit of another faction as one's own side last saw it. */
 export interface EnemyRow { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number; tick: number }
+/** A wreck as one's own side last saw it: `ore` is what it would bring if delivered then, `crystal` its cargo. */
+export interface RememberedWreck { id: number; faction: number; x: number; y: number; ore: number; crystal: number; tick: number }
 export interface FactionMemory {
   own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number;
+  /** Wrecks: where and when the base or a linked bot last saw each, until its cell is seen without it. */
+  wrecks: Map<number, RememberedWreck>;
   /** Other factions' units: where and when the base or a linked bot last saw each, until it is seen not to be there. */
   enemies: Map<number, EnemyRow>;
 }

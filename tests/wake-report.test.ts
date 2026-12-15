@@ -167,7 +167,7 @@ describe('failed wake-ups and still bots', () => {
     view.failed = [100, 200];
     const r = observe(m, view, lib, { image: false });
     expect(r.parts![1]).toEqual({ key: 'failed', text: `YOUR LAST 2 WAKE-UPS FAILED (at ticks 100, 200): your model did not answer, so nothing was done then. This report covers everything since tick 0.` });
-    expect(r.parts!.find((p) => p.key === 'linked')!.text).toMatch(new RegExp(`${u.id}\\s+\\S+\\s+\\S+\\s+${u.x}\\s+${u.y}\\s+tick 1 `));
+    expect(r.parts!.find((p) => p.key === 'linked')!.text).toMatch(new RegExp(`${u.id}\\s+\\S+\\s+\\S+\\s+${u.x}\\s+${u.y}\\s+1 `));
   });
 });
 
@@ -203,5 +203,47 @@ describe('program versions', () => {
     expect(tools.programLabel(second)).toBe('w v2');
     expect(tools.programLabel(first)).toBe('w v1 (older than saved)');
     expect(tools.programLabel(99999)).toBe('?');
+  });
+});
+
+describe('report readability', () => {
+  it('keeps one-word headers and "-" in empty cells, so a row split on spaces lines up', async () => {
+    const { m, step, part, base } = await scene();
+    const u = m.spawn(0, await addDesign(m, 0, `export function tick(): void { move(now() % 2 == 0 ? 1 : 3); }`, { antenna: 1 }), base.x + 3, base.y);
+    step(2);
+    const lines = part('linked')!.split('\n');
+    expect(lines[1].split(/\s+/)).toEqual(['id', 'design', 'program', 'x', 'y', 'still_since', 'hp', 'charge_Wt', 'cargo_ore', 'cargo_crystal', 'docked']);
+    const row = lines.find((l) => l.startsWith(`${u.id} `))!.split(/\s+/);
+    expect(row).toHaveLength(11);
+    expect([row[5], row[10]]).toEqual(['-', 'no']);
+  });
+
+  it('lists deposits nearest to the base first with their distance, and says which were mined out when none are left', async () => {
+    const m = world(open(30, 12), { sites: [{ x: 2, y: 2 }, { x: 27, y: 9 }], deposits: [{ x: 8, y: 2, kind: 'ore', amount: 50 }, { x: 3, y: 5, kind: 'ore', amount: 40 }] });
+    const lib = await Library.withExamples(), view = new FactionView(0);
+    const step = (n: number) => { for (let i = 0; i < n; i++) { m.tick(); view.track(m); } };
+    const deposits = () => observe(m, view, lib, { image: false }).parts!.find((p) => p.key === 'deposits')!.text;
+    step(1);
+    expect(deposits()).toMatch(/nearest first\):\nx +y +kind +amount +dist +seen\n3 +5 +ore +40 +3 +now\n8 +2 +ore +50 +6 +now$/);
+    // Both mined out, in plain view of the base.
+    m.state.deposits.splice(0);
+    step(1);
+    expect(deposits()).toBe(`Deposits known: none left (mined out: (3,5) at tick ${m.state.tick}, (8,2) at tick ${m.state.tick})`);
+  });
+
+  it('keeps a wreck once out of sight, with the tick it was last seen', async () => {
+    const { m, step, part } = await scene();
+    const scout = m.spawn(0, await addDesign(m, 0, IDLE, { antenna: 1 }), 15, 2);
+    const foe = m.spawn(1, await addDesign(m, 1, IDLE), 17, 2);
+    step(1);
+    foe.hp = 0;
+    step(1);
+    const seenAt = m.state.tick;
+    expect(part('wrecks')).toMatch(new RegExp(`^${foe.id} +f1 \\(faction 1\\) +17 +2 +\\d+ +0 +now$`, 'm'));
+    scout.hp = 0; // the only eye on it gone
+    step(3);
+    const text = part('wrecks')!;
+    expect(text).toMatch(/^Wrecks known \(1; /);
+    expect(text).toMatch(new RegExp(`^${foe.id} +f1 \\(faction 1\\) +17 +2 +\\d+ +0 +tick ${seenAt}$`, 'm'));
   });
 });
