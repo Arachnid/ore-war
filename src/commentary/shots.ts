@@ -32,7 +32,12 @@ export interface Shot {
   quote?: Quote;               // a faction's own words on a card over the picture, checked against the record
   callouts?: Callout[];        // short labels pinned to units or cells
   hud?: boolean;               // false hides the scoreboard for this shot
+  outro?: Outro;               // the closing card: the result and what each side took from the match; it stays up at the end
 }
+/** The closing card of a cut, over its last shot: the result, and each side's takeaway in its own words from its
+ *  debrief after the match (checked against the record, as a quote is). */
+export interface Outro { takeaways: Takeaway[] }
+export interface Takeaway { faction: number; text: string }
 /** Words a faction's agent or program wrote, quoted exactly. `source` says where: "wake-up at tick 600",
  *  "message to Blue", "program raider". */
 export interface Quote { faction: number; text: string; source: string }
@@ -73,6 +78,8 @@ export const SHOT_LIMITS = {
   shots: 450,
   cast: 4, name: 40, role: 80, voice: 64, line: 300, lines: 16, lineMs: 60_000,
   quote: 280, source: 60, callouts: 4, callout: 40,
+  /** A side's takeaway on the closing card. */
+  takeaway: 200,
 };
 /** Spoken lines: a pause before the first, between two, and after the last; and, until a line is voiced, the time
  *  it is taken to need (a commentator speaks some 15 characters a second). */
@@ -189,7 +196,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
   else input.shots.forEach((raw: unknown, i: number) => {
     const where = `shots[${i}]`, before = errors.length;
     if (!isObject(raw)) { errors.push(`${where}: must be an object`); return; }
-    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'lines', 'card', 'quote', 'callouts', 'hud'], where);
+    extras(raw, ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'lines', 'card', 'quote', 'callouts', 'hud', 'outro'], where);
     const { from, to, speed, holdMs, view, select, notes } = raw;
     const last = replay ? replay.length - 1 : Infinity;
     if (!isIndex(from)) errors.push(`${where}.from: must be a tick (a whole number, 0 or more)`);
@@ -226,7 +233,7 @@ export function validateShots(input: unknown, replay?: { length: number; faction
       if (!isIndex(v)) errors.push(`${at}: must be a faction's number`);
       else if (replay && v >= replay.factions) errors.push(`${at}: there is no faction ${v} (the replay has ${replay.factions})`);
     };
-    let card: { faction: number } | undefined, quote: Quote | undefined, callouts: Callout[] | undefined;
+    let card: { faction: number } | undefined, quote: Quote | undefined, callouts: Callout[] | undefined, outro: Outro | undefined;
     if (raw.card !== undefined) {
       if (!isObject(raw.card)) errors.push(`${where}.card: must be {faction}`);
       else { extras(raw.card, ['faction'], `${where}.card`); faction(raw.card.faction, `${where}.card.faction`); card = { faction: raw.card.faction as number }; }
@@ -258,12 +265,32 @@ export function validateShots(input: unknown, replay?: { length: number; faction
       });
     }
     if (raw.hud !== undefined && typeof raw.hud !== 'boolean') errors.push(`${where}.hud: must be true or false`);
+    if (raw.outro !== undefined) {
+      const o = raw.outro;
+      if (!isObject(o) || !Array.isArray(o.takeaways) || o.takeaways.length > 8) errors.push(`${where}.outro: must be {takeaways: [{faction, text}]}, one for each side at most`);
+      else {
+        extras(o, ['takeaways'], `${where}.outro`);
+        const seen = new Set<number>();
+        outro = { takeaways: o.takeaways.flatMap((t: unknown, j: number) => {
+          const at = `${where}.outro.takeaways[${j}]`;
+          if (!isObject(t)) { errors.push(`${at}: must be {faction, text}`); return []; }
+          extras(t, ['faction', 'text'], at);
+          faction(t.faction, `${at}.faction`);
+          if (seen.has(t.faction as number)) errors.push(`${at}.faction: faction ${t.faction} has a takeaway already`);
+          seen.add(t.faction as number);
+          const said = text(t.text, `${at}.text`, SHOT_LIMITS.takeaway);
+          if (typeof t.text === 'string' && !said.trim()) errors.push(`${at}.text: must not be empty`);
+          return [{ faction: t.faction as number, text: said }];
+        }) };
+      }
+    }
     if (errors.length > before || !camera) return;
     shots.push({
       from: from as number, to: to as number, speed: speed as number, ...(holdMs !== undefined ? { holdMs: holdMs as number } : {}), camera, ...(angle ? { angle } : {}),
       ...(view !== undefined ? { view: view as 'truth' | number } : {}), ...(select !== undefined ? { select: select as number } : {}),
       narration, ...(notes !== undefined ? { notes: [...(notes as number[])] } : {}), ...(lines ? { lines } : {}),
       ...(card ? { card } : {}), ...(quote ? { quote } : {}), ...(callouts ? { callouts } : {}), ...(raw.hud === false ? { hud: false } : {}),
+      ...(outro ? { outro } : {}),
     });
   });
   if (errors.length) return { ok: false, errors };
@@ -424,6 +451,8 @@ export interface DirectorState {
   notes: number[];
   /** Graphics over the picture: the faction card, the quote card, the callouts, and whether the scoreboard is up. */
   card: { faction: number } | null; quote: Quote | null; callouts: Callout[]; hud: boolean;
+  /** The closing card, from its shot on and after the end; null before. */
+  outro: Outro | null;
   playing: boolean; done: boolean;
 }
 
@@ -497,6 +526,7 @@ export class Director {
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
       card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
       hud: !onTitle && shot.hud !== false,
+      outro: onTitle ? null : shot.outro ?? null,
       title: onTitle ? title : '', caption, line, notes: shot.notes && !this.scripted ? [...shot.notes] : [],
       playing: false, done,
     };
