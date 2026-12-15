@@ -14,6 +14,7 @@ import { replayDigest } from '../src/commentary/digest';
 import type { ShotsFile } from '../src/commentary/shots';
 import { parseReplay } from '../src/replay/reader';
 import { copyViewerDist } from './viewer-build';
+import { quoteByline } from '../src/commentary/cards';
 
 const root = join(__dirname, '..');
 const HOSTILE = '<img src=x onerror="window.__pwned=1">';
@@ -69,16 +70,16 @@ describe('viewer: a cut\'s graphics', () => {
 
     // The scoreboard: one side a faction, with the numbers of the tick on screen.
     const tick = await arena<number>('d.director.state.tick');
-    const standing = await arena<{ name: string; baseHp: number; ore: number; crystal: number; bots: number; kills: number; destroyed: number }[]>(`a.model.standing(${tick})`);
+    const standing = await arena<{ name: string; baseHp: number; ore: number; crystal: number; bots: number; kills: number; destroyed: number; taken: number }[]>(`a.model.standing(${tick})`);
     const sides = await page.$$eval('#cut-score .side', (els) => els.map((e) => ({ name: e.querySelector('.name')!.textContent, stats: e.querySelector('.stats')!.textContent })));
-    expect(sides).toEqual(standing.map((f) => ({ name: f.name, stats: `base ${f.baseHp}ore ${f.ore}crystal ${f.crystal}bots ${f.bots}kills ${f.kills}destroyed ${f.destroyed}` })));
+    expect(sides).toEqual(standing.map((f) => ({ name: f.name, stats: `base ${f.baseHp}ore ${f.ore}crystal ${f.crystal}bots ${f.bots}kills ${f.kills}destroyed ${f.destroyed}${f.taken ? `taken ${f.taken}` : ''}` })));
     expect(await page.locator('#cut-score').isVisible()).toBe(true);
 
     // The faction card and the quote card: blue's name, model and colour; the quote as text.
     const blue = (await arena<{ name: string; model: string }[]>('a.model.factions'))[1];
     expect(await text('#cut-lower .name')).toBe(blue.name);
     expect(await text('#cut-quote blockquote')).toBe(`“${HOSTILE}”`);
-    expect(await text('#cut-quote .from')).toBe(`${blue.name} · ${blue.model} · first wake-up`);
+    expect(await text('#cut-quote .from')).toBe(quoteByline(blue.name, blue.model, 'first wake-up').join(' · '));
     expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
     expect(await page.locator('#cut-quote img, #cut-callouts img, #cut-caption img').count()).toBe(0);
 
@@ -106,7 +107,7 @@ describe('viewer: a cut\'s graphics', () => {
     expect(await arena<number[]>('a.scene.tagged')).not.toContain(mover);
     expect((await arena<number[]>('a.scene.tagged')).length).toBeGreaterThan(0);
 
-    // Shot 2: no scoreboard, no cards, no callouts, the narration as the caption.
+    // Shot 2: no scoreboard, no cards, no callouts, and no words (the cut has a script and this shot is silent).
     await arena('d.director.seek(1)');
     await frames();
     expect(await page.locator('#cut-score').isVisible()).toBe(false);
@@ -114,7 +115,7 @@ describe('viewer: a cut\'s graphics', () => {
     expect(await page.locator('#cut-quote').isVisible()).toBe(false);
     expect(await page.locator('#cut-callouts .call').count()).toBe(0);
     expect(await arena<number>('a.scene.bannered.size')).toBe(0);
-    expect(await text('#cut-caption')).toBe('No scoreboard here.');
+    expect(await text('#cut-caption')).toBeNull(); // a silent shot of a scripted cut: its narration is not put up
     expect(errors).toEqual([]);
   }, 120_000);
 });

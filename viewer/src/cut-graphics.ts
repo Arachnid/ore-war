@@ -3,7 +3,7 @@
 // short labels pinned to units or cells, and, on a shot drawn as one faction saw the match, a badge saying whose eyes
 // these are. The director says which are up (DirectorState: hud, card, quote, callouts, view); this draws them. Every word here that a model or a player wrote goes on the page as text.
 import { RULES } from '../../src/config';
-import { quoteSource, quoteText, shortModel } from '../../src/commentary/cards';
+import { cardModelLine, quoteByline, quoteSource, quoteText } from '../../src/commentary/cards';
 import type { DirectorState } from '../../src/commentary/shots';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
@@ -22,6 +22,7 @@ const STYLE = `
   #cut-lower .model { font-size: 15px; color: var(--dim); overflow-wrap: anywhere; }
   #cut-quote { position: absolute; top: 18%; left: 50%; transform: translateX(-50%); z-index: 6; width: min(820px, 70%); background: rgba(14, 16, 19, 0.93); border: 1px solid var(--edge-hi); border-left: 8px solid var(--c); border-radius: 3px; padding: 18px 26px 16px; pointer-events: none; }
   #cut-quote blockquote { margin: 0; font-size: 24px; line-height: 1.4; font-style: italic; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #cut-quote.below-eyes { top: 190px; }
   #cut-quote .from { margin-top: 10px; font-size: 14px; color: var(--dim); overflow-wrap: anywhere; }
   #cut-quote .from b { color: var(--c); }
   #cut-callouts { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
@@ -86,6 +87,8 @@ export class CutGraphics {
     this.quoteCard(s);
     this.callouts(s, time);
     this.whoseEyes(s);
+    // A quote under the scoreboard and the badge saying whose eyes these are goes below the badge, never over it.
+    this.quote.classList.toggle('below-eyes', !this.eyes.hidden && !this.eyes.classList.contains('alone'));
   }
 
   /** On a shot drawn as a faction saw it, say whose view it is and how to read it: the map is that faction's own. */
@@ -106,13 +109,16 @@ export class CutGraphics {
     if (!s.hud) return;
     const standing = this.model.standing(Math.max(0, Math.min(this.model.length - 1, s.tick)));
     standing.forEach((f, i) => {
-      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}|${f.kills}|${f.destroyed}`;
+      const side = this.sides[i], key = `${f.alive}|${f.baseHp}|${f.ore}|${f.crystal}|${f.bots}|${f.kills}|${f.destroyed}|${f.taken}`;
       if (!side || side.key === key) return;
       side.key = key;
       side.root.classList.toggle('out', !f.alive);
       side.bar.style.width = `${Math.max(0, Math.min(100, (f.baseHp / this.maxHp) * 100))}%`;
       side.stats.replaceChildren();
-      for (const [label, value] of [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`], ['kills', `${f.kills}`], ['destroyed', `${f.destroyed}`]] as const) {
+      // Bots taken over count only once there are some: most matches have none.
+      const items: [string, string][] = [['base', f.alive ? `${f.baseHp}` : 'destroyed'], ['ore', `${f.ore}`], ['crystal', `${f.crystal}`], ['bots', `${f.bots}`], ['kills', `${f.kills}`], ['destroyed', `${f.destroyed}`]];
+      if (f.taken) items.push(['taken', `${f.taken}`]);
+      for (const [label, value] of items) {
         const item = el('span', undefined, `${label} `);
         item.append(el('b', undefined, value));
         side.stats.append(item);
@@ -128,7 +134,7 @@ export class CutGraphics {
     this.lower.replaceChildren();
     if (!f) return;
     this.lower.style.setProperty('--c', hex(f.colour));
-    this.lower.append(el('div', 'name', f.name), el('div', 'model', f.model === 'scripted' ? 'a scripted opponent' : shortModel(f.model)));
+    this.lower.append(el('div', 'name', f.name), el('div', 'model', cardModelLine(f.name, f.model)));
   }
 
   private quoteCard(s: DirectorState): void {
@@ -142,7 +148,8 @@ export class CutGraphics {
     const from = el('div', 'from');
     // Spectator words: the model's short name, and where the words are from in match time.
     const first = this.model.replay.wakes.find((w) => w.faction === q.faction)?.tick, source = quoteSource(q.source, first);
-    from.append(el('b', undefined, f.name), document.createTextNode(` · ${shortModel(f.model)}${source ? ` · ${source}` : ''}`));
+    const [who, ...rest] = quoteByline(f.name, f.model, source);
+    from.append(el('b', undefined, who), document.createTextNode(rest.map((r) => ` · ${r}`).join('')));
     this.quote.append(el('blockquote', undefined, `“${quoteText(q.text)}”`), from);
   }
 

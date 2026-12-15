@@ -105,6 +105,10 @@ describe('replay model', () => {
     expect(m.kills).toHaveLength(2);
     expect(m.standing(2).map((f) => [f.kills, f.destroyed])).toEqual([[1, cost], [1, cost], [0, 0], [0, 0]]);
     expect(m.tally(0).kills).toEqual([0, 0, 0, 0]); // going back in time
+    // Red takes over blue's bot by flashing it; reflashing its own counts for nothing.
+    m.append([tick(3, [bot(10, 0), bot(30, 0), base(1, 0)], [], [{ type: 'flashed', id: 30, faction: 0, from: 1 }, { type: 'flashed', id: 10, faction: 0, from: 0 }])]);
+    expect(m.standing(3).map((f) => f.taken)).toEqual([1, 0, 0, 0]);
+    expect(m.standing(2)[0].taken).toBe(0);
   });
 
   it('lists built and died events with the frame they happened in', () => {

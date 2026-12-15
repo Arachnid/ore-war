@@ -24,3 +24,16 @@ export function sideNames(factions: readonly { name: string; model?: string | nu
   const out = factions.map((f) => { const label = labelOf(f.model); return label !== null && plainSideName(String(f.name), label) ? label : String(f.name); });
   return new Set(out).size === out.length ? out : factions.map((f) => String(f.name));
 }
+
+/** Who makes a model, from its catalogue id's maker: "xiaomi/mimo-v2.6-pro" is "Xiaomi"; null when the id has no maker. */
+const MAKERS: Record<string, string> = {
+  anthropic: 'Anthropic', openai: 'OpenAI', google: 'Google', 'z-ai': 'Z.ai', minimax: 'MiniMax', xiaomi: 'Xiaomi', meta: 'Meta',
+  'meta-llama': 'Meta', 'deepseek-ai': 'DeepSeek', deepseek: 'DeepSeek', moonshotai: 'Moonshot AI', qwen: 'Qwen', 'x-ai': 'xAI',
+  xai: 'xAI', mistralai: 'Mistral', mistral: 'Mistral', cohere: 'Cohere', amazon: 'Amazon', microsoft: 'Microsoft', nvidia: 'NVIDIA',
+};
+export function modelMaker(model: string): string | null {
+  const i = model.indexOf('/');
+  if (i <= 0) return null;
+  const who = model.slice(0, i).toLowerCase();
+  return MAKERS[who] ?? who.split(/[-_]+/).filter(Boolean).map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
+}

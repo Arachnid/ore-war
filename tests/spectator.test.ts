@@ -25,7 +25,7 @@ describe('spectator words', () => {
       ticks: [{ t: 0, units: [] }, { t: 650, units: [bot(9, 0), bot(4, 1), bot(12, 0)] }],
     } as unknown as Replay;
     expect(botTable(replay)).toBe([
-      `4 = Kimi's Miner Alpha ("Kimi's first miner"), from 1:05`,
+      `4 = Kimi's Miner Beta ("Kimi's first miner"), from 1:05`,
       `9 = Gemini's Miner Alpha ("Gemini's first miner"), from 1:05`,
       `12 = Gemini's Miner Bravo ("Gemini's second miner"), from 1:05`,
     ].join('\n'));

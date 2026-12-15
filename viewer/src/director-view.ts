@@ -19,9 +19,13 @@ import { CELL, type Scene } from './scene';
 import { AHEAD_SECONDS } from './sight';
 
 const STYLE = `
-  #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; gap: 10px; padding: 0 8%; text-align: center; background: rgba(14, 16, 19, 0.84); pointer-events: none; }
-  #cut-title h1 { margin: 0; font-size: 36px; line-height: 1.2; letter-spacing: 0.02em; overflow-wrap: anywhere; }
-  #cut-title span { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
+  #cut-title { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 14px; padding: 0 8%; text-align: center; background: radial-gradient(ellipse at center, rgba(26, 20, 16, 0.86), rgba(26, 20, 16, 0.96)); pointer-events: none; }
+  #cut-title .logo { height: 54px; width: auto; }
+  #cut-title h1 { margin: 0; font-size: 44px; line-height: 1.15; letter-spacing: 0.01em; color: #FAFAF8; overflow-wrap: anywhere; border-bottom: 4px solid #D4651D; padding-bottom: 12px; }
+  #cut-title .versus { display: flex; flex-wrap: wrap; justify-content: center; align-items: baseline; gap: 6px 14px; font-size: 22px; font-weight: 700; }
+  #cut-title .versus i { font-style: normal; font-size: 15px; font-weight: 400; color: var(--dim); text-transform: uppercase; letter-spacing: 0.1em; }
+  #cut-title .versus b { color: var(--c); }
+  #cut-title .by { color: var(--dim); font-size: 14px; overflow-wrap: anywhere; }
   #cut-caption { position: absolute; left: 50%; bottom: 52px; z-index: 5; transform: translateX(-50%); width: max-content; max-width: min(900px, 86%); background: rgba(14, 16, 19, 0.9); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 8px 16px; font-size: 17px; line-height: 1.4; text-align: center; white-space: pre-wrap; overflow-wrap: anywhere; pointer-events: none; }
   #cut-bar { position: absolute; left: 50%; bottom: 8px; z-index: 5; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; background: rgba(26, 30, 36, 0.95); border: 1px solid var(--edge-hi); border-radius: 3px; padding: 4px 8px; white-space: nowrap; }
   #cut-bar button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; height: 26px; min-width: 64px; padding: 0 8px; cursor: pointer; }
@@ -59,6 +63,7 @@ export class DirectorView {
   private card = document.createElement('div');
   private heading = document.createElement('h1');
   private byline = document.createElement('span');
+  private versus = document.createElement('div');
   private caption = document.createElement('div');
   private captionKey = '';
   private bar = document.createElement('div');
@@ -96,7 +101,18 @@ export class DirectorView {
     document.head.append(style);
     const stage = document.getElementById('stage')!;
     this.card.id = 'cut-title'; this.card.hidden = true;
-    this.card.append(this.heading, this.byline);
+    // The title card in the house style: the logo, the title, who is playing whom in their colours, and who wrote it.
+    const logo = document.createElement('img');
+    logo.className = 'logo'; logo.src = '/brand/logo.svg'; logo.alt = 'Ore Wars';
+    this.versus.className = 'versus';
+    model.factions.forEach((f, i) => {
+      if (i) { const vs = document.createElement('i'); vs.textContent = 'vs'; this.versus.append(vs); }
+      const name = document.createElement('b');
+      name.textContent = f.name; name.style.setProperty('--c', `#${f.colour.toString(16).padStart(6, '0')}`);
+      this.versus.append(name);
+    });
+    this.byline.className = 'by';
+    this.card.append(logo, this.heading, this.versus, this.byline);
     this.caption.id = 'cut-caption'; this.caption.hidden = true;
     this.caption.setAttribute('role', 'status');
     this.bar.id = 'cut-bar';

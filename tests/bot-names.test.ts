@@ -1,7 +1,7 @@
 // Spectator names: a bot's role from its parts, a call sign from its faction's build order, the same for every reader.
 import { describe, expect, it } from 'vitest';
 import type { Parts } from '../src/config';
-import { BotNamer, botPhrase, callSign, matchClock, nameBots, ordinal, roleOf } from '../src/replay/bot-names';
+import { BotNamer, GREEK, PHONETIC, botPhrase, callSign, matchClock, nameBots, ordinal, roleOf } from '../src/replay/bot-names';
 import type { Replay } from '../src/replay/format';
 
 const parts = (p: Partial<Parts>): Parts => ({ drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 1, cpu: 1, ...p });
@@ -17,8 +17,12 @@ describe('bot names', () => {
     expect(roleOf(parts({}))).toBe('Scout');
     expect(roleOf(null)).toBe('Scout');
   });
-  it('counts call signs Alpha to Zulu, then round again with a number', () => {
-    expect([0, 1, 25, 26, 53].map(callSign)).toEqual(['Alpha', 'Bravo', 'Zulu', 'Alpha 2', 'Bravo 3']);
+  it('counts call signs Alpha to Zulu (Beta to Omega for the second side), then round again with a number', () => {
+    expect([0, 1, 25, 26, 53].map((n) => callSign(n))).toEqual(['Alpha', 'Bravo', 'Zulu', 'Alpha 2', 'Bravo 3']);
+    // the second side counts in Greek, with no word the first side has
+    expect([0, 1, 21, 22].map((n) => callSign(n, 1))).toEqual(['Beta', 'Gamma', 'Omega', 'Beta 2']);
+    expect(GREEK.filter((w) => (PHONETIC as readonly string[]).includes(w))).toEqual([]);
+    expect(callSign(0, 2)).toBe('Alpha');
     expect([1, 3, 12, 13, 21, 22, 23, 111].map(ordinal)).toEqual(['first', 'third', 'twelfth', '13th', '21st', '22nd', '23rd', '111th']);
   });
   it('names bots per faction in the order they appear, by id within a tick, and never renames one', () => {
@@ -27,7 +31,7 @@ describe('bot names', () => {
     n.see(0, [base(1, 0), bot(50, 0, 1), bot(20, 0, 1), bot(30, 1, 2)]);
     n.see(5, [bot(50, 1, 1), bot(20, 0, 1), bot(99, 0, 2)]); // 50 taken by faction 1: keeps its name and maker
     expect(n.all().map((b) => [b.id, b.name, b.faction, b.nth, b.tick])).toEqual([
-      [20, 'Miner Alpha', 0, 1, 0], [30, 'Fighter Alpha', 1, 1, 0], [50, 'Miner Bravo', 0, 2, 0], [99, 'Fighter Charlie', 0, 1, 5],
+      [20, 'Miner Alpha', 0, 1, 0], [30, 'Fighter Beta', 1, 1, 0], [50, 'Miner Bravo', 0, 2, 0], [99, 'Fighter Charlie', 0, 1, 5],
     ]);
     expect(n.label(99)).toBe('Fighter Charlie');
     expect(n.label(1)).toBe('#1'); // a base has no name

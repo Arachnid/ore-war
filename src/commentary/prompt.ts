@@ -64,7 +64,7 @@ ${h.factions.some((f) => f.repo)
 
   s.push(`# Spectator names
 
-Every bot has a spectator name, from its role (by its parts: cargo makes a Miner, else a weapon a Fighter, else a hitch a Tug, else a Scout) and a call sign in its faction's build order. The viewer shows these names over the bots, so they are what a viewer can follow. ${SPECTATOR_RULE} add_shot, set_title, set_summary and set_tagline turn down text with tick numbers or unit ids in it.
+Every bot has a spectator name, from its role (by its parts: cargo makes a Miner, else a weapon a Fighter, else a hitch a Tug, else a Scout) and a call sign in its faction's build order (the first side's from the phonetic alphabet, Alpha to Zulu; the second side's Greek, Beta to Omega, so a bot taken by the other side keeps a name no one else has). The viewer shows these names over the bots, so they are what a viewer can follow. ${SPECTATOR_RULE} add_shot, set_title, set_summary and set_tagline turn down text with tick numbers or unit ids in it.
 
 Unit id = spectator name:
 ${botTable(o.replay)}`);
