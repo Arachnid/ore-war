@@ -115,6 +115,13 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 16, date: '2026-12-15 15:30',
+    notes: [
+      'The bot API is now declared in `orewar.d.ts` at the top of your repository, every call, constant and helper with its documentation, and the test API in `orewar-test.d.ts`. The game writes both at every start of your box, outside git (in `.git/info/exclude`), so they always match the game. `orewar rules api` prints only the API part of the rules.',
+      '`orewar check` compiles your programs with the game\'s own compiler, in your box: every design and test in `orewar.json`, or the designs, tests or files you name. It reads your working tree (committed or not), gives save_design\'s warnings, costs nothing, saves nothing and works at any time, so use it before save_design. Programs are AssemblyScript, which `tsc` does not understand: use `orewar check`, not tsc.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -125,7 +132,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
+export const AGENT_FINGERPRINT = 'e5b75d26ea47edbe';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

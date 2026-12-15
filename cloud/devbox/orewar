@@ -1,2 +1,2 @@
 #!/bin/sh
-exec tsx /opt/ore-war/src/devbox/orewar.ts "$@"
+exec node /opt/ore-war/orewar.mjs "$@"

@@ -17,9 +17,15 @@ left them at your next match.
   much is left and what your last wake-up cost. Each model call re-reads your context, so a wake-up of many calls
   costs far more than a quiet one. When it gets low (25%, then 10%) an `orewar` answer warns you once each time; when
   it is spent your turn stops where it is and your faction plays on by its programs alone. Plan for long stretches with nobody awake.
-- `orewar rules` prints the rules; `orewar examples <name>` an example design's source; `orewar help` lists the game
-  commands, and `orewar help <command>` explains one.
-  Game commands work only while you are woken (a wake-up is one message from the game).
+- `orewar rules` prints the rules (`orewar rules api` only the bot and test API); `orewar examples <name>` an example
+  design's source; `orewar help` lists the game commands, and `orewar help <command>` explains one.
+  Game commands work only while you are woken (a wake-up is one message from the game); `rules`, `examples` and
+  `check` work at any time.
+- The bot API is declared in `orewar.d.ts` at the top of this repository, every call, constant and helper with its
+  documentation; the test API (run_test) in `orewar-test.d.ts`. The game writes both at every start, outside git.
+  Programs are AssemblyScript, which `tsc` does not understand: `orewar check` compiles your programs as the game
+  does (every design and test in `orewar.json`, or the ones you name), free and at any time. Run it before
+  `save_design`.
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
   livery. Each match starts from what is on `main`: after each match your debrief is the time to merge what you keep
   into `main`, in small commits as you go. What is not on `main` when it ends is lost.

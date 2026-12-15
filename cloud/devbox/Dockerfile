@@ -5,16 +5,31 @@
 # which OpenCode serves with a package it carries, so nothing is fetched when it runs.
 #   docker build -f cloud/devbox/Dockerfile -t ore-war-devbox .
 ARG NODE_IMAGE=node:22-slim
+
+# The game's own scripts for the box, bundled: `orewar` (with the AssemblyScript compiler, for `orewar check`), the
+# starter-setup writer and the API declarations writer. The box gets these bundles and the compiler, not the game's
+# source: agents read the rules and the API docs, not the engine, the harness or the commentator's prompts.
+FROM ${NODE_IMAGE} AS bundle
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm install --prefix /opt/esbuild --no-audit --no-fund "esbuild@$(node -p "require('./package-lock.json').packages['node_modules/esbuild'].version")" \
+ && mkdir /out && cd /out \
+ && npm install --no-audit --no-fund --ignore-scripts "assemblyscript@$(node -p "require('/app/package-lock.json').packages['node_modules/assemblyscript'].version")" \
+ && npm cache clean --force
+COPY src ./src
+RUN /opt/esbuild/node_modules/.bin/esbuild src/devbox/orewar.ts src/devbox/init.ts src/devbox/types.ts --bundle --platform=node \
+      --format=esm --target=node22 --outdir=/out --out-extension:.js=.mjs --external:assemblyscript \
+      "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
+ && cp src/bot/asc-worker.mjs /out/
+
 FROM ${NODE_IMAGE}
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl \
  && rm -rf /var/lib/apt/lists/*
-# Pinned: a new OpenCode is a change to the arena, made on purpose. tsx runs the game's sources as they are.
+# Pinned: a new OpenCode is a change to the arena, made on purpose. tsx is kept for agents' own scripts.
 ARG OPENCODE_VERSION=1.19.6
 ARG TSX_VERSION=4.23.15
 RUN npm install -g --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" "tsx@${TSX_VERSION}" && npm cache clean --force
-# `orewar` and the starter-setup writer use nothing outside Node itself, so the sources are all they need.
-COPY package.json tsconfig.json /opt/ore-war/
-COPY src /opt/ore-war/src
+COPY --from=bundle /out /opt/ore-war
 COPY cloud/devbox/orewar /usr/local/bin/orewar
 COPY cloud/devbox/start.sh /usr/local/bin/devbox-start
 COPY --chown=node:node cloud/devbox/opencode.json /home/node/.config/opencode/opencode.json
