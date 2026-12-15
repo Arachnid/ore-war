@@ -246,11 +246,12 @@ export const HARNESS = {
   compileMemoryMb: 1024,
   contextKeepPct: 50,     // after dropping old turns, keep about this much of the limit
   // simulate_match in prep: full practice matches with nobody awake. runs is per prep session.
-  // A practice match is as long as the matches the config plays (its tickCap) unless the agent asks for another length;
-  // defaultTicks is the length when the config sets no cap.
+  // A practice match is as long as the matches the config plays (its tickCap, else RULES.tickCap) unless the agent asks
+  // for another length. (A separate default of 6000 made dev-box practice longer than the 4000-tick matches, while the
+  // help said it was "the length of your matches": review #12, 2026-12-15.)
   // updateEvery: the intervals its turn updates are kept at, in wake intervals, shortest first; recordChars: the room
   // the updates get in the tool's answer (the shortest interval that fits is shown).
-  simulate: { runs: 12, defaultTicks: 6000, maxTicks: 9000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
+  simulate: { runs: 12, maxTicks: 9000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
   // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead; its base
   // program's wake() wakes it sooner, but no sooner than minGap ticks after its last wake-up.
   // baseHitGap: a hit on the base always wakes the agent, even when its base program does not call wake(), but no
