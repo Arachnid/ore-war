@@ -162,9 +162,11 @@ function said(w: WakeLine, max: number): string {
 /** What the model reads, in plain text: the facts, when the big things happened, then each side's words at up to
  *  `perSide` wake-ups, spread over the match. Times are match time (m:ss), never ticks, so the tagline and story it
  *  writes for spectators have no ticks to repeat. About 2-6K tokens. */
-export function interestInput(r: Replay, s: InterestSignals, perSide = 30, chars = 260): string {
+export function interestInput(r: Replay, s: InterestSignals, perSide = 30, chars = 260, names?: readonly string[]): string {
   const places = r.end ? placesOf(r.end) : null;
-  const name = (f: number) => s.sides[f]?.name ?? `side ${f + 1}`;
+  // What the site calls each side (src/model-name.ts sideNames, from the players' labels), so the tagline and story
+  // say "Claude Haiku 5.5" as the pages do and not the faction's own name; the faction's name when none is given.
+  const name = (f: number) => names?.[f] || s.sides[f]?.name || `side ${f + 1}`;
   const story = [
     ...(s.leads ?? []).map((l, i) => ({ tick: l.tick, text: `${name(l.side)} ${i === 0 ? 'took' : 'took over'} the lead` })),
     ...(s.baseHit ?? []).flatMap((t, f) => (t === null || t === s.baseFell?.[f] ? [] : [{ tick: t, text: `${name(f)}'s base first took damage` }])),
@@ -172,10 +174,10 @@ export function interestInput(r: Replay, s: InterestSignals, perSide = 30, chars
     ...s.sides.flatMap((x, f) => (x.firstTakeover == null ? [] : [{ tick: x.firstTakeover, text: `${name(f)} first took over an enemy bot by flashing it` }])),
   ].sort((a, b) => a.tick - b.tick);
   const lines = [
-    `Match: ${s.sides.map((x) => `${x.name} (${x.model})`).join(' v ')}, map ${r.header.map.name ?? 'unknown'}.`,
-    `It ran ${matchClock(s.ticks)} of at most ${matchClock(s.tickCap)} (match time) and ended: ${s.ending}${places ? `; places ${s.sides.map((x, i) => `${x.name} ${places[i] + 1}`).join(', ')}` : ''}.`,
+    `Match: ${s.sides.map((x, i) => `${name(i)} (${x.model})`).join(' v ')}, map ${r.header.map.name ?? 'unknown'}.`,
+    `It ran ${matchClock(s.ticks)} of at most ${matchClock(s.tickCap)} (match time) and ended: ${s.ending}${places ? `; places ${s.sides.map((_, i) => `${name(i)} ${places[i] + 1}`).join(', ')}` : ''}.`,
     `Lead changes ${s.leadChanges}; final margin ${s.margin} (0 level, 1 total); bots died ${s.deaths}; bots flashed ${s.flashes}; captured or seized ${s.captures}; enemy wrecks read ${s.studied}.`,
-    ...s.sides.map((x) => `${x.name}: base ${Math.round(x.base * 100)}% at the end, ${x.bots} bots left, ${x.lost} lost${x.tookOver ? `, ${x.tookOver} enemy ${x.tookOver === 1 ? 'bot' : 'bots'} taken over by flashing` : ''}; ${x.wakes} wake-ups, ${x.quiet} with no answer from its model.`),
+    ...s.sides.map((x, i) => `${name(i)}: base ${Math.round(x.base * 100)}% at the end, ${x.bots} bots left, ${x.lost} lost${x.tookOver ? `, ${x.tookOver} enemy ${x.tookOver === 1 ? 'bot' : 'bots'} taken over by flashing` : ''}; ${x.wakes} wake-ups, ${x.quiet} with no answer from its model.`),
   ];
   if (story.length) lines.push('', 'When:', ...story.map((e) => `${matchClock(e.tick)}: ${e.text}`));
   for (let f = 0; f < s.sides.length; f++) {
@@ -183,7 +185,7 @@ export function interestInput(r: Replay, s: InterestSignals, perSide = 30, chars
     const step = Math.max(1, wakes.length / perSide);
     const picked: WakeLine[] = [];
     for (let i = 0; i < wakes.length && picked.length < perSide; i += step) picked.push(wakes[Math.floor(i)]);
-    lines.push('', `What ${s.sides[f].name}'s agent said at its wake-ups:`, ...(picked.length ? picked.map((w) => `${matchClock(w.tick)}: ${said(w, chars)}`) : ['(nothing)']));
+    lines.push('', `What ${name(f)}'s agent said at its wake-ups:`, ...(picked.length ? picked.map((w) => `${matchClock(w.tick)}: ${said(w, chars)}`) : ['(nothing)']));
   }
   return lines.join('\n');
 }
