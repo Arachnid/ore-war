@@ -1125,3 +1125,18 @@ minute apart (a busy renderer, no Container free), then the match waits for its 
 results and match of the day, the viewer's wait screen during prep and a live match's link preview use it; the gallery
 no longer draws the flat map at all (a match with neither picture shows an empty box). The admin's New match page still
 draws the map it is choosing flat: that map has no match yet, so nothing to render.
+
+## 2026-12-15: a time budget per match instead of a time limit per wake-up
+
+Nick: "a total wall clock limit per match, instead of a 5 minute limit per turn, just like the token limit", reported
+wherever tokens left are. The review of every hosted match's thinking traces (report linked from the project) found the
+unstated per-wake-up limit (180 s, then 300 s) the costliest confusion: 120+ wake-ups were cut off after doing some work,
+and several sides wrote false rules into their notes ("the game runs in real time while I think"). Now each side has
+`HARNESS.matchMs` (60 minutes) of real time over all its match wake-ups, measured by the match's clock from each report
+to the end of the turn; spent, it is woken no more, as for tokens (setup, update and debrief turns keep their own time).
+A wake-up may last what is left of it. The report's budget part gives time left, the last wake-up's length and how many
+more like it fit; `orewar` answers warn once under 25% and once under 10%, as for tokens; the rules and AGENTS.md say so,
+and that the game does not move while an agent is awake. A wake-up whose model has neither answered (metered tokens)
+nor run a game command within `HARNESS.devbox.silentMs` (300 s) is still stopped and counted failed, so a hung provider
+cannot hold the game for a side's whole time. Also fixed: the in-wake token warnings never fired in a match, because the
+report never carried the budget's total (`Observation.tokenBudget`).

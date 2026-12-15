@@ -264,6 +264,16 @@ export const HARNESS = {
   // A hidden backstop in dollars per side per match, at list prices (src/harness/spend.ts), for a model whose cache is
   // dear or missing. Agents are not told of it; reached, it ends the side's wake-ups like the token budget.
   matchUsd: 15,
+  // Real time one agent may spend in one match, like its tokens: the wall-clock time of all its match wake-ups together
+  // (model calls, shell work, simulate_match), setup and debrief turns apart. The game is paused while it is awake, so
+  // this is the only thing its time costs it. Nick, 2026-12-15: "a total wall clock limit per match, instead of a 5
+  // minute limit per turn, just like the token limit" (wake-ups cut off by the old 180-300 s limit, which no agent was
+  // told of, were the costliest confusion in the traces of 2026-12-14/15). Past sides took 9-45 minutes of model time a
+  // match under those limits; most wake-ups took 15 s to 3 minutes (M4 and Kimi about 66 s over 13-15 wake-ups, Luna 14 s
+  // over 77), M3.1 Flash about 4.5 minutes. Nick (14:54) found 30 minutes low against the 3-hour match limit: 60 minutes.
+  // Spent, it is woken no more and its side plays on by its programs. Two sides woken one after the other then take at
+  // most two hours of model time, inside WALL_CLOCK_LIMIT_S (3 hours) with room for the game itself.
+  matchMs: 60 * 60_000,
   // the single wake-up of a one-shot match: everything the agent will ever do in it
   oneShot: { toolCalls: 40, outputTokens: 60_000 },
   prep: { toolCalls: 40, outputTokens: 60_000, contextTokens: 150_000 },
@@ -276,21 +286,22 @@ export const HARNESS = {
   // A returning player behind on release notes (src/harness/releases.ts) gets an update turn before its match instead:
   // lighter than a setup turn, since it only adapts what it has (Nick, 2026-12-14: "a lighter setup phase"). It never
   // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
-  // debrief's tokens, a little less time, room for a practice run or two. A wake-up had 180 s until 2026-12-15, when slow
-  // models (Qwen 3.8 Max, MiMo V2.6 Pro, MiniMax M4) timed out most of theirs before answering; Nick asked for longer:
-  // 300 s is my choice. A turn that ends with no reply in that time counts as failed (outside.ts). endGraceMs: how long
+  // debrief's tokens, a little less time, room for a practice run or two. A wake-up's time is the match's (matchMs), but
+  // one whose model has not answered once, nor run a game command, within silentMs is stopped and counts as failed
+  // (outside.ts): a hung provider must not hold the game for a side's whole time. (Until 2026-12-15 every wake-up had
+  // a limit of its own, 180 s then 300 s, when slow models timed out most of theirs.) endGraceMs: how long
   // after end_turn answers the harness runs on before it is stopped, enough for that answer to reach the agent. It was
   // 3 s until 2026-12-15, when Muse Spark Open spent it on every wake-up on 1-3 more model calls (`echo wait1670`),
   // about 45% of its calls in match tp670z6jttybpggo; at 0.75 s it gets one at most.
   // outage: a wake-up lost before the model answered at all, to anything but a request it would refuse again (no reply
-  // in turnMs, a 5xx or 429, a dropped connection), holds the game instead of counting as failed, and the side is
+  // in silentMs, a 5xx or 429, a dropped connection), holds the game instead of counting as failed, and the side is
   // woken again with the same report after 30 s, then waits doubling to 15 minutes, for up to 6 hours in all per match
   // (all sides together); past that the match ends there as void (src/harness/match.ts pause). The room's deadline,
   // the runner's life and a running match's hold on its boxes grow by `ms`; a fixture's booking span does not.
   // Nick, 2026-12-15, after the GLM v MiMo semi-final kwz4c14q7c704b3g was voided (MiMo's provider hung 10 minutes and
   // answered 503 from 13:28 to 14:04, then 429; 10 of its 18 wake-ups lost): "up to 6 hours, with exponential
   // backoff. We're throwing away a lot of work when we void a match." The 15-minute cap on a wait is my choice.
-  devbox: { turnMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000,
+  devbox: { silentMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000,
     outage: { ms: 6 * 3600_000, backoffMs: [30_000, 60_000, 120_000, 240_000, 480_000, 900_000] } },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },

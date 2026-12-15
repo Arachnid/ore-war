@@ -142,11 +142,11 @@ function outageThen(lost: number, prompts: string[] = []): Agent {
 }
 
 describe('pausing for provider outages', () => {
-  const clock = () => { let t = 0; return { now: () => t, sleep: async (ms: number) => { t += ms; } }; };
+  const clock = () => { let t = 0; return { now: () => t, sleep: async (ms: number) => { await new Promise((ok) => setTimeout(ok, 0)); t += ms; } }; }; // other sides finish their turns first, as they would
 
   it('holds the game at the tick and wakes the side again with the same report, without counting a failure', async () => {
     const c = clock(), prompts: string[] = [];
-    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 400 }, pause: { ms: 60 * 60_000, backoffMs: [30_000, 60_000], ...c },
+    const r = await runMatch({ map: faultline(), seed: 1, sites: [0, 1], rules: { tickCap: 400 }, pause: { ms: 60 * 60_000, backoffMs: [30_000, 60_000], ...c }, clock: c.now, matchMs: 100_000, // the 150 s held is not charged to its time
       factions: [scripted('a'), scripted('b', () => outageThen(3, prompts))] });
     expect(r.ticks).toBe(400);
     expect(r.skippedBy).toEqual([0, 0]);
