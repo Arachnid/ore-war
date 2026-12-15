@@ -144,7 +144,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const prices = setup.factions.map((f) => f.price ?? PRICES[f.model]);
   const counted = (i: number) => budgetTokens(usage[i]);
   // What each side's last wake-up cost against the budget, shown in its next report.
-  const lastWake: ({ tick: number; tokens: number; calls: number } | undefined)[] = setup.factions.map(() => undefined);
+  const lastWake: ({ tick: number; tokens: number; calls: number; compacted?: boolean; context?: number } | undefined)[] = setup.factions.map(() => undefined);
   while (!match.finished()) {
     const tick = match.state.tick;
     // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
@@ -204,7 +204,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
-        lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0 };
+        lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0, ...(record.compacted ? { compacted: true } : {}), ...(record.context ? { context: record.context } : {}) };
         writer.push(scrub(line));
       }
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });

@@ -160,14 +160,17 @@ const tokens = (n: number): string => (n < 1000 ? String(Math.round(n)) : n < 1_
 
 /** The report's budget line: what is left, what the last wake-up cost and how many more like it that is, and a
  *  warning once it is low. Agents in the bracket of 2026-12-15 tracked what was left but not what a wake-up cost:
- *  most cost 4k to 25k, while a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget. */
-export function budgetText(b: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } }): string {
+ *  most cost 4k to 25k, while a few with 10 to 25 model calls cost 100k to 300k each and spent most of the budget.
+ *  Many of those were their harness compacting the conversation (one uncached read of all of it), which they blamed
+ *  on their model calls: so a wake-up that compacted says so, and the line says how long the conversation is. */
+export function budgetText(b: { used: number; total: number; last?: { tick: number; tokens: number; calls: number; compacted?: boolean; context?: number } }): string {
   const left = Math.max(0, b.total - b.used);
   const out = [`Token budget: ${tokens(left)} of ${tokens(b.total)} left for this match (prompt tokens not read from the cache, and output tokens).`];
   if (b.last && b.last.tokens > 0) {
     const more = Math.floor(left / b.last.tokens);
-    out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.`);
+    out.push(`Your last wake-up (tick ${b.last.tick}) cost ${tokens(b.last.tokens)} over ${b.last.calls} model call${b.last.calls === 1 ? '' : 's'}; what is left pays for ${more === 0 ? 'less than one more' : `about ${more} more`} like it. ${b.last.compacted ? 'Most of that was your harness compacting your conversation into a summary, which reads all of it once with nothing from the cache; wake-ups without a compaction cost far less.' : 'Each model call re-reads your context, so fewer calls a wake-up save more than longer sleeps.'}`);
   }
+  if (b.last?.context) out.push(`Your conversation is now about ${tokens(b.last.context)} tokens long; when it grows too long for your model, your harness compacts it, at a cost of about its whole length.`);
   if (left < b.total * BUDGET_WARNINGS[0]) out.push(`RUNNING LOW: under ${Math.round((left < b.total * BUDGET_WARNINGS[1] ? BUDGET_WARNINGS[1] : BUDGET_WARNINGS[0]) * 100)}% left. Keep your notes and base program ready for the match to go on without you.`);
   out.push('When it is spent your turn stops, even mid-work, you are woken no more, and your side plays on by its programs.');
   return out.join(' ');
@@ -185,7 +188,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   wake?: { plan: WakePlan; woken: string[] };
   /** The match's token budget: how much the agent has spent of it so far, and what its last wake-up cost (left out
    *  before the first, or when that one cost nothing). */
-  budget?: { used: number; total: number; last?: { tick: number; tokens: number; calls: number } };
+  budget?: Parameters<typeof budgetText>[0];
   /** How the report names the program of a unit, by design id (in a match: its version, and whether a newer one is
    *  saved). Left out, the design's name. */
   program?: (designId: number) => string;

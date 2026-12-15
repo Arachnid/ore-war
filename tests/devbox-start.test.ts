@@ -69,7 +69,11 @@ describe('a dev box starting', () => {
       expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');
       expect(cfg.provider.orewar.options.baseURL).toBe('http://ai.internal/v1');
       expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
-      expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit.output).toBe(32000);
+      // Compacted no sooner than the model's own window makes it (src/harness/catalogue-context.json), keeping room
+      // for one reply; and after a compaction it is not told to stop and ask (the plugin).
+      expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit).toEqual({ context: 1_048_576, output: 32000 });
+      expect(cfg.compaction).toEqual({ auto: true, prune: false });
+      expect(cfg.plugin).toEqual([`file://${src}/src/devbox/opencode-plugin.ts`]);
       expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny' });
       expect(cfg.tools).toEqual({ task: false, skill: false });
       // The agent leaves things lying about, in its repository and in its home.
@@ -116,4 +120,18 @@ describe('a dev box starting', () => {
       store.close();
     }
   }, 90_000);
+
+  it('gives OpenCode each model\'s own window, else 200,000, and keeps a small window mostly for the conversation', () => {
+    // The script's config writer alone: the lines between `node -e '` and its closing quote.
+    const sh = readFileSync(join(__dirname, '../cloud/devbox/start.sh'), 'utf8');
+    const from = sh.indexOf("node -e '") + "node -e '".length, script = sh.slice(from, sh.indexOf("'\n", from));
+    const limit = (model: string) => {
+      const out = join(root, `cfg-${model.replace(/\W/g, '_')}.json`);
+      execFileSync('node', ['-e', script], { env: { ...process.env, MODEL: model, AI_URL: 'http://ai.internal/v1', GAME_SRC: join(__dirname, '..'), OPENCODE_CONFIG: out } });
+      return JSON.parse(readFileSync(out, 'utf8')).provider.orewar.models[model].limit;
+    };
+    expect(limit('openai/gpt-5')).toEqual({ context: 128_000, output: 32_000 });
+    expect(limit('typesafe/jev')).toEqual({ context: 32_000, output: 8_000 });
+    expect(limit('custom-mine/some-model')).toEqual({ context: 200_000, output: 32_000 });
+  });
 });

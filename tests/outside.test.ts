@@ -196,6 +196,15 @@ describe('agents outside the process', () => {
     expect(Date.now() - t1).toBeLessThan(5_000);
   });
 
+  it('passes on a compaction and how long its conversation is, where its harness says', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30_000, harness: harness(async (_p, _s, n) => (n === 0 ? { compacted: true, context: 4321 } : {})) });
+    expect(await agent.wake(obs, fakeTools())).toMatchObject({ compacted: true, context: 4321 });
+    const plain = await agent.wake(obs, fakeTools());
+    expect(plain.compacted).toBeUndefined();
+    expect(plain.context).toBeUndefined();
+  });
+
   it('ends the turn when the agent ends it, and refuses what comes after', async () => {
     const slot = door.slot();
     const tools = fakeTools();

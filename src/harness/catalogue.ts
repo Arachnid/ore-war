@@ -1,5 +1,5 @@
-// Reads list prices out of the pages of Cloudflare's model catalogue (developers.cloudflare.com/ai/models), for
-// scripts/catalogue-prices.ts. Pure: the script fetches, this parses, so it can be tested on saved pages.
+// Reads list prices and context windows out of the pages of Cloudflare's model catalogue
+// (developers.cloudflare.com/ai/models), for scripts/catalogue-prices.ts. Pure: the script fetches, this parses, so it can be tested on saved pages.
 import type { Price } from './spend';
 
 /** The model's catalogue name and whether the page is a text-generation model, or null for a page that is not a model. */
@@ -7,6 +7,12 @@ export function modelOf(page: string): { id: string; text: boolean } | null {
   const id = /Model ID\s*`([^`]+)`/.exec(page)?.[1];
   if (!id) return null;
   return { id, text: /^Text Generation\b/m.test(page) };
+}
+
+/** The model's context window in tokens, from its model info table, or null when the page gives none. */
+export function contextOf(page: string): number | null {
+  const m = /^\|\s*Context Window\b[^|]*\|\s*([0-9][0-9,]*)\s*tokens/m.exec(page);
+  return m ? Number(m[1].replace(/,/g, '')) : null;
 }
 
 const dollars = (s: string): number | null => {
