@@ -4,6 +4,7 @@
 // the page holds no secret of its own.
 import './fonts';
 import './app.css';
+import { interestText } from './format';
 import { ROUTES, cancelFixture, commentateMatch, listFixtures, listMatches, listPlayers, matchIdIn, type Fixture, type MatchInfo } from './api';
 import { OTHER, defaultModel, modelGroups, pickFor } from './model-choice';
 import { commentaryState, matchTitle } from './fixtures';
@@ -106,7 +107,8 @@ function finishedRow(m: MatchInfo): HTMLElement {
   go.addEventListener('click', () => { void commentate(String(m.id), go, (t) => { status.textContent = t; }).then((ok) => { if (ok) go.disabled = true; }); });
   return h('li', { 'data-id': String(m.id) }, h('div', { class: 'plain' },
     h('time', { class: 'when', datetime: new Date(m.finished ?? m.created).toISOString() }, whenText.format(m.finished ?? m.created)),
-    h('span', {}, h('a', { href: ROUTES.report(String(m.id)), class: 'inline' }, title), h('span', { class: 'sub' }, `${m.map} · ${Number(m.ticks).toLocaleString('en-US')} ticks`), status),
+    h('span', {}, h('a', { href: ROUTES.report(String(m.id)), class: 'inline' }, title), h('span', { class: 'sub' }, `${m.map} · ${Number(m.ticks).toLocaleString('en-US')} ticks`),
+      ...(m.interest ? [h('span', { class: 'sub interest' }, interestText(m.interest))] : []), status),
     go));
 }
 

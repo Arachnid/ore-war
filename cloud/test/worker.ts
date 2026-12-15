@@ -91,9 +91,11 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       this.state.replays++;
       if (!this.state.request) return new Response('no match', { status: 404 });
       if (this.replayBroken) return new Response('no replay', { status: 500 });
-      // Not a real gzip: the Worker treats the replay as opaque bytes. It names every line pushed so far.
+      // Not a real gzip: the Worker treats the replay as opaque bytes. It names every line pushed so far. A match
+      // pushed with a readable header (version 6 or later) gets a real replay, as plain lines, for the interest score.
       const lines = this.log.flatMap((e) => (e.type === 'lines' ? e.lines : []));
-      return new Response(`REPLAY ${JSON.stringify(lines)}`, { headers: { 'content-type': 'application/gzip' } });
+      const real = (lines[0] as { k?: string; version?: number } | undefined)?.k === 'header' && ((lines[0] as { version: number }).version >= 6);
+      return new Response(real ? lines.map((l) => JSON.stringify(l)).join('\n') : `REPLAY ${JSON.stringify(lines)}`, { headers: { 'content-type': 'application/gzip' } });
     }
     if (request.method === 'GET' && (url.pathname === '/notes' || url.pathname === '/shots')) {
       const text = this.files[url.pathname === '/notes' ? 'notes' : 'shots'];

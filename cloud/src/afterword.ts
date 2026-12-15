@@ -9,6 +9,8 @@ import type { Env } from './env';
 import { produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
+import { buildForm } from './form';
+import type { MatchFaction } from '../../src/server/api';
 
 /** How often the runner is asked how the commentary stands. */
 const POLL_MS = 10_000;
@@ -31,6 +33,19 @@ export type AfterwordStart = { ok: true } | { ok: false; status: number; error: 
 export const afterwordKeyOf = (id: string, what: 'notes' | 'shots', started: number): string => `replays/${id}.${what}.${started}.json`;
 /** The runner an afterword runs on: not the match's own, which is gone. */
 export const afterwordRunnerName = (id: string): string => `commentary:${id}`;
+
+/** Starts a commentary on finished match `id`: the admin's ask afterwards, or the room's when the match scored above
+ *  its commentary threshold. The writers' room gets the contestants' form, as at a match's start. */
+export async function startAfterword(env: Env, id: string, c: CommentaryRequest): Promise<AfterwordStart> {
+  const row = await env.DB.prepare('SELECT status, replay_key, commentary, factions, created FROM matches WHERE id = ?').bind(id)
+    .first<{ status: string; replay_key: string | null; commentary: string; factions: string; created: number }>();
+  if (!row) return { ok: false, status: 404, error: 'no such match' };
+  if (row.status !== 'done' || !row.replay_key) return { ok: false, status: 409, error: 'only a finished match with a replay can have a commentary afterwards' };
+  if (row.commentary === 'running') return { ok: false, status: 409, error: 'a commentary on this match is already being written' };
+  delete c.minInterest;
+  c.form = await buildForm(env, JSON.parse(row.factions) as MatchFaction[], row.created, id).catch(() => []);
+  return env.JOBS.get(env.JOBS.idFromName(id)).start(id, row.replay_key, c);
+}
 
 export class CommentaryJob extends DurableObject<Env> {
   private job: Job | undefined;
