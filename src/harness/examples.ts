@@ -456,5 +456,5 @@ export const EXAMPLES: Example[] = [
     parts: { drive: 2, plant: 2, battery: 2, armour: 2, weapon: 2, cargo: 0, hitch: 0, antenna: 1, sensor: 2, cpu: 1 }, source: FIGHTER },
   { name: 'base', kind: 'base', about: 'Base program: signed beacon, enemy alert, where the enemy base is (for raiders and fighters), and the base gun fired at the nearest enemy bot in range.', parts: null, source: BASE },
   { name: 'foreman', kind: 'base', slots: ['miner', 'relay', 'raider', 'heavy'], about: 'Base program that also runs the factory from its blueprints (miner, relay, raider, heavy): the faction keeps building with nobody awake, and builds heavies when it has the crystal.', parts: null, source: FOREMAN },
-  { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as the ore lasts.', parts: null, source: RUSHER },
+  { name: 'rusher', kind: 'base', slots: ['miner', 'fighter'], about: 'Base program that plays a rush from the blueprints miner, fighter: two miners, then fighters for as long as the ore lasts, and a new miner whenever no ore has come in for a while.', parts: null, source: RUSHER },
 ];
