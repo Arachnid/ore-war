@@ -208,9 +208,9 @@ describe('a commentary on the setup form', () => {
     expect(buildRequest(form({ commentary: commentary({ minInterest: '0' }) })).commentary!.minInterest).toBeUndefined();
     expect(buildRequest(form({ commentary: commentary({ minInterest: '60' }) })).commentary!.minInterest).toBe(60);
   });
-  it('shows a match\'s interest with its pitch, when it has one', () => {
-    expect(interestText({ score: 72, pitch: 'A jammer exiles the army' })).toBe('Interest 72 · A jammer exiles the army');
-    expect(interestText({ score: 15, pitch: null })).toBe('Interest 15');
+  it('shows a match\'s interest with its tagline, when it has one', () => {
+    expect(interestText({ score: 72, tagline: 'A jammer exiles the army' })).toBe('Interest 72 · A jammer exiles the army');
+    expect(interestText({ score: 15, tagline: null })).toBe('Interest 15');
   });
 });
 

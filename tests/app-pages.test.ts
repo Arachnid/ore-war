@@ -608,6 +608,20 @@ describe('a match report', () => {
     expect(await page.locator('#agents-sides .agent').first().locator('.fleet .bot').count()).toBeGreaterThan(0);
   });
 
+  it('tells a match with no commentary in the words written when it was scored', async () => {
+    const story = 'Both sides raced for the middle. Sonnet held it for most of the match, then GPT X took it back at 9:10 and the two finished level.';
+    api.matches.find((m) => m.id === fakeId(106))!.interest = { score: 64, tagline: 'The middle changes hands late', story, author: 'anthropic/claude-haiku-5.5' };
+    await page.goto(`${api.url}/m/${fakeId(106)}`);
+    await page.waitForSelector('#story:not([hidden])');
+    expect(await page.locator('#tagline').innerText()).toBe('The middle changes hands late');
+    expect(await page.locator('#summary p').allInnerTexts()).toEqual([story]);
+    expect(await page.locator('#analysis').isHidden()).toBe(true);
+    expect(await page.locator('#story-author').innerText()).toBe('Written by Claude Haiku 5.5 from the match record.');
+    // The list shows the same few words where a commentary's tagline would go.
+    await page.goto(`${api.url}/matches`);
+    expect(await page.locator(`.match[data-id="${fakeId(106)}"] .tagline`).innerText()).toBe('The middle changes hands late');
+  });
+
   it('stands without ratings or commentary, and names a draw and a failure', async () => {
     await page.goto(`${api.url}/m/${fakeId(106)}`);
     await page.waitForSelector('#sides li');

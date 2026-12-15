@@ -283,7 +283,7 @@ export const HARNESS = {
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
-  // A finished match's interest score and pitch (src/commentary/interest.ts): one call to a cheap model, about 2-5K
+  // A finished match's interest score, tagline and story (src/commentary/interest.ts): one call to a cheap model, about 2-5K
   // tokens in (~$0.005 with Haiku). Room for its reasoning: with 300 output tokens it thought and never answered.
   interest: { model: 'anthropic/claude-haiku-5.5', maxTokens: 2000, perSide: 30, chars: 260 },
   // The commentator: one session over one replay. A commentator config may override the first five.

@@ -29,7 +29,7 @@ interface Row {
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null; void_reason?: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
-  interest?: number | null; pitch?: string | null;
+  interest?: number | null; auto_tagline?: string | null; auto_story?: string | null; interest_json?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
   poster_key?: string | null;
@@ -60,6 +60,11 @@ function newId(): string {
   return out;
 }
 
+/** The model that wrote a match's tagline and story, from its stored interest (cloud/src/interest.ts). */
+function authorOf(stored: string | null | undefined): string | null {
+  try { const m = stored ? (JSON.parse(stored) as { model?: unknown }).model : null; return typeof m === 'string' ? m : null; } catch { return null; }
+}
+
 function infoOf(row: Row): MatchInfo {
   const spent = row.commentary_spend ? (JSON.parse(row.commentary_spend) as { model?: string; usd?: number | null }) : {};
   return {
@@ -67,7 +72,7 @@ function infoOf(row: Row): MatchInfo {
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
-    interest: typeof row.interest === 'number' ? { score: row.interest, pitch: row.pitch ?? null } : null,
+    interest: typeof row.interest === 'number' ? { score: row.interest, tagline: row.auto_tagline ?? null, story: row.auto_story ?? null, author: row.auto_story || row.auto_tagline ? authorOf(row.interest_json) : null } : null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
