@@ -74,6 +74,9 @@ export interface MatchInfo {
   void?: string | null;
   /** Null when no commentary was asked for. */
   commentary: MatchCommentary | null;
+  /** How worth watching it is, 0-100, and a cheap model's line on why (src/commentary/interest.ts), once scored after
+   *  it ends; null before, and for void and older matches. For choosing what to commentate: no commentator reads it. */
+  interest?: { score: number; pitch: string | null } | null;
 }
 
 /** `GET /api/matches?cursor=`: finished public matches, newest first; `cursor` is null on the last page. With

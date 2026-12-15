@@ -175,3 +175,8 @@ export function storyParagraphs(text: string, size = 420): string[] {
   if (cur) out.push(cur);
   return out;
 }
+
+/** A finished match's interest for the admin's list: its score, and the pitch model's line when there is one. */
+export function interestText(i: { score: number; pitch: string | null }): string {
+  return `Interest ${i.score}${i.pitch ? ` · ${i.pitch}` : ''}`;
+}

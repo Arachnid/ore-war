@@ -1054,6 +1054,24 @@ counts toward voiding the match like a harness failure. A turn that times out af
 an ordinary turn. Nick asked for a longer limit too: `HARNESS.devbox.turnMs` is 300 s (my number), and the room's
 wall clock (`WALL_CLOCK_LIMIT_S`) goes from 90 to 120 minutes so that slower wake-ups don't cut matches short.
 
+## Every finished match gets an interest score; a commentary can wait for one (2026-12-15)
+
+Nick wanted a cheap way to tell which matches are worth a commentary (about $1.50-2.50 each). When a match ends, the
+room scores it from the saved replay (`src/commentary/interest.ts`, `cloud/src/interest.ts`). The free part reads
+how it ended, how often the lead changed hands (base hit points and bots, sampled every 50 ticks), how close it
+finished, deaths, flashes, captures, wrecks read, and how often a side's model failed to answer. A side that was mostly
+absent scales the score down. Then one call to Claude Haiku 5.5 reads those facts and up to 30 things each agent said
+at its wake-ups (about 2-5K tokens, about $0.005). It answers a score and a one-line pitch. The stored score is the two
+averaged, or the signals' alone when the call fails. The weights are my guesses, checked against the overnight bracket
+(the matches I had picked by hand scored highest). The admin's finished list shows the score and the pitch.
+
+The new-match form has a slider: above 0, the commentary is not the runner's. The room starts it afterwards, as the
+admin's "Commentate" does, only if the match scores at least that. Void matches are not scored.
+
+Nick asked that the commentator never see the score or pitch, so they cannot anchor what it looks for. They live in
+their own columns (`interest`, `pitch`, `interest_json`), and neither the form guide nor the request sent to the
+commentator's runner includes them (cloud/test/interest.test.ts checks both). Model time per match (`spend[].ms`) now
+counts only the match's wake-ups, not setup or update turns or the debrief, so that matches compare (Nick).
 ## Wake-up reports show what the last wake-up cost; low-budget warnings inside a wake-up (2026-12-15)
 
 In the 16 overnight bracket matches every model was told "Xk of 1M left" at each wake-up and most quoted it, but

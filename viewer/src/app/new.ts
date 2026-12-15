@@ -20,6 +20,7 @@ const start = $<HTMLButtonElement>('start'), progress = $('progress'), errorsBox
 const whenNow = $<HTMLInputElement>('when-now'), whenAt = $<HTMLInputElement>('when-at');
 const whenText = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 const commentaryOn = $<HTMLInputElement>('commentary-on'), cModel = $<HTMLInputElement>('c-model'), cPick = $<HTMLSelectElement>('c-pick'), cMaxUsd = $<HTMLInputElement>('c-max-usd');
+const cMinInterest = $<HTMLInputElement>('c-min-interest');
 let maps: MapFile[] = [], uid = 0, sending = false, randomMap: MapFile | null = null;
 
 const rows = () => [...rowsBox.querySelectorAll<HTMLFieldSetElement>('fieldset.faction')];
@@ -291,7 +292,7 @@ function readForm(): MatchForm {
       name: part(row, 'name').value, adapter: part<HTMLSelectElement>(row, 'adapter').value as Adapter, model: part(row, 'model').value,
       vision: part(row, 'vision').checked,
     })),
-    commentary: { on: commentaryOn.checked, model: cModel.value, maxUsd: cMaxUsd.value },
+    commentary: { on: commentaryOn.checked, model: cModel.value, maxUsd: cMaxUsd.value, minInterest: cMinInterest.value },
   };
 }
 
@@ -429,6 +430,9 @@ form.addEventListener('input', updateEstimate);
 spendCap.addEventListener('input', () => { spendTyped = true; });
 $('spend-cap-hint').textContent = `${SPEND_HINT} At most ${LIMITS.maxSpendUsd}.`;
 commentaryOn.addEventListener('change', () => { syncCommentary(); updateEstimate(); });
+/** The threshold slider's reading: "Always" at 0, else the score it needs. */
+const thresholdText = (v: number): string => (v > 0 ? `Score ${v} or more` : 'Always');
+cMinInterest.addEventListener('input', () => { $('c-min-interest-value').textContent = thresholdText(Number(cMinInterest.value)); });
 syncCommentary();
 addFaction('devbox'); addFaction('scripted');
 cPick.addEventListener('change', () => { if (cPick.value !== OTHER) cModel.value = cPick.value; cModel.hidden = cPick.value !== OTHER; if (!cModel.hidden) cModel.focus(); updateEstimate(); });

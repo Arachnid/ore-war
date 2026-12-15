@@ -15,9 +15,11 @@
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { makePoster, produce } from './studio';
+import { scoreMatch } from './interest';
+import { startAfterword } from './afterword';
 import { taglineOf } from '../../src/commentary/tagline';
 import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage, type MatchCommentary, type MatchInfo, type MatchStatus } from '../../src/server/api';
-import type { AdapterName as Adapter, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
+import type { AdapterName as Adapter, CommentaryRequest, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
 import { HARNESS } from '../../src/config';
@@ -30,6 +32,8 @@ export interface RoomInit {
   public: boolean;
   /** Whether the match may count towards the ratings (src/server/ratings.ts). */
   rateable: boolean;
+  /** A commentary to start once the match is over, if its interest score reaches `minInterest`. */
+  commentaryIf?: CommentaryRequest;
 }
 export type StartResult = { ok: true } | { ok: false; status: number; error: string };
 
@@ -55,6 +59,7 @@ interface Meta {
   outcome: 'done' | 'failed' | null; attempts: number;
   purgeAt: number | null; purged: boolean;   // when the buffered events go, and whether they have
   commentary?: Commentary | null;            // null (or missing): none was asked for
+  commentaryIf?: CommentaryRequest | null;   // a commentary wanted only if the match scores high enough (RoomInit)
 }
 /** A commentary as the room keeps it. `running` until its files are saved, or it is known to have failed. */
 interface Commentary {
@@ -160,6 +165,7 @@ export class MatchRoom extends DurableObject<Env> {
       lastSeq: -1, lines: 0, bytes: 0, trimmedSeq: -1, places: null,
       error: null, finished: null, replayKey: null, stopRequested: null, rateable: init.rateable, stopped: null, outcome: null, attempts: 0, purgeAt: null, purged: false,
       commentary: request.commentary ? { state: 'running', model: request.commentary.model, error: null, notesKey: null, shotsKey: null, last: null } : null,
+      commentaryIf: init.commentaryIf ?? null,
     };
     this.save();
     this.starting = true;
@@ -581,6 +587,7 @@ export class MatchRoom extends DurableObject<Env> {
       // A finished match gets its poster; the cut's spoken lines, if it has any, go to be voiced.
       if (outcome === 'done' && m.replayKey) await makePoster(this.env, m.id);
       if (c?.shotsKey) await produce(this.env, m.id, c.shotsKey);
+      if (outcome === 'done' && m.replayKey && !m.void) await this.score();
     } catch (e) {
       if (m.attempts < FINALIZE_ATTEMPTS + 3) {
         await this.ctx.storage.setAlarm(Date.now() + 5000);
@@ -613,6 +620,23 @@ export class MatchRoom extends DurableObject<Env> {
     await this.ctx.storage.setAlarm(m.purgeAt); // the buffered events go then
     await runner.shutdown().catch((e) => console.error(`room ${m.id}: the runner did not shut down: ${messageOf(e)}`));
     await Promise.all(m.factions.map((f, i) => (f.adapter === 'devbox' ? releaseBox(this.env, f.model ?? '', m.id, m.lines > 0).catch((e) => console.error(`room ${m.id}: dev box ${i} did not stop: ${messageOf(e)}`)) : undefined)));
+  }
+
+  /** Scores the finished match (interest.ts) and, if it asked for a commentary above a threshold and reached it,
+   *  starts that commentary. Never throws: the match is done whatever comes of this. */
+  private async score(): Promise<void> {
+    const m = this.meta!;
+    try {
+      const interest = await scoreMatch(this.env, m.id);
+      const want = m.commentaryIf;
+      if (!interest || !want || interest.score < (want.minInterest ?? 0)) return;
+      m.commentaryIf = null;
+      this.save();
+      const started = await startAfterword(this.env, m.id, { ...want });
+      if (!started.ok) console.error(`room ${m.id}: the commentary (interest ${interest.score}) did not start: ${started.error}`);
+    } catch (e) {
+      console.error(`room ${m.id}: the match was not scored: ${messageOf(e)}`);
+    }
   }
 
   // ---- The clock ----
