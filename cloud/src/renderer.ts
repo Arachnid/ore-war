@@ -10,8 +10,9 @@ import worker from './worker';
 export const RENDER_PORT = 8080;
 export const SITE_HOST = 'site.internal';
 
-/** What the render service may fetch: a match, its replay, cut, notes and voiced clips. Nothing else, and only GET. */
-const ALLOWED = /^\/api\/matches\/[a-z0-9]{1,40}(?:\/(?:replay|shots|notes)|\/voice\/s\d{2}-l\d{2}\.mp3)?$/;
+/** What the render service may fetch: a match, its replay, cut, notes and voiced clips; and the public list of
+ *  players, for the names on a share card. Nothing else, and only GET. */
+const ALLOWED = /^(?:\/api\/matches\/[a-z0-9]{1,40}(?:\/(?:replay|shots|notes)|\/voice\/s\d{2}-l\d{2}\.mp3)?|\/api\/players)$/;
 
 export async function siteFetch(request: Request, env: Env): Promise<Response> {
   const url = new URL(request.url);
