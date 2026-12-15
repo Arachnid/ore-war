@@ -2,12 +2,16 @@
 import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
-import { $, commentaryBadge, h } from './dom';
+import { $, commentaryBadge, h, richnessBadge } from './dom';
 import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
+import { versusCard } from './versus';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
+
+/** The standings, asked for once: the table and the match of the day's card both use them. */
+const ratings = listRatings();
 
 function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   return h('tr', {},
@@ -70,7 +74,7 @@ async function standings(): Promise<void> {
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading standings…'));
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
-    const [page, players] = await Promise.all([listRatings(), publicPlayers().catch((): Player[] => [])]);
+    const [page, players] = await Promise.all([ratings, publicPlayers().catch((): Player[] => [])]);
     // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
     const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
     $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players)));
@@ -196,7 +200,11 @@ function feature(m: MatchInfo | null): void {
   watch.href = href;
   watch.textContent = cut ? 'Highlights' : 'Full match';
   link.href = pic.href = href;
-  link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
+  // The tagline leads: why to watch. The result is on the card below it, side against side.
+  const tagline = m.commentary?.tagline || m.interest?.tagline;
+  link.textContent = tagline ? String(tagline) : resultWords(m.factions).text || `A match on ${String(m.map)}`;
+  $('motd-vs').replaceWith(Object.assign(versusCard(m, ratings.catch(() => null)), { id: 'motd-vs' }));
+  $('motd-rich').replaceChildren(...[richnessBadge(m.interest?.score)].filter((b): b is HTMLElement => !!b));
   $('motd-detail').textContent = resultDetail(m);
   full.hidden = !cut;
   full.href = `${href}?t=0`;
