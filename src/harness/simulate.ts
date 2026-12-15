@@ -2,7 +2,7 @@
 // queue) plays a whole game on a practice map against another setup, and the agent reads what happened.
 // It is the same thing a one-shot match is after its one wake-up. What the agent reads is the whole game as a woken
 // agent would have seen it: every wake-up report it would have been given (src/harness/updates.ts).
-import { HARNESS, type Rules } from '../config';
+import { HARNESS, RULES, type Rules } from '../config';
 import { loadMap } from '../sim/map';
 import { Match } from '../sim/sim';
 import type { MapFile } from '../sim/types';
@@ -102,7 +102,7 @@ const bump = (r: Record<string, number>, k: string) => { r[k] = (r[k] ?? 0) + 1;
 /** Play two setups against each other to the end, with nobody awake. Deterministic for a given seed. */
 export function simulateMatch(sides: [SimSide, SimSide], o: SimOptions): SimReport | { error: string } {
   const S = HARNESS.simulate;
-  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? S.defaultTicks, o.maxTicks ?? S.maxTicks));
+  const ticks = Math.max(1, Math.min(o.ticks ?? o.rules?.tickCap ?? RULES.tickCap, o.maxTicks ?? S.maxTicks));
   const site = o.site ?? 0;
   if (site !== 0 && site !== 1) return { error: 'site must be 0 or 1' };
   const m = new Match({ map: loadMap(o.map, 2), seed: o.seed ?? 1, rules: { ...o.rules, tickCap: ticks }, factions: sides.map((s, i) => ({ name: s.name, site: i === 0 ? site : 1 - site })) });

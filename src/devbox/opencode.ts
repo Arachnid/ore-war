@@ -40,7 +40,7 @@ export const patientFetch = ((input: string | URL | Request, init?: RequestInit)
   undiciFetch(input as Parameters<typeof undiciFetch>[0], { ...(init as Parameters<typeof undiciFetch>[1]), dispatcher: patient })) as unknown as typeof fetch;
 
 /** The parts of OpenCode's message format this reads. */
-interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
+interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { total?: number; input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
 /** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
 interface MessageError { name?: string; message?: string; type?: string; data?: { message?: string; statusCode?: number } }
 interface Message { info: { id: string; role: string; error?: MessageError; finish?: string; summary?: boolean }; parts: Part[] }
@@ -105,7 +105,8 @@ export class OpenCodeHarness implements OutsideHarness {
     // OpenCode compacts a long conversation into a summary (a "compaction" part, then a summary message): what the
     // reports before it showed in full may be gone, so the next report shows it again.
     const compacted = fresh.some((m) => m.info.summary === true || m.parts.some((p) => p.type === 'compaction'));
-    return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}) };
+    const context = conversationSize(fresh);
+    return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}), ...(context ? { context } : {}) };
   }
 
   /**
@@ -174,6 +175,18 @@ export class OpenCodeHarness implements OutsideHarness {
     this.metered = now as Usage;
     return grew;
   }
+}
+
+/**
+ * How long the conversation is now, in tokens: what the turn's last model call read and wrote, as OpenCode counts it
+ * when it decides to compact (its total, else the sum). Its compaction call reads about this much. 0 when no call of
+ * the turn finished, or when its last was a compaction's, which read the conversation as it was before.
+ */
+export function conversationSize(messages: Message[]): number {
+  const last = messages.filter((m) => m.info.role === 'assistant' && m.parts.some((p) => p.type === 'step-finish' && p.tokens)).at(-1);
+  if (!last || last.info.summary) return 0;
+  const t = last.parts.filter((p) => p.type === 'step-finish' && p.tokens).at(-1)!.tokens!;
+  return t.total || (t.input ?? 0) + (t.output ?? 0) + (t.cache?.read ?? 0) + (t.cache?.write ?? 0);
 }
 
 /** The newest steps of a turn's assistant messages, oldest first, for those watching it live. */

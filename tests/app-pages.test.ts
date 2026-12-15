@@ -358,18 +358,40 @@ describe('a model', () => {
     // Rated results and single matches in one list, newest first.
     const rows = await page.locator('#matches a').evaluateAll((els) => els.map((e) => `${e.getAttribute('href')} ${(e as HTMLElement).innerText.replace(/\s+/g, ' ').trim().replace(/^\S+ \S+ /, '')}`));
     expect(rows).toEqual([
+      // Live first: the match it is playing now, with no change to its line yet.
+      `/m/${fakeId(108)} Live now v itself As red, blue watch`,
       `/m/${fakeId(107)} Won v Gemini 3.5 Flash As red +20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`,
       `/m/${fakeId(106)} Drew v Scripted COMMENTARY As red +20`, `/m/${fakeId(105)} Lost v Scripted As red +20`,
       `/m/${fakeId(102)} Lost v GPT X As red -20`, `/series/${fakeId(700)} Won v GPT X Series, as red +30`, `/m/${fakeId(100)} Lost v GPT X As red -20`,
     ]);
     // Only the one with a commentary says so.
-    expect(await page.locator('#matches li').nth(2).locator('.badge.commentary').count()).toBe(1);
+    expect(await page.locator('#matches li').nth(3).locator('.badge.commentary').count()).toBe(1);
     expect(await page.locator('#matches .badge').count()).toBe(1);
     expect(await page.locator('#history-box').count()).toBe(0);
     expect(await page.locator('#matches-none').isHidden()).toBe(true);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-model-desktop.png'), fullPage: true });
+  });
+
+  it("lists a match it is playing now, and one that is over but not yet on record, above its finished ones", async () => {
+    const [live] = cannedRunning();
+    api.running = [
+      { ...live, id: fakeId(120), created: live.created + 2, factions: [{ ...live.factions[0], model: 'z-ai/glm-5.3' }, { ...live.factions[1], name: 'blue', model: 'moonshotai/kimi-k3.1-pro' }] },
+      { ...live, id: fakeId(121), created: live.created + 1, replayUrl: '/r', factions: [{ ...live.factions[0], model: 'moonshotai/kimi-k3.1-pro', place: 1 }, { ...live.factions[1], name: 'blue', model: 'scripted', place: 2 }] },
+      { ...live, id: fakeId(122), factions: [{ ...live.factions[0], model: 'z-ai/glm-5.3' }, { ...live.factions[1], model: 'openai/gpt-6-luna' }] },
+    ];
+    await page.goto(`${api.url}/models/moonshotai/kimi-k3.1-pro`);
+    await page.waitForSelector('#matches a');
+    const rows = await page.locator('#matches a').evaluateAll((els) => els.map((e) => `${e.getAttribute('href')} ${(e as HTMLElement).innerText.replace(/\s+/g, ' ').trim().replace(/^\S+ \S+ /, '')}`));
+    expect(rows.slice(0, 2)).toEqual([`/m/${fakeId(120)} Live now v GLM 5.3 As blue watch`, `/m/${fakeId(121)} Just finished v Scripted As red not on record yet`]);
+    expect(rows).toHaveLength(4); // and its two finished matches; the one it is not in stays off
+    // A player whose only match is the one being played: that, not "No matches yet".
+    await page.goto(`${api.url}/models/openai/gpt-6-luna`);
+    await page.waitForSelector('#matches a');
+    expect(await page.locator('#matches a').count()).toBe(1);
+    expect(await page.locator('#matches-none').isHidden()).toBe(true);
+    expect(errors).toEqual([]);
   });
 
   it('fits a phone, the graph scrolling in its own box', async () => {
@@ -633,9 +655,12 @@ describe('a match report', () => {
     expect(await blue.locator('.effort').innerText()).toBe('No model: the example programs');
     expect(await blue.locator('h4').count()).toBe(0);
     expect(await blue.locator('.code').count()).toBe(0);
-    // Beside the viewer: the short version.
-    expect((await page.locator('#crew-list > li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`Claude Opus 5 5 ${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'House bot Example programs']);
-    expect(await page.locator('#crew-list canvas').count()).toBeGreaterThan(1);
+    // Beside the viewer: the short version, inside each side's own row (one box per side, not two).
+    await page.waitForSelector('#sides .crew');
+    expect((await page.locator('#sides .crew').allInnerTexts()).map((t) => t.replace(/\s+/g, ' ').trim())).toEqual([`${wakes.length} wake-ups · 0 model calls · $6.42 · 42 min · 2 commits`, 'Example programs']);
+    expect(await page.locator('#sides > li').count()).toBe(2);
+    expect(await page.locator('#sides canvas').count()).toBeGreaterThan(1);
+    expect(await page.locator('#crew-more').isVisible()).toBe(true);
     expect(await page.locator('#agents').evaluate((el) => el.compareDocumentPosition(document.getElementById('box')!) & Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
@@ -733,8 +758,9 @@ describe('a match report', () => {
     await expect.poll(() => page.locator('#sides .live').allInnerTexts()).toEqual(['Base 840 hp · 7 bots · 3 kills', 'Base destroyed · 1 bot · 1 kill']);
     expect(await page.locator('#view-note').innerText()).toBe('Live · 4:17');
     expect(await page.locator('#kicker').innerText()).toMatch(/4:17 of 6:40/i);
-    await expect.poll(() => page.locator('#crew-list > li').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim())))
-      .toEqual(['Claude Opus 5 5 5 wake-ups so far · $0.15 · latest commit “Raiders wait for the heavies”', 'Claude Sonnet 5 5 4 wake-ups so far']);
+    await expect.poll(() => page.locator('#sides .crew').allInnerTexts().then((t) => t.map((x) => x.replace(/\s+/g, ' ').trim())))
+      .toEqual(['5 wake-ups so far · $0.15 · latest commit “Raiders wait for the heavies”', '4 wake-ups so far']);
+    expect(await page.locator('#sides > li').count()).toBe(2);
     expect(await page.locator('#crew-more').isHidden()).toBe(true); // the full section waits for the replay
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-live-desktop.png') });

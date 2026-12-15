@@ -18,20 +18,31 @@ PORT=${OREWAR_BOX_PORT:-4096}
 # AI binding (so the box holds no key). Written to a file of its own, outside the saved disk, at every start.
 # Output up to 32,000 tokens (OpenCode's own most): a thinking model such as GLM 5.3 can think past 16,000 before it
 # acts, and every player's model takes 32,000 (checked 2026-12-14). It is a ceiling, not a cost.
+# The context limit is the model's own window, as Cloudflare's catalogue lists it (src/harness/catalogue-context.json),
+# else 200,000. OpenCode 1.19.6 compacts once a call's tokens reach the limit less the output ceiling, and a compaction
+# re-reads the whole conversation with nothing from the cache (150k to 300k tokens of a side's budget in the bracket of
+# 2026-12-15), so it should come no sooner than the window makes it. The output ceiling is that much room kept free for
+# the next reply. Pruning old tool outputs (OpenCode's default is off) would change the context's start and so cost
+# its whole length again: kept off. The plugin replaces OpenCode's "stop and ask" after a compaction (its own comment).
 MODEL=${OREWAR_MODEL:?the box needs OREWAR_MODEL}
 AI_URL=${OREWAR_AI_URL:-http://ai.internal/v1}
 export OPENCODE_CONFIG="${OREWAR_OPENCODE_CONFIG:-/tmp/orewar-opencode.json}"
-MODEL="$MODEL" AI_URL="$AI_URL" node -e '
-  const m = process.env.MODEL;
+MODEL="$MODEL" AI_URL="$AI_URL" GAME_SRC="$GAME_SRC" node -e '
+  const fs = require("fs"), m = process.env.MODEL, src = process.env.GAME_SRC;
+  let windows = {};
+  try { windows = JSON.parse(fs.readFileSync(`${src}/src/harness/catalogue-context.json`, "utf8")); } catch {}
+  // A small window keeps three quarters of itself for the conversation.
+  const context = windows[m] || 200000, output = Math.min(32000, Math.floor(context / 4));
   const cfg = { provider: { orewar: { npm: "@ai-sdk/openai-compatible", name: "Ore Wars", options: { baseURL: process.env.AI_URL, apiKey: "none" },
-    models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 32000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
+    models: { [m]: { name: m, tool_call: true, limit: { context, output } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
+    compaction: { auto: true, prune: false }, plugin: [`file://${src}/src/devbox/opencode-plugin.ts`],
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
     // doom_loop: a call repeated after failing asks whether to go on, and nobody can answer (it would hold the turn).
     permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
     // Tools no agent here uses, left out of every model call (about 1,400 tokens each, measured on OpenCode 1.19.6):
     // task starts subagents, which would spend the match budget unseen, and skill has no skills to load.
     tools: { task: false, skill: false } };
-  require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
+  fs.writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)
 if [ ! -d "$WORK/.git" ] && curl -fsS -o "$SAVED" "$STORE"; then

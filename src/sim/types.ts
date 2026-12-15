@@ -79,8 +79,11 @@ export interface FactionEvent {
   ore?: number; crystal?: number;
   /** the own unit that did it (for 'sighted': that saw it) */
   by?: number;
-  /** 'sighted': the faction and kind of the unit seen */
+  /** 'sighted': the faction and kind of the unit seen; 'lost' with `flashed`: the faction that flashed it, when its
+   *  side could see the flasher */
   faction?: number; kind?: 'bot' | 'base';
+  /** 'lost': the bot was taken over by another faction's flashing, not destroyed */
+  flashed?: boolean;
 }
 /** A line a unit's program logged while its faction could hear it: the base's always, a bot's while it was in radio contact. */
 export interface FactionLog { tick: number; id: number; text: string }
@@ -92,8 +95,12 @@ export interface Remembered { x: number; y: number; kind: 'ore' | 'crystal'; amo
 /** What a faction's side remembers of the match: what its agent's report is drawn from, and what its base's program can ask. */
 /** A unit of another faction as one's own side last saw it. */
 export interface EnemyRow { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number; tick: number }
+/** A wreck as one's own side last saw it: `ore` is what it would bring if delivered then, `crystal` its cargo. */
+export interface RememberedWreck { id: number; faction: number; x: number; y: number; ore: number; crystal: number; tick: number }
 export interface FactionMemory {
   own: Map<number, OwnRow>; deposits: Map<number, Remembered>; eventsRead: number;
+  /** Wrecks: where and when the base or a linked bot last saw each, until its cell is seen without it. */
+  wrecks: Map<number, RememberedWreck>;
   /** Other factions' units: where and when the base or a linked bot last saw each, until it is seen not to be there. */
   enemies: Map<number, EnemyRow>;
 }
@@ -158,7 +165,12 @@ export interface Combat { ordered: number; landed: number; damage: number; range
 export interface Hurt { faction: number; hits: number; damage: number; perHit: number; kills: number; partsDesign: number }
 /** A faction's factory, tick by tick (see Match.factory): building, or why not. */
 export interface FactoryTicks { building: number; empty: number; ore: number; crystal: number; blocked: number }
+/** Ore into and out of a faction's base store, by where it came from or went (see Match.oreFlow): unloaded by bots,
+ *  from scrapped bots and delivered wrecks, given back by cancelled builds; paid for builds, for radio words, and
+ *  handed to bots. */
+export interface OreFlow { unloaded: number; salvaged: number; refunded: number; builds: number; radio: number; loaded: number }
 /** Radio words a faction's base and linked bots heard (see Match.radioHealth): `garbled`
  *  were two or more words sent on one channel in one tick, heard XORed; `ownTx` of those were in a tick and on a
- *  channel its own side was sending on. */
-export interface RadioHealth { heard: number; garbled: number; ownTx: number }
+ *  channel its own side was sending on. `baseSent`: words the faction's base sent, which nobody on its side hears back
+ *  (no unit hears its own transmissions). */
+export interface RadioHealth { heard: number; garbled: number; ownTx: number; baseSent: number }

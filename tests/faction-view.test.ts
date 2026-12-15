@@ -128,7 +128,7 @@ describe('what a faction remembers', () => {
     run(m, [view], 1);
     const sight = factionSight(m, view);
     expect(sight.deposits).toEqual([{ x: 15, y: 7, kind: 'ore', amount: 500, tick: seenAt, inSight: false }]);
-    expect(observe(m, view, lib, { image: false }).text).toMatch(new RegExp(`15\\s+7\\s+ore\\s+500\\s+tick ${seenAt}\\n`));
+    expect(observe(m, view, lib, { image: false }).text).toMatch(new RegExp(`15\\s+7\\s+ore\\s+500\\s+\\d+\\s+tick ${seenAt}\\n`));
   });
 
   it('hides a unit that only a bot out of contact can see', async () => {
@@ -208,10 +208,12 @@ describe('faction views of a recorded match', () => {
       foes += others.length;
 
       const lying = new Set(replay.ticks[frame].wrecks.filter((x) => !x[4]).map((x) => x[0]));
-      expect((t.get('Wrecks in sight now') ?? []).map((l) => Number(l[0]))).toEqual(sight.wrecks.filter((id) => lying.has(id)));
+      expect((t.get('Wrecks known') ?? []).filter((l) => l[6] === 'now').map((l) => Number(l[0])).sort((a, b) => a - b)).toEqual(sight.wrecks.filter((id) => lying.has(id)));
 
-      expect((t.get('Deposits known') ?? []).map((l) => ({ x: Number(l[0]), y: Number(l[1]), kind: l[2], amount: Number(l[3]), seen: l[4] })))
-        .toEqual(sight.deposits.map((d) => ({ x: d.x, y: d.y, kind: d.kind, amount: d.amount, seen: d.inSight ? 'now' : `tick ${d.tick}` })));
+      // The report lists deposits nearest to the base first; the view, by place.
+      const byPlace = (a: { x: number; y: number }, b: { x: number; y: number }) => a.y - b.y || a.x - b.x;
+      expect((t.get('Deposits known') ?? []).map((l) => ({ x: Number(l[0]), y: Number(l[1]), kind: l[2], amount: Number(l[3]), seen: l[5] })).sort(byPlace))
+        .toEqual(sight.deposits.map((d) => ({ x: d.x, y: d.y, kind: d.kind, amount: d.amount, seen: d.inSight ? 'now' : `tick ${d.tick}` })).sort(byPlace));
       remembered += sight.deposits.filter((d) => !d.inSight).length;
     }
     // The match has each of the cases in it, so the comparisons above were not empty.

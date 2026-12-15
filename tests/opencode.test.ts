@@ -1,7 +1,7 @@
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from 'vitest';
-import { OpenCodeHarness } from '../src/devbox/opencode';
+import { OpenCodeHarness, conversationSize } from '../src/devbox/opencode';
 
 /** Just enough of `opencode serve` (its v1 session API) to drive: `reply` answers each prompt. */
 function fakeOpenCode(reply: (text: string, abort: Promise<void>) => Promise<{ parts: unknown[]; error?: object; finish?: string } | 'fail'>) {
@@ -76,6 +76,20 @@ describe('OpenCode as the harness', () => {
     expect((await h.turn('short', new AbortController().signal)).compacted).toBeUndefined();
     expect((await h.turn('long', new AbortController().signal)).compacted).toBe(true);
     expect((await h.turn('short', new AbortController().signal)).compacted).toBeUndefined();
+  });
+
+  it('says how long the conversation is: what the last model call read and wrote, not a compaction\'s', async () => {
+    const fake = fakeOpenCode(async () => ({ parts: [{ type: 'text', text: 'ok' }, step(100, 5), step(200, 7)] }));
+    open = fake.server;
+    const h = new OpenCodeHarness({ url: await fake.listen(), directory: '/work', model: 'm' });
+    expect((await h.turn('go', new AbortController().signal)).context).toBe(200 + 7 + 10 + 2);
+    const msg = (role: string, tokens?: object, summary?: boolean) => ({ info: { id: role, role, ...(summary ? { summary } : {}) }, parts: tokens ? [{ type: 'step-finish', tokens }] : [] });
+    // OpenCode's own total, where it gives one.
+    expect(conversationSize([msg('assistant', { total: 96_010, input: 96_000, output: 10 }), msg('user')])).toBe(96_010);
+    // The compaction's call read the conversation as it was; the call after it reads the summary.
+    expect(conversationSize([msg('assistant', { input: 96_000, output: 10 }), msg('assistant', { input: 90_000, output: 900 }, true), msg('assistant', { input: 3000, output: 10 })])).toBe(3010);
+    expect(conversationSize([msg('assistant', { input: 96_000, output: 10 }), msg('assistant', { input: 90_000, output: 900 }, true)])).toBe(0);
+    expect(conversationSize([])).toBe(0);
   });
 
   it('aborts the session when the game ends the turn, and does not call that a failure', async () => {

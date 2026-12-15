@@ -20,4 +20,4 @@ where to find them. They did not: the API was only lines in the rulebook. Nick a
   scripts with esbuild (orewar.mjs, init.mjs, types.mjs, plus asc-worker.mjs and the assemblyscript package) and
   copies only the bundles. start.sh runs a bundle when there is one and the source otherwise (tests).
 - The rulebook keeps the API listing (models do better with it already in context); a repo-mode line under "Your turn"
-  points at the declarations, `rules api` and `check`. Release 16.
+  points at the declarations, `rules api` and `check`. Release 17. The image also copies src/devbox/opencode-plugin.ts and src/harness/catalogue-context.json, which start.sh reads as files.

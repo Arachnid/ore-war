@@ -1,11 +1,12 @@
 // `orewar`: the game's commands at a shell prompt, for an agent working in its dev box. Every command is one of the
 // game tools (src/harness/tools.ts), listed by the game itself, so this file never needs to change when they do.
 //
-//   orewar help [command]                 what there is, or one command's arguments
+//   orewar help [command]                 what there is, or one command's arguments (also orewar <command> --help)
 //   orewar rules [api]                    the rules of the game, as given at the first wake-up (or only the API part)
 //   orewar check [design|test|file ...]   compile programs as the game does, locally and free (default: all in orewar.json)
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
-//   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text
+//   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
+//                                         --source that is the path of a .ts file is read from the file
 //   orewar <command> '<json object>'      the same, with every argument at once
 //
 // OREWAR_GAME_URL (default http://game.internal) and OREWAR_TOKEN say where the game is and which faction this is.
@@ -26,7 +27,8 @@ import { checkPath, MANIFEST } from '../harness/repo';
 
 type Out = (text: string) => void;
 interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
-interface Schema { properties?: Record<string, { type?: string | string[]; description?: string; enum?: unknown[] }>; required?: string[] }
+interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
+interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
 const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
@@ -56,8 +58,10 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
     defs = r.json.tools ?? [];
   } catch (e) { out(`${helpAsked ? `${LOCAL}\n\n` : ''}cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
 
-  if (!cmd || cmd === 'help' || cmd === '--help') {
-    const name = cmd ? rest[0] : undefined;
+  // `orewar <command> --help` is `orewar help <command>`: it runs nothing.
+  const asked = cmd && cmd !== 'help' && cmd !== '--help' && rest.includes('--help');
+  if (!cmd || cmd === 'help' || cmd === '--help' || asked) {
+    const name = asked ? cmd : cmd ? rest[0] : undefined;
     if (!name) {
       if (!defs.length) { out(`${LOCAL}\n\nNo game commands yet: they are listed once you have been woken.`); return 0; }
       out([USAGE, '', LOCAL, '', 'Game commands (only while you are woken):', ...defs.map((d) => `  ${d.name.padEnd(18)} ${firstSentence(d.description)}`)].join('\n'));
@@ -72,6 +76,11 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   const def = defs.find((t) => t.name === cmd);
   let input: Record<string, unknown>;
   try { input = parseArgs(rest, (def?.schema ?? {}) as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
+  // A source given as the path of a .ts file is read from it: models passed `run_test --source test.ts` (MiMo, Kimi,
+  // 2026-12-15), and a test's text is awkward to quote at a shell prompt.
+  if (typeof input.source === 'string' && /^[^\n]+\.ts$/.test(input.source.trim()) && existsSync(resolve(cwd, input.source.trim()))) {
+    try { input.source = readFileSync(resolve(cwd, input.source.trim()), 'utf8'); } catch (e) { out(`not run: ${input.source} could not be read: ${(e as Error).message}`); return 2; }
+  }
   // A command that reads your repository at a commit (save_design, when designs come from the repository) is given
   // your branch head, once what it reads is committed and pushed.
   if ((def?.schema as Schema | undefined)?.properties?.commit && input.commit === undefined) {
@@ -80,8 +89,8 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   }
   let r;
   try { r = await request('/call', { name: cmd, input }); } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
-  out(r.json.text ?? '');
-  // A picture (a look's preview) is written to a file for the agent to open: it cannot be printed.
+  // A picture (a look's preview) is written to a file for the agent to open: it cannot be printed. Said before the
+  // answer, whose last line is its result (an agent may read only the end, with | tail).
   if (typeof r.json.png === 'string' && r.json.png) {
     try {
       const dir = env.OREWAR_PICTURES || join(tmpdir(), 'orewar');
@@ -91,6 +100,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
       out(`Picture: ${file} (open it to see the look)`);
     } catch (e) { out(`(a picture came back but could not be saved: ${(e as Error).message})`); }
   }
+  out(r.json.text ?? '');
   // Files for the repository (designs read off a wreck): written into the working tree, not committed.
   if (Array.isArray(r.json.files) && r.json.files.length) {
     try { out(savedLine(writeRepoFiles(cwd, r.json.files))); } catch (e) { out(`(files came back but could not be saved: ${(e as Error).message})`); }
@@ -217,29 +227,54 @@ export function pushedHead(cwd: string, design: string | null, branch?: string):
   return git('rev-parse', 'HEAD');
 }
 
-/** `--name value` pairs, or one JSON object. A value is JSON unless the argument is text; text is taken as written. */
+/**
+ * `--name value` pairs, or one JSON object. A value is JSON unless the argument is text; text is taken as written. Read
+ * forgivingly, as models write them (the bracket of 2026-12-15 lost about 60 calls to these): `--next-wake` is
+ * `--next_wake`; a list of names may be written `a,b,c` or `[a,b,c]`; and a command with one required argument takes
+ * it as a bare word first (`get_design raider`).
+ */
 export function parseArgs(args: string[], schema: Schema): Record<string, unknown> {
   if (args.length === 1 && args[0].trimStart().startsWith('{')) {
     let v: unknown;
     try { v = JSON.parse(args[0]); } catch (e) { throw new Error(`the arguments are not valid JSON: ${(e as Error).message}`); }
     return v as Record<string, unknown>;
   }
+  const props = schema.properties ?? {};
   const input: Record<string, unknown> = {};
+  const only = bareArg(schema);
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
+    if (i === 0 && only && !a.startsWith('--')) { input[only] = value(props[only], a); continue; }
     if (!a.startsWith('--') || a.length < 3) throw new Error(`expected --argument, got "${a}"`);
     const eq = a.indexOf('=');
-    const key = a.slice(2, eq < 0 ? undefined : eq);
+    let key = a.slice(2, eq < 0 ? undefined : eq);
+    if (!(key in props) && key.replace(/-/g, '_') in props) key = key.replace(/-/g, '_');
     let raw: string;
     if (eq >= 0) raw = a.slice(eq + 1);
     else if (i + 1 < args.length) raw = args[++i];
     else throw new Error(`--${key} needs a value`);
-    const type = schema.properties?.[key]?.type;
-    const text = type === 'string' || (Array.isArray(type) && type.length === 1 && type[0] === 'string');
-    if (text) { input[key] = raw; continue; }
-    try { input[key] = JSON.parse(raw); } catch { input[key] = raw; }
+    input[key] = value(props[key], raw);
   }
   return input;
+}
+
+/** The argument a bare word stands for: a command's one required argument, besides the commit orewar fills in. */
+function bareArg(s: Schema): string | undefined {
+  const need = (s.required ?? []).filter((k) => k !== 'commit');
+  return need.length === 1 ? need[0] : undefined;
+}
+
+/** An argument's value as written at the prompt, read as its schema says. */
+function value(p: SchemaProp | undefined, raw: string): unknown {
+  const type = p?.type;
+  if (type === 'string' || (Array.isArray(type) && type.length === 1 && type[0] === 'string')) return raw;
+  let v: unknown = raw;
+  try { v = JSON.parse(raw); } catch { /* taken as written */ }
+  // A list of names not written as JSON: a,b,c or [a,b,c].
+  if (type === 'array' && p?.items?.type === 'string' && !Array.isArray(v)) {
+    return raw.trim().replace(/^\[([\s\S]*)\]$/, '$1').split(',').map((n) => n.trim().replace(/^["']|["']$/g, '')).filter((n) => n);
+  }
+  return v;
 }
 
 const firstSentence = (s: string) => { const m = /^(.+?[.!?])(\s|$)/s.exec(s); return (m ? m[1] : s).replace(/\s+/g, ' ').slice(0, 100); };
@@ -248,10 +283,12 @@ function helpFor(d: ToolDef): string {
   const s = d.schema as Schema;
   const req = new Set(s.required ?? []);
   const args = Object.entries(s.properties ?? {}).map(([k, p]) => {
-    const type = p.enum ? p.enum.map((v) => JSON.stringify(v)).join(' | ') : Array.isArray(p.type) ? p.type.join(' | ') : (p.type ?? 'JSON');
-    return `  --${k} <${type}>${req.has(k) ? ' (required)' : ''}${p.description ? `\n      ${p.description}` : ''}`;
+    const type = p.enum ? p.enum.map((v) => JSON.stringify(v)).join(' | ') : Array.isArray(p.type) ? p.type.join(' | ') : p.type === 'array' && p.items?.type === 'string' ? 'name,name,...' : (p.type ?? 'JSON');
+    const about = [p.description, k === 'source' ? 'or the path of a .ts file, which orewar reads' : ''].filter(Boolean).join('; ');
+    return `  --${k} <${type}>${req.has(k) ? ' (required)' : ''}${about ? `\n      ${about}` : ''}`;
   });
-  return [`orewar ${d.name}`, '', d.description, ...(args.length ? ['', 'Arguments:', ...args] : [])].join('\n');
+  const only = bareArg(s);
+  return [`orewar ${d.name}`, '', d.description, ...(args.length ? ['', 'Arguments:', ...args] : []), ...(only ? ['', `--${only} may be given as a bare word first: orewar ${d.name} <${only}>`] : [])].join('\n');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

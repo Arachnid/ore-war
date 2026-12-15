@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { modelOf, pageLinks, priceOf } from '../src/harness/catalogue';
+import { contextOf, modelOf, pageLinks, priceOf } from '../src/harness/catalogue';
 import { PRICES, usd } from '../src/harness/spend';
 
 const page = (name: string) => readFileSync(new URL(`./fixtures/catalogue/${name}.md`, import.meta.url), 'utf8');
@@ -19,6 +19,12 @@ describe('catalogue prices', () => {
   it('reads the pricing cell of the model info table', () => {
     expect(modelOf(page('info'))?.id).toBe('openai/o4-mini');
     expect(priceOf(page('info'))).toEqual({ input: 1.1, output: 4.4, cacheRead: 0.275 });
+  });
+
+  it('reads the context window from the model info table, where the page gives one', () => {
+    expect(contextOf(page('table'))).toBe(1_000_000);
+    expect(contextOf(page('info'))).toBe(200_000);
+    expect(contextOf(page('image'))).toBeNull();
   });
 
   it('tells a model that is not text generation, and a page that is not a model', () => {

@@ -106,11 +106,13 @@ function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElem
   );
 }
 
-function shortSide(s: Side): HTMLElement {
+/** What a side's agent did, for its row beside the viewer: a few of its bots and a line of its effort. The row
+ *  above it already names the model, so this does not. */
+export function crewOf(s: Side): HTMLElement {
   const commits = s.commits.filter((c) => !c.after).length;
-  return h('li', { style: `--c:${cssColour(s.colour)}` },
+  return h('div', { class: 'crew' },
     h('ul', { class: 'fleet small' }, ...fleetOf(s, SHORT_FLEET).map((d) => design(s, d, true))),
-    h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, s.model ? [effortLine(s), s.repo ? plural(commits, 'commit') : ''].filter(Boolean).join(' · ') : 'Example programs')));
+    h('small', {}, s.model ? [effortLine(s), s.repo ? plural(commits, 'commit') : ''].filter(Boolean).join(' · ') : 'Example programs'));
 }
 
 /** One side beside the viewer while its match is live: wake-ups so far, spend, and the latest commit it pushed. */
@@ -121,23 +123,19 @@ export function liveCrewLine(s: LiveCrew): string {
   return [`${plural(s.wakes, 'wake-up')} so far`, s.usd !== null ? formatUsd(s.usd) : '', s.commit ? `latest commit “${subject(s.commit, 60)}”` : ''].filter(Boolean).join(' · ');
 }
 
-/** The short version beside the viewer, for a live match (the full section waits for its replay). */
-export function drawLiveCrew(sides: readonly LiveCrew[]): void {
-  if (!sides.length) return;
-  $('crew-list').replaceChildren(...sides.map((s) => h('li', { style: `--c:${cssColour(s.colour)}` },
-    h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, liveCrewLine(s))))));
-  $('crew-more').hidden = true;
-  $('crew').hidden = false;
+/** A live side's line for its row beside the viewer (the full section waits for the replay). */
+export function liveCrewOf(s: LiveCrew): HTMLElement {
+  return h('div', { class: 'crew' }, h('small', {}, liveCrewLine(s)));
 }
 
-/** Fills in the section and the short version beside the viewer. */
-export function drawAgents(id: string, sides: readonly Side[], goTo: (tick: number) => void): void {
-  if (!sides.length) return;
+/** Fills in the section below, and gives each side's short version for its row beside the viewer, by faction. */
+export function drawAgents(id: string, sides: readonly Side[], goTo: (tick: number) => void): HTMLElement[] {
+  if (!sides.length) return [];
   $('agents-sides').replaceChildren(...sides.map((s) => sideColumn(id, s, goTo)));
   $('agents').hidden = false;
-  $('crew-list').replaceChildren(...sides.map(shortSide));
-  $('crew-more').hidden = false;
-  $('crew').hidden = false;
+  const crew: HTMLElement[] = [];
+  for (const s of sides) crew[s.faction] = crewOf(s);
+  return crew;
 }
 
 /** The commits each side pushed, or null if the server cannot say (the section shows the rest). */
