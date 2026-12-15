@@ -105,6 +105,13 @@ function page(source: string, fromLine: unknown, room: number): string | ToolRes
   return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
 }
 
+/** The answer to a call of a tool there is not, listing those there are. A bot flashes, a faction cannot: models
+ *  called "flash" (2026-12-15). */
+export function unknownTool(name: string, tools: string[]): string {
+  const flash = /flash/.test(name) && !tools.includes(name) ? ' Flashing is done by a bot\'s program (flash()), not by a command.' : '';
+  return `unknown tool "${name}".${flash} Tools: ${tools.join(', ')}`;
+}
+
 type ArgProp = { type?: string | string[]; items?: { type?: string }; maxItems?: number };
 interface ArgSchema { properties?: Record<string, ArgProp>; required?: string[] }
 
@@ -214,7 +221,7 @@ export class ToolExecutor {
 
   private async dispatch(name: string, input: unknown, trusted?: Trusted): Promise<ToolResult> {
     const tool = this.tools.find((t) => t.def.name === name);
-    if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
+    if (!tool) return err(unknownTool(name, this.defs().map((d) => d.name)));
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
     if (tool.fallen && !this.practice.fallen?.length) return err(`"${name}" is only available in a debrief after your side destroyed an enemy base`);
     if (tool.record && !this.practice.record) return err(`"${name}" is only available in a debrief, once the match is over`);
@@ -312,6 +319,19 @@ export class ToolExecutor {
       (s.weaponRange ? `, weapon range ${s.weaponRange} damage ${s.weaponDamage}` : '') + `. ${powerLine(s)}${kept}` + stale;
   }
 
+  /**
+   * A save_design answer of more than one line, ending with what was saved in one line: an agent reading only its last
+   * lines (`| tail`) saw the look's picture lines, not the result (MiMo, 2026-12-15).
+   */
+  private resultLast(text: string, d: SavedDesign, origin?: DesignOrigin): string {
+    if (!text.includes('\n')) return text;
+    const saved = `saved ${d.parts ? '' : 'base program '}"${d.name}"${origin ? ` at ${origin.commit.slice(0, 7)}` : ''}`;
+    if (!this.link) return `${text}\n${saved}.`;
+    if (!d.parts) return `${text}\n${saved}: ${this.lib.baseProgram === d.name ? 'your base runs the old version until set_base_program' : 'install it with set_base_program'}.`;
+    const held = this.lib.blueprints.includes(d.name) ? '; your base\'s blueprint keeps the old one until set_base_program' : '';
+    return `${text}\n${saved}: builds queued from now on use it; bots already built or queued keep their version${held}.`;
+  }
+
   // ---------- the tools ----------
 
   private build(): Tool[] {
@@ -326,9 +346,9 @@ export class ToolExecutor {
           const r = await this.lib.save(a.name, a.kind, a.parts, a.source, a.look, t?.origin, a.slots);
           if (!r.ok) return err(`not saved.\n${r.error}`);
           const d = this.lib.designs.get(a.name as string)!;
-          if (!d.parts) return ok(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : '') + this.checks(d));
+          if (!d.parts) return ok(this.resultLast(`saved base program "${d.name}".${this.installed(d) || ' Install it with set_base_program.'}` + (r.warnings.length ? ` ${r.warnings[0]}.` : '') + this.checks(d), d, t?.origin));
           const look = a.look === undefined || a.look === null ? { text: r.warnings.length ? ` Its look was repaired: ${r.warnings.join('; ')}.` : '' } : this.looked(r.warnings, 'bot', d.name);
-          return ok(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`) + this.checks(d), 'png' in look ? look.png : undefined);
+          return ok(this.resultLast(`saved ${this.summary(d)}` + (a.look === undefined || a.look === null ? look.text : `\nLook saved.${look.text}`) + this.checks(d), d, t?.origin), 'png' in look ? look.png : undefined);
         },
       },
       {
@@ -701,9 +721,10 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }, ['confirm']) },
+        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }) },
         run: (a) => {
-          if (a.confirm !== 'concede') return err('to resign, call concede with confirm: "concede"');
+          // Not a required argument, so that a call without it gets this answer, which says what to pass.
+          if (a.confirm !== 'concede') return err('not conceded: to resign, pass --confirm concede (in JSON, "confirm": "concede")');
           const { faction } = this.link!;
           const refused = this.send({ t: 'concede', faction });
           if (refused) return refused;

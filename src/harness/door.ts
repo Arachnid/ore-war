@@ -6,7 +6,7 @@ import { randomBytes } from 'node:crypto';
 import type http from 'node:http';
 import type { ToolDef } from './adapters/types';
 import type { Toolbox } from './agent';
-import { argProblem, type ToolResult } from './tools';
+import { argProblem, unknownTool, type ToolResult } from './tools';
 import { Library } from './library';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
@@ -97,7 +97,11 @@ export class DoorSlot {
     if (OFF_THE_RECORD.has(name)) return { isError: true, text: `"${name}" is not used here: your designs come from your repository. Change orewar.json or the source file, commit, and run save_design.` };
     if (name === 'simulate_match') return this.simulate(tools, repo, input);
     if (name === 'set_livery') return this.livery(tools, repo, input);
-    if (name !== 'save_design') return tools.call(name, input);
+    if (name !== 'save_design') {
+      const r = await tools.call(name, input);
+      // A command there is not is answered with the commands there are here: the game's own list has those above.
+      return r.isError && r.text.startsWith('unknown tool "') ? { isError: true, text: unknownTool(name, this.defs().map((d) => d.name)) } : r;
+    }
     const a = (input ?? {}) as Record<string, unknown>;
     if (typeof a.name !== 'string' || !a.name) return { isError: true, text: 'not saved: name the design' };
     if (typeof a.commit !== 'string' || !COMMIT.test(a.commit)) return { isError: true, text: 'not saved: commit must be a full commit id (40 hex digits); `orewar save_design --name <design>` fills it in' };

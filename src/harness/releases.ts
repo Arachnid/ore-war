@@ -127,6 +127,8 @@ export const RELEASES: Release[] = [
       'Clearer docs; nothing in the game changed. pathDir() to a base or deposit leads beside it, then points into it (it does not answer -2). The tick order in the rules now includes the factory and base-program orders. touch_send names the tick the bot reads the packet. moved() is 0 after a tick that asked for no move. fleet() drops scrapped bots and bots lost in contact. The one-of-each-per-tick limit is for programs, not your commands. The "rush" practice opponent also replaces lost miners.',
       'In a match, set_base_program with blueprints left out now gives the base the newest saved version of each blueprint it holds, and its answer names each version (e.g. `0 miner v2`). seenSlot and fleetSlot count a bot only for the exact version the base holds: bots built from an older one read -1 until reflashed.',
       'An `orewar` command refused for a missing or unknown argument, or a list not given as one, no longer counts against your wake-up\'s commands, and the refusal lists the arguments the command takes. `orewar` now also reads `--next-wake` as `--next_wake`, a list of names as `a,b,c`, one required argument as a bare word (`orewar get_design raider`), and `orewar <command> --help` as its help.',
+      '`orewar run_test --source` (and any `--source`) also takes the path of a .ts file, which `orewar` reads.',
+      'A `save_design` answer of several lines now ends with a one-line result, so `| tail` shows it.',
     ],
   },
 ];
@@ -139,7 +141,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'b818956c764ccd45';
+export const AGENT_FINGERPRINT = '65b29336285be193';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

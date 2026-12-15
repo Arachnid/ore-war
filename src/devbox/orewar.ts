@@ -4,7 +4,8 @@
 //   orewar help [command]                 what there is, or one command's arguments (also orewar <command> --help)
 //   orewar rules                          the rules of the game, as given at the first wake-up
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
-//   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text
+//   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
+//                                         --source that is the path of a .ts file is read from the file
 //   orewar <command> '<json object>'      the same, with every argument at once
 //
 // OREWAR_GAME_URL (default http://game.internal) and OREWAR_TOKEN say where the game is and which faction this is.
@@ -12,7 +13,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ToolDef } from '../harness/adapters/types';
 import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
@@ -68,6 +69,11 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   const def = defs.find((t) => t.name === cmd);
   let input: Record<string, unknown>;
   try { input = parseArgs(rest, (def?.schema ?? {}) as Schema); } catch (e) { out(`${(e as Error).message}\n${USAGE}`); return 2; }
+  // A source given as the path of a .ts file is read from it: models passed `run_test --source test.ts` (MiMo, Kimi,
+  // 2026-12-15), and a test's text is awkward to quote at a shell prompt.
+  if (typeof input.source === 'string' && /^[^\n]+\.ts$/.test(input.source.trim()) && existsSync(resolve(cwd, input.source.trim()))) {
+    try { input.source = readFileSync(resolve(cwd, input.source.trim()), 'utf8'); } catch (e) { out(`not run: ${input.source} could not be read: ${(e as Error).message}`); return 2; }
+  }
   // A command that reads your repository at a commit (save_design, when designs come from the repository) is given
   // your branch head, once what it reads is committed and pushed.
   if ((def?.schema as Schema | undefined)?.properties?.commit && input.commit === undefined) {
@@ -76,8 +82,8 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   }
   let r;
   try { r = await request('/call', { name: cmd, input }); } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
-  out(r.json.text ?? '');
-  // A picture (a look's preview) is written to a file for the agent to open: it cannot be printed.
+  // A picture (a look's preview) is written to a file for the agent to open: it cannot be printed. Said before the
+  // answer, whose last line is its result (an agent may read only the end, with | tail).
   if (typeof r.json.png === 'string' && r.json.png) {
     try {
       const dir = env.OREWAR_PICTURES || join(tmpdir(), 'orewar');
@@ -87,6 +93,7 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
       out(`Picture: ${file} (open it to see the look)`);
     } catch (e) { out(`(a picture came back but could not be saved: ${(e as Error).message})`); }
   }
+  out(r.json.text ?? '');
   // Files for the repository (designs read off a wreck): written into the working tree, not committed.
   if (Array.isArray(r.json.files) && r.json.files.length) {
     try { out(savedLine(writeRepoFiles(cwd, r.json.files))); } catch (e) { out(`(files came back but could not be saved: ${(e as Error).message})`); }
@@ -201,7 +208,8 @@ function helpFor(d: ToolDef): string {
   const req = new Set(s.required ?? []);
   const args = Object.entries(s.properties ?? {}).map(([k, p]) => {
     const type = p.enum ? p.enum.map((v) => JSON.stringify(v)).join(' | ') : Array.isArray(p.type) ? p.type.join(' | ') : p.type === 'array' && p.items?.type === 'string' ? 'name,name,...' : (p.type ?? 'JSON');
-    return `  --${k} <${type}>${req.has(k) ? ' (required)' : ''}${p.description ? `\n      ${p.description}` : ''}`;
+    const about = [p.description, k === 'source' ? 'or the path of a .ts file, which orewar reads' : ''].filter(Boolean).join('; ');
+    return `  --${k} <${type}>${req.has(k) ? ' (required)' : ''}${about ? `\n      ${about}` : ''}`;
   });
   const only = bareArg(s);
   return [`orewar ${d.name}`, '', d.description, ...(args.length ? ['', 'Arguments:', ...args] : []), ...(only ? ['', `--${only} may be given as a bare word first: orewar ${d.name} <${only}>`] : [])].join('\n');
