@@ -295,6 +295,8 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 #c-tier-value { display: block; font-weight: 600; margin: 4px 0; }
 .costs { max-width: 720px; }
 .costs th, .costs td { padding: 10px 12px; }
+.costs .num { white-space: normal; } /* "$a to $b" may wrap at "to" on a phone */
+@media (max-width: 700px) { .costs th, .costs td { padding: 8px 6px; } }
 .costs th small { display: block; color: var(--dim); font-weight: 400; font-size: 13px; }
 .costs tbody th { font-weight: 500; overflow-wrap: break-word; }
 .costs tfoot th, .costs tfoot td { font-weight: 700; border-bottom: 0; }
