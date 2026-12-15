@@ -52,6 +52,9 @@ export interface WakeLine {
   next?: { every: number; on?: string[] };
   /** When the wake-up was over (ms since 1970): absent in replays from before, and in matches run without a clock. */
   at?: number;
+  /** The game was held at this tick for an outage of the side's model provider: how long (ms), and how many times
+   *  the side was woken again (MatchSetup.pause). Absent when it was not. */
+  paused?: { ms: number; tries: number };
 }
 /** A dev-box agent's debrief, after the end of the match: what it said and did (its repository work), its tokens,
  *  and how it ended. Written after the end line; nothing in it changes the match. */

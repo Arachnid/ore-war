@@ -79,6 +79,13 @@ export function budgetWarning(left: number, total: number, share: number, spentT
   return `[TOKEN BUDGET LOW: about ${n(left)} of ${n(total)} tokens left for this match (under ${Math.round(share * 100)}%); this wake-up has spent ${n(spentThisWake)} so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]`;
 }
 
+/**
+ * A failure that trying again will not mend: the model's maker or the gateway refused the request itself (HTTP 4xx
+ * other than 408 and 429, or the gateway's 7003 "user input error"). Anything else that loses a wake-up before the
+ * model has answered (5xx, 429, timeouts, a dropped connection, no reply at all) is taken for an outage.
+ */
+export const permanent = (error: string): boolean => /\(HTTP 4(?!08|29)\d\d\)|\banswered 4(?!08|29)\d\d\b|\b7003\b/.test(error);
+
 export class OutsideAgent implements Agent {
   readonly model: string;
   readonly keepsContext = true;
@@ -125,11 +132,15 @@ export class OutsideAgent implements Agent {
     // answered even once has: nothing of the side's own played that wake-up, so it counts toward voiding the match
     // (Qwen 3.8 Max timed out 48 of 52 wake-ups in the bracket of 2026-12-15 and won twice on the starter's code).
     const silent = why.reason === 'time' && calls === 0 && !(r.usage?.calls);
-    const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}`
+    const failed = !!r.error && !why.reason && calls === 0;
+    const skipped = failed ? `harness failed: ${r.error}`
       : silent ? `no reply from the model within ${Math.round(this.o.turnMs / 1000)} s` : undefined;
+    // Lost before the model answered at all, and not to a request it would refuse again: most likely its provider is
+    // down or overloaded, and the same wake-up may work in a while (match.ts pauses the match for it).
+    const outage = !!skipped && !r.usage?.calls && (silent || !permanent(r.error ?? ''));
     const transcript = [...(r.transcript ?? []), ...(why.reason === 'time' ? [{ role: 'system', content: [{ type: 'text', text: `turn stopped: ${Math.round(this.o.turnMs / 1000)} s are up` }] }] : [])];
     return {
-      transcript, ...(skipped ? { skipped } : {}), calls,
+      transcript, ...(skipped ? { skipped } : {}), ...(outage ? { outage: true } : {}), calls,
       tokens: { input: r.usage?.input ?? 0, output: r.usage?.output ?? 0 },
       ...(r.usage ? { usage: r.usage } : {}),
       ...(r.compacted ? { compacted: true } : {}),

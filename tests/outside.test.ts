@@ -10,7 +10,7 @@ import { orewar, parseArgs } from '../src/devbox/orewar';
 import type { Toolbox } from '../src/harness/agent';
 import { TurnDoor, type DoorSlot } from '../src/harness/door';
 import { runMatch } from '../src/harness/match';
-import { newRuleLines, OutsideAgent, rulesPreface, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
+import { newRuleLines, OutsideAgent, permanent, rulesPreface, type HarnessTurn, type OutsideHarness } from '../src/harness/outside';
 import { ScriptedAgent } from '../src/harness/scripted';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
@@ -240,6 +240,25 @@ describe('agents outside the process', () => {
     const w = await throwing.wake(obs, fakeTools());
     expect(w.skipped).toBe('harness failed: crashed');
     expect(w.tokens).toEqual({ input: 0, output: 0 });
+  });
+
+  it('takes a wake-up lost before the model answered for an outage, unless the request itself was refused', async () => {
+    const lost = async (error: string | undefined, calls = 0) => new OutsideAgent({ model: 'm', slot: door.slot(), budgets: { toolCallsPerWake: 9 }, turnMs: error === undefined ? 30 : 30_000,
+      harness: harness(async (_p, signal) => {
+        if (error === undefined) await new Promise((ok) => signal.addEventListener('abort', ok));
+        return { error: error ?? 'aborted', usage: { calls, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } };
+      }) }).wake(obs, fakeTools());
+    expect((await lost(undefined)).outage).toBe(true); // no reply in time
+    expect((await lost('fetch failed')).outage).toBe(true);
+    expect((await lost('Service Unavailable (HTTP 503)')).outage).toBe(true);
+    expect((await lost('Too Many Requests (HTTP 429)')).outage).toBe(true);
+    expect((await lost('OpenCode POST /session/message answered 502: bad gateway')).outage).toBe(true);
+    const refused = await lost('Bad Request (HTTP 400)');
+    expect([refused.skipped, refused.outage]).toEqual(['harness failed: Bad Request (HTTP 400)', undefined]);
+    expect((await lost('7003: User Input Error')).outage).toBeUndefined();
+    expect((await lost('Service Unavailable (HTTP 503)', 2)).outage).toBeUndefined(); // the model had answered
+    expect(permanent('Request timeout (HTTP 408)')).toBe(false);
+    expect(permanent('OpenCode GET /session/x/message answered 404: no such session')).toBe(true);
   });
 
   it('debriefs once the match is over, with the game closed, ending at its time limit or a stop', async () => {

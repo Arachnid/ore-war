@@ -81,7 +81,8 @@ export interface MatchRequest {
  *  `commentary`: the match is over and its replay final; the commentator is at work. `done` follows whatever comes of it. */
 export type Phase = 'idle' | 'prep' | 'running' | 'commentary' | 'done' | 'failed';
 /** Why a match ended at a wake-up before the rules ended it. Also written to the replay's end line. */
-export type StopReason = 'stop-requested' | 'spend-cap' | 'harness-failed';
+/** `provider-outage`: a side's model provider was down for longer than the match may pause for it (HARNESS.devbox.outage). */
+export type StopReason = 'stop-requested' | 'spend-cap' | 'harness-failed' | 'provider-outage';
 
 export interface FactionSpend {
   name: string; model: string;
@@ -104,6 +105,8 @@ export interface MatchSummary {
   stopped?: StopReason;
   /** Set when the match has no result because a side's harness failed (ratings.ts voidReason). Safe to show. */
   void?: string;
+  /** Per faction: how long (ms) the game was held for outages of its model's provider. Absent when it never was. */
+  pausedMs?: number[];
 }
 
 /** How a match's commentary stands. In every status from the end of the match on, when one was asked for. */
