@@ -161,9 +161,9 @@ describe('agents outside the process', () => {
     const tools = fakeTools();
     let aborted = false;
     const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 2 }, turnMs: 30_000, harness: harness(async (_p, signal) => {
-      expect((await sh(slot, 'ping', '--n', '1')).out).toBe('did ping');
+      expect((await sh(slot, 'ping', '--n', '1')).out).toBe('did ping\n\n(game command 1 of 2 this wake-up)');
       const last = await sh(slot, 'ping');
-      expect(last.out).toMatch(/last game command/);
+      expect(last.out).toBe('did ping\n\nThat was the last game command of this wake-up: the turn is over.');
       aborted = signal.aborted;
       const over = await sh(slot, 'ping');
       expect(over.code).toBe(2);
@@ -388,11 +388,12 @@ describe('a match wake-up whose token budget runs low', () => {
       return {};
     } } });
     await agent.wake({ text: 'report', tokensLeft: 300_000, tokenBudget: 1_000_000 } as never, fakeTools());
-    expect(outs[0]).toBe('did ping');
-    expect(outs[1]).toBe('did ping\n\n[TOKEN BUDGET LOW: about 200,000 of 1,000,000 tokens left for this match (under 25%); this wake-up has spent 100,000 so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]');
-    expect(outs[2]).toBe('did ping');
-    expect(outs[3]).toMatch(/^did ping\n\n\[TOKEN BUDGET LOW: about 80,000 of 1,000,000 tokens left for this match \(under 10%\)/);
-    expect(outs[4]).toBe('did ping');
+    // Each answer ends with its count, then any warning.
+    expect(outs[0]).toBe('did ping\n\n(game command 1 of 9 this wake-up)');
+    expect(outs[1]).toBe('did ping\n\n(game command 2 of 9 this wake-up)\n\n[TOKEN BUDGET LOW: about 200,000 of 1,000,000 tokens left for this match (under 25%); this wake-up has spent 100,000 so far. When it runs out your turn stops where it is and you are woken no more. Write your notes and leave your base program set now.]');
+    expect(outs[2]).toBe('did ping\n\n(game command 3 of 9 this wake-up)');
+    expect(outs[3]).toMatch(/^did ping\n\n\(game command 4 of 9 this wake-up\)\n\n\[TOKEN BUDGET LOW: about 80,000 of 1,000,000 tokens left for this match \(under 10%\)/);
+    expect(outs[4]).toBe('did ping\n\n(game command 5 of 9 this wake-up)');
     expect(slot.footer).toBeNull();
   });
 
@@ -407,9 +408,9 @@ describe('a match wake-up whose token budget runs low', () => {
     await run({ tokensLeft: 200_000, tokenBudget: 1_000_000 }); // under 25% from the start: only 10% is news, not yet reached
     await run({ tokensLeft: 105_000, tokenBudget: 1_000_000 }); // crosses 10%
     await run({});
-    expect(outs[0]).toBe('did ping');
+    expect(outs[0]).toBe('did ping\n\n(game command 1 of 9 this wake-up)');
     expect(outs[1]).toMatch(/under 10%/);
-    expect(outs[2]).toBe('did ping');
+    expect(outs[2]).toBe('did ping\n\n(game command 1 of 9 this wake-up)');
   });
 });
 

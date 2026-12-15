@@ -55,6 +55,9 @@ export class DoorSlot {
   private limit = 0;
   /** Game commands taken this turn. */
   calls = 0;
+  /** Whether each answer ends with its count against the limit: in a match wake-up, not in a turn outside the match,
+   *  whose footer says what it has left. */
+  private tally = false;
   /** Told when the turn is over from the game's side: the agent ended it, or its budget is spent. */
   private onOver: (() => void) | null = null;
   /** Where its designs come from, for a faction that plays from its repository. */
@@ -63,8 +66,8 @@ export class DoorSlot {
    *  match wake-up's warning that its token budget is low. */
   footer: (() => string) | null = null;
 
-  open(tools: Toolbox, limit: number, onOver?: () => void): void {
-    this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null;
+  open(tools: Toolbox, limit: number, onOver?: () => void, tally = false): void {
+    this.tools = tools; this.limit = limit; this.calls = 0; this.onOver = onOver ?? null; this.tally = tally;
     this.lastDefs = tools.defs();
   }
   close(): void { this.tools = null; this.onOver = null; }
@@ -84,7 +87,10 @@ export class DoorSlot {
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
+    // The count, so that a model need not keep it (review of 2026-12-15: some spent every command early, not knowing).
+    const last = this.calls >= this.limit && !tools.ended;
+    const count = this.tally && !last ? `\n\n(game command ${this.calls} of ${this.limit} this wake-up)` : '';
+    return { status: 200, text: r.text + count + (last ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */

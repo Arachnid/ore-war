@@ -96,7 +96,7 @@ export class OutsideAgent implements Agent {
       else stop.abort(reason);
     };
     const timer = setTimeout(() => over('time'), this.o.turnMs);
-    this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'));
+    this.o.slot.open(tools, this.o.budgets.toolCallsPerWake, () => over('game'), true);
     let r: HarnessTurn;
     // A harness has no system prompt of ours: the rules come first in the conversation, and stay at `orewar rules`.
     const opening = this.o.opening ? `${this.o.opening}\n\n` : '';
