@@ -82,6 +82,15 @@ describe('making a tournament', () => {
     const t = await make({ earlier: { since: Date.now() - 86_400_000, matchIds: [ab] } });
     expect(t.games).toEqual([expect.objectContaining({ stage: 'prior', label: 'Counted from before', a: OPUS, b: FABLE, winner: FABLE, status: 'done', matchId: ab })]);
     expect(t.standings[0]).toMatchObject({ model: FABLE, wins: 1, value: 75 });
+    // A model whose player was removed since goes by the faction name it played under.
+    const row = await E.DB.prepare('SELECT * FROM players WHERE model = ?').bind(FABLE).first<Record<string, unknown>>();
+    await E.DB.prepare('DELETE FROM players WHERE model = ?').bind(FABLE).run();
+    try {
+      expect((await view(t)).labels).toMatchObject({ [OPUS]: 'Claude Opus 5.5', [FABLE]: 'B' });
+    } finally {
+      const cols = Object.keys(row!);
+      await E.DB.prepare(`INSERT INTO players (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).bind(...cols.map((c) => row![c])).run();
+    }
     const refused = await call('POST', '/api/admin/tournaments', body({ series: { slug: 'test-cup' }, earlier: { since: Date.now() - 86_400_000, matchIds: [ab, ab.replace(/.$/, 'z')] } }));
     expect((await refused.json() as { error: string }).error).toMatch(/is not a finished public match between two entrants/);
   });
