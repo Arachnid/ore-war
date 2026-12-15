@@ -2,6 +2,7 @@
 // the ratings, and the commentator's account of it with links that send the viewer to each moment.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { matchIdOf } from '../../../src/pages';
 import type { LiveScore } from '../frame';
@@ -9,9 +10,10 @@ import { ApiError, ROUTES, getMatch, getMatchRatings, getNotes, type MatchInfo, 
 import { subtitlesPath } from '../../../src/server/api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
-import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
+import { commentaryComing, hasCommentary, wrappingUp, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
 import { shareButton } from './share';
+import { adminBox, isAdmin } from './admin-tools';
 
 let viewer: WatchBox | null = null;
 /** The match as last shown, for the Share button. */
@@ -83,7 +85,12 @@ function showShortStory(m: MatchInfo): void {
   $('story').hidden = false;
 }
 
-const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'failed';
+/** Still being played: followed live. A match whose game is over (its debriefs or commentary still to come) is not. */
+const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'failed' && !wrappingUp(m);
+/** Played to its end, with a result and a replay: on record as done, or wrapping up. */
+const played = (m: MatchInfo): boolean => (m.status === 'done' || wrappingUp(m)) && !!m.replayUrl;
+/** What a match that is over but not yet on record says above its title. */
+const wrapUpWords = (m: MatchInfo): string => m.status === 'commentary' ? 'Over; commentary being written' : commentaryComing(m) ? 'Over; debriefs, then the commentary' : 'Over; the agents are debriefing';
 
 /** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
 function head(m: MatchInfo, changes: readonly RatingChange[]): void {
@@ -92,9 +99,9 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
   document.title = `Ore Wars: ${headline}`;
   const ticks = score ? { ticks: score.tick, tickCap: score.tickCap } : m;
   const kicker = $('kicker');
-  kicker.textContent = [live ? STATUS[m.status] ?? '' : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
+  kicker.textContent = [live ? STATUS[m.status] ?? '' : wrappingUp(m) ? wrapUpWords(m) : '', date ? dayText.format(date) : '', mapLabel(String(m.map)), lengthLabel(ticks), m.rated ? 'rated' : ''].filter(Boolean).join(' · ');
   // A match with a commentary (or a live one that will have one) says so first.
-  if (hasCommentary(m) || (live && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
+  if (hasCommentary(m) || ((live || wrappingUp(m)) && commentaryComing(m))) kicker.prepend(commentaryBadge(), ' ');
   // How rich it is, when it reaches a tier, first of all.
   const rich = m.status === 'done' && !m.void ? richnessBadge(m.interest?.score) : null;
   if (rich) kicker.prepend(rich, ' ');
@@ -129,6 +136,8 @@ function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   if (videoUrl) { subs.href = `${subtitlesPath(m.id)}?download=1`; subs.title = 'The words of the video, as subtitles (SRT)'; }
   replay.hidden = !(m.status === 'done' && m.replayUrl);
   if (m.replayUrl) replay.href = m.replayUrl;
+  // The admin's commentary and video buttons, once the match is over and on record.
+  if (m.status === 'done' && m.replayUrl) void isAdmin().then((admin) => { if (admin && shown === m) { document.getElementById('admin-box')?.remove(); $('crew').before(adminBox(m)); } });
   $('state').hidden = true;
   $('report').hidden = false;
 }
@@ -159,14 +168,16 @@ function onLive(m: MatchInfo, s: LiveScore): void {
 }
 let settling = false;
 
-/** Asks for the match until it is on record as over (a few times, a while apart), then shows it as finished. */
-async function settle(id: string, tries = 12): Promise<void> {
+/** Asks for the match until it is on record as over (a few times, a while apart), then shows it as finished. A
+ *  match wrapping up (debriefs and commentary can take half an hour) is asked about less often, for longer. */
+async function settle(id: string, tries = 12, waitMs = 5000): Promise<void> {
   for (let i = 0; i < tries; i++) {
     const m = await getMatch(id).catch(() => null);
-    if (m && !isLive(m)) { score = null; await fill(id, m); return; }
-    await new Promise((ok) => setTimeout(ok, 5000));
+    if (m && (m.status === 'done' || m.status === 'failed')) { score = null; await fill(id, m); return; }
+    await new Promise((ok) => setTimeout(ok, waitMs));
   }
 }
+const WRAP_UP_POLLS = 160, WRAP_UP_POLL_MS = 15_000;
 
 async function showAgents(id: string, m: MatchInfo, url: string): Promise<void> {
   const [v, { loadReplay }] = await Promise.all([import('./agents-view'), import('./replay-file')]);
@@ -180,11 +191,32 @@ async function fill(id: string, m: MatchInfo): Promise<void> {
   const changes = m.rated && m.status === 'done' ? (await getMatchRatings(id).catch(() => ({ changes: [] }))).changes : [];
   show(m, changes);
   // The box score needs the whole replay: fetched and read only here, and the report stands without it.
-  if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
+  if (played(m)) { const url = m.replayUrl!; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
   // What each side's agent made: from the same replay, and the commits its repository lists.
-  if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
+  if (played(m)) void showAgents(id, m, m.replayUrl!);
+  // Over but not yet on record: its ratings and commentary come when it is.
+  if (wrappingUp(m) && !settling) { settling = true; void settle(id, WRAP_UP_POLLS, WRAP_UP_POLL_MS); }
   if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => showShortStory(m));
   else showShortStory(m);
+  // Just finished: its score, tagline and story are written a minute or two after the end. Asked for again until
+  // they come, so the page does not stay bare.
+  if (m.status === 'done' && !m.void && !m.interest && !m.commentary?.notesUrl && justFinished(m) && !extrasAsked) { extrasAsked = true; void awaitStory(id, changes); }
+}
+
+/** Whether the match ended recently enough that what is written after the end may still be coming. */
+const justFinished = (m: MatchInfo): boolean => typeof m.finished === 'number' && Date.now() - m.finished < STORY_WAIT_MS;
+const STORY_WAIT_MS = 20 * 60_000, STORY_POLL_MS = 20_000;
+let extrasAsked = false;
+
+/** Asks for the match now and then until its story is written (or it is too long since the end), then shows it. */
+async function awaitStory(id: string, changes: readonly RatingChange[]): Promise<void> {
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, STORY_POLL_MS));
+    const m = await getMatch(id).catch(() => null);
+    if (!m) continue;
+    if (m.interest || m.commentary?.notesUrl) { head(m, changes); shown = m; if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => showShortStory(m)); else showShortStory(m); return; }
+    if (!justFinished(m)) return;
+  }
 }
 
 async function load(): Promise<void> {

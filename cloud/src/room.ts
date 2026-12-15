@@ -15,6 +15,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { limitsOf, type Env, type Limits } from './env';
 import { makePoster, produce } from './studio';
+import { queueOverview } from './renders';
 import { scoreMatch } from './interest';
 import { startAfterword } from './afterword';
 import { taglineOf } from '../../src/commentary/tagline';
@@ -349,6 +350,8 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof line.tick === 'number') m.tick = line.tick;
           m.places = placesOf(line);
         } else if (line?.k === 'header' && Array.isArray(line.factions)) {
+          // The bases are on their sites: the voxel overview the site shows until the match can be watched.
+          this.ctx.waitUntil(queueOverview(this.env, m.id));
           line.factions.forEach((f: { model?: unknown; repo?: { commit?: unknown } }, i: number) => {
             if (m.factions[i] && typeof f?.model === 'string' && f.model) m.factions[i].model = f.model.slice(0, 120);
             // After a new player's setup turn the match starts from a later commit than the box was booted at.
@@ -377,10 +380,16 @@ export class MatchRoom extends DurableObject<Env> {
         if (c.last.state === 'failed') c.state = 'failed';
       }
       this.dropStatus();
+    } else if (event.type === 'activity') {
+      // Only a faction's newest activity is worth keeping, and a stand-in for an older one (see ActivityEvent) not at all.
+      if ('stale' in event) { m.lastSeq = event.seq; return true; }
+      this.drop(`activity:${event.faction}`);
     } else if (typeof event.message === 'string') {
       m.error = event.message.slice(0, 300);
     }
-    this.store(event.seq, event.type, line0, data);
+    // No agent is at work once the match is over.
+    if (event.type === 'status' && event.phase !== 'prep' && event.phase !== 'running') this.drop('activity:%', true);
+    this.store(event.seq, event.type === 'activity' ? `activity:${event.faction}` : event.type, line0, data);
     m.lastSeq = event.seq;
     this.trim();
     this.save();
@@ -397,9 +406,13 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Only the latest status is worth keeping for a late joiner. */
-  private dropStatus(): void {
-    const old = this.sql.exec<{ n: number | null }>("SELECT SUM(bytes) AS n FROM events WHERE type = 'status'").toArray()[0]?.n ?? 0;
-    this.sql.exec("DELETE FROM events WHERE type = 'status'");
+  private dropStatus(): void { this.drop('status'); }
+
+  /** Forgets the stored events of a type (`like`: a LIKE pattern of types). */
+  private drop(type: string, like = false): void {
+    const where = like ? 'type LIKE ?' : 'type = ?';
+    const old = this.sql.exec<{ n: number | null }>(`SELECT SUM(bytes) AS n FROM events WHERE ${where}`, type).toArray()[0]?.n ?? 0;
+    this.sql.exec(`DELETE FROM events WHERE ${where}`, type);
     this.meta!.bytes -= old;
   }
 

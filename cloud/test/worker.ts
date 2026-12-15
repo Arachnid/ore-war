@@ -32,13 +32,19 @@ const DEVBOX = {
 export { CommentaryJob } from '../src/afterword';
 export { Studio } from '../src/studio';
 
+/** What rooms have put on the render queue, for tests to read (nothing consumes the queue in tests). */
+export const QUEUED: unknown[] = [];
+
 export class MatchRoom extends RealRoom {
-  constructor(ctx: DurableObjectState, env: Env) { super(ctx, { ...env, ARTIFACTS, DEVBOX } as Env); }
+  constructor(ctx: DurableObjectState, env: Env) {
+    const RENDERS = { send: async (job: unknown) => { QUEUED.push(job); } } as unknown as Env['RENDERS'];
+    super(ctx, { ...env, ARTIFACTS, DEVBOX, RENDERS } as Env);
+  }
 }
 
 export type TestEnv = Omit<Env, 'RUNNER' | 'RENDERER'> & { TEST_MIGRATIONS: D1Migration[]; TEST_ACCESS_KEY: string; TEST_REPLAY_B64: string; RUNNER: DurableObjectNamespace<FakeRunner>; RENDERER: DurableObjectNamespace<FakeRenderer> };
 
-type Pushed = { type: 'status' | 'lines' | 'error'; [field: string]: unknown };
+type Pushed = { type: 'status' | 'lines' | 'error' | 'activity'; [field: string]: unknown };
 
 export interface FakeState {
   request: MatchRequest | null; booted: boolean; up: boolean; stopped: boolean; halted: boolean;
@@ -171,6 +177,8 @@ export class FakeRenderer extends DurableObject {
   async refuse(why: string | null): Promise<void> { this.refusal = why; }
   async finish(bytes: number[]): Promise<void> { this.state.health = { state: 'done', bytes: bytes.length }; this.state.video = bytes; }
   async breakIt(error: string): Promise<void> { this.state.health = { state: 'failed', error }; }
+  /** Started afresh in the middle of a render, as when its Container is destroyed: it knows of no job. */
+  async restart(): Promise<void> { this.state.health = { state: 'idle' }; }
   /** The poster it hands over; null makes it refuse. */
   async posterIs(bytes: number[] | null): Promise<void> { this.state.poster = bytes; }
   async look(): Promise<{ booted: number; halted: number; asked: string[] }> { return { booted: this.state.booted, halted: this.state.halted, asked: this.state.asked }; }

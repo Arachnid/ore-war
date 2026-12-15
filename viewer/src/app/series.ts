@@ -1,6 +1,7 @@
 // One rated series: setups prepared by models, played against each other over many games, and what the games show.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { ApiError, ROUTES, getSeries, type SeriesInfo } from './api';
 import { $, h } from './dom';
 import { seriesIdOf } from '../../../src/pages';

@@ -180,6 +180,10 @@ export interface FakeApi {
   paths: string[];
   /** When true, /api/admin/matches answers as Cloudflare Access does to someone it has not signed in: a redirect to its sign-in page. */
   signedOut: boolean;
+  /** Whether GET /api/admin/me lets the visitor in, as Cloudflare Access does the signed-in admin; else Access's redirect. */
+  admin: boolean;
+  /** Matches whose video was asked to be made again, in order. */
+  videoPosts: string[];
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
   /** Stop tokens handed out, by match id; a stopped match is removed. */
@@ -192,7 +196,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -213,7 +217,9 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.listError) return send(res, 500, { error: api.listError });
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
       // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
-      const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
+      // `void=no` leaves out void matches, as the Worker does.
+      const modelsOnly = url.searchParams.get('scripted') === 'no', noVoid = url.searchParams.get('void') === 'no';
+      const kept = (m: MatchInfo) => (!modelsOnly || m.factions.every((f) => f.adapter !== 'scripted')) && !(noVoid && m.void);
       // `commentary=yes` keeps only the finished matches whose commentary left a cut; `limit` sets the page's size.
       const cutOnly = url.searchParams.get('commentary') === 'yes', size = Number(url.searchParams.get('limit')) || api.pageSize;
       // `min` keeps the matches scored at least that; `sort=interest` puts the richest first (unscored last), as the Worker does.
@@ -303,7 +309,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       }
       if (one[2] === '/poster' && method === 'GET') {
         // Any picture will do: a grey pixel, for the poster and for the overview beside it.
-        if (!match.posterUrl) return send(res, 404, { error: 'this match has no poster yet' });
+        if (url.searchParams.get('view') === 'overview' ? !match.overviewUrl && !match.posterUrl : !match.posterUrl) return send(res, 404, { error: 'this match has no poster yet' });
         res.writeHead(200, { 'content-type': 'image/png' });
         res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64'));
         return;
@@ -342,6 +348,12 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       if (api.createError) return send(res, 409, { error: api.createError });
       return send(res, 202, { ok: true, model: body.model });
     }
+    if (path === '/api/admin/me' && method === 'GET') {
+      if (!api.admin) { res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return void res.end(); }
+      return send(res, 200, { admin: true });
+    }
+    const video = /^\/api\/admin\/matches\/([^/]+)\/video$/.exec(path);
+    if (video && method === 'POST') { await read(req); api.videoPosts.push(video[1]); return send(res, 202, { ok: true }); }
     if (path === '/api/admin/gateway-cap' && method === 'GET') return send(res, 200, { matchUsd: api.gatewayCap });
     if (path === '/api/admin/suggestions' && method === 'GET') {
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });

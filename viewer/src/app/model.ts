@@ -3,6 +3,7 @@
 // match report) and pairs of rated series (each linking to its series).
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { spread } from '../../../src/server/ratings';
 import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';

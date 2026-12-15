@@ -89,7 +89,8 @@ function toEvent(id: string | undefined, event: string | undefined, data: string
   const seq = id !== undefined && id !== '' ? Number(id) : Number(fields.seq);
   const type = event ?? fields.type;
   if (!Number.isInteger(seq) || seq < 0) return null;
-  if (type !== 'status' && type !== 'lines' && type !== 'error') return null;
+  if (type !== 'status' && type !== 'lines' && type !== 'error' && type !== 'activity') return null;
+  if (type === 'activity' && !Number.isInteger(fields.faction)) return null;
   if (type === 'lines' && !Array.isArray(fields.lines)) return null;
   return { ...fields, seq, type } as RunnerEvent;
 }

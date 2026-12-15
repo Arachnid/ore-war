@@ -90,7 +90,7 @@ class ChildRunner implements RunnerTarget {
   async halt(): Promise<void> { this.child?.kill(); this.child = null; }
 }
 
-interface Kept { seq: number; type: RunnerEvent['type']; line0: number; data: string }
+interface Kept { seq: number; type: Exclude<RunnerEvent['type'], 'activity'> | `activity:${number}`; line0: number; data: string }
 interface Match {
   info: MatchInfo;
   stopToken: string;
@@ -167,11 +167,15 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
         m.stopped = event.result.stopped ?? null;
       }
       m.events = m.events.filter((e) => e.type !== 'status'); // only the latest is worth keeping
+    } else if (event.type === 'activity') {
+      // As the room does: only each faction's newest is kept, and a stand-in for an older one is not kept at all.
+      if ('stale' in event) { m.lastSeq = event.seq; return; }
+      m.events = m.events.filter((e) => e.type !== `activity:${event.faction}`);
     } else {
       info.error = event.message.slice(0, 300);
     }
     const data = JSON.stringify(event);
-    m.events.push({ seq: event.seq, type: event.type, line0, data });
+    m.events.push({ seq: event.seq, type: event.type === 'activity' ? `activity:${event.faction}` : event.type, line0, data });
     m.lastSeq = event.seq;
     if (o.keepLinesEvents !== undefined) {
       while (m.events.filter((e) => e.type === 'lines').length > o.keepLinesEvents) {
@@ -408,6 +412,8 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if ((path === '/api/admin/players' || path === '/api/players') && method === 'GET') return json(res, 200, { players: [] });
     if (path === '/api/admin/endpoints' && method === 'GET') return json(res, 200, { endpoints: [] });
     // No gateway here, as on a Worker with no gateway token: no cap to read.
+    // No Cloudflare Access here: every admin call is let through, so the visitor is the admin.
+    if (path === '/api/admin/me' && method === 'GET') return json(res, 200, { admin: true });
     if (path === '/api/admin/gateway-cap' && method === 'GET') return json(res, 200, { matchUsd: null, error: 'no AI Gateway on the local stand-in' });
     if (path === ADMIN_MATCHES_PATH) {
       if (method === 'POST') return createMatch(req, res, true);

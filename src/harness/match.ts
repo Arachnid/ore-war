@@ -11,6 +11,7 @@ import { WakeSchedule } from './wakes';
 import { FactionView, observe } from './observe';
 import { systemPrompt } from './prompt';
 import type { CapturedDesign } from './captured';
+import { newest, type AgentActivity } from './live';
 import { PRICES, addUsage, budgetTokens, noUsage, usd, type Price, type Usage } from './spend';
 import { ToolExecutor } from './tools';
 
@@ -51,6 +52,10 @@ export interface MatchSetup {
   oneShot?: boolean;
   /** Called at every wake-up (in a one-shot match, every wake interval all the same). `snapshot` returns the replay so far, for saving a long match as it goes. */
   onProgress?: (tick: number, snapshot: () => Uint8Array) => void;
+  /** Told what each agent woken is doing while the match waits for it: once as it is woken, again whenever its
+   *  harness shows something new, and once more (`done`) when its turn is over. For those watching a match live;
+   *  nothing of it is in the replay, whose wake-up lines carry the whole of each turn. */
+  onActivity?: (activity: AgentActivity) => void;
   /** Told of every replay line as it is written, in file order. For streaming a match as it runs. */
   onLine?: (line: ReplayLine) => void;
   /** Asked at every wake-up after the first. A reason ends the match there, before anyone is woken: the replay
@@ -167,10 +172,15 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
         let record: WakeRecord;
         const notesBefore = side.lib.notes;
-        try { record = await side.agent.wake(obs, side.tools); }
+        const since = (setup.clock ?? Date.now)(), logged = side.tools.log.length;
+        let steps: AgentActivity['steps'] = [];
+        const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps }));
+        tell('working');
+        try { record = await side.agent.wake(obs, side.tools, setup.onActivity ? (s) => { steps = newest(s); tell('working'); } : undefined); }
         catch (e) { record = { transcript: [], skipped: `agent failed: ${String((e as Error)?.message ?? e).slice(0, 300)}`, calls: 0, tokens: { input: 0, output: 0 } }; }
         // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
         if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
+        tell('done');
         return { side, obs, record, woken };
       }));
       started = true;

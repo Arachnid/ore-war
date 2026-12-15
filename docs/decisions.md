@@ -1108,3 +1108,17 @@ averaged about 78 s, 6,264 s in all, so the match ran at about 2 s a tick and ne
 made 187 calls in under an hour overnight, so provider speed swings widely. Nick chose 3 hours: `WALL_CLOCK_LIMIT_S`
 is 10,800, and `rollout_active_grace_period` goes to 13,200 s so a deploy still spares a runner for its whole life
 (10,800 + 180 stop grace + 900 setup + 600 debrief + 600 spare = 13,080 s).
+
+## Voxel overview before each match (2026-12-15)
+
+Nick: matches in progress still showed the flat 2D map; render a voxel overview before each match and use it wherever
+the 2D view showed. When the runner's header reaches the room, the room puts an `overview` job on the render queue;
+the consumer has the match's studio make it on the poster's renderer (`render:<id>`) from the replay so far. Before the
+first tick that replay is only a header, so the render service makes the opening tick itself (src/commentary/overview.ts:
+the simulator puts the bases on their sites exactly as the match will). It is kept as `poster/<id>/<stamp>.opening.jpg`,
+in the new `overview_key` column, served at `/api/matches/<id>/poster?view=overview` and listed as `overviewUrl`. The
+poster made after the match makes it again from the saved replay (the bases as their agents drew them). Six tries a
+minute apart (a busy renderer, no Container free), then the match waits for its poster. The gallery, the home page's
+results and match of the day, the viewer's wait screen during prep and a live match's link preview use it; the gallery
+no longer draws the flat map at all (a match with neither picture shows an empty box). The admin's New match page still
+draws the map it is choosing flat: that map has no match yet, so nothing to render.

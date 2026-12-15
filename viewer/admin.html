@@ -34,27 +34,6 @@
     <p class="row"><a class="button" href="/admin/new">Schedule a match</a></p>
     <div id="days" class="days"></div>
 
-    <section aria-labelledby="late-title" class="late">
-      <h2 id="late-title">Commentary on a finished match</h2>
-      <div class="grid">
-        <div class="field">
-          <label for="l-pick">Commentator model</label>
-          <select id="l-pick"></select>
-          <input type="text" id="l-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-label="Commentator model id" placeholder="vendor/model" hidden>
-        </div>
-      </div>
-      <ul id="finished" class="results finished"></ul>
-      <p id="finished-state" class="note" role="status"></p>
-      <button type="button" id="finished-more" hidden>More matches</button>
-      <form id="late" novalidate>
-        <div class="row">
-          <label for="l-match" class="sr">Match id or link</label>
-          <input type="text" id="l-match" maxlength="200" autocomplete="off" spellcheck="false" autocapitalize="off" placeholder="Or a match id or link">
-          <button type="submit" id="late-go">Write the commentary</button>
-          <span id="late-state" class="note" role="status"></span>
-        </div>
-      </form>
-    </section>
     <section aria-labelledby="past-title">
       <h2 id="past-title">Started, failed and cancelled</h2>
       <ul id="past" class="results"></ul>

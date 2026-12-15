@@ -8,10 +8,12 @@ import { Bubbles } from './bubbles';
 import { Frame, liveScore } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
 import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
-import { offerCut, settled } from './hosted';
+import { offerCut, settled, showOpening } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
+import { ActivityView } from './activity-view';
 import { ReplayModel } from './model';
 import { loadModelNames } from './app/names';
+import { wrappingUp } from './app/format';
 import { NotesView } from './notes-view';
 import { resimPart } from '../../src/replay/resim';
 import { LocalResim, WorkerResim } from './resim-client';
@@ -85,10 +87,13 @@ async function start(bytes: Uint8Array): Promise<void> {
   });
 }
 
+/** How long a page on a match wrapping up waits for its commentary: debriefs and commentary can take half an hour. */
+const WRAP_UP_POLLS = 160, WRAP_UP_POLL_MS = 15_000;
+
 /** A hosted match followed live has ended with a commentary. Once the server has its files: offer the cut, and
  *  show the notes over the match, checked against the saved replay (the page has only had its lines so far). */
-async function afterCommentary(id: string): Promise<void> {
-  const c = (await settled(id))?.commentary;
+async function afterCommentary(id: string, tries?: number, waitMs?: number): Promise<void> {
+  const c = (await settled(id, tries, waitMs))?.commentary;
   if (!c) return;
   if (c.shotsUrl) offerCut(id, !!c.notesUrl, !!c.voiceUrl);
   if (!c.notesUrl) return;
@@ -153,6 +158,7 @@ async function explore(model: ReplayModel, worker: () => WorkerResim, session?: 
   if (!session) controller.useTimeline(timelineEvents(model));
   const timeline = new TimelineView(model, controller);
   new LiveView(controller, model.factions.map((f) => f.name), stop);
+  if (session) new ActivityView(controller, model.factions);
   ui.fit();
   scene.onFrame(() => ui.flush());
   const feed = session?.feed ?? new AgentFeed(model.replay);
@@ -249,7 +255,16 @@ async function watch(id: string): Promise<void> {
     say(`This match failed${info.error ? `: ${info.error}` : ''}. It has no replay.`);
     return;
   }
-  // Live. If the stream cannot be had after all (the match ended a while ago), its replay will do.
+  // The game is over and its replay saved or to be had, though the agents' debriefs or the commentary go on: played
+  // from the start like any finished match, not followed at its end. Its cut is offered once it is written.
+  if (info && wrappingUp(info) && info.replayUrl) {
+    await load(info.replayUrl);
+    if (info.commentary && info.commentary.state !== 'failed') void afterCommentary(id, WRAP_UP_POLLS, WRAP_UP_POLL_MS);
+    return;
+  }
+  // Live. Until its first tick, the map as it opens stands behind the words.
+  showOpening(message, id, info);
+  // If the stream cannot be had after all (the match ended a while ago), its replay will do.
   await named;
   const ws = `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${matchPath(encodeURIComponent(id))}/live`;
   follow(new SocketSource(ws), replayPath(encodeURIComponent(id)), stopButton(id), id);
@@ -273,6 +288,6 @@ const number = (k: string) => (params.get(k) && Number.isFinite(Number(params.ge
 if (match) void watch(match);
 else if (params.get('live')) {
   say('LIVE · connecting…');
-  void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), byHand: params.get('feed') === 'hand', join: number('join') })
+  void named.then(() => DevSource.fetch(params.get('live')!, { rate: number('rate'), batch: number('batch'), prepMs: number('prep'), holdAt: number('hold'), activity: params.get('agents') === 'live', byHand: params.get('feed') === 'hand', join: number('join') })
     .then((source) => follow(source), () => askForFile('That replay could not be fetched.')));
 } else void load(params.get('replay') ?? 'replay.gz');

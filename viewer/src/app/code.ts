@@ -4,6 +4,7 @@
 // text, never as HTML.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import './code.css';
 import { codeAddressOf, type CodeAddress } from '../../../src/pages';
 import { agentsPath, codePagePath, codePath, diffPagePath, diffPath, type AgentsPage, type CodeDiff, type CodeTree, type FileDiff } from '../../../src/server/api';

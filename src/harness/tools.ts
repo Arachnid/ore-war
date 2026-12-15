@@ -16,7 +16,7 @@ import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './ca
 import type { MatchRecord } from './record';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
-import { ALWAYS_TEXT, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
+import { ALWAYS_TEXT, STOP_NOW, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
 
 export interface MatchLink {
   match: Match; faction: number; recorder?: MatchRecorder;
@@ -689,7 +689,7 @@ export class ToolExecutor {
             this.wakePlan = plan;
           }
           this.ended = true;
-          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now.` : 'turn ended');
+          return ok(this.link && !this.link.oneShot ? `turn ended. Next wake-up ${planText(this.wakePlan)}, and on a hit on your base no sooner than ${HARNESS.wake.baseHitGap} ticks from now. ${STOP_NOW}` : 'turn ended');
         },
       },
     ];

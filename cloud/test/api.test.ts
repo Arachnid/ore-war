@@ -116,6 +116,26 @@ describe('watching', () => {
     expect(lines).toEqual([HEADER, { k: 'design', id: 1, faction: 0, name: 'miner' }, tick(1), tick(2), tick(3), tick(4), tick(5), tick(120), END]);
   });
 
+  it('relays what the agents are doing as they do it, keeps only the newest of each for a late joiner, and forgets it once the match is over', async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    const live = await watch(made.id);
+    await until(() => live.messages.length, (n) => n === 3, 'the opening'); // its lines and the newer status
+    const at = (faction: number, text: string) => ({ type: 'activity', faction, tick: 2, state: 'working', since: 1, at: 2, commands: 0, budget: 12, steps: [{ kind: 'say', text }] });
+    // Sequence 5 and 6 are Red's and Blue's; 7 replaces Red's (the runner sends a stand-in at 5 to anyone reading later).
+    await push(made.id, [at(0, 'first'), at(1, 'blue'), at(0, 'second'), { type: 'activity', faction: 0, stale: true }]);
+    await until(() => live.messages.length, (n) => n === 6, 'the activity');
+    expect(live.messages.slice(3).map((m) => [m.seq, m.faction, m.steps[0].text])).toEqual([[5, 0, 'first'], [6, 1, 'blue'], [7, 0, 'second']]);
+    const late = await watch(made.id);
+    await until(() => late.messages.length, (n) => n === 5, 'the catch-up');
+    expect(late.messages.filter((m) => m.type === 'activity').map((m) => [m.seq, m.steps[0].text])).toEqual([[6, 'blue'], [7, 'second']]);
+    await push(made.id, CLOSING);
+    await until(() => info(made.id), (m) => m.status === 'done', 'the end');
+    const after = await watch(made.id, '?from=1');
+    await after.closed;
+    expect(after.messages.some((m) => m.type === 'activity')).toBe(false);
+  });
+
   it('resumes from a sequence number', async () => {
     const made = await create();
     await push(made.id, [...OPENING, ...MIDDLE]);
@@ -353,6 +373,19 @@ describe('the gallery', () => {
     const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
     expect(await ids('')).toEqual(['c000000000000000', 'b000000000000000', 'a000000000000000']);
     expect(await ids('?scripted=no')).toEqual(['a000000000000000']);
+    await E.DB.exec('DELETE FROM matches');
+  });
+  it('leaves out void matches, when asked', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key, void_reason) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, ?, 1, 'h', 'k', ?)");
+    const factions = JSON.stringify([{ name: 'a', adapter: 'devbox', model: 'x/a', place: 0 }, { name: 'b', adapter: 'devbox', model: 'x/b', place: 1 }]);
+    await E.DB.batch([
+      insert.bind('a000000000000000', 5000, factions, null),
+      insert.bind('b000000000000000', 5001, factions, 'Void: b never answered.'),
+    ]);
+    const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
+    expect(await ids('')).toEqual(['b000000000000000', 'a000000000000000']); // the admin's list keeps them
+    expect(await ids('?scripted=no&void=no')).toEqual(['a000000000000000']);
+    expect(await ids('?void=no&sort=interest')).toEqual(['a000000000000000']);
     await E.DB.exec('DELETE FROM matches');
   });
   it('keeps to the matches whose commentary left a cut, when asked', async () => {

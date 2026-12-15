@@ -278,8 +278,11 @@ export const HARNESS = {
   // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
   // debrief's tokens, a little less time, room for a practice run or two. A wake-up had 180 s until 2026-12-15, when slow
   // models (Qwen 3.8 Max, MiMo V2.6 Pro, MiniMax M4) timed out most of theirs before answering; Nick asked for longer:
-  // 300 s is my choice. A turn that ends with no reply in that time counts as failed (outside.ts).
-  devbox: { turnMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000 },
+  // 300 s is my choice. A turn that ends with no reply in that time counts as failed (outside.ts). endGraceMs: how long
+  // after end_turn answers the harness runs on before it is stopped, enough for that answer to reach the agent. It was
+  // 3 s until 2026-12-15, when Muse Spark Open spent it on every wake-up on 1-3 more model calls (`echo wait1670`),
+  // about 45% of its calls in match tp670z6jttybpggo; at 0.75 s it gets one at most.
+  devbox: { turnMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 750, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image

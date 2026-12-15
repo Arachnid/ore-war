@@ -35,8 +35,11 @@ beforeAll(async () => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz' || path === '/api/matches/abc/replay') { res.writeHead(200); res.end(readFileSync(replay)); return; }
     // The hosted API's status for two matches: `abc` still running (but this server has no stream), `over` finished.
-    const status = path === '/api/matches/abc' ? 'running' : path === '/api/matches/over' ? 'done' : null;
-    if (status) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: path.slice(13), status, replayUrl: '/api/matches/abc/replay', error: null })); return; }
+    const status = path === '/api/matches/abc' ? 'running' : path === '/api/matches/over' ? 'done' : path === '/api/matches/prep' ? 'prep' : null;
+    // `prep` has its voxel overview already (made as the match began).
+    const overviewUrl = path === '/api/matches/prep' ? '/api/matches/prep/poster?view=overview&v=5' : null;
+    if (status) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify({ id: path.slice(13), status, replayUrl: '/api/matches/abc/replay', overviewUrl, error: null })); return; }
+    if (path === '/api/matches/prep/poster') { res.writeHead(200, { 'content-type': 'image/png' }); res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGNoAAAAggCBd81ytgAAAABJRU5ErkJggg==', 'base64')); return; }
     const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
     if (!file.startsWith(dist + sep) || !existsSync(file) || !statSync(file).isFile()) { res.writeHead(404); res.end(); return; }
     res.writeHead(200, { 'content-type': MIME[extname(file)] ?? 'application/octet-stream' });
@@ -219,6 +222,19 @@ describe('viewer, live', () => {
     expect(await page.locator('#live').isVisible()).toBe(false);
   });
 
+  it('a hosted match not under way yet shows its voxel overview behind the words, never the map drawn flat', async () => {
+    // A stream that opens and says nothing yet: the page waits, as through a long prep.
+    await page.routeWebSocket(/\/api\/matches\/prep\/live$/, () => { /* silent */ });
+    await page.goto(`${url}?match=prep`);
+    await page.waitForSelector('#message.pictured');
+    expect(await page.locator('#message').isVisible()).toBe(true);
+    expect(await page.locator('#message').evaluate((e) => getComputedStyle(e).backgroundImage)).toContain('/api/matches/prep/poster?view=overview&v=5');
+    // A match without one yet waits on plain ground.
+    await page.goto(`${url}?match=abc`);
+    await until('a.ready === true');
+    expect(await page.locator('#message').evaluate((e) => e.classList.contains('pictured'))).toBe(false);
+  });
+
   it('a hosted match that is over opens on its replay without asking for a stream; one that does not exist says so', async () => {
     const asked: string[] = [];
     page.on('websocket', (ws) => asked.push(ws.url()));
@@ -230,5 +246,31 @@ describe('viewer, live', () => {
     await page.waitForSelector('#message:not([hidden])');
     expect(await page.locator('#message').innerText()).toBe('There is no match at this address.');
     expect(asked).toEqual([]);
+  });
+
+  it('while the match waits on its agents: says who on the map, and shows what they are doing at the top of the feed', async () => {
+    await page.goto(`${url}?live=replay.gz&batch=20&feed=hand&clock=hand&agents=live&frame=full`);
+    await page.waitForFunction(() => (window as any).__live);
+    await page.evaluate(() => (window as any).__live.source.send(1));
+    await until('a.ready === true');
+    expect(await page.locator('#waiting').isVisible()).toBe(false);
+    await send(4); // up to tick 100, whose wake-ups are under way: their activity has come, their lines not yet
+    await page.locator('#waiting').waitFor({ state: 'visible' });
+    expect(await page.locator('#waiting').innerText()).toMatch(/^Waiting on .+ and .+ and .+\n?\s*\d+:\d\d/);
+    expect(await page.locator('#live').innerText()).toMatch(/waiting on/);
+    expect(await page.locator('#feed-toggle').getAttribute('class')).toMatch(/busy/);
+    expect(await page.locator('#feed').isVisible()).toBe(false);
+    await page.locator('#waiting').click();
+    await page.locator('#now').waitFor({ state: 'visible' });
+    expect(await page.locator('#now .agent').count()).toBe(3);
+    expect(await page.locator('#now .agent').first().innerText()).toMatch(/at work for \d+:\d\d · woken at 0:10/);
+    expect(await page.locator('#now li').count()).toBeGreaterThan(3);
+    expect(await page.locator('#feed-events h3').innerText()).toMatch(/events/i); // the events are still there, under it
+    // What a model wrote is text on the page, never HTML.
+    expect(await page.evaluate(() => (window as any).__pwned)).toBeUndefined();
+    await send(1);
+    await page.locator('#waiting').waitFor({ state: 'hidden' });
+    expect(await page.locator('#now').isVisible()).toBe(false);
+    expect(await page.locator('#feed-toggle').getAttribute('class')).not.toMatch(/busy/);
   });
 });

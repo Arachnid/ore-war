@@ -28,3 +28,14 @@ describe('match suggestions', () => {
     expect((await app.fetch(new Request(`${BASE}/api/admin/suggestions`, { method: 'POST', headers: await asAdmin() }))).status).toBe(405);
   });
 });
+
+describe('who is the admin', () => {
+  it('answers the admin, signed in through Access, and refuses anyone else', async () => {
+    const me = async (init: RequestInit = {}) => app.fetch(new Request(`${BASE}/api/admin/me`, init));
+    const res = await me({ headers: await asAdmin() });
+    expect(res.status).toBe(200);
+    expect(await res.json()).toEqual({ admin: true });
+    expect((await me()).status).toBe(401);
+    expect((await me({ method: 'POST', headers: await asAdmin() })).status).toBe(405);
+  });
+});

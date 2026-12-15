@@ -48,6 +48,9 @@
   #banner:empty { display: none; }
   #message { position: absolute; inset: 0; display: grid; place-content: center; gap: 10px; text-align: center; background: var(--bg); }
   #message[hidden] { display: none; }
+  /* A match not yet under way: its voxel overview (the map as it opens) behind the words. */
+  #message.pictured { background: var(--bg) center / contain no-repeat; }
+  #message.pictured > div { padding: 6px 14px; background: rgba(14, 16, 19, 0.82); border-radius: 3px; }
 
   #transport { display: flex; align-items: center; gap: 8px; padding: 6px 10px; background: var(--bar); border-top: 2px solid var(--edge); }
   #transport button { background: #2a3038; border: 1px solid var(--edge-hi); border-radius: 3px; min-width: 34px; height: 28px; padding: 0 8px; cursor: pointer; }
@@ -197,7 +200,7 @@
   <footer id="hud">
     <canvas id="minimap" width="176" height="178" aria-label="Minimap"></canvas>
     <section id="panel"></section>
-    <section id="feed"></section>
+    <section id="feed"><div id="now" hidden></div><div id="feed-events"></div></section>
     <section id="radio"></section>
   </footer>
 </div>

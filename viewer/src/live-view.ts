@@ -4,6 +4,7 @@
 import { stopMatch } from './app/api';
 import { forgetStopToken, stopTokenFor } from './app/stop-token';
 import type { Controller, LiveState } from './controller';
+import { waitingOn } from './activity-view';
 
 const STYLE = `
   #live { display: flex; flex-direction: column; justify-content: center; padding-right: 10px; border-right: 1px solid var(--edge); font-size: 11px; color: var(--dim); white-space: nowrap; }
@@ -23,7 +24,7 @@ const STYLE = `
 const money = (n: number) => `$${n < 10 ? n.toFixed(2) : n.toFixed(0)}`;
 
 /** The words for a live match's state, apart from the page: the headline and the line under it. */
-export function liveText(live: LiveState): { head: string; detail: string } {
+export function liveText(live: LiveState, names: readonly string[] = []): { head: string; detail: string } {
   const spent = live.spend.filter((x): x is number => typeof x === 'number');
   const total = spent.reduce((a, b) => a + b, 0);
   const spend = spent.length && total > 0 ? ` · spent ${money(total)}` : '';
@@ -37,7 +38,11 @@ export function liveText(live: LiveState): { head: string; detail: string } {
   switch (live.phase) {
     case 'connecting': return { head: 'LIVE', detail: live.error ?? 'connecting…' };
     case 'prep': return { head: 'LIVE', detail: `prep: the agents are writing their programs${spend}` };
-    case 'running': return { head: 'LIVE', detail: `${live.connected ? 'running' : live.error ?? 'reconnecting…'} · ${ticks}${spend}` };
+    case 'running': {
+      const working = waitingOn(live).map((a) => names[a.faction] ?? `faction ${a.faction}`);
+      const state = !live.connected ? live.error ?? 'reconnecting…' : working.length ? `waiting on ${working.join(' and ')}` : 'running';
+      return { head: 'LIVE', detail: `${state} · ${ticks}${spend}` };
+    }
     case 'commentary': return { head: 'COMMENTARY', detail: `${live.connected ? 'the match is over; the commentator is studying it' : live.error ?? 'reconnecting…'} · ${written || 'starting'}${typeof c?.usd === 'number' && c.usd > 0 ? ` · spent ${money(c.usd)}` : ''}` };
     case 'done': return { head: 'ENDED', detail: `${ticks}${spend}${commentary}` };
     case 'failed': return { head: 'FAILED', detail: live.error ?? 'the match failed' };
@@ -79,7 +84,7 @@ export class LiveView {
     this.button.hidden = !open || live.phase === 'commentary'; // no newer tick will come
     if (this.stop) this.stop.hidden = !open;
     if (!live) return;
-    const { head, detail } = liveText(live);
+    const { head, detail } = liveText(live, this.factions);
     this.head.textContent = head; this.detail.textContent = detail;
     this.box.className = [live.phase === 'done' ? 'over' : '', live.phase === 'failed' ? 'failed over' : '', live.phase === 'commentary' ? 'commentary' : '', open && !live.connected ? 'away' : ''].filter(Boolean).join(' ');
     this.box.dataset.commentary = live.commentary?.state ?? '';
