@@ -15,7 +15,8 @@ import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
-import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
@@ -572,6 +573,18 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
   }
+  const again = /^\/api\/admin\/matches\/([^/]+)\/video$/.exec(path);
+  if (again) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(again[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, async () => {
+      const row = await rowOf(env, again[1]);
+      if (!row) return fail(404, 'no such match');
+      if (row.status !== 'done' || !row.shots_key) return fail(409, 'only a finished match with a commentary can have a video');
+      const queued = await env.STUDIO.get(env.STUDIO.idFromName(row.id)).rerender(row.id, row.shots_key);
+      return queued ? json({ ok: true }, 202) : fail(409, 'the commentary is being voiced or its video made: wait for that to finish');
+    });
+  }
   const remake = /^\/api\/admin\/matches\/([^/]+)\/poster$/.exec(path);
   if (remake) {
     if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
@@ -664,6 +677,9 @@ export default {
       console.error(`${request.method} ${path}: ${e instanceof Error ? e.message : String(e)}`); // never the request: it may carry keys
       return fail(500, 'something went wrong');
     }
+  },
+  async queue(batch: MessageBatch<unknown>, env: Env): Promise<void> {
+    await consumeRenders(batch as MessageBatch<RenderJob>, env, RENDER_LIFE_S * 1000 + 10 * 60_000);
   },
   async scheduled(_event: ScheduledController, env: Env): Promise<void> {
     try {

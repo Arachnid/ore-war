@@ -162,8 +162,13 @@ function frame(event: RunnerEvent): Uint8Array {
 export class FakeRenderer extends DurableObject {
   private state: { booted: number; halted: number; asked: string[]; health: Record<string, unknown>; video: number[] | null; poster: number[] | null } =
     { booted: 0, halted: 0, asked: [], health: { state: 'idle' }, video: null, poster: [0xff, 0xd8, 0xff, 0xd9] };
-  async boot(): Promise<void> { this.state.booted++; }
+  private refusal: string | null = null;
+  async boot(): Promise<void> { if (this.refusal) throw new Error(this.refusal); this.state.booted++; }
   async halt(): Promise<void> { this.state.halted++; }
+  /** As new: for tests that share a render slot's renderer. */
+  async reset(): Promise<void> { this.refusal = null; this.state = { booted: 0, halted: 0, asked: [], health: { state: 'idle' }, video: null, poster: [0xff, 0xd8, 0xff, 0xd9] }; }
+  /** Boot fails with this, as the platform does when no Container is to be had; null boots again. */
+  async refuse(why: string | null): Promise<void> { this.refusal = why; }
   async finish(bytes: number[]): Promise<void> { this.state.health = { state: 'done', bytes: bytes.length }; this.state.video = bytes; }
   async breakIt(error: string): Promise<void> { this.state.health = { state: 'failed', error }; }
   /** The poster it hands over; null makes it refuse. */

@@ -119,6 +119,11 @@ export function commentateMatch(id: string, model: string, doFetch: Fetch = theF
   return json<{ ok: true; model: string }>(doFetch, `${ADMIN_MATCHES_PATH}/${encodeURIComponent(id)}/commentary`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: JSON.stringify({ model }) });
 }
 
+/** Puts a finished match's video on the render queue again (the admin only). */
+export function remakeVideo(id: string, doFetch: Fetch = theFetch): Promise<{ ok: true }> {
+  return json<{ ok: true }>(doFetch, `${ADMIN_MATCHES_PATH}/${encodeURIComponent(id)}/video`, { method: 'POST', headers: { accept: 'application/json', 'content-type': 'application/json' }, body: '{}' });
+}
+
 /** Cancels a fixture that has not started. */
 export async function cancelFixture(id: string, doFetch: Fetch = theFetch): Promise<void> {
   let res: Response;
