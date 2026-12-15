@@ -171,6 +171,8 @@ export class FakeRenderer extends DurableObject {
   async refuse(why: string | null): Promise<void> { this.refusal = why; }
   async finish(bytes: number[]): Promise<void> { this.state.health = { state: 'done', bytes: bytes.length }; this.state.video = bytes; }
   async breakIt(error: string): Promise<void> { this.state.health = { state: 'failed', error }; }
+  /** Started afresh in the middle of a render, as when its Container is destroyed: it knows of no job. */
+  async restart(): Promise<void> { this.state.health = { state: 'idle' }; }
   /** The poster it hands over; null makes it refuse. */
   async posterIs(bytes: number[] | null): Promise<void> { this.state.poster = bytes; }
   async look(): Promise<{ booted: number; halted: number; asked: string[] }> { return { booted: this.state.booted, halted: this.state.halted, asked: this.state.asked }; }
