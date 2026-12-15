@@ -83,8 +83,8 @@ export class MatchRecord {
     }
 
     // One pass over the ticks for everything else.
-    type Fleet = { built: number; lost: number; shots: number; damage: number; kills: number; baseDamage: number };
-    const fleet = new Map<number, Fleet>(), row = (d: number) => { let f = fleet.get(d); if (!f) fleet.set(d, (f = { built: 0, lost: 0, shots: 0, damage: 0, kills: 0, baseDamage: 0 })); return f; };
+    type Fleet = { built: number; lost: number; taken: number; shots: number; damage: number; kills: number; baseDamage: number };
+    const fleet = new Map<number, Fleet>(), row = (d: number) => { let f = fleet.get(d); if (!f) fleet.set(d, (f = { built: 0, lost: 0, taken: 0, shots: 0, damage: 0, kills: 0, baseDamage: 0 })); return f; };
     const killers = new Map<number, { hits: number; damage: number; perHit: number; kills: number; base: number }>();
     const traps = new Map<string, { n: number; first: number; units: Set<number> }>();
     let heard = 0, garbled = 0, garbledOwn = 0, sent = 0, collided = 0, logs = 0, unlinkedLogs = 0, enemyLost = 0;
@@ -119,7 +119,10 @@ export class MatchRecord {
             if (mineBy.length) { const r = rowOf.get(mineBy[mineBy.length - 1]); row(r ? r[PARTS] : -1).kills++; }
           }
         }
-        if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) { if (e.from === me) flashedAway++; if (e.faction === me) flashedIn++; }
+        if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) {
+          if (e.from === me) { flashedAway++; row(this.units.get(e.id ?? -1)?.parts ?? -1).taken++; }
+          if (e.faction === me) flashedIn++;
+        }
       }
       for (const [from, ch] of rec.tx) if (mine(from)) { sent++; if (rec.tx.filter((x) => x[1] === ch).length > 1) collided++; }
       for (const [to, ch] of rec.rx) if (mine(to)) {
@@ -145,11 +148,12 @@ export class MatchRecord {
     }
 
     out.push('', `Ore your base took in over the match: ${mined}.` + (flashedAway || flashedIn ? ` Bots that changed sides: ${flashedAway} of yours were flashed by an enemy, ${flashedIn} of theirs by you.` : ''));
-    out.push('', 'Your fleet, by the design each bot was built as (built, destroyed, shots fired at other sides\' units and the damage they did, of it at bases, kills):');
+    // A bot flashed away is not destroyed: said apart, as the wake report says it (review of 2026-12-15).
+    out.push('', 'Your fleet, by the design each bot was built as (built, destroyed, taken over by flashing if any were, shots fired at other sides\' units and the damage they did, of it at bases, kills):');
     const mineDesigns = [...fleet.entries()].sort((a, b) => b[1].built - a[1].built || b[1].shots - a[1].shots);
     if (!mineDesigns.length) out.push('  none: you built nothing and fired no shot.');
     for (const [d, f] of mineDesigns.slice(0, ROWS))
-      out.push(`  ${d === GUN ? 'your base\'s gun' : d < 0 ? 'unknown' : this.designName(d)}: built ${f.built}, destroyed ${f.lost}, shots ${f.shots} for ${f.damage} damage (${f.baseDamage} at bases), kills ${f.kills}`);
+      out.push(`  ${d === GUN ? 'your base\'s gun' : d < 0 ? 'unknown' : this.designName(d)}: built ${f.built}, destroyed ${f.lost}${f.taken ? `, taken over ${f.taken}` : ''}, shots ${f.shots} for ${f.damage} damage (${f.baseDamage} at bases), kills ${f.kills}`);
     out.push(`Units of other sides destroyed, by anyone: ${enemyLost}.`);
 
     const ks = [...killers.entries()].sort((a, b) => b[1].damage - a[1].damage);

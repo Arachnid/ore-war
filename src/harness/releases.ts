@@ -115,6 +115,12 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 17, date: '2026-12-15 14:48',
+    notes: [
+      'A bot of yours taken over by another faction\'s flashing is now reported as "taken over at (x,y): flashed by …; it now runs their program", not "lost": it was not shot, and it lives on as theirs. The faction is named when your side could see the flasher.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */

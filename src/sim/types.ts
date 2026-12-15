@@ -79,8 +79,11 @@ export interface FactionEvent {
   ore?: number; crystal?: number;
   /** the own unit that did it (for 'sighted': that saw it) */
   by?: number;
-  /** 'sighted': the faction and kind of the unit seen */
+  /** 'sighted': the faction and kind of the unit seen; 'lost' with `flashed`: the faction that flashed it, when its
+   *  side could see the flasher */
   faction?: number; kind?: 'bot' | 'base';
+  /** 'lost': the bot was taken over by another faction's flashing, not destroyed */
+  flashed?: boolean;
 }
 /** A line a unit's program logged while its faction could hear it: the base's always, a bot's while it was in radio contact. */
 export interface FactionLog { tick: number; id: number; text: string }
