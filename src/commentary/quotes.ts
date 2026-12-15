@@ -60,3 +60,28 @@ export function searchQuotes(replay: Replay, faction: number, words: string[], l
   }
   return out;
 }
+
+/** What a faction's agent said in its debrief after the match: the text of each of its replies there, last first
+ *  (the last is usually its summary of what went wrong and what it changed). Empty when it had no debrief. */
+export function debriefWords(replay: Replay, faction: number): string[] {
+  const out: string[] = [];
+  for (const d of replay.debriefs ?? []) {
+    if (d.faction !== faction) continue;
+    for (const m of d.transcript as { role?: string; content?: unknown }[]) {
+      if (m?.role !== 'assistant' || !Array.isArray(m.content)) continue;
+      const text = (m.content as { type?: string; text?: unknown }[]).flatMap((b) => (b?.type === 'text' && typeof b.text === 'string' ? [b.text] : [])).join('\n').trim();
+      if (text && !/^\[error: /.test(text)) out.push(text);
+    }
+  }
+  return out.reverse();
+}
+
+/** Text with Markdown's marks taken out (emphasis, code, headings, list bullets), for matching words. */
+const unmarked = (text: string): string => text.replace(/[*_`]+/g, '').replace(/^\s*(?:#+|[-*+]|\d+\.)\s+/gm, '');
+
+/** Whether `text` is in the faction's debrief word for word (spacing, quote marks and Markdown aside). */
+export function inDebrief(replay: Replay, faction: number, text: string): boolean {
+  const want = plain(unmarked(text)).replace(/^["']|["']$/g, '');
+  return !!want && debriefWords(replay, faction).some((t) => plain(unmarked(t)).includes(want));
+}
+
