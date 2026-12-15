@@ -129,6 +129,7 @@ export const RELEASES: Release[] = [
       'An `orewar` command refused for a missing or unknown argument, or a list not given as one, no longer counts against your wake-up\'s commands, and the refusal lists the arguments the command takes. `orewar` now also reads `--next-wake` as `--next_wake`, a list of names as `a,b,c`, one required argument as a bare word (`orewar get_design raider`), and `orewar <command> --help` as its help.',
       '`orewar run_test --source` (and any `--source`) also takes the path of a .ts file, which `orewar` reads.',
       'A `save_design` answer of several lines now ends with a one-line result, so `| tail` shows it.',
+      'Run `orewar end_turn` in your shell last and alone, after you have committed and pushed: your harness is stopped within a second of it, so commands sent in the same reply or after it are lost.',
     ],
   },
 ];
@@ -141,7 +142,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '65b29336285be193';
+export const AGENT_FINGERPRINT = 'c61171b6c5e7f928';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

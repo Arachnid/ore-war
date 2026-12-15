@@ -10,6 +10,7 @@ import { argProblem, unknownTool, type ToolResult } from './tools';
 import { Library } from './library';
 import type { RepoFile } from './captured';
 import { COMMIT, RepoError, designFromRepo, liveryFromRepo, prepFromRepo, type RepoSnapshot } from './repo';
+import { STOP_NOW, STOP_NOW_BOX } from './wakes';
 
 /** A faction's repository, read at one commit. `call` answers a RepoError's message to the agent. */
 export type RepoReader = (commit: string) => RepoSnapshot;
@@ -77,7 +78,9 @@ export class DoorSlot {
 
   async call(name: unknown, input: unknown): Promise<DoorReply> {
     const tools = this.tools;
-    if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over; keep working on your repository if you like, and you will be woken again.' };
+    // It once said "keep working on your repository if you like": GLM 5.3 took that to run git after end_turn, and its
+    // harness was stopped mid-push (2026-12-15).
+    if (!tools) return { status: 409, isError: true, text: 'not your turn: game commands are taken only while you are woken. Your turn is over: stop now, with no more commands of any kind. Your next wake-up comes to you as a new message.' };
     if (tools.ended) return { status: 409, isError: true, text: 'your turn is over (you ended it): stop now, with no more commands. Your next wake-up comes to you as a new message.' };
     if (typeof name !== 'string' || !name) return { status: 400, isError: true, text: 'name the command' };
     if (this.calls >= this.limit) { this.onOver?.(); return { status: 429, isError: true, text: 'not run: the game-command budget for this wake-up is spent. The turn is over.' }; }
@@ -89,7 +92,8 @@ export class DoorSlot {
     this.calls++;
     const r = this.repo ? await this.fromRepo(tools, this.repo, name, input ?? {}) : await tools.call(name, input ?? {});
     if (tools.ended || this.calls >= this.limit) this.onOver?.();
-    return { status: 200, text: r.text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
+    const text = name === 'end_turn' ? r.text.replace(STOP_NOW, STOP_NOW_BOX) : r.text;
+    return { status: 200, text: text + (this.calls >= this.limit && !tools.ended ? '\n\nThat was the last game command of this wake-up: the turn is over.' : '') + footerText(this.footer), ...(r.isError ? { isError: true } : {}), ...(r.png ? { png: Buffer.from(r.png).toString('base64') } : {}), ...(r.files?.length ? { files: r.files } : {}) };
   }
 
   /** A call from a faction that plays from its repository: designs are read from a commit, never sent as text. */

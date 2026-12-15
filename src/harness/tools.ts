@@ -733,7 +733,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
+        def: { name: 'end_turn', description: `Finish this wake-up. The game runs on until the next one. Call it last and alone, once everything else has answered: what comes with it or after it in the same reply may be lost. next_wake: ticks until your next wake-up, ${HARNESS.wake.minTicks} to ${HARNESS.wake.maxTicks} (at first ${RULES.wakeInterval}); it stays as you set it until you change it. ${WAKE_TEXT} ${ALWAYS_TEXT}`,
           schema: obj({ next_wake: { type: 'integer' } }) },
         run: (a) => {
           if (this.link && !this.link.oneShot) {

@@ -12,6 +12,10 @@ export const WAKE_TEXT = `Your base program wakes you sooner by calling wake(cod
 /** What end_turn's answer ends with in a match. Muse Spark Open, told only "turn ended", went on running `echo wait`
  *  in the same turn until it was stopped, at every wake-up (match tp670z6jttybpggo, 2026-12-15). */
 export const STOP_NOW = 'Your turn is over: stop now, with no more commands of any kind (shell ones included). There is nothing to wait for: your next wake-up comes to you as a new message.';
+/** What it ends with instead in a dev box, whose harness is stopped within a second of it (HARNESS.devbox.endGraceMs).
+ *  GLM 5.3 ran `git push` after end_turn and was stopped mid-push; commands sent in the same reply as end_turn were
+ *  cut off the same way (trace review of 2026-12-15). */
+export const STOP_NOW_BOX = 'Call nothing more, shell commands included: your harness is stopped within a second. Commit and push before end_turn, not after. Your next wake-up comes to you as a new message.';
 
 export const ALWAYS_TEXT = `A hit on your base always wakes you, even if your base program does not call wake(), but no sooner than ${HARNESS.wake.baseHitGap} ticks after your last wake-up.`;
 
