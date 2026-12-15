@@ -83,7 +83,8 @@ describe('the interest score', () => {
       .bind(JSON.stringify([{ name: 'Red', adapter: 'devbox', model: 'a/red', place: 0 }, { name: 'Blue', adapter: 'devbox', model: 'b/blue', place: 1 }]), 'SECRET PITCH', '{"pitch":"SECRET PITCH"}', made.id).run();
     const form = await buildForm(E, [{ name: 'Red', model: 'a/red' }, { name: 'Blue', model: 'b/blue' }] as MatchFaction[], Date.now() + 1000, 'zzzzzzzzzzzzzzzz');
     expect(form.length).toBeGreaterThan(0);
-    expect(JSON.stringify(form)).not.toMatch(/SECRET|99/);
+    // 99 as a value of its own, not digits inside a timestamp or id.
+    expect(JSON.stringify(form)).not.toMatch(/SECRET|[:[,]99[,}\]]/);
   });
 });
 
