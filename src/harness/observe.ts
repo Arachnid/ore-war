@@ -41,7 +41,7 @@ export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
 /** A side's running counts kept by the match (Match.combat, hurt, factory, radioHealth), copied. */
 export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; radio: RadioHealth }
-export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0 } });
+export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 } });
 const countsOf = (m: Match, fi: number): Counts => ({
   combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
@@ -361,8 +361,11 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const perCh = new Map<number, number>();
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
   const rh = minus(counts.radio, was.radio);
+  // A base never hears itself, so its own words are missing from radio_log; players read that as their base program not
+  // running (trace review, 2026-12-15). Say how many it sent.
   put('radio', `Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
     (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.') +
+    (rh?.baseSent ? ` Your base sent ${rh.baseSent} word(s), which radio_log does not show: no unit hears its own.` : '') +
     (rh?.garbled ? ` Of ${rh.heard} words your base and linked bots heard, ${rh.garbled} were garbled: two or more words sent on one channel in one tick, heard XORed together (bearing -1)${rh.ownTx ? `; ${rh.ownTx} of them on a channel and in a tick your own side was sending` : ''}.` : ''));
   // What its programs logged where its side could hear: the base always, a bot while in radio contact.
   const logs = f.logs.filter((l) => l.tick >= view.lastWake);

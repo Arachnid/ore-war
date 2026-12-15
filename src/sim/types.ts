@@ -160,5 +160,6 @@ export interface Hurt { faction: number; hits: number; damage: number; perHit: n
 export interface FactoryTicks { building: number; empty: number; ore: number; crystal: number; blocked: number }
 /** Radio words a faction's base and linked bots heard (see Match.radioHealth): `garbled`
  *  were two or more words sent on one channel in one tick, heard XORed; `ownTx` of those were in a tick and on a
- *  channel its own side was sending on. */
-export interface RadioHealth { heard: number; garbled: number; ownTx: number }
+ *  channel its own side was sending on. `baseSent`: words the faction's base sent, which nobody on its side hears back
+ *  (no unit hears its own transmissions). */
+export interface RadioHealth { heard: number; garbled: number; ownTx: number; baseSent: number }

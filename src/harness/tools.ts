@@ -607,7 +607,7 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north (-1: several words sent together, XORed). The base hears every channel; it does not know who sent a word.`,
+        def: { name: 'radio_log', description: `Words your base heard, newest last (at most ${HARNESS.radioLogLines} lines). Columns: tick, channel, word (hex), bearing 0..15 clockwise from north (-1: several words sent together, XORed). The base hears every channel; it does not know who sent a word. No unit hears its own transmissions: radio_log never shows what your base sent.`,
           schema: obj({ since: INT, channel: INT, limit: INT }) },
         run: (a) => {
           for (const k of ['since', 'channel', 'limit']) if (a[k] !== undefined && !Number.isInteger(a[k])) return err(`${k} must be a whole number`);
