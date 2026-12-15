@@ -8,7 +8,7 @@ import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { RICHNESS, commentaryComing, hasCommentary, wrappingUp, mapLabel, matchClock, matchDate } from './format';
+import { RICHNESS, commentaryComing, hasCommentary, unrankedWords, wrappingUp, mapLabel, matchClock, matchDate } from './format';
 
 const STATUS: Record<string, string> = { starting: 'Starting', prep: 'Writing programs', running: 'Running now', commentary: 'Over; commentary being written', failed: 'Failed' };
 /** Still being played. A match whose game is over (debriefs or commentary to come) is shown as the result it is. */
@@ -67,7 +67,7 @@ function card(m: MatchInfo): HTMLElement {
   if (tagline) what.append(h('span', { class: 'tagline' }, String(tagline)));
   if (wrappingUp(m)) what.append(h('span', { class: 'status' }, m.status === 'commentary' ? STATUS.commentary : 'Over; wrapping up'));
   else if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
-  else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
+  else if (m.void) what.append(h('span', { class: 'status failed', title: unrankedWords(m.void) }, 'Unranked'));
   const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
   const cut = hasCommentary(m);
   // Said in words too: a commentated match, or a live one that will be.
