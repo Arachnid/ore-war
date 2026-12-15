@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { HARNESS } from '../src/config';
+import { HARNESS, RULES } from '../src/config';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
 import { addDesign, BASIC, IDLE, open, world } from './helpers';
@@ -115,7 +115,11 @@ describe('tools: match commands', () => {
     expect((await tools.call('scrap', { unit: 'x' })).text).toBe('unit must be a unit id');
     expect((await tools.call('scrap', { unit: m.state.factions[0].baseId })).text).toMatch(/not one of your bots/);
     expect(tools.commands).toEqual([]);
-    expect((await tools.call('touch_send', { unit: bot.id, data: [] })).text).toBe(`your base will hand unit ${bot.id} these 0 bytes the next time its program runs`);
+    const T = m.state.tick;
+    expect((await tools.call('touch_send', { unit: bot.id, data: [] })).text).toBe(`your base will hand unit ${bot.id} these 0 bytes the next time its program runs: tick ${T}, the next tick played`);
+    // To a bot waiting out a reflash, the tick its new program first runs (tests/api-wording.test.ts checks the sim).
+    expect((await tools.call('reflash', { unit: bot.id, design: 'miner' })).isError).toBeFalsy();
+    expect((await tools.call('touch_send', { unit: bot.id, data: [1] })).text).toBe(`your base will hand unit ${bot.id} these 1 bytes the next time its program runs: tick ${T + RULES.reflashTicks}, when its reflash is done`);
   });
 
   it('set_base_program during a match refuses unknown or bot designs and installs base designs', async () => {

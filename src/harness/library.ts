@@ -39,6 +39,9 @@ export class Library {
   /** Names of the bot designs the base holds for its own program, by slot. A name whose design is gone or is no bot design is dropped when used. */
   blueprints: string[] = [];
   notes = '';
+  /** Set when the prep file's notes (a repository's NOTES.md) were longer than HARNESS.notesChars and so were cut:
+   *  how long they were, and the notes as cut, so that a report can say so while they stand unchanged. */
+  notesCut: { length: number; text: string } | null = null;
   /** The faction's two colours, and the look of its base (null: the default base). */
   livery: Livery = { ...DEFAULT_LIVERY };
   baseLook: Look | null = null;
@@ -152,7 +155,9 @@ export class Library {
       if (!r.ok) throw new Error(`prep file: design "${d.name}" was rejected: ${r.error}`);
     }
     for (const t of file.tests ?? []) lib.tests.set(String(t.name), String(t.source));
-    lib.notes = String(file.notes ?? '').slice(0, HARNESS.notesChars);
+    const notes = String(file.notes ?? '');
+    lib.notes = notes.slice(0, HARNESS.notesChars);
+    if (notes.length > HARNESS.notesChars) lib.notesCut = { length: notes.length, text: lib.notes };
     lib.setLivery({ ...(typeof file.livery === 'object' && file.livery !== null ? file.livery : {}), ...(file.baseLook === undefined ? {} : { base: file.baseLook }) });
     lib.baseProgram = file.baseProgram && lib.designs.get(file.baseProgram)?.kind === 'base' ? file.baseProgram : null;
     lib.blueprints = (Array.isArray(file.blueprints) ? file.blueprints : []).filter((n) => lib.designs.get(n)?.kind === 'bot').slice(0, RULES.blueprintMax);

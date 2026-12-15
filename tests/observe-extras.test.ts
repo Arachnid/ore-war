@@ -50,8 +50,8 @@ describe('observation report: events, radio and wrecks', () => {
     const value = Math.floor(w.cost * m.rules.scrapPct / 100) + 12;
     expect(m.wreckValue(w)).toBe(value);
     const part = see().parts!.find((p) => p.key === 'wrecks')!.text;
-    expect(part).toContain(`gives ${m.rules.scrapPct}% of its build cost in ore plus its cargo`);
-    expect(part).toMatch(new RegExp(`^${bot.id} +f1 \\(faction 1\\) +${w.x} +${w.y} +${value} +4$`, 'm'));
+    expect(part).toContain(`ore_if_delivered: ${m.rules.scrapPct}% of its build cost plus its cargo`);
+    expect(part).toMatch(new RegExp(`^${bot.id} +f1 \\(faction 1\\) +${w.x} +${w.y} +${value} +4 +now$`, 'm'));
   });
 
   it('tallies its linked bots\' shots by design, with why those that did not land missed, once', async () => {
@@ -153,5 +153,18 @@ describe('observation report: notes', () => {
     lib.notes = '';
     expect(see(true)).toContain('Your notes:\n(empty)');
     expect(see(true)).toContain('Your notes:\n(empty)');
+  });
+
+  it('says when the notes a match started with are NOTES.md cut short, while they stand as cut', async () => {
+    const { view, m } = await scene();
+    const long = 'x'.repeat(HARNESS.notesChars + 2541);
+    const lib = await Library.fromFile({ version: 1, model: 'm', baseProgram: null, designs: [], tests: [], notes: long });
+    expect(lib.notes).toHaveLength(HARNESS.notesChars);
+    const see = () => observe(m, view, lib, { image: false }).text;
+    expect(see()).toContain(`Your notes (from NOTES.md, ${(HARNESS.notesChars + 2541).toLocaleString('en-US')} characters, cut to the first ${HARNESS.notesChars.toLocaleString('en-US')}):\nxxx`);
+    lib.notes = 'rewritten with write_notes';
+    expect(see()).toContain('Your notes:\nrewritten with write_notes');
+    // Notes that fit are not said to be cut.
+    expect((await Library.fromFile({ version: 1, model: 'm', baseProgram: null, designs: [], tests: [], notes: 'short' })).notesCut).toBeNull();
   });
 });

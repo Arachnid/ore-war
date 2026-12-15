@@ -15,7 +15,7 @@ import { runPrep } from '../src/harness/prep';
 import { compileProgram } from '../src/bot/compile';
 import { LANGUAGE_NOTES, systemPrompt } from '../src/harness/prompt';
 import { ScriptedAgent, defaultPolicy, type Policy } from '../src/harness/scripted';
-import { ToolExecutor } from '../src/harness/tools';
+import { argProblem, ToolExecutor } from '../src/harness/tools';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import type { MapFile } from '../src/sim/types';
@@ -164,6 +164,16 @@ describe('tools', () => {
     expect((await tools.call('queue_build', { design: 'miner', extra: 1 })).text).toMatch(/unknown argument/);
     expect((await tools.call('queue_build', 'miner')).text).toMatch(/JSON object/);
     expect(tools.commands).toEqual([]);
+  });
+
+  it('names the arguments a command takes when one is missing or unknown, the unknown one first', async () => {
+    const { tools } = await linked();
+    expect((await tools.call('set_base_program', {})).text).toBe('missing argument "design". set_base_program takes design (required), blueprints ["a","b","c"]');
+    // A misspelt argument is why the required one is missing: it is named first.
+    expect((await tools.call('set_base_program', { desing: 'base' })).text).toBe('unknown argument "desing". set_base_program takes design (required), blueprints ["a","b","c"]');
+    expect((await tools.call('list_designs', { all: true })).text).toBe('unknown argument "all". list_designs takes no arguments');
+    expect(argProblem(tools.defs().find((d) => d.name === 'set_base_program')!, { design: 'base', blueprints: 'a,b' }, '--')).toBe('blueprints must be a list of at most 16 names: --blueprints a,b,c');
+    expect(argProblem(tools.defs().find((d) => d.name === 'end_turn')!, { next_wak: 5 }, '--')).toBe('unknown argument "next_wak". end_turn takes --next_wake');
   });
 
   it('queue_build rejects unknown designs and queues known ones with their message', async () => {
@@ -359,7 +369,7 @@ describe('observation', () => {
     expect(o.data.own).toEqual([expect.objectContaining({ id: scout.id, linked: true, x: 7, y: 2 })]);
     expect(o.data.enemies.map((e) => e.id)).toEqual([seen.id]);
     expect(o.text).not.toMatch(new RegExp(`^${hidden.id} `, 'm'));
-    expect(o.text).toMatch(/10 +2 +ore +50 +now/);
+    expect(o.text).toMatch(/10 +2 +ore +50 +\d+ +now/);
   });
 
   it('shows an own unit with no radio link where it is, while the base can see it', async () => {
@@ -435,7 +445,7 @@ describe('observation', () => {
     expect(read.text).toMatch(/marker = (7|14|21)\b/);
   });
 
-  it('a bot in contact that another faction takes over is reported lost and leaves the list; its tools stop answering for it', async () => {
+  it('a bot in contact that another faction takes over is reported taken over and leaves the list; its tools stop answering for it', async () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
@@ -444,13 +454,13 @@ describe('observation', () => {
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) lost at \\(3,3\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) taken over at \\(3,3\\): flashed by f1 \\(faction 1\\); it now runs their program`));
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
     // Its battery is shown as a percentage, as seenCharge gives it to programs.
     expect(o.data.enemies.find((u) => u.id === mine.id)!.charge).toBe(m.chargePct(m.unit(mine.id)!));
-    expect(o.text).toMatch(/in sight now \(charge %/);
+    expect(o.text).toMatch(/in sight now \(charge_pct/);
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
     // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
     // tick it is linked to its new base, wherever it is, and in that faction's report.
@@ -498,7 +508,7 @@ describe('observation', () => {
     step(1);
     m.state.deposits[0].amount = 20;                       // mined by someone else, unseen
     step(5);
-    expect(see().text).toMatch(/10 +2 +ore +50 +tick 3\b/);
+    expect(see().text).toMatch(/10 +2 +ore +50 +\d+ +tick 3\b/);
   });
 
   it('shows notes, messages, the queue and the radio count', async () => {
