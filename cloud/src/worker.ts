@@ -11,6 +11,7 @@ import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type Endpoint
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
+import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
@@ -25,6 +26,7 @@ interface Row {
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null; void_reason?: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
+  interest?: number | null; pitch?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
   poster_key?: string | null;
@@ -62,6 +64,7 @@ function infoOf(row: Row): MatchInfo {
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
+    interest: typeof row.interest === 'number' ? { score: row.interest, pitch: row.pitch ?? null } : null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
@@ -125,6 +128,10 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
+  // A commentary with a threshold is not the runner's: the room asks for it once the match is scored, if it scores
+  // high enough (cloud/src/interest.ts). Until then the match has none.
+  const later = match.commentary?.minInterest ? match.commentary : undefined;
+  if (later) delete match.commentary;
   const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
   await nameSides(env, match.factions);
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
@@ -141,7 +148,7 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   try {
     // The writers' room is told what each contestant did before this match.
     if (match.commentary) match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
-    started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate });
+    started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate, ...(later ? { commentaryIf: later } : {}) });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
     await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ?, commentary = CASE commentary WHEN 'none' THEN 'none' ELSE 'failed' END WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
@@ -610,12 +617,7 @@ async function afterword(request: Request, env: Env, id: string): Promise<Respon
   if (request.method === 'GET') { const s = await job.status(); return s ? json(s) : fail(404, 'no commentary has been asked for on this match afterwards'); }
   const limits = limitsOf(env);
   const c = validateCommentary(await readLimitedJson(request, limits.maxBodyBytes), limits);
-  const row = await rowOf(env, id);
-  if (!row) return fail(404, 'no such match');
-  if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a commentary afterwards');
-  if (row.commentary === 'running') return fail(409, 'a commentary on this match is already being written');
-  c.form = await buildForm(env, JSON.parse(row.factions) as MatchFaction[], row.created, id).catch(() => []);
-  const started = await job.start(id, row.replay_key, c);
+  const started = await startAfterword(env, id, c);
   if (!started.ok) return fail(started.status, started.error);
   return json({ ok: true, model: c.model }, 202);
 }

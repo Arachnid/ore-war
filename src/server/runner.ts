@@ -102,8 +102,11 @@ export class Runner {
   private match: ValidMatch | null = null;
   /** What each dev-box faction's harness has reported spending, turn by turn. */
   private boxUsage: (Usage | null)[] = [];
-  /** Wall-clock ms each dev-box side's turns have taken, all its turns together (Nick, 2026-12-15: time beside cost). */
+  /** Wall-clock ms each dev-box side's match wake-ups have taken (Nick, 2026-12-15: time beside cost). Only while
+   *  the match is played: setup and update turns and the debrief are left out, so matches compare. */
   private boxMs: number[] = [];
+  /** True while the match itself is played, when a turn's time counts in boxMs. */
+  private timing = false;
   /** Where dev-box factions' `orewar` commands come in (GET/POST /door/... on the service). */
   readonly door = new TurnDoor();
   /** How the commentary stands; null when none was asked for, and until the match is over. */
@@ -255,6 +258,7 @@ export class Runner {
       if (f.adapter === 'devbox') return this.boxFaction(f, i, match);
       return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     });
+    this.timing = true;
     const r = await runMatch({
       map: match.map, seed: match.seed, factions, sites: shuffleSeats(spreadSites(match.map, factions.length), this.o.seats ?? Math.random), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
@@ -273,6 +277,7 @@ export class Runner {
         return new Promise<void>((ok) => setImmediate(ok));
       },
     });
+    this.timing = false;
     this.flush();
     this.tick = r.ticks;
     this.finalReplay = r.replay;
@@ -299,7 +304,7 @@ export class Runner {
     const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => {
       const began = Date.now();
       try { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; }
-      finally { this.boxMs[i] = (this.boxMs[i] ?? 0) + (Date.now() - began); }
+      finally { if (this.timing) this.boxMs[i] = (this.boxMs[i] ?? 0) + (Date.now() - began); }
     } };
     this.secrets.push(box.token);
     return (this.boxes[i] = { slot, harness });

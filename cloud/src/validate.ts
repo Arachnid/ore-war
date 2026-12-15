@@ -52,8 +52,13 @@ function commentary(v: unknown, limits: Limits): CommentaryRequest {
   const where = 'commentary';
   if (limits.maxCommentaryUsd <= 0) throw new BadRequest(`${where}: this server writes no commentaries`);
   if (!isObject(v)) throw new BadRequest(`${where}: must be an object`);
-  onlyKeys(v, ['model', 'effort', 'budgets'], where);
+  onlyKeys(v, ['model', 'effort', 'budgets', 'minInterest'], where);
   const out: CommentaryRequest = { model: text(v.model, `${where}.model`, 120, /^[\w.:\/@-]+$/) };
+  if (v.minInterest !== undefined) {
+    const min = v.minInterest;
+    if (typeof min !== 'number' || !Number.isInteger(min) || min < 0 || min > 100) throw new BadRequest(`${where}.minInterest: must be a whole number from 0 to 100`);
+    if (min > 0) out.minInterest = min;
+  }
   if (v.effort !== undefined) out.effort = text(v.effort, `${where}.effort`, 20, /^[a-z]+$/);
   const budgets: NonNullable<CommentaryRequest['budgets']> = {};
   if (v.budgets !== undefined) {

@@ -16,7 +16,7 @@ import { parseRandomMapName } from '../src/sim/mapgen';
 import { buildPlayer, endpointOf, guessPlayer, playable, type Player } from '../viewer/src/app/players';
 import { baseUrlOf, buildEndpoint, customModel, slugFrom } from '../viewer/src/app/endpoints';
 import type { Fixture } from '../src/server/api';
-import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
+import { commentaryComing, hasCommentary, matchClock, whenNext, matchDate, matchOfTheDay, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
 import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
@@ -204,6 +204,13 @@ describe('a commentary on the setup form', () => {
     expect('commentary' in buildRequest(form({ commentary: commentary({ on: false }) }))).toBe(false);
     const req = buildRequest(form({ commentary: commentary({ model: ' anthropic/claude-opus-5.5 ', maxUsd: ' 2.50 ' }) }));
     expect(req.commentary).toEqual({ model: 'anthropic/claude-opus-5.5', budgets: { maxUsd: 2.5 } });
+    // The interest threshold: sent only above 0 (0 is "always").
+    expect(buildRequest(form({ commentary: commentary({ minInterest: '0' }) })).commentary!.minInterest).toBeUndefined();
+    expect(buildRequest(form({ commentary: commentary({ minInterest: '60' }) })).commentary!.minInterest).toBe(60);
+  });
+  it('shows a match\'s interest with its pitch, when it has one', () => {
+    expect(interestText({ score: 72, pitch: 'A jammer exiles the army' })).toBe('Interest 72 · A jammer exiles the army');
+    expect(interestText({ score: 15, pitch: null })).toBe('Interest 15');
   });
 });
 

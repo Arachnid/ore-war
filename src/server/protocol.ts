@@ -53,6 +53,10 @@ export interface CommentaryRequest {
   budgets?: Partial<CommentaryCaps>;
   /** Each contestant's history, for the writers' room. Set by the site from its own records, never taken from a request. */
   form?: Form[];
+  /** On a match request: write the commentary only if the finished match's interest score (0-100,
+   *  src/commentary/interest.ts) reaches this. Left out or 0: always, as the match ends. The site handles it; the
+   *  runner never sees it. */
+  minInterest?: number;
 }
 /** The budgets a request may set for its commentary. `maxUsd` acts only where the model has a list price. */
 export type CommentaryCaps = Pick<CommentaryBudgets, 'toolCalls' | 'outputTokens' | 'maxUsd'>;
@@ -84,8 +88,8 @@ export interface FactionSpend {
   usage: Usage;
   /** List-price cost so far, prep included. 0 for a scripted faction; null when the model has no known price. */
   usd: number | null;
-  /** Wall-clock time its model's turns took so far, in ms: setup or update turn, wake-ups and debrief. Absent for a
-   *  side with no model, and in matches played before it was recorded (2026-12-15). */
+  /** Wall-clock time its model's match wake-ups took so far, in ms (not its setup or update turn, nor its debrief).
+   *  Absent for a side with no model, and in matches played before it was recorded (2026-12-15). */
   ms?: number;
 }
 export interface MatchSummary {
