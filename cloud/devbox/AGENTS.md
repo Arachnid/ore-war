@@ -51,9 +51,13 @@ left them at your next match.
   save the design again.
 - `orewar simulate_match` plays a whole practice match here in your box, with nobody awake, and tells you how it
   went. It plays your setup as your working tree has it (`orewar.json` and the files it names, uncommitted changes
-  included), so you can try a change before you commit it. A match takes a few seconds; play as many as you like, in
-  a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help simulate_match`
-  lists its arguments.
+  included), so you can try a change before you commit it. A match takes about 10 to 20 seconds; play as many as you
+  like, in a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help
+  simulate_match` lists its arguments.
+- This box is small: one CPU and 6 GB of memory. Runs started side by side (`&`, `xargs -P`, `parallel`) share that
+  one CPU, so they finish no sooner than one after another, and each holds about half a GB: run simulations one at a
+  time, or two at most, and read each answer before you start more. One shell command runs for at most 10 minutes; a
+  longer timeout is cut to that, and the command is stopped there.
 - When the match is over you get a debrief, with time and tokens of its own (it says how much). `orewar match_record`
   tells you how the match went for your side: who and what destroyed your units, what your fleet did, your radio,
   your programs' traps, the logs you never saw. Then merge into `main` what you want to keep, update `NOTES.md` with

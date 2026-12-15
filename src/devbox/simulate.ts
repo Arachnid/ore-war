@@ -1,7 +1,8 @@
 // `orewar simulate_match` in a dev box: a whole practice match played here, on the box's own CPU, with the game's own
 // simulator and compiler, on the setup as the working tree has it. It used to be a game command, played on the match
 // runner from a pushed commit and rationed (12 runs a match, 12 in the debrief), so models committed and pushed
-// half-finished work to try it and saved runs they would have learned from. A match takes about a second here; the
+// half-finished work to try it and saved runs they would have learned from. A whole match takes 10 to 20 s on a dev box
+// (one CPU; measured 2026-12-15, where "about a second" had been guessed from a fast machine and a short match); the
 // runs are paid for in the match's time budget, like everything else the agent does while it is awake (Nick,
 // 2026-12-15: "give the VM a compiler and the ability to run simulations locally").
 import { execFileSync } from 'node:child_process';
@@ -24,7 +25,7 @@ export function localSimulateDef(): ToolDef {
   const rest = d.description.slice(Math.max(0, d.description.indexOf('The answer is')));
   return {
     ...d,
-    description: 'Play a whole practice match here in your dev box, with nobody awake, and read what happened: your setup as your working tree has it (orewar.json and the source files it names, uncommitted changes included, so there is no need to commit to try a change) against an opponent\'s, on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. base, blueprints and opponent_base name designs in your orewar.json; left out, your setup is its "base" and "blueprints". Costs no ore and no game command, and there is no limit on runs: a match takes a few seconds of real time, which your match\'s time budget pays while you are awake, and the answer costs the tokens it takes to read. ' + rest,
+    description: 'Play a whole practice match here in your dev box, with nobody awake, and read what happened: your setup as your working tree has it (orewar.json and the source files it names, uncommitted changes included, so there is no need to commit to try a change) against an opponent\'s, on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. base, blueprints and opponent_base name designs in your orewar.json; left out, your setup is its "base" and "blueprints". Costs no ore and no game command, and there is no limit on runs: a whole match takes about 10 to 20 seconds of real time, which your match\'s time budget pays while you are awake, and the answer costs the tokens it takes to read. Your box has one CPU and 6 GB: runs side by side finish no sooner than one after another, so play them one at a time, or two at most. ' + rest,
   };
 }
 

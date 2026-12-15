@@ -76,7 +76,7 @@ describe('a dev box starting', () => {
       expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit).toEqual({ context: 1_048_576, output: 32000 });
       expect(cfg.compaction).toEqual({ auto: true, prune: false });
       expect(cfg.plugin).toEqual([`file://${src}/src/devbox/opencode-plugin.ts`]);
-      expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny' });
+      expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny', external_directory: 'allow', read: 'allow' });
       expect(cfg.tools).toEqual({ task: false, skill: false });
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
