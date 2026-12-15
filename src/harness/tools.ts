@@ -105,6 +105,33 @@ function page(source: string, fromLine: unknown, room: number): string | ToolRes
   return `${text}\n… lines ${start}-${end} of ${lines.length}.` + (end < lines.length ? ` For more, call again with from_line = ${end + 1}.` : ' That is the end.');
 }
 
+type ArgProp = { type?: string | string[]; items?: { type?: string }; maxItems?: number };
+interface ArgSchema { properties?: Record<string, ArgProp>; required?: string[] }
+
+/** An argument that takes a list of names (a design's blueprint slots, set_base_program's blueprints). */
+const isNameList = (p: ArgProp | undefined): boolean => p?.type === 'array' && p.items?.type === 'string';
+
+/**
+ * Why a call's arguments do not fit its tool, or null if they do: not an object, an argument it does not take, a
+ * required one left out, or a list of names that is not a list. Unknown arguments are named first: a misspelt one is
+ * usually why a required one is missing. Every answer names the arguments the tool takes, as `orewar` takes them with
+ * `flag` '--' (the dev box's door) or as JSON names with ''. Models wasted about 60 calls on bare "missing argument"
+ * answers in the bracket of 2026-12-15, guessing at names.
+ */
+export function argProblem(def: ToolDef, input: unknown, flag = ''): string | null {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return 'arguments must be a JSON object';
+  const s = def.schema as ArgSchema, props = s.properties ?? {}, required = new Set(s.required ?? []);
+  const list = flag ? (k: string) => `${flag}${k} a,b,c` : (k: string) => `${k} ["a","b","c"]`;
+  const names = Object.keys(props).map((k) => (isNameList(props[k]) ? list(k) : `${flag}${k}`) + (required.has(k) ? ' (required)' : ''));
+  const takes = `${def.name} takes ${names.join(', ') || 'no arguments'}`;
+  const a = input as Args;
+  for (const k of Object.keys(a)) if (!(k in props)) return `unknown argument "${k}". ${takes}`;
+  for (const k of required) if (a[k] === undefined) return `missing argument "${k}". ${takes}`;
+  // A list of names given as anything else (most often one string, "a,b"): the format is the help it needs.
+  for (const [k, v] of Object.entries(a)) if (isNameList(props[k]) && !Array.isArray(v)) return `${k} must be a list of ${props[k].maxItems ? `at most ${props[k].maxItems} ` : ''}names: ${list(k)}`;
+  return null;
+}
+
 /** The most edits one edit_design call takes. */
 const MAX_EDITS = 20;
 
@@ -193,10 +220,8 @@ export class ToolExecutor {
     if (tool.record && !this.practice.record) return err(`"${name}" is only available in a debrief, once the match is over`);
     if (this.link && !this.inMatch(tool)) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
-    if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
-    const schema = tool.def.schema as { properties: Record<string, unknown>; required: string[] };
-    for (const k of schema.required) if ((input as Args)[k] === undefined) return err(`missing argument "${k}"`);
-    for (const k of Object.keys(input)) if (!(k in schema.properties)) return err(`unknown argument "${k}"`);
+    const bad = argProblem(tool.def, input);
+    if (bad) return err(bad);
     try { return await tool.run(input as Args, trusted); } catch (e) { return err(`tool failed: ${(e as Error).message}`); }
   }
 

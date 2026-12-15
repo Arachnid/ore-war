@@ -284,7 +284,7 @@ describe('set_base_program with blueprints', () => {
     const { m, lib, tools } = await linked();
     expect((await tools.call('set_base_program', { design: 'base', blueprints: ['miner', 'base'] })).text).toBe('blueprints: "base" is a base design; this needs a bot design');
     expect((await tools.call('set_base_program', { design: 'base', blueprints: ['nope'] })).text).toMatch(/^blueprints: no design named "nope"/);
-    expect((await tools.call('set_base_program', { design: 'base', blueprints: 'miner' })).text).toMatch(/must be a list of at most 16/);
+    expect((await tools.call('set_base_program', { design: 'base', blueprints: 'miner' })).text).toBe('blueprints must be a list of at most 16 names: blueprints ["a","b","c"]');
     expect((await tools.call('set_base_program', { design: 'base', blueprints: Array(17).fill('miner') })).text).toMatch(/must be a list of at most 16/);
     expect(tools.commands).toEqual([]);
     expect(m.state.factions[0].blueprints).toEqual([]);

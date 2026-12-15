@@ -99,7 +99,7 @@ describe('designs from the repository', () => {
         expect(ok.out).toContain(`bots/scout.ts at ${saved.slice(0, 12)}: saved`);
         expect(git(remote, 'rev-parse', branch)).toBe(saved); // pushed, so the branch keeps it
         // The game takes the commit it is given, not text: a design is read whole from the repository.
-        expect((await sh(slot, work, branch, 'save_design', '{"name":"scout","commit":"' + saved + '","source":"x"}')).out).toMatch(/takes only name and commit/);
+        expect((await sh(slot, work, branch, 'save_design', '{"name":"scout","commit":"' + saved + '","source":"x"}')).out).toMatch(/^not run \(not counted\): unknown argument "source"\. save_design takes --name \(required\), --commit \(required\)/);
         expect((await sh(slot, work, branch, 'queue_build', '--design', 'scout')).code).toBe(0);
         await sh(slot, work, branch, 'end_turn');
         return {};
@@ -199,7 +199,7 @@ describe('looks from the repository', () => {
     expect(outs.based.out).toContain('base look: your own');
     picture(outs.based.out);
     expect(outs.extra.code).toBe(1);
-    expect(outs.extra.out).toMatch(/takes only commit here/);
+    expect(outs.extra.out).toMatch(/^not run \(not counted\): unknown argument "\w+"\. set_livery takes --commit \(required\)/);
   });
 
   it('the rules tell a repository player to keep looks in orewar.json', () => {
