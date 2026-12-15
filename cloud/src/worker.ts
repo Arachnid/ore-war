@@ -417,8 +417,10 @@ async function gallery(request: Request, env: Env): Promise<Response> {
  *  quick. The rated table counts series only; the tentative one adds every finished public match (tentativeCounts).
  *  The answer may be a minute old (`cache-control`), which is what keeps a busy page from asking again and again. */
 async function ratings(env: Env): Promise<Standings> {
+  // A void match (a side was not really in it) counts in neither table, even one voided after it finished and was
+  // marked rated.
   const [matches, series] = await env.DB.batch<{ id: string; finished: number; factions: string; public: number; rated: number } & SeriesRow>([
-    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL ORDER BY finished, id"),
+    env.DB.prepare("SELECT id, finished, factions, public, rated FROM matches WHERE status = 'done' AND finished IS NOT NULL AND void_reason IS NULL ORDER BY finished, id"),
     env.DB.prepare('SELECT id, created, summary FROM series ORDER BY created, id'),
   ]);
   const singles = matches.results.map((row) => ({ row, m: { id: row.id, finished: row.finished, factions: JSON.parse(row.factions) as MatchFaction[] } satisfies RatedMatch }));

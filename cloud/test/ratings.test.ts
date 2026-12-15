@@ -77,6 +77,13 @@ describe('model ratings', () => {
     expect(ok.void ?? null).toBeNull();
   });
 
+  it('a match voided after it finished (its row marked by hand) counts in neither table', async () => {
+    const later = await played([OPUS, SONNET], [0, 1]);
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ matches: 1 });
+    await E.DB.prepare("UPDATE matches SET void_reason = 'Void: Blue barely answered.' WHERE id = ?").bind(later.id).run();
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ matches: 0, models: [], unranked: [] });
+  });
+
   it('a private match, or one still running, is not in the tentative line', async () => {
     await played([OPUS, SONNET], [0, 1], { public: false });
     await create({ factions: [OPUS, SONNET] });
