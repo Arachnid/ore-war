@@ -31,8 +31,8 @@ export function resultHeadline(names: readonly string[], outcomes: readonly stri
   return won.length && lost.length ? `${won.join(' and ')} beat ${lost.join(' and ')}` : names.join(' v ');
 }
 
-/** The card's data for a match: its tagline (else the result), and each side as the fight card shows it. */
-export function cardData(info: Pick<MatchInfo, 'factions' | 'ticks' | 'rated'> & { tagline?: string | null }, facts: CardFacts): CardData {
+/** The card's data for a match: its tagline (the commentary's, else the interest call's; else the result), and each side as the fight card shows it. */
+export function cardData(info: Pick<MatchInfo, 'factions' | 'ticks' | 'rated'> & Partial<Pick<MatchInfo, 'commentary' | 'interest'>>, facts: CardFacts): CardData {
   const places = info.factions.map((f) => f.place);
   const sides = info.factions.map((f, i) => {
     const model = f.model && f.model !== 'scripted' ? String(f.model) : null;
@@ -46,7 +46,8 @@ export function cardData(info: Pick<MatchInfo, 'factions' | 'ticks' | 'rated'> &
   });
   const seconds = Math.floor(Number(info.ticks) / 10); // as matchClock tells it
   const clock = `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-  const tagline = String(info.tagline ?? '').trim();
+  // The commentator's tagline; else the interest call's, written for every finished match.
+  const tagline = String(info.commentary?.tagline || info.interest?.tagline || '').trim();
   return {
     headline: tagline || resultHeadline(sides.map((s) => s.label), sides.map((s) => s.outcome)),
     foot: ['orewars.ai', `${clock} match`, info.rated ? 'rated' : ''].filter(Boolean).join(' · '),

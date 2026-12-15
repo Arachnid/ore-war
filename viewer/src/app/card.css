@@ -7,7 +7,7 @@ body.share-card { margin: 0; width: 1200px; height: 630px; overflow: hidden; bac
 .share-card .side { display: flex; flex-direction: column; padding: 34px 44px 26px 40px; min-width: 0; }
 .share-card .side > * { flex: none; }
 .share-card .logo { height: 36px; width: auto; align-self: flex-start; }
-.share-card .headline { margin: 18px 0 0; max-height: 3.06em; overflow: hidden; font: 800 50px/1.02 var(--display); letter-spacing: -0.02em; color: var(--text); }
+.share-card .headline { margin: 18px 0 0; max-height: 3.06em; overflow: hidden; font: 800 50px/1.02 var(--display); letter-spacing: -0.02em; color: var(--text); text-wrap: balance; }
 .share-card .motd .vs { margin: auto 0 0; flex: none; }
 .share-card .motd .vs .fighter { border-width: 4px; border-top-width: 14px; }
 .share-card .motd .vs .bot { height: 176px; }
