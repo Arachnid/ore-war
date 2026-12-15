@@ -42,6 +42,9 @@ export interface MatchSetup {
   /** Hidden dollar ceiling per side (HARNESS.matchUsd), at its model's list price; 0 for none. Agents are not told of
    *  it. A model with no known price has none. Not in a one-shot match. */
   matchUsd?: number;
+  /** Real time (ms) each agent may take over all its wake-ups in the match (HARNESS.matchMs), measured by `clock`; 0 for
+   *  none. Spent, it is woken no more, as for the token budget. */
+  matchMs?: number;
   /** Strings that must never reach the replay (API keys). */
   secrets?: string[];
   recordImages?: boolean;
@@ -141,10 +144,14 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
   const schedules = sides.map((_s, i) => new WakeSchedule(i, match.rules.wakeInterval));
   const tokenBudget = oneShot ? 0 : setup.matchTokens ?? HARNESS.matchTokens;
   const usdCeiling = oneShot ? 0 : setup.matchUsd ?? HARNESS.matchUsd;
+  const timeBudget = oneShot ? 0 : setup.matchMs ?? HARNESS.matchMs;
+  const now = () => (setup.clock ?? Date.now)();
+  // Real time each side's wake-ups have taken so far.
+  const took = setup.factions.map(() => 0);
   const prices = setup.factions.map((f) => f.price ?? PRICES[f.model]);
   const counted = (i: number) => budgetTokens(usage[i]);
   // What each side's last wake-up cost against the budget, shown in its next report.
-  const lastWake: ({ tick: number; tokens: number; calls: number } | undefined)[] = setup.factions.map(() => undefined);
+  const lastWake: ({ tick: number; tokens: number; calls: number; ms: number } | undefined)[] = setup.factions.map(() => undefined);
   while (!match.finished()) {
     const tick = match.state.tick;
     // Every wake interval, whoever is watching hears of progress and may stop the match, whoever is woken.
@@ -155,7 +162,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
     // One-shot: nobody is woken after tick 0.
     // An agent whose budget is spent is woken no more: its side plays on by its programs.
     // The dollar ceiling is a hidden backstop for a model whose cache is dear or missing.
-    const spent = (i: number) => (tokenBudget > 0 && counted(i) >= tokenBudget) || (usdCeiling > 0 && (usd(usage[i], prices[i]) ?? 0) >= usdCeiling);
+    const spent = (i: number) => (tokenBudget > 0 && counted(i) >= tokenBudget) || (timeBudget > 0 && took[i] >= timeBudget) || (usdCeiling > 0 && (usd(usage[i], prices[i]) ?? 0) >= usdCeiling);
     const due = sides.filter((_s, i) => match.state.factions[i].alive && (oneShot ? tick === 0 : schedules[i].due(tick) && !spent(i)));
     if (due.length) {
       applied.length = 0;
@@ -169,10 +176,11 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // in its notes that its base starts with no program).
         if (!started && side.lib.baseProgram) await side.tools.call('set_base_program', { design: side.lib.baseProgram, blueprints: side.lib.blueprints.filter((n) => side.lib.designs.get(n)?.kind === 'bot') }, { unchecked: true });
         const obs = observe(match, side.view, side.lib, { image: !!side.setup.vision, oneShot, wake: { plan: sched.plan, woken }, ...(tokenBudget > 0 ? { budget: { used: counted(fi), total: tokenBudget, ...(lastWake[fi] ? { last: lastWake[fi] } : {}) } } : {}),
+          ...(timeBudget > 0 ? { clock: { used: took[fi], total: timeBudget, ...(lastWake[fi] ? { last: { tick: lastWake[fi]!.tick, ms: lastWake[fi]!.ms } } : {}) } } : {}),
           program: (id) => side.tools.programLabel(id), studied: (pd) => side.tools.studiedParts.get(pd), ...(side.agent.keepsContext ? { notesOnce: true } : {}) });
         let record: WakeRecord;
         const notesBefore = side.lib.notes;
-        const since = (setup.clock ?? Date.now)(), logged = side.tools.log.length;
+        const since = now(), logged = side.tools.log.length;
         let steps: AgentActivity['steps'] = [];
         const tell = (state: AgentActivity['state']) => setup.onActivity?.(scrub({ faction: fi, tick, state, since, at: (setup.clock ?? Date.now)(), commands: side.tools.log.length - logged, budget: budgets.toolCallsPerWake, steps }));
         tell('working');
@@ -181,10 +189,10 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
         // Notes it wrote itself this wake-up are in its conversation already: the next report need not show them.
         if (side.agent.keepsContext && !record.skipped && side.lib.notes !== notesBefore) side.view.notesShown = { text: side.lib.notes, tick };
         tell('done');
-        return { side, obs, record, woken };
+        return { side, obs, record, woken, ms: Math.max(0, now() - since) };
       }));
       started = true;
-      for (const { side, obs, record, woken } of reports) {
+      for (const { side, obs, record, woken, ms } of reports) {
         const fi = side.view.faction;
         wakes[fi]++;
         schedules[fi].woke(tick, side.tools.wakePlan);
@@ -204,7 +212,8 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
-        lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0 };
+        took[fi] += ms;
+        lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0, ms };
         writer.push(scrub(line));
       }
       if (applied.length) writer.push({ k: 'cmd', tick, commands: [...applied] });

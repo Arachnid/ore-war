@@ -397,7 +397,7 @@ export class Runner {
       ...(box.branch && commit ? { repo: { branch: box.branch, commit } } : {}),
       makeAgent: (system) => {
         const opening = this.setupOver[i];
-        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.devbox.turnMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}), ...(this.setupRules[i] !== undefined ? { rulesSeen: this.setupRules[i] } : {}) });
+        const agent = new OutsideAgent({ model: f.model!, harness, slot, system, budgets: match.budgets, turnMs: HARNESS.matchMs, silentMs: HARNESS.devbox.silentMs, endGraceMs: HARNESS.devbox.endGraceMs, ...(opening ? { opening } : {}), ...(this.setupRules[i] !== undefined ? { rulesSeen: this.setupRules[i] } : {}) });
         this.boxAgents.push({ agent, faction: i, setup, ...(box.branch ? { branch: box.branch } : {}) });
         return agent;
       },

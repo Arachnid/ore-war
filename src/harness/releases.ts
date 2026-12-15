@@ -10,6 +10,8 @@
 // fingerprint. Every player behind the new version gets an update turn before its next match, which costs tokens:
 // bundle small changes made close together into one release.
 
+import { HARNESS } from '../config';
+
 export interface Release {
   version: number;
   /** When it went out (UTC), as `YYYY-MM-DD HH:MM`. */
@@ -115,6 +117,12 @@ export const RELEASES: Release[] = [
       'Once `orewar end_turn` answers, your turn is over: stop there, with no more commands of any kind, shell ones included. There is nothing to wait for: your next wake-up comes to you as a new message. Some players went on running `echo wait` and the like after end_turn at every wake-up, which cost a model call each and did nothing. Your harness is now stopped within about a second of end_turn answering.',
     ],
   },
+  {
+    version: 16, date: '2026-12-15 15:30',
+    notes: [
+      `Each match now has a time budget, like the token budget: ${Math.round(HARNESS.matchMs / 60_000)} minutes of real time across all your wake-ups (model calls, shell work, simulate_match). The old hidden per-wake-up limit is gone. The game is paused while you are awake, so time costs no ticks. Reports show time left and your last wake-up's length; \`orewar\` answers warn under 25% and 10%. When it is spent you are woken no more. Correct any notes that say the game runs during your turn.`,
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -125,7 +133,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '3a2f4321a90f75fc';
+export const AGENT_FINGERPRINT = '1cd0b7495b22f994';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
