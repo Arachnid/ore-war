@@ -1072,6 +1072,7 @@ Nick asked that the commentator never see the score or pitch, so they cannot anc
 their own columns (`interest`, `pitch`, `interest_json`), and neither the form guide nor the request sent to the
 commentator's runner includes them (cloud/test/interest.test.ts checks both). Model time per match (`spend[].ms`) now
 counts only the match's wake-ups, not setup or update turns or the debrief, so that matches compare (Nick).
+
 ## Wake-up reports show what the last wake-up cost; low-budget warnings inside a wake-up (2026-12-15)
 
 In the 16 overnight bracket matches every model was told "Xk of 1M left" at each wake-up and most quoted it, but
