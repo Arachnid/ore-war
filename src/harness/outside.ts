@@ -97,8 +97,12 @@ export class OutsideAgent implements Agent {
     catch (e) { r = { error: String((e as Error)?.message ?? e).slice(0, 300) }; }
     finally { clearTimeout(timer); clearTimeout(grace); this.o.slot.close(); }
     const calls = this.o.slot.calls;
-    // A harness stopped by the game has not failed: its turn was simply over.
-    const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}` : undefined;
+    // A harness stopped by the game has not failed: its turn was simply over. One stopped by the clock before its model
+    // answered even once has: nothing of the side's own played that wake-up, so it counts toward voiding the match
+    // (Qwen 3.8 Max timed out 48 of 52 wake-ups in the bracket of 2026-12-15 and won twice on the starter's code).
+    const silent = why.reason === 'time' && calls === 0 && !(r.usage?.calls);
+    const skipped = r.error && !why.reason && calls === 0 ? `harness failed: ${r.error}`
+      : silent ? `no reply from the model within ${Math.round(this.o.turnMs / 1000)} s` : undefined;
     const transcript = [...(r.transcript ?? []), ...(why.reason === 'time' ? [{ role: 'system', content: [{ type: 'text', text: `turn stopped: ${Math.round(this.o.turnMs / 1000)} s are up` }] }] : [])];
     return {
       transcript, ...(skipped ? { skipped } : {}), calls,

@@ -4,12 +4,12 @@
 // A short version goes in the column beside the viewer. Everything a model wrote goes on the page as text.
 import './agents.css';
 import { FACTION_COLOURS } from '../../../src/palette';
-import { agentWork, partsLine, placeCommits, subject, type AgentDesign, type AgentWork, type PlacedCommit } from '../../../src/replay/agents';
+import { agentWork, commitQuote, partsLine, placeCommits, subject, type AgentDesign, type AgentWork, type PlacedCommit } from '../../../src/replay/agents';
 import type { Replay } from '../../../src/replay/format';
 import { DEFAULT_LIVERY, type Livery } from '../../../src/look/types';
 import { agentsPath, codePagePath, diffPagePath, type AgentRepo, type AgentsPage, type MatchInfo } from '../../../src/server/api';
 import { $, cssColour, h } from './dom';
-import { formatUsd, matchClock } from './format';
+import { durationText, formatUsd, matchClock } from './format';
 import { modelLabel } from './names';
 import { portrait } from './portrait';
 
@@ -19,7 +19,9 @@ const FLEET = 6, SHORT_FLEET = 4;
 /** What one side shows: its agent's work from the replay, its repository's commits placed in the match. */
 export interface Side {
   faction: number; name: string; model: string | null; colour: number; livery: Livery;
-  work: AgentWork; repo: AgentRepo | null; commits: PlacedCommit[]; usd: number | null;
+  work: AgentWork; repo: AgentRepo | null; commits: PlacedCommit[]; usd: number | null; /** wall-clock ms of its model's turns, when recorded */ ms: number | null;
+  /** A line in its own words: from the replay, else a commit message, else none. */
+  quote: AgentWork['quote'];
 }
 
 /** Each side of a match, from its replay, its info and the commits the API lists (none when it could not say). */
@@ -28,11 +30,11 @@ export function sidesOf(replay: Replay, m: Pick<MatchInfo, 'factions' | 'spend'>
     const repo = page?.agents.find((a) => a.faction === i) ?? null;
     const style = replay.styles.find((s) => s.faction === i);
     const model = m.factions[i]?.model ?? (f.model && f.model !== 'scripted' ? f.model : null);
+    const work = agentWork(replay, i), commits = repo ? placeCommits(replay, i, repo.commits) : [];
     return {
       faction: i, name: f.name, model: model === 'scripted' ? null : model,
       colour: style?.team ?? FACTION_COLOURS[i % FACTION_COLOURS.length], livery: style?.livery ?? DEFAULT_LIVERY,
-      work: agentWork(replay, i), repo, commits: repo ? placeCommits(replay, i, repo.commits) : [],
-      usd: m.spend?.[i]?.usd ?? null,
+      work, repo, commits, usd: m.spend?.[i]?.usd ?? null, ms: m.spend?.[i]?.ms ?? null, quote: work.quote ?? commitQuote(commits),
     };
   });
 }
@@ -49,7 +51,7 @@ const fleetOf = (s: Side, n: number): AgentDesign[] => {
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n.toLocaleString('en-US')} ${n === 1 ? one : many}`;
 
-/** "18 wake-ups (3 early) · 85 model calls · $1.49": the side's effort in one line. */
+/** "18 wake-ups (3 early) · 85 model calls · $1.49 · 42 min": the side's effort in one line. */
 export function effortLine(s: Side): string {
   if (!s.model) return 'No model: the example programs';
   const w = s.work;
@@ -57,6 +59,7 @@ export function effortLine(s: Side): string {
     `${plural(w.wakes, 'wake-up')}${w.early ? ` (${w.early} early)` : ''}`,
     plural(w.calls, 'model call'),
     s.usd !== null ? formatUsd(s.usd) : '',
+    typeof s.ms === 'number' && s.ms > 0 ? durationText(s.ms) : '',
   ].filter(Boolean).join(' · ');
 }
 
@@ -83,9 +86,9 @@ function commitRow(id: string, s: Side, c: PlacedCommit, goTo: (tick: number) =>
 
 function sideColumn(id: string, s: Side, goTo: (tick: number) => void): HTMLElement {
   const fleet = fleetOf(s, FLEET), inMatch = s.commits.filter((c) => !c.after), after = s.commits.filter((c) => c.after);
-  const final = finalCommit(s), q = s.work.quote;
+  const final = finalCommit(s), q = s.quote;
   return h('article', { class: 'agent', style: `--c:${cssColour(s.colour)}` },
-    h('h3', {}, s.model ? modelLabel(s.model) : 'House bot', h('small', {}, s.name)),
+    h('h3', {}, s.model ? modelLabel(s.model) : 'House bot'),
     h('p', { class: 'effort' }, effortLine(s)),
     fleet.length ? h('ul', { class: 'fleet' }, ...fleet.map((d) => design(s, d, false))) : h('p', { class: 'note' }, 'No bot designs.'),
     q && s.model && h('blockquote', {}, h('p', {}, `“${q.text}”`), h('cite', {}, `${q.source}, ${matchClock(q.tick)}`)),
@@ -104,12 +107,30 @@ function shortSide(s: Side): HTMLElement {
     h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, s.model ? [effortLine(s), s.repo ? plural(commits, 'commit') : ''].filter(Boolean).join(' · ') : 'Example programs')));
 }
 
+/** One side beside the viewer while its match is live: wake-ups so far, spend, and the latest commit it pushed. */
+export interface LiveCrew { model: string | null; colour: number; wakes: number; usd: number | null; commit: string | null }
+
+export function liveCrewLine(s: LiveCrew): string {
+  if (!s.model) return 'Example programs';
+  return [`${plural(s.wakes, 'wake-up')} so far`, s.usd !== null ? formatUsd(s.usd) : '', s.commit ? `latest commit “${subject(s.commit, 60)}”` : ''].filter(Boolean).join(' · ');
+}
+
+/** The short version beside the viewer, for a live match (the full section waits for its replay). */
+export function drawLiveCrew(sides: readonly LiveCrew[]): void {
+  if (!sides.length) return;
+  $('crew-list').replaceChildren(...sides.map((s) => h('li', { style: `--c:${cssColour(s.colour)}` },
+    h('span', {}, h('b', {}, s.model ? modelLabel(s.model) : 'House bot'), h('small', {}, liveCrewLine(s))))));
+  $('crew-more').hidden = true;
+  $('crew').hidden = false;
+}
+
 /** Fills in the section and the short version beside the viewer. */
 export function drawAgents(id: string, sides: readonly Side[], goTo: (tick: number) => void): void {
   if (!sides.length) return;
   $('agents-sides').replaceChildren(...sides.map((s) => sideColumn(id, s, goTo)));
   $('agents').hidden = false;
   $('crew-list').replaceChildren(...sides.map(shortSide));
+  $('crew-more').hidden = false;
   $('crew').hidden = false;
 }
 

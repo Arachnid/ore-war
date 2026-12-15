@@ -117,3 +117,20 @@ describe('asymmetric random maps', () => {
     expect(lop.access).toBeGreaterThan(0.4);
   });
 });
+
+describe('trees and contested deposits', () => {
+  it('leaves the rich middle deposits about equally far from both bases on foot, trees standing', () => {
+    // random-2p-878 once had its middle crystal 38 steps from one base and 18 from the other: trees planted after
+    // the deposits lengthened one way only (18 / 18 with the trees felled).
+    for (const seed of [878, 1005, 1013, 1014, 1021, 1029]) {
+      const map = generateMap({ seed, factions: 2 });
+      const steps = stepsFromSites(map);
+      map.deposits.forEach((d, k) => {
+        if (d.amount < 3600) return;
+        // Trees may add 2 steps, or a tenth of the nearer walk (CONTEST_SHARE), to the gap placement left.
+        const near = Math.min(steps[0][k], steps[1][k]);
+        expect(Math.abs(steps[0][k] - steps[1][k]), `${map.name} ${d.kind} ${d.amount}`).toBeLessThanOrEqual(4 + Math.floor(near / 10));
+      });
+    }
+  });
+});

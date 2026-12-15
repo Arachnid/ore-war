@@ -1,14 +1,16 @@
 // How the viewer sits on a page. Two sizes: `?frame=small` is the small viewer on a match's page (muted at first,
 // with only Play/Pause and Mute to press; a press anywhere else asks the page to open it full screen), and full,
 // which is every other viewer page. Two
-// views: Commentary plays the commentator's cut, and Timeline is the explorer, free to scrub and look around. A
+// views: Highlights (mode `commentary`) plays the commentator's cut, and Full match (mode `timeline`) is the
+// explorer, free to scrub and look around. A
 // switch between the two is in the bar at the top, with the site's name (a link home) and, when the viewer is in a
 // page that can shrink it again, a Shrink button. One Mute button in the bar (or on the small viewer) silences
 // the game's sound and the commentators' voices together; the listener's choice is kept between visits.
 //
 // A page that holds the viewer in a frame talks to it with messages of this one shape (same origin only):
 //   to the viewer:   { oreWar: 'layout', layout: 'small' | 'full' }, { oreWar: 'mode', mode }, { oreWar: 'goto', tick }
-//   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut }
+//   from the viewer: { oreWar: 'ready', mode, cut }, { oreWar: 'expand' }, { oreWar: 'shrink' }, { oreWar: 'mode', mode, cut },
+//                    and while a match is live { oreWar: 'live', score } now and then (how it stands: LiveScore)
 // The view and size are on <body> as classes (layout-small / layout-full, mode-commentary / mode-timeline), and
 // the styles in frame.css lay the page out from them.
 import { shotAtTick } from '../../src/commentary/shots';
@@ -28,12 +30,30 @@ export type FrameMessage =
   | { oreWar: 'goto'; tick: number }
   | { oreWar: 'ready'; mode: Mode; cut: boolean }
   | { oreWar: 'expand' }
-  | { oreWar: 'shrink' };
+  | { oreWar: 'shrink' }
+  | { oreWar: 'live'; score: LiveScore };
+
+/** How a live match stands at the newest tick the viewer has, for the page around it: the runner's phase, tick
+ *  and spend (dollars per side, null with no list price), and each side's base, bots, kills and wake-ups so far. */
+export interface LiveScore {
+  phase: string; tick: number; tickCap: number;
+  sides: { alive: boolean; baseHp: number; bots: number; kills: number; wakes: number; usd: number | null }[];
+}
+
+export function liveScore(model: ReplayModel, live: { phase: string; tick: number; tickCap: number; spend: readonly (number | null)[] }): LiveScore {
+  const standing = model.length ? model.standing(model.length - 1) : [];
+  return {
+    phase: live.phase, tick: live.tick, tickCap: live.tickCap,
+    sides: standing.map((s, i) => ({ alive: s.alive, baseHp: s.baseHp, bots: s.bots, kills: s.kills, wakes: model.replay.wakes.filter((w) => w.faction === i).length, usd: live.spend[i] ?? null })),
+  };
+}
 
 /** The speed the small viewer plays a match at when it has no cut to play: ticks a second over ten. */
 const SMALL_SPEED = 4;
 /** Narrow or upright screens put the caption and the cut's controls under the map instead of over it. */
 const STACKED = '(max-width: 700px), (max-aspect-ratio: 1/1)';
+/** A phone, upright or on its side: each drawer covers most of the map (frame.css), so one is open at a time. */
+const PHONE = '(max-width: 700px), (max-height: 500px)';
 /** Where the listener's choice of sound is kept (sound.ts keeps it under the same name). */
 const SOUND_KEY = 'orewar.sound';
 function safeStorage(): Pick<Storage, 'getItem' | 'setItem'> | null { try { return localStorage; } catch { return null; } }
@@ -62,8 +82,8 @@ export class Frame {
   readonly bar = el('header', { id: 'bar' });
   private title = el('span', { id: 'bar-title' });
   private modes = el('div', { id: 'modes', role: 'group', 'aria-label': 'View' });
-  private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Commentary');
-  private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Timeline');
+  private commentary = el('button', { type: 'button', 'data-mode': 'commentary' }, 'Highlights');
+  private timeline = el('button', { type: 'button', 'data-mode': 'timeline' }, 'Full match');
   private shrink = el('button', { type: 'button', id: 'shrink', title: 'Back to the match page (Esc)' });
   private hit = el('button', { type: 'button', id: 'small-hit', 'aria-label': 'Watch full screen' });
   /** The small viewer's own buttons, over the press that opens it: Play/Pause and Mute. */
@@ -86,6 +106,7 @@ export class Frame {
   private radioButton = el('button', { type: 'button', id: 'radio-toggle', title: 'Every word sent on the radio, newest first, with who really sent it', 'aria-pressed': 'false' }, 'Radio');
   private helpButton = el('button', { type: 'button', id: 'help-toggle', title: 'How to look around (and what the marks mean)', 'aria-label': 'Help', 'aria-pressed': 'false' }, '?');
   private stacked = window.matchMedia?.(STACKED) ?? null;
+  private phone = window.matchMedia?.(PHONE) ?? null;
   /** In a page of this origin that can shrink it again. */
   readonly embedded: boolean;
 
@@ -119,7 +140,7 @@ export class Frame {
 
     // The small viewer: a press anywhere on it opens it.
     const stage = document.getElementById('stage')!;
-    this.hit.append(this.chip, el('span', { id: 'small-open' }, 'Click to watch full screen'));
+    this.hit.append(this.chip);
     this.hit.addEventListener('click', () => this.post({ oreWar: 'expand' }));
     stage.append(this.hit);
     this.smallPlay.addEventListener('click', () => this.togglePlay());
@@ -142,17 +163,36 @@ export class Frame {
       b.setAttribute('aria-pressed', String(on));
       b.classList.toggle('on', on);
     };
+    // On a phone the drawers (Feed, Radio, Agents, Notes) each cover the map: opening one closes the others, or the
+    // one just asked for would open out of sight under another.
+    const only = (keep: 'feed' | 'radio' | 'agents' | 'notes') => {
+      if (!this.phone?.matches) return;
+      if (keep !== 'feed') set(this.feedButton, 'show-feed', false);
+      if (keep !== 'radio') set(this.radioButton, 'show-radio', false);
+      if (keep !== 'agents' && ctl.agent.open) ctl.hideAgent();
+      if (keep !== 'notes' && ctl.notes.open) ctl.showNotes(false);
+    };
     // The feed and the radio share the bottom corner: opening one closes the other.
     const toggle = (b: HTMLButtonElement, cls: string, other?: [HTMLButtonElement, string]) => b.addEventListener('click', () => {
       const on = !document.body.classList.contains(cls);
       set(b, cls, on);
       if (on && other) set(other[0], other[1], false);
+      if (on) only(cls === 'show-feed' ? 'feed' : 'radio');
     });
     toggle(this.feedButton, 'show-feed', [this.radioButton, 'show-radio']);
     toggle(this.radioButton, 'show-radio', [this.feedButton, 'show-feed']);
+    // Notes open with their file (controller.useNotes); on a phone that would hide the map, so they wait to be asked for.
+    let was = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+    ctl.onChange(() => {
+      const before = was, now = { agent: ctl.agent.open, notes: ctl.notes.open, file: ctl.notes.file };
+      was = now; // before acting: what follows calls back here
+      if (now.file !== before.file && now.notes && this.phone?.matches) ctl.showNotes(false);
+      else if (now.notes && !before.notes) only('notes');
+      else if (now.agent && !before.agent) only('agents');
+    });
     toggle(this.helpButton, 'show-help');
     document.getElementById('agents-toggle')?.before(this.feedButton, this.radioButton);
-    document.getElementById('transport')?.append(this.helpButton);
+    (document.getElementById('drawer-toggles') ?? document.getElementById('transport'))?.append(this.helpButton);
     const chosen = () => document.body.classList.toggle('chosen', (this.ctl.state.selected ?? this.ctl.state.deposit) !== null);
     this.ctl.onChange(chosen);
     chosen();
@@ -216,7 +256,7 @@ export class Frame {
     this.timeline.classList.toggle('on', mode === 'timeline');
     this.commentary.setAttribute('aria-pressed', String(mode === 'commentary'));
     this.timeline.setAttribute('aria-pressed', String(mode === 'timeline'));
-    this.chip.textContent = mode === 'commentary' ? 'COMMENTARY' : 'TIMELINE';
+    this.chip.textContent = mode === 'commentary' ? 'HIGHLIGHTS' : 'FULL MATCH';
     const d = this.director;
     if (told && was !== mode && d) {
       if (mode === 'timeline') {
@@ -317,6 +357,9 @@ export class Frame {
     this.scene.resize();
     if (this.mode === 'commentary') this.director?.refresh();
   }
+
+  /** Tells the page how the live match stands. */
+  live(score: LiveScore): void { this.post({ oreWar: 'live', score }); }
 
   private post(m: FrameMessage): void {
     if (this.embedded) window.parent.postMessage(m, location.origin);

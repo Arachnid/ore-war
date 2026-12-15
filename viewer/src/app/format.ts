@@ -2,6 +2,7 @@
 import type { FactionSpend, MatchInfo } from './api';
 import { modelLabel } from './names';
 import { TICKS_PER_SECOND } from '../controller';
+import { parseRandomMapName } from '../../../src/sim/mapgen';
 
 export function ordinal(n: number): string {
   const t = n % 100, u = n % 10;
@@ -16,6 +17,14 @@ export function placeLabel(place: number | null | undefined, all: readonly (numb
 }
 export const placeLabels = (places: readonly (number | null | undefined)[]): string[] => places.map((p) => placeLabel(p, places));
 
+/** Places in a table sorted best first: equal ratings share a place, shown "=1", and the next place skips past them. */
+export function standingPlaces(ratings: readonly number[]): string[] {
+  return ratings.map((r) => {
+    const first = ratings.indexOf(r), shared = ratings.lastIndexOf(r) !== first;
+    return `${shared ? '=' : ''}${first + 1}`;
+  });
+}
+
 /** Adds up the factions' list-price spend. `partial`: some faction's cost is not known (its model has no list price). */
 export function spendTotal(spend: readonly FactionSpend[] | null | undefined): { usd: number | null; partial: boolean } {
   const known = (spend ?? []).map((s) => s.usd).filter((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0); // below nothing is a miscount, not a refund
@@ -25,6 +34,15 @@ export function spendTotal(spend: readonly FactionSpend[] | null | undefined): {
 
 export function formatUsd(usd: number): string { return `$${usd.toFixed(2)}`; }
 
+/** A wall-clock time, short: "40 s", "12 min", "1 h 5 min". */
+export function durationText(ms: number): string {
+  const s = Math.max(0, Math.round(ms / 1000));
+  if (s < 60) return `${s} s`;
+  const min = Math.round(s / 60);
+  if (min < 60) return `${min} min`;
+  return `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`;
+}
+
 /** A token count, short: 950, 12k, 1.4M. */
 export function tokensText(n: number): string {
   if (n < 1000) return String(Math.round(n));
@@ -33,12 +51,14 @@ export function tokensText(n: number): string {
 }
 
 /** A model's spend per match, for its page: model calls and tokens, and cost; null with no matches. */
-export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number } | null): { work: string; cost: string } | null {
+export function spendPerMatch(s: { matches: number; calls: number; input: number; output: number; usd: number; priced: number; ms?: number; timed?: number } | null): { calls: string; tokens: string; cost: string; time: string } | null {
   if (!s || s.matches <= 0) return null;
   const per = (n: number) => n / s.matches;
   return {
-    work: `${Math.round(per(s.calls))} model calls · ${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
+    calls: String(Math.round(per(s.calls))),
+    tokens: `${tokensText(per(s.input))} in · ${tokensText(per(s.output))} out`,
     cost: s.priced > 0 ? formatUsd(s.usd / s.priced) : '–',
+    time: s.timed && s.ms !== undefined ? durationText(s.ms / s.timed) : '–',
   };
 }
 /** "$1.23", "$1.23+" when some of it is unknown, "–" when none of it is known. */
@@ -56,10 +76,15 @@ export function matchDate(m: Pick<MatchInfo, 'created' | 'finished'>): Date | nu
   return null;
 }
 
-export function ticksLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
+/** How long a match ran, in match time, and the most it could have: "1:45 of 6:40". */
+export function lengthLabel(m: Pick<MatchInfo, 'ticks' | 'tickCap'>): string {
   if (typeof m.ticks !== 'number') return '–';
-  return m.ticks.toLocaleString('en-US') + (typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : '');
+  return matchClock(m.ticks) + (typeof m.tickCap === 'number' ? ` of ${matchClock(m.tickCap)}` : '');
 }
+
+/** A map's name for people: a named map's own ("highlands"); none for a generated one, whose name ("random-2p-632")
+ *  only says how to make it again. */
+export const mapLabel = (name: string): string => (parseRandomMapName(name) ? '' : name);
 
 /** A finished match in a line: who beat whom, by model, or by faction name when the models are the same.
  *  `winners` are the names to set in bold. Empty when the match has no result. */
@@ -84,10 +109,20 @@ export function resultWords(factions: MatchInfo['factions']): { text: string; wi
   return { text: `${and(won)} beat ${and(rest)}`, winners: won };
 }
 
-/** The match to lead the front page with: the newest finished one whose commentary left a cut, or else the newest finished one. */
+/** Whether a finished match has a commentary to watch: its cut (the shots) is saved. Only these are featured. */
+export function hasCommentary(m: Pick<MatchInfo, 'status' | 'commentary'>): boolean {
+  return m.status === 'done' && !!m.commentary?.shotsUrl;
+}
+
+/** Whether a match not over yet will have a commentary: one was asked for and has not failed. */
+export function commentaryComing(m: Pick<MatchInfo, 'commentary'>): boolean {
+  return !!m.commentary && m.commentary.state !== 'failed';
+}
+
+/** The match to lead the front page with: the newest finished one whose commentary left a cut. None without one:
+ *  the front page only ever features a commentated match. */
 export function matchOfTheDay(matches: readonly MatchInfo[]): MatchInfo | null {
-  const done = matches.filter((m) => m.status === 'done' && !m.void);
-  return done.find((m) => !!m.commentary?.shotsUrl) ?? done[0] ?? null;
+  return matches.find((m) => hasCommentary(m) && !m.void) ?? null;
 }
 
 /** What the homepage plays, muted, for the match of the day: the commentary's video when it has one, else the
@@ -101,8 +136,8 @@ export function autoplayOf(m: Pick<MatchInfo, 'id' | 'commentary' | 'replayUrl'>
 /** Under a result: the map, the length, and the model when every faction ran the same one. */
 export function resultDetail(m: Pick<MatchInfo, 'map' | 'ticks' | 'factions'>): string {
   const models = new Set((Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)));
-  const parts = [String(m.map)];
-  if (typeof m.ticks === 'number') parts.push(`${m.ticks.toLocaleString('en-US')} ticks`);
+  const parts = [mapLabel(String(m.map))].filter(Boolean);
+  if (typeof m.ticks === 'number') parts.push(matchClock(m.ticks));
   if (models.size === 1 && (m.factions?.length ?? 0) > 1) parts.push(`all ${[...models][0]}`);
   return parts.join(' · ');
 }
@@ -139,4 +174,9 @@ export function storyParagraphs(text: string, size = 420): string[] {
   }
   if (cur) out.push(cur);
   return out;
+}
+
+/** A finished match's interest for the admin's list: its score, and the pitch model's line when there is one. */
+export function interestText(i: { score: number; pitch: string | null }): string {
+  return `Interest ${i.score}${i.pitch ? ` · ${i.pitch}` : ''}`;
 }

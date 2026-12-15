@@ -67,7 +67,7 @@
           <label for="c-pick">Model</label>
           <select id="c-pick" aria-describedby="c-model-hint c-model-error"></select>
           <input type="text" id="c-model" maxlength="100" autocomplete="off" spellcheck="false" autocapitalize="off" list="known-models" aria-label="Commentator model id" placeholder="vendor/model" aria-describedby="c-model-hint c-model-error" hidden>
-          <p class="hint" id="c-model-hint">Any catalogue model; "Other" takes any id.</p>
+          <p class="hint" id="c-model-hint">The cheap models test matches rotate through come first. Any catalogue model, with its list price; "Other" takes any id.</p>
           <p class="error" id="c-model-error" hidden></p>
         </div>
         <div class="field">
@@ -75,6 +75,12 @@
           <input type="text" inputmode="decimal" id="c-max-usd" value="5" aria-describedby="c-max-usd-hint c-max-usd-error">
           <p class="hint" id="c-max-usd-hint">The commentary stops, keeping what it has written, once it has cost this much at list prices. At most 15.</p>
           <p class="error" id="c-max-usd-error" hidden></p>
+        </div>
+        <div class="field">
+          <label for="c-min-interest">Only if the match is this interesting</label>
+          <input type="range" id="c-min-interest" min="0" max="100" step="5" value="0" aria-describedby="c-min-interest-value c-min-interest-hint">
+          <output id="c-min-interest-value" for="c-min-interest">Always</output>
+          <p class="hint" id="c-min-interest-hint">Every finished match gets an interest score from 0 to 100: lead changes, fighting, tricks and how it ended, plus a cheap model's read of the agents' own words (about $0.01). Above 0, the commentary is written only if the match scores at least this. Of the first model matches, the best scored 50 to 77 and the dullest 16 to 30.</p>
         </div>
       </div>
     </fieldset>
@@ -95,9 +101,9 @@
           <p class="error" id="spend-cap-error" hidden></p>
         </div>
         <div class="field">
-          <label for="seed">Seed (optional)</label>
+          <label for="seed">Match seed</label>
           <input type="text" inputmode="numeric" id="seed" name="seed" value="" aria-describedby="seed-hint seed-error">
-          <p class="hint" id="seed-hint">Leave empty for a random one.</p>
+          <p class="hint" id="seed-hint">Random play in the match; the map has its own seed above. Leave empty for a random one.</p>
           <p class="error" id="seed-error" hidden></p>
         </div>
       </div>

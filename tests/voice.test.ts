@@ -1,4 +1,4 @@
-// Voices: MP3 lengths, voicing a cut (with a stand-in for the speech service), stretching shots to their lines,
+// Voices: MP3 lengths, voicing a cut (with a stand-in for the speech service), leaving shot speeds alone,
 // the Cloudflare speech call, and the soundtrack laid by ffmpeg.
 import { execFileSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
@@ -8,7 +8,7 @@ import { beforeAll, describe, expect, it, vi } from 'vitest';
 import { main } from '../src/cli';
 import { HARNESS } from '../src/config';
 import { cutMs, talkMs, playMs, type Shot, type ShotsFile } from '../src/commentary/shots';
-import { cloudflareTts, cues, mp3Ms, soundtrack, soundtrackArgs, stretch, voiceCut, type Tts } from '../src/commentary/voice';
+import { cloudflareTts, cues, mp3Ms, soundtrack, soundtrackArgs, voiceCut, type Tts } from '../src/commentary/voice';
 
 const has = (cmd: string) => { try { execFileSync(cmd, ['-version'], { stdio: 'ignore' }); return true; } catch { return false; } };
 const ffmpeg = has('ffmpeg') && has('ffprobe');
@@ -46,7 +46,7 @@ describe.runIf(ffmpeg)('voicing a cut', () => {
   it('makes a clip for each line with its speaker\'s voice, gives each line its length, and makes nothing twice', async () => {
     const file = cut([[{ speaker: 0, text: '[excited] Off they go!' }, { speaker: 1, text: 'Too early.' }], undefined, [{ speaker: 1, text: 'Told you.' }]]);
     const out = join(dir, 'one'), tts = fakeTts();
-    const r = await voiceCut(file, tts, out, { stretch: false });
+    const r = await voiceCut(file, tts, out);
     expect(tts.asked).toEqual([{ text: '[excited] Off they go!', voice: 'v-jax' }, { text: 'Too early.', voice: 'v-ada' }, { text: 'Told you.', voice: 'v-ada' }]);
     expect({ made: r.made, kept: r.kept, characters: r.characters }).toEqual({ made: 3, kept: 0, characters: 41 });
     expect(readdirSync(out).sort()).toEqual(['s01-l01.mp3', 's01-l02.mp3', 's03-l01.mp3', 'voice.json']);
@@ -57,7 +57,7 @@ describe.runIf(ffmpeg)('voicing a cut', () => {
     // Again, with one line changed: only that one is made again.
     const edited = structuredClone(file);
     edited.shots[2].lines![0].text = 'Told you so.';
-    const again = fakeTts(), r2 = await voiceCut(edited, again, out, { stretch: false });
+    const again = fakeTts(), r2 = await voiceCut(edited, again, out);
     expect(again.asked).toEqual([{ text: 'Told you so.', voice: 'v-ada' }]);
     expect({ made: r2.made, kept: r2.kept }).toEqual({ made: 1, kept: 2 });
   });
@@ -66,17 +66,9 @@ describe.runIf(ffmpeg)('voicing a cut', () => {
     await expect(voiceCut(cut([[{ speaker: 0, text: 'Hi' }]], [{ name: 'Jax' }] as never), fakeTts(), join(dir, 'none'))).rejects.toThrow(/Jax has no voice/);
   });
 
-  it('slows a moving shot to fill the time its lines take, and leaves a still or a long enough shot alone', async () => {
-    const s: Shot = { from: 0, to: 99, speed: 100, camera: { fit: 'map' }, narration: '', lines: [{ speaker: 0, text: 'x', ms: 3700 }] };
-    // 300 + 3700 + 400 = 4.4 s of talk; 100 ticks over 4.4 s is 22.72 a second, rounded down.
-    expect(stretch(s).speed).toBe(22.72);
-    expect(playMs(stretch(s))).toBeGreaterThanOrEqual(talkMs(s));
-    expect(stretch({ ...s, holdMs: 1400 }).speed).toBe(33.33);
-    expect(stretch({ ...s, speed: 0 })).toEqual({ ...s, speed: 0 });
-    expect(stretch({ ...s, speed: 10 })).toEqual({ ...s, speed: 10 });
-    expect(stretch({ ...s, to: 1 }).speed).toBe(1); // never slower than 1 tick a second
+  it('keeps each shot\'s speed: a shot whose lines run long is slowed as it plays, not in the file', async () => {
     const r = await voiceCut(cut([[{ speaker: 0, text: 'x'.repeat(30) }]]), fakeTts(), join(dir, 'stretch'));
-    expect(r.file.shots[0].speed).toBeLessThan(100);
+    expect(r.file.shots[0].speed).toBe(100);
   });
 });
 

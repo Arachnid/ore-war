@@ -8,7 +8,7 @@ import type { Adapter, CommentaryRequest, FactionRequest, MatchRequest } from '.
 /** One faction as typed: every field as the text in its input. */
 export interface FactionForm { name: string; adapter: Adapter; model: string; vision: boolean }
 /** The commentator as typed. `on` false: no commentary is asked for, and the rest is not looked at. */
-export interface CommentaryForm { on: boolean; model: string; maxUsd: string }
+export interface CommentaryForm { on: boolean; model: string; maxUsd: string; /** 0-100 as the slider has it; "0" or left out: always. */ minInterest?: string }
 export interface MatchForm { map: string; seed: string; tickCap: string; spendCapUsd: string; factions: FactionForm[]; commentary?: CommentaryForm }
 /** `field` names an input: `map`, `seed`, `tickCap`, `spendCapUsd`, `factions`, `factions.<n>.<name|model>`,
  *  or `commentary.<model|maxUsd>`. */
@@ -94,7 +94,8 @@ export function buildRequest(form: MatchForm): MatchRequest {
     return out;
   });
   const c = form.commentary;
-  const commentary: CommentaryRequest | null = c?.on ? { model: c.model.trim(), budgets: { maxUsd: Number(c.maxUsd.trim()) } } : null;
+  const min = Math.round(Number(c?.minInterest ?? 0));
+  const commentary: CommentaryRequest | null = c?.on ? { model: c.model.trim(), budgets: { maxUsd: Number(c.maxUsd.trim()) }, ...(min > 0 && min <= 100 ? { minInterest: min } : {}) } : null;
   return {
     map: form.map,
     ...(form.seed.trim() ? { seed: Number(form.seed.trim()) } : {}),

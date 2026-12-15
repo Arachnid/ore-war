@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HARNESS } from '../src/config';
-import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, estimate, estimateLines, marksCache, spentAll } from '../src/harness/estimate';
+import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, estimate, estimateLines, fittingCap, marksCache, spentAll } from '../src/harness/estimate';
 import { PRICES, budgetTokens, usd } from '../src/harness/spend';
 
 const OPUS = 'anthropic/claude-opus-5.5', HAIKU = 'anthropic/claude-haiku-5.5', KIMI = 'moonshotai/kimi-k3.1-pro';
@@ -75,5 +75,17 @@ describe('the cost estimate', () => {
     expect(estimateLines(estimate({ models: [OPUS], spendCapUsd: 1 })).join('\n')).toContain('The match: likely');
     expect(solo).toContain("A model's first match also has its setup turn: likely");
     expect(solo).toContain('the tool-call limit is what stops it');
+  });
+});
+
+describe('a spend cap that fits the token budgets', () => {
+  it('covers every priced side spending its whole budget, in whole dollars, between the floor and the ceiling', () => {
+    const most = estimate({ models: [OPUS, OPUS.replace('opus', 'sonnet')] }).sides.reduce((a, s) => a + s.most!, 0);
+    expect(most).toBeGreaterThan(5); // two frontier sides: the old $5 default stopped them early
+    expect(fittingCap([OPUS, OPUS.replace('opus', 'sonnet')], 5, 50)).toBe(Math.ceil(most));
+    expect(fittingCap([OPUS, OPUS], 5, 20)).toBe(20);
+    expect(fittingCap(['anthropic/claude-haiku-5.5'], 5, 50)).toBe(5); // cheap: the floor
+    expect(fittingCap([], 5, 50)).toBe(5);
+    expect(fittingCap(['lab/unpriced'], 5, 50)).toBe(5);
   });
 });

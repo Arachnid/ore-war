@@ -2,16 +2,16 @@
 import './fonts';
 import './app.css';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
-import { $, h } from './dom';
-import { autoplayOf, matchDate, matchOfTheDay, resultDetail, resultWords, whenNext } from './format';
+import { $, commentaryBadge, h } from './dom';
+import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';
 import { loadModelNames, modelLabel } from './names';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 const RESULTS = 5;
 
-function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
+function standingRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   return h('tr', {},
-    h('td', { class: 'pos' }, String(i + 1)),
+    h('td', { class: 'pos' }, place),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(String(m.model)) }, modelName(String(m.model), players))),
     h('td', { class: 'num rating', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
@@ -20,10 +20,10 @@ function standingRow(m: ModelRating, i: number, players: Player[]): HTMLElement 
 }
 
 /** A model with no rated series yet: its tentative place and line. The uncertainty is on its page (and on hover). */
-function unrankedRow(m: ModelRating, i: number, players: Player[]): HTMLElement {
+function unrankedRow(m: ModelRating, place: string, players: Player[]): HTMLElement {
   const model = String(m.model);
   return h('tr', {},
-    h('td', { class: 'pos' }, String(i + 1)),
+    h('td', { class: 'pos' }, place),
     h('th', { scope: 'row', class: 'who' }, h('a', { href: ROUTES.model(model) }, modelName(model, players))),
     h('td', { class: 'num rating tentative', title: `±${m.spread}` }, String(m.rating)),
     h('td', { class: 'num' }, `${m.wins}-${m.draws}-${m.losses}`),
@@ -48,7 +48,9 @@ function resultRow(m: MatchInfo): HTMLElement {
   const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text || 'No result', ''];
   if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`); else line.append(before);
   if (m.commentary?.tagline) line.append(h('span', { class: 'sub tagline' }, String(m.commentary.tagline)));
-  line.append(h('span', { class: 'sub' }, resultDetail(m)));
+  const detail = h('span', { class: 'sub' }, resultDetail(m));
+  if (hasCommentary(m)) detail.prepend(commentaryBadge(), ' ');
+  line.append(detail);
   const pic = m.posterUrl ? h('span', { class: 'thumb', 'aria-hidden': 'true' }) : null;
   if (pic) pic.style.backgroundImage = `url("${CSS.escape(String(m.posterUrl))}")`;
   return h('li', {}, h('a', { href: ROUTES.report(String(m.id)), 'data-id': String(m.id) },
@@ -68,16 +70,18 @@ async function standings(): Promise<void> {
   try {
     // The players only lend names and fill in those that have not played: without them the ids stand.
     const [page, players] = await Promise.all([listRatings(), publicPlayers().catch((): Player[] => [])]);
-    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, i, players)));
+    // Equal ratings share a place ("=1"): ranking them 1, 2, 3 would claim an order the ratings do not have.
+    const places = standingPlaces(page.models.map((m) => m.rating)), waits = standingPlaces(page.unranked.map((m) => m.rating));
+    $('standings-rows').replaceChildren(...page.models.map((m, i) => standingRow(m, places[i], players)));
     const rated = page.models.length > 0, tentative = page.unranked.length > 0;
     table.hidden = note.hidden = !rated;
     // While nothing is rated, the tentative table is the standings: no empty box above it.
     box.hidden = rated || tentative;
-    if (!rated && !tentative) box.replaceChildren(h('p', {}, 'No rated series yet.'));
+    if (!rated && !tentative) box.replaceChildren(h('p', {}, 'No rated matches yet.'));
     $('unranked-title').textContent = rated ? 'Unranked' : 'Provisional standings';
     const listed = new Set([...page.models, ...page.unranked].map((m) => m.model));
     const idle = players.filter((p) => !listed.has(p.model)).map((p) => p.model);
-    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, i, players)));
+    $('unranked-rows').replaceChildren(...page.unranked.map((m, i) => unrankedRow(m, waits[i], players)));
     $('unranked-table').hidden = $('unranked-note').hidden = !tentative;
     $('idle').hidden = idle.length === 0;
     $('idle-names').replaceChildren(...idleLine(idle, players));
@@ -91,16 +95,16 @@ function onAir(m: MatchInfo | undefined): void {
   if (!m) return;
   bar.href = ROUTES.watch(String(m.id));
   $('onair-who').textContent = (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v ');
-  const ticks = typeof m.ticks === 'number' ? `tick ${m.ticks.toLocaleString('en-US')}${typeof m.tickCap === 'number' ? ` / ${m.tickCap.toLocaleString('en-US')}` : ''} · ` : '';
-  $('onair-where').textContent = `${ticks}${String(m.map)}`;
+  $('onair-where').textContent = [typeof m.ticks === 'number' ? lengthLabel(m) : '', mapLabel(String(m.map))].filter(Boolean).join(' · ');
 }
 
-/** With nothing on air, the bar says what is next: the soonest public scheduled match. */
+/** With nothing on air, the bar says what is next: the soonest public scheduled match with a commentary. The front
+ *  page only features matches that will have one. */
 async function nextUp(): Promise<void> {
   const bar = $<HTMLAnchorElement>('onair');
   try {
     const [fixtures] = await Promise.all([upcomingFixtures(), loadModelNames()]);
-    const f = fixtures.find((x) => x.public && x.status === 'scheduled');
+    const f = fixtures.find((x) => x.public && x.status === 'scheduled' && !!x.commentary);
     if (!f || !bar.hidden) return;
     bar.href = ROUTES.gallery;
     bar.classList.add('next');
@@ -184,14 +188,17 @@ function feature(m: MatchInfo | null): void {
   const box = $('motd'), stage = $('motd-stage');
   box.hidden = !m;
   if (!m) { stopPlaying(); return; }
-  const href = ROUTES.watch(String(m.id)), cut = m.commentary?.shotsUrl ? ROUTES.cut(String(m.id), !!m.commentary.notesUrl, !!m.commentary.voiceUrl) : null;
-  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), cutLink = $<HTMLAnchorElement>('motd-cut');
-  $<HTMLAnchorElement>('motd-watch').href = href;
-  link.href = pic.href = ROUTES.report(String(m.id));
+  // The site's two words for watching: Highlights (the commentary's cut) and Full match (the timeline). The match's
+  // page plays the cut when there is one; at a moment (`?t=`) it opens on the timeline.
+  const href = ROUTES.report(String(m.id)), cut = !!m.commentary?.shotsUrl;
+  const link = $<HTMLAnchorElement>('motd-link'), pic = $<HTMLAnchorElement>('motd-pic'), watch = $<HTMLAnchorElement>('motd-watch'), full = $<HTMLAnchorElement>('motd-full');
+  watch.href = href;
+  watch.textContent = cut ? 'Highlights' : 'Full match';
+  link.href = pic.href = href;
   link.textContent = resultWords(m.factions).text || `A match on ${String(m.map)}`;
   $('motd-detail').textContent = resultDetail(m);
-  cutLink.hidden = !cut;
-  if (cut) cutLink.href = cut;
+  full.hidden = !cut;
+  full.href = `${href}?t=0`;
   if (autoplay(m)) stage.hidden = false;
   still(m, pic, stage);
 }
@@ -222,11 +229,14 @@ async function results(): Promise<void> {
   const box = $('results-state'), list = $('results');
   box.className = 'state'; box.hidden = false; box.replaceChildren(h('p', {}, 'Loading matches…'));
   try {
-    const [page] = await Promise.all([listMatches(), loadModelNames()]);
-    const live = (page.running ?? []).find((m) => m.status === 'running' || m.status === 'prep' || m.status === 'starting');
+    // The match of the day comes from its own short list: only matches with a commentary are featured, and the
+    // latest results may hold none. Without that list the page goes on without a feature.
+    const [page, featured] = await Promise.all([listMatches(), listMatches(null, undefined, false, { commentary: true, limit: 5 }).catch(() => null), loadModelNames()]);
+    // On air: only a live match that will have a commentary.
+    const live = (page.running ?? []).find((m) => (m.status === 'running' || m.status === 'prep' || m.status === 'starting') && commentaryComing(m));
     onAir(live);
     if (!live) void nextUp();
-    feature(matchOfTheDay(page.matches));
+    feature(featured ? matchOfTheDay(featured.matches) : null);
     const done = page.matches.filter((m) => m.status === 'done').slice(0, RESULTS);
     list.replaceChildren(...done.map(resultRow));
     box.hidden = done.length > 0;

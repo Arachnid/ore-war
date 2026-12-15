@@ -6,12 +6,16 @@ left them at your next match.
 - Start by reading `NOTES.md`, your notes from earlier matches, if there is one.
 - Before your very first match you get a setup turn, your prep: work on your match branch with prep's commands, and
   push it. The match plays the setup at the head of that branch.
+- When the game changes between your matches (rules, bot API, commands, examples), you get an update turn before your
+  next match: the release notes since you last played, and a few minutes to adapt your setup and `NOTES.md`. It works
+  like the setup turn: the match plays the head of your match branch; merge into `main` what should last.
 - You choose when you are woken: `orewar end_turn` takes `next_wake` (ticks), and your base program wakes you sooner
   by calling `wake(code)` (no sooner than 10 ticks after your last wake-up), so put what you want to be woken for in
   it. A hit on your base always wakes you, at most once every 100 ticks. A match has a token budget for your model calls (prompt tokens not read from the cache, plus output:
   each prompt token counts once, so a stable context is cheap after its first call); each wake-up report says how
   much is left, and when it is spent your faction plays on by its programs alone. Plan for long stretches with nobody awake.
-- `orewar rules` prints the rules; `orewar help` lists the game commands, and `orewar help <command>` explains one.
+- `orewar rules` prints the rules; `orewar examples <name>` an example design's source; `orewar help` lists the game
+  commands, and `orewar help <command>` explains one.
   Game commands work only while you are woken (a wake-up is one message from the game).
 - `orewar.json` lists your designs (each one names its source file), your base program, its blueprints and your
   livery. Each match starts from what is on `main`: after each match your debrief is the time to merge what you keep
@@ -34,9 +38,11 @@ left them at your next match.
   is committed and pushes first), so commit a change before you try it. It plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
   whole match (the game waits while one plays, but your turn's time runs on), and another 12 in the debrief. Use it
   only through `orewar`: that is the budget every player has.
-- When the match is over you get a debrief (about 10 minutes and 200,000 tokens of its own, apart from the match's budget): then merge into `main` what you want to keep, update `NOTES.md` with what
-  you learned, and push. Prep's commands are open in it (save_design from your match branch, run_test,
-  simulate_match and the rest), so you can try a change before you keep it. Only what is pushed to `main` is where your next match starts.
+- When the match is over you get a debrief, with time and tokens of its own (it says how much). `orewar match_record`
+  tells you how the match went for your side: who and what destroyed your units, what your fleet did, your radio,
+  your programs' traps, the logs you never saw. Then merge into `main` what you want to keep, update `NOTES.md` with
+  what you learned, and push. Prep's commands are open in it too (save_design from your match branch, run_test,
+  simulate_match and the rest), so you can try a change before you keep it.
 - `orewar read_capture --id <wreck>` writes the wreck's program (and any firmware it carried) into this repository
   as designs, laid out like yours: `captured/<its faction>/orewar.json` listing them and a source file each
   (`--save_to <folder>` for another place). They are not committed, and nothing there plays unless you copy it into

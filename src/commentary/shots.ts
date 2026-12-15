@@ -97,8 +97,21 @@ export const MS_PER_CHARACTER = 50, SHOT_MIN_MS = 2000;
 const readMs = (text: string) => Math.max(SHOT_MIN_MS, text.length * MS_PER_CHARACTER);
 /** How long a shot's ticks take to play: nothing for a still. */
 export function playMs(shot: Shot): number { return shot.speed > 0 ? ((shot.to - shot.from + 1) / shot.speed) * 1000 : 0; }
-/** How long a shot is on screen: its ticks at its speed, then its hold; and at least long enough to read its narration and to say its lines. */
-export function shotMs(shot: Shot): number { return Math.max(playMs(shot) + (shot.holdMs ?? 0), readMs(shot.narration), talkMs(shot)); }
+/** How long a shot is on screen: its ticks at its speed, then its hold; and at least long enough to say its lines,
+ *  or, for a shot without lines, to read its narration (a shot with lines shows them as its caption, not the narration). */
+export function shotMs(shot: Shot): number { return Math.max(playMs(shot) + (shot.holdMs ?? 0), shot.lines?.length ? 0 : readMs(shot.narration), talkMs(shot)); }
+/** How much longer than its speed says a moving shot's ticks may take, so that the picture keeps moving while its
+ *  lines are said (or its narration read) instead of stopping on its last frame: half as long again at most, so the
+ *  slowest it plays is two thirds of its speed. Time still left over after that is spent on the last frame. */
+export const SLOW_MAX = 1.5;
+/** The speed a shot's ticks play at, in ticks a second: its own; or, when the shot is on screen longer than its
+ *  ticks and its hold take, slower, so that they fill that time, down to `speed / SLOW_MAX`. 0 for a still. The
+ *  director plays by this, so the viewer and a recording slow a shot alike, and a shot is never made longer by it. */
+export function playSpeed(shot: Shot): number {
+  if (shot.speed <= 0) return 0;
+  const play = playMs(shot), room = shotMs(shot) - (shot.holdMs ?? 0);
+  return room <= play ? shot.speed : (shot.speed * play) / Math.min(room, play * SLOW_MAX);
+}
 /** How long the title card is up before the first shot: reading time, as for narration. Nothing without a title. */
 export function titleMs(file: ShotsFile): number { return file.title.trim() ? readMs(file.title) : 0; }
 /** When each shot starts, in milliseconds from the start of the cut (the title card comes first). */
@@ -353,7 +366,7 @@ export interface DirectorState {
   tick: number; time: number;
   /** The shot's ticks are running: false on a still, during a hold, on the title card and at the end. */
   moving: boolean;
-  /** The shot's ticks per second (0: a still). */
+  /** The shot's ticks per second as it plays: its speed, or slower where its lines run long (see `playSpeed`); 0 for a still. */
   speed: number;
   camera: ShotCamera;
   /** Where the camera stands now, in degrees: a shot that turns is part of the way round. Yaw is kept to -180..180. */
@@ -419,8 +432,8 @@ export class Director {
     let i = shots.length - 1;
     while (i > 0 && this.starts[i] > now) i--;
     const shot = shots[i], length = shotMs(shot), into = onTitle ? 0 : Math.min(length, now - this.starts[i]);
-    // Each tick is on for 1/speed seconds; the last one stays until the shot is over.
-    const time = shot.speed > 0 ? Math.min(shot.to, shot.from + (into * shot.speed) / 1000) : shot.from;
+    // Each tick is on for 1/speed seconds (slowed to fill a shot whose lines run long); the last one stays until the shot is over.
+    const speed = playSpeed(shot), time = speed > 0 ? Math.min(shot.to, shot.from + (into * speed) / 1000) : shot.from;
     // A shot that turns goes round evenly over its whole length, hold and reading time included.
     const a = shot.angle ?? {}, yaw = (a.yaw ?? SHOT_ANGLE.yaw) + (a.turn ?? 0) * (length > 0 ? into / length : 0);
     // A line is on from its start until the next begins (or the shot ends), so the caption does not blink between lines.
@@ -436,7 +449,7 @@ export class Director {
     return {
       yaw: ((yaw % 360) + 540) % 360 - 180, tilt: a.tilt ?? SHOT_ANGLE.tilt,
       phase: done ? 'done' : onTitle ? 'title' : 'shot', shot: i, ms: now, total, shotMs: into, shotLength: length,
-      tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed: shot.speed,
+      tick: Math.floor(time + 1e-9), time, moving: !onTitle && !done && time < shot.to, speed,
       camera: shot.camera, view: shot.view ?? 'truth', select: shot.select ?? null,
       card: onTitle || done ? null : shot.card ?? null, quote: onTitle || done ? null : shot.quote ?? null, callouts: onTitle || done ? [] : shot.callouts ?? [],
       hud: !onTitle && shot.hud !== false,

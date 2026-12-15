@@ -5,9 +5,9 @@ import './fonts';
 import './app.css';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
-import { $, cssColour, h } from './dom';
+import { $, commentaryBadge, cssColour, h } from './dom';
 import { loadModelNames, modelLabel } from './names';
-import { matchDate, placeLabels, resultWords } from './format';
+import { commentaryComing, hasCommentary, mapLabel, matchClock, matchDate } from './format';
 import { describeMap, drawPreview, mapPreview, type MapIndex } from './mapdata';
 import { mapNamed } from './random-map';
 
@@ -21,9 +21,11 @@ const isLive = (m: MatchInfo) => m.status === 'starting' || m.status === 'prep' 
 const thisYear = new Date().getFullYear();
 const whenText = (d: Date): string => new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', ...(d.getFullYear() === thisYear ? {} : { year: 'numeric' }), hour: 'numeric', minute: '2-digit' }).format(d);
 
-/** The match's poster, linking to its report; before it has one, its map drawn flat. */
+/** The match's poster, linking to its report; before it has one, its map drawn flat. A match with a commentary
+ *  wears the microphone in the corner. */
 function thumb(m: MatchInfo): HTMLElement {
   const link = h('a', { class: 'thumb', href: ROUTES.report(String(m.id)), tabindex: '-1', 'aria-hidden': 'true' });
+  if (hasCommentary(m)) link.append(commentaryBadge(true));
   if (m.posterUrl) link.append(h('img', { src: String(m.posterUrl), alt: '', loading: 'lazy', width: '1200', height: '630' }));
   else {
     void maps().then((index) => {
@@ -37,20 +39,28 @@ function thumb(m: MatchInfo): HTMLElement {
   return link;
 }
 
-/** Whether a faction's name only shortens its model's (Kimi for Kimi K3.1 Pro): then the model's name is enough. */
-export function sameName(name: string, label: string): boolean {
-  const words = (s: string) => s.toLowerCase().split(/[\s/._-]+/).filter(Boolean);
-  const all = new Set(words(label));
-  const own = words(name);
-  return own.length > 0 && own.every((w) => all.has(w));
+/** Names in a sentence: "A", "A and B", "A, B and C". */
+function listed(parts: HTMLElement[]): (HTMLElement | string)[] {
+  return parts.flatMap((p, i) => (i === 0 ? [p] : [i === parts.length - 1 ? ' and ' : ', ', p]));
 }
 
-/** Who beat whom, the winners in bold; or, before the end, who is playing. */
+/** Who beat whom, each side once with its colour, the winners first and in bold; or, before the end, who is playing.
+ *  The row names the sides nowhere else: the whole order of a match of more than two is on its page. */
 function headline(m: MatchInfo): HTMLElement {
-  const words = resultWords(m.factions), line = h('a', { class: 'result', href: ROUTES.report(String(m.id)) });
-  const [before, after] = words.winners.length ? words.text.split(' beat ') : [words.text, ''];
-  if (words.winners.length) line.append(h('b', {}, before), ` beat ${after}`);
-  else line.append(words.text || (Array.isArray(m.factions) ? m.factions : []).map((f) => modelLabel(f.model)).join(' v '));
+  const factions = Array.isArray(m.factions) ? m.factions : [];
+  // Models by name; two sides on one model are told apart by their colours, not by the factions' own names.
+  const labels = factions.map((f) => modelLabel(f.model));
+  const side = (i: number, won: boolean): HTMLElement => {
+    const c = `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}`;
+    return h('span', { class: 'team', style: c }, won ? h('b', {}, labels[i]) : labels[i]);
+  };
+  const line = h('a', { class: 'result', href: ROUTES.report(String(m.id)) });
+  const placed = factions.length > 0 && factions.every((f) => typeof f.place === 'number');
+  if (!placed) { factions.forEach((_, i) => line.append(...(i ? [' v '] : []), side(i, false))); return line; }
+  const order = factions.map((_, i) => i).sort((a, b) => Number(factions[a].place) - Number(factions[b].place));
+  const won = order.filter((i) => factions[i].place === 0), rest = order.filter((i) => factions[i].place !== 0);
+  if (!rest.length) line.append(...listed(won.map((i) => side(i, false))), ' drew');
+  else line.append(...listed(won.map((i) => side(i, true))), ' beat ', ...listed(rest.map((i) => side(i, false))));
   return line;
 }
 
@@ -58,46 +68,48 @@ function card(m: MatchInfo): HTMLElement {
   const live = isLive(m);
   const date = matchDate(m);
   const factions = Array.isArray(m.factions) ? m.factions : [];
-  const places = placeLabels(factions.map((f) => f.place));
   const what = h('div', { class: 'what' }, headline(m));
   // The commentary's few words on the match, when it wrote some.
   if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
-  const meta = [String(m.map), typeof m.ticks === 'number' ? `${m.ticks.toLocaleString('en-US')} ticks` : ''].filter(Boolean).join(' · ');
-  what.append(h('span', { class: 'meta' }, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
-  const cut = m.status === 'done' && !!m.commentary?.shotsUrl;
-  const sides = h('ul', { class: 'sides', 'aria-label': 'Factions' }, ...factions.map((f, i) => {
-    const label = modelLabel(f.model), once = sameName(String(f.name), label);
-    return h('li', { style: `--c:${cssColour(FACTION_COLOURS[i % FACTION_COLOURS.length])}` },
-      h('i', { 'aria-hidden': 'true' }),
-      h('span', { class: 'name', title: f.model ? String(f.model) : null }, once ? label : String(f.name)),
-      once ? null : h('span', { class: 'model', title: f.model ? String(f.model) : null }, label),
-      places[i] && h('span', { class: 'place', title: places[i].endsWith('=') ? 'Shared place (a draw)' : null }, places[i]),
-    );
-  }));
-  const names = factions.map((f) => f.name).join(', ');
-  // One button a row: the commentated highlights when there are some, else the whole match.
+  const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
+  const cut = hasCommentary(m);
+  // Said in words too: a commentated match, or a live one that will be.
+  const said = cut || (live && commentaryComing(m)) ? [commentaryBadge(), ' '] : [];
+  what.append(h('span', { class: 'meta' }, ...said, meta, date ? ' · ' : '', date ? h('time', { datetime: date.toISOString() }, whenText(date)) : ''));
+  const names = factions.map((f) => modelLabel(f.model)).join(', ');
+  // One button a row: the commentated highlights when there are some, else the whole match. Both go to the match's
+  // page, which plays the cut when there is one: a plain address, to copy and share.
   const button = cut
-    ? h('a', { class: 'button primary cut', href: ROUTES.cut(String(m.id), !!m.commentary!.notesUrl, !!m.commentary!.voiceUrl), 'aria-label': `Highlights of the match on ${m.map} between ${names}` }, 'Highlights')
+    ? h('a', { class: 'button primary cut', href: ROUTES.report(String(m.id)), 'aria-label': `Highlights of the match on ${m.map} between ${names}` }, 'Highlights')
     : h('a', { class: 'button primary watch', href: ROUTES.watch(String(m.id)), 'aria-label': `Watch the match on ${m.map} between ${names}` }, live ? 'Watch live' : 'Full match');
-  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, thumb(m), what, sides, h('div', { class: 'links' }, button)));
+  return h('li', {}, h('article', { class: 'match', 'data-id': String(m.id), 'data-cut': cut ? 'yes' : null }, thumb(m), what, h('div', { class: 'links' }, button)));
 }
 
 const state = $('state'), list = $('matches'), more = $<HTMLButtonElement>('more'), running = $('running'), runningSection = $('running-section'), count = $('count');
 let cursor: string | null = null, shown = 0, busy = false;
-// `?tests`: also the matches a scripted faction played, which the list leaves out by default.
-const tests = new URLSearchParams(location.search).has('tests');
+// `?tests`: also the matches a scripted faction played, which the list leaves out by default. `?commentary`: only
+// the finished matches with a commentary.
+const query = new URLSearchParams(location.search);
+const tests = query.has('tests'), onlyCommentary = query.has('commentary');
+const addressWith = (over: { tests?: boolean; commentary?: boolean }): string => {
+  const q = [(over.tests ?? tests) ? 'tests' : '', (over.commentary ?? onlyCommentary) ? 'commentary' : ''].filter(Boolean).join('&');
+  return q ? `${ROUTES.gallery}?${q}` : ROUTES.gallery;
+};
 const testsLink = $<HTMLAnchorElement>('tests');
-testsLink.href = tests ? ROUTES.gallery : `${ROUTES.gallery}?tests`;
+testsLink.href = addressWith({ tests: !tests });
 testsLink.textContent = tests ? 'Hide tests' : 'Show tests';
+const commentaryLink = $<HTMLAnchorElement>('only-commentary');
+commentaryLink.href = addressWith({ commentary: !onlyCommentary });
+commentaryLink.textContent = onlyCommentary ? 'All matches' : 'Only with commentary';
 
 function show(kind: 'loading' | 'empty' | 'error' | 'none', message = ''): void {
   state.replaceChildren();
   state.hidden = kind === 'none';
   state.className = kind === 'error' ? 'state bad' : 'state';
   if (kind === 'loading') state.append(h('p', {}, 'Loading matches…'));
-  if (kind === 'empty') state.append(h('p', {}, 'No matches have finished yet.'));
+  if (kind === 'empty') state.append(h('p', {}, onlyCommentary ? 'No finished match has a commentary yet.' : 'No matches have finished yet.'));
   if (kind === 'error') {
     const retry = h('button', { type: 'button' }, 'Try again');
     retry.addEventListener('click', () => { void load(shown === 0); });
@@ -110,8 +122,8 @@ async function load(first: boolean): Promise<void> {
   busy = true; more.disabled = true;
   if (first) show('loading'); else show('none');
   try {
-    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests), loadModelNames()]);
-    const live = page.running ?? [], finished = page.matches;
+    const [page] = await Promise.all([listMatches(first ? null : cursor, undefined, tests, { commentary: onlyCommentary }), loadModelNames()]);
+    const live = (page.running ?? []).filter((m) => !onlyCommentary || commentaryComing(m)), finished = page.matches;
     if (first) {
       list.replaceChildren(); shown = 0;
       running.replaceChildren(...live.map(card));

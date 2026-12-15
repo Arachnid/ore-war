@@ -127,7 +127,7 @@ describe('a message with a build or a reflash', () => {
     const m = world(open(12, 8));
     const VIRUS = `const data: StaticArray<u8> = [77]; export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { if (seenFaction(i) != faction()) flash(seenId(i)); else touchSendBytes(seenId(i), data); return; } }`;
     const worker = await addDesign(m, 0, RECV);
-    const a = m.spawn(0, await addDesign(m, 0, VIRUS), 5, 4, undefined, worker), b = m.spawn(1, await addDesign(m, 1, `export function tick(): void {}`), 6, 4);
+    const a = m.spawn(0, await addDesign(m, 0, VIRUS), 5, 4, undefined, worker), b = m.spawn(1, await addDesign(m, 1, `export function tick(): void {}`), 6, 4, 0);
     const logs = logsOf(run(m, RULES.flashTicks + RULES.reflashTicks + 3), b.id);
     expect([b.faction, b.programDesign, b.firmware]).toEqual([0, worker, worker]);
     expect(logs.length).toBeGreaterThan(0);

@@ -16,6 +16,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHosted, type Hosted } from '../scripts/dev-hosted';
 import { parseReplay } from '../src/replay/reader';
+import { matchClock } from '../viewer/src/app/format';
 import { verifyReplay } from '../src/replay/verify';
 import type { GalleryPage, MatchInfo } from '../src/server/api';
 import { copyViewerDist } from './viewer-build';
@@ -161,7 +162,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     expect(listed).toMatchObject({ status: 'done', map: 'faultline', tickCap: 1500, replayUrl: `/api/matches/${id}/replay` });
     expect(listed.ticks).toBeLessThanOrEqual(1500);
     expect(listed.factions.map((f) => f.model)).toEqual(['scripted', 'scripted']);
-    // The ratings: served here as by the Worker. A single match does not count: only rated series do.
+    // The ratings: served here as by the Worker. A match with a scripted side is never rated.
     expect(listed.rated).toBe(false);
     const rated = async (path: string) => { const r = await fetch(`${hosted.url}${path}`); return [r.status, await r.json()]; };
     expect(await rated('/api/ratings')).toEqual([200, { models: [], matches: 0, unranked: [] }]);
@@ -170,8 +171,10 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.goto(`${hosted.url}/matches?tests`);
     const card = page.locator(`article.match[data-id="${id}"]`);
     await card.waitFor();
-    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`faultline · ${listed.ticks.toLocaleString('en-US')} ticks .*red Scripted \\d\\w\\w=? blue Scripted \\d\\w\\w=?`));
-    expect(await card.locator('.place').allInnerTexts()).toEqual(listed.factions.map((f) => ['1st', '2nd'][f.place!] + (listed.factions[0].place === listed.factions[1].place ? '=' : '')));
+    // Each side once, in the headline: winner first, or both when drawn; the places are on the match page.
+    const drawn = listed.factions[0].place === listed.factions[1].place;
+    expect((await card.innerText()).replace(/\s+/g, ' ')).toMatch(new RegExp(`Scripted ${drawn ? 'and Scripted drew' : 'beat Scripted'} .*faultline · ${matchClock(listed.ticks)}`));
+    expect(await card.locator('.result .team').count()).toBe(2);
     await page.screenshot({ path: join(root, 'out/hosted-gallery.png'), fullPage: true });
     await card.locator('a.watch').click();
     await page.waitForURL(`${hosted.url}/m/${id}`);
@@ -275,7 +278,7 @@ describe('the hosted app, end to end on the local stand-in', () => {
     await page.keyboard.press('End');
     await expect.poll(() => page.locator('#banner').innerText(), { timeout: 60_000 }).toMatch(/^Match over: /);
     expect(await page.locator('#stop').isHidden()).toBe(true);
-    expect(await page.locator('#live').getAttribute('title')).toMatch(/red: unknown · blue: \$0\.00/); // no list price for this model
+    expect(await page.locator('#live').getAttribute('title')).toMatch(/Stand In Model \d+: unknown · Scripted: \$0\.00/); // no list price for this model; sides by their models' names
     await expect.poll(async () => (await info(id)).status, { timeout: 60_000 }).toBe('done');
 
     // The replay verifies, and holds what the agent said with the door token scrubbed out of it.

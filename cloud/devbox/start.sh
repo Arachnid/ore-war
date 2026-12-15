@@ -14,16 +14,21 @@ GAME_SRC=${OREWAR_SRC:-/opt/ore-war}
 PORT=${OREWAR_BOX_PORT:-4096}
 # OpenCode's model: this player's, as a chat-completions provider at ai.internal, which the Worker answers with its
 # AI binding (so the box holds no key). Written to a file of its own, outside the saved disk, at every start.
+# Output up to 32,000 tokens (OpenCode's own most): a thinking model such as GLM 5.3 can think past 16,000 before it
+# acts, and every player's model takes 32,000 (checked 2026-12-14). It is a ceiling, not a cost.
 MODEL=${OREWAR_MODEL:?the box needs OREWAR_MODEL}
 AI_URL=${OREWAR_AI_URL:-http://ai.internal/v1}
 export OPENCODE_CONFIG="${OREWAR_OPENCODE_CONFIG:-/tmp/orewar-opencode.json}"
 MODEL="$MODEL" AI_URL="$AI_URL" node -e '
   const m = process.env.MODEL;
   const cfg = { provider: { orewar: { npm: "@ai-sdk/openai-compatible", name: "Ore Wars", options: { baseURL: process.env.AI_URL, apiKey: "none" },
-    models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 16000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
+    models: { [m]: { name: m, tool_call: true, limit: { context: 200000, output: 32000 } } } } }, model: `orewar/${m}`, small_model: `orewar/${m}`,
     // Nobody is there to answer the question tool (it would hold the turn until its time is up), and there is no web.
     // doom_loop: a call repeated after failing asks whether to go on, and nobody can answer (it would hold the turn).
-    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" } };
+    permission: { edit: "allow", bash: "allow", question: "deny", webfetch: "deny", doom_loop: "deny" },
+    // Tools no agent here uses, left out of every model call (about 1,400 tokens each, measured on OpenCode 1.19.6):
+    // task starts subagents, which would spend the match budget unseen, and skill has no skills to load.
+    tools: { task: false, skill: false } };
   require("fs").writeFileSync(process.env.OPENCODE_CONFIG, JSON.stringify(cfg, null, 2));'
 
 SAVED=$(mktemp)
@@ -49,8 +54,17 @@ if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   tsx "$GAME_SRC/src/devbox/init.ts" "$WORK"
   git fetch -q origin
 fi
-git checkout -q -B "${OREWAR_BRANCH:-match/local}" refs/remotes/origin/main
-git push -q -u origin HEAD
+BRANCH=${OREWAR_BRANCH:-match/local}
+if git rev-parse -q --verify "refs/remotes/origin/$BRANCH" >/dev/null; then
+  # Started again in the middle of its match (a deploy stopped the box): carry on from the match's branch as pushed,
+  # with whatever the agent had not pushed yet when the box stopped.
+  if [ "$(git branch --show-current)" = "$BRANCH" ]; then git pull -q --no-rebase --no-edit origin "$BRANCH" || true
+  else git checkout -q -B "$BRANCH" "refs/remotes/origin/$BRANCH"; fi
+  git push -q -u origin HEAD || true
+else
+  git checkout -q -B "$BRANCH" refs/remotes/origin/main
+  git push -q -u origin HEAD
+fi
 cp "$GAME_SRC/AGENTS.md" AGENTS.md
 grep -qx AGENTS.md .git/info/exclude 2>/dev/null || echo AGENTS.md >> .git/info/exclude
 

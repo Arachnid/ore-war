@@ -97,10 +97,12 @@ describe('the number shown', () => {
 });
 
 describe('which matches count', () => {
-  it('no single match counts: only series do', () => {
-    expect(RATE_SINGLE_MATCHES).toBe(false);
-    expect(rateable([{}, {}], true)).toBe(false);
-    expect(rateable([{}, {}], false)).toBe(false);
+  it('single matches count, as series do, when they are eligible', () => {
+    expect(RATE_SINGLE_MATCHES).toBe(true);
+    expect(rateable([{ model: 'a/x' }, { model: 'b/y' }], true)).toBe(true);
+    expect(rateable([{ model: 'a/x' }, { model: 'b/y' }], false)).toBe(false);
+    expect(rateable([{ model: 'a/x' }, {}], true)).toBe(false); // a scripted side
+    expect(rateable([{}, { model: 'custom-lab/some-model' }], true)).toBe(false);
   });
 
   it('a match would be fit to count unless it is private or a faction uses a custom endpoint', () => {
@@ -229,13 +231,14 @@ describe('the pages of the API', () => {
     expect(modelRatingPage(only(ratings), 'nobody')).toBeNull();
   });
   it('what one model spent over its matches: its factions in each added together, cost over the priced ones', () => {
-    const f = (model: string, calls: number, usd: number | null) => ({ name: 'x', model, usd, usage: { calls, input: calls * 100, cacheRead: 0, cacheWrite: 0, output: calls * 10 } });
-    expect(modelSpend([[f('opus', 10, 1), f('sonnet', 5, 0.5)], [f('opus', 4, 0.5), f('opus', 6, 0.5)], [f('opus', 2, null)], null, [f('haiku', 1, 0)]], 'opus'))
-      .toEqual({ matches: 3, calls: 22, input: 2200, output: 220, usd: 2, priced: 2 });
+    const f = (model: string, calls: number, usd: number | null, ms?: number) => ({ name: 'x', model, usd, usage: { calls, input: calls * 100, cacheRead: 0, cacheWrite: 0, output: calls * 10 }, ...(ms === undefined ? {} : { ms }) });
+    // Time counts only the matches that recorded it for every one of the model's sides.
+    expect(modelSpend([[f('opus', 10, 1, 60_000), f('sonnet', 5, 0.5)], [f('opus', 4, 0.5, 1000), f('opus', 6, 0.5)], [f('opus', 2, null, 30_000)], null, [f('haiku', 1, 0)]], 'opus'))
+      .toEqual({ matches: 3, calls: 22, input: 2200, output: 220, usd: 2, priced: 2, ms: 90_000, timed: 2 });
     expect(modelSpend([[f('sonnet', 1, 0)], null], 'opus')).toBeNull();
     // Old rows without usage are passed over.
     expect(modelSpend([[{ name: 'x', model: 'opus', usd: 1 } as never]], 'opus')).toBeNull();
-    expect(modelRatingPage(only(ratings), 'opus', null, { matches: 1, calls: 1, input: 1, output: 1, usd: 1, priced: 1 })!.spend!.calls).toBe(1);
+    expect(modelRatingPage(only(ratings), 'opus', null, { matches: 1, calls: 1, input: 1, output: 1, usd: 1, priced: 1, ms: 0, timed: 0 })!.spend!.calls).toBe(1);
     expect(modelRatingPage(only(ratings), 'opus')!.spend).toBeNull();
   });
   it('one match: what it did to its models', () => {

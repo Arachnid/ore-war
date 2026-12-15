@@ -69,7 +69,9 @@ describe('a dev box starting', () => {
       expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');
       expect(cfg.provider.orewar.options.baseURL).toBe('http://ai.internal/v1');
       expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
+      expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit.output).toBe(32000);
       expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny' });
+      expect(cfg.tools).toEqual({ task: false, skill: false });
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
       writeFileSync(join(home, 'scratch.txt'), 'kept\n');
@@ -90,8 +92,26 @@ describe('a dev box starting', () => {
       expect(git('-C', work, 'branch', '--show-current')).toBe('match/2');
       expect(existsSync(join(work, 'idea.ts'))).toBe(false);
       expect(git('-C', work, 'rev-parse', 'HEAD')).toBe(git('-C', remote, 'rev-parse', 'main'));
+
+      // Stopped in the middle of match 2 (a deploy) with work pushed and work not, then started again for the same
+      // match on a fresh machine: it carries on from the match's branch, losing neither.
+      writeFileSync(join(work, 'pushed.ts'), 'pushed\n');
+      git('-C', work, 'add', 'pushed.ts');
+      git('-C', work, '-c', 'user.name=test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'pushed');
+      git('-C', work, 'push', '-q', 'origin', 'match/2');
+      writeFileSync(join(work, 'later.ts'), 'not pushed\n');
       second.box.kill('SIGTERM');
       expect(await second.exited).toBe(0);
+      rmSync(work, { recursive: true, force: true });
+      rmSync(home, { recursive: true, force: true });
+      const again = boot('match/2');
+      await ready(again, 'match/2');
+      expect(git('-C', work, 'branch', '--show-current')).toBe('match/2');
+      expect(readFileSync(join(work, 'pushed.ts'), 'utf8')).toBe('pushed\n');
+      expect(readFileSync(join(work, 'later.ts'), 'utf8')).toBe('not pushed\n');
+      expect(git('-C', remote, 'show', 'match/2:later.ts')).toBe('not pushed');
+      again.box.kill('SIGTERM');
+      expect(await again.exited).toBe(0);
     } finally {
       store.close();
     }

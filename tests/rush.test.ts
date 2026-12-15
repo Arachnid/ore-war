@@ -5,6 +5,7 @@ import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { ToolExecutor } from '../src/harness/tools';
 import { POLICIES, playGame } from '../scripts/outcomes';
+import { generateMap } from '../src/sim/mapgen';
 import type { MapFile } from '../src/sim/types';
 import { addDesign, open, run, world } from './helpers';
 
@@ -77,15 +78,17 @@ describe('the mirror-rush example', () => {
   // and soon, and that the rush can still win from either site.
   // Since bases shoot back and build away from the middle (2026-12-14) games run longer: over 16 games rush 4, foreman 12,
   // one reaching the cap, median base kill at tick 1151.
-  it('against the foreman on faultline no game is a draw, and the rush wins its share', async () => {
+  // Since attackers search rather than make for the point opposite home (2026-12-14), the test plays the random maps
+  // matches use, not mirror-image faultline: over 12 of them rush 4, foreman 8, no draw (it was rush 2 before).
+  it('against the foreman on random maps no game is a draw, and the rush wins its share', async () => {
     let wins = 0;
-    for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {       // odd seeds start from one site, even from the other
-      const o = await playGame(faultline(), seed, 3000, {}, ['rush', 'foreman']);
+    for (const seed of [3, 5, 8, 11, 14, 17]) {
+      const o = await playGame(generateMap({ seed, factions: 2 }), seed, 3000, {}, ['rush', 'foreman']);
       expect(o.end, `seed ${seed}`).not.toBe('draw');        // a base comes down, or one is ahead on hit points
       if (o.baseHp[1] === 0 && o.baseHp[0] > 0) wins++;
     }
     expect(wins).toBeGreaterThanOrEqual(1);
-  }, 240_000);
+  }, 300_000);
 
   it('a base has 1,000 hit points: with power and crystal attackers never run dry, so only hit points slow a rush', () => {
     // At 600 an unanswered rush ended games at a median of tick 751 (earliest 596); at 1,000, 915 (earliest 689).

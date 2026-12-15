@@ -101,6 +101,10 @@ describe('viewer: a cut\'s graphics', () => {
       expect(o.below).toBeLessThan(60);
     }
     expect(await page.$$eval('#cut-callouts .call', (els) => els.map((e) => e.textContent))).toEqual(['this one', HOSTILE]);
+    // The unit with the banner has no name tag on the ground meanwhile; others nearby keep theirs.
+    expect(await arena(`a.scene.bannered.has(${mover})`)).toBe(true);
+    expect(await arena<number[]>('a.scene.tagged')).not.toContain(mover);
+    expect((await arena<number[]>('a.scene.tagged')).length).toBeGreaterThan(0);
 
     // Shot 2: no scoreboard, no cards, no callouts, the narration as the caption.
     await arena('d.director.seek(1)');
@@ -109,6 +113,7 @@ describe('viewer: a cut\'s graphics', () => {
     expect(await page.locator('#cut-lower').isVisible()).toBe(false);
     expect(await page.locator('#cut-quote').isVisible()).toBe(false);
     expect(await page.locator('#cut-callouts .call').count()).toBe(0);
+    expect(await arena<number>('a.scene.bannered.size')).toBe(0);
     expect(await text('#cut-caption')).toBe('No scoreboard here.');
     expect(errors).toEqual([]);
   }, 120_000);

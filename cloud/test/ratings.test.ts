@@ -26,29 +26,40 @@ const ratedColumn = async (id: string) => (await E.DB.prepare('SELECT rated FROM
 const page = async <T>(path: string): Promise<T> => (await (await get(path)).json()) as T;
 
 describe('model ratings', () => {
-  it('a single match is never rated, however it ends: only rated series count (series.test.ts)', async () => {
+  it('a finished public single match between models is rated, a match stopped at its spend cap too, and moves the table', async () => {
     const won = await played([OPUS, SONNET], [0, 1]);
-    const four = await played([SONNET, OPUS, SCRIPTED], [1, 0, 2]);
+    const four = await played([SONNET, OPUS], [1, 0]);
     const capped = await played([OPUS, SONNET], [1, 0], {}, { stopped: 'spend-cap' });
-    expect([won.rated, four.rated, capped.rated]).toEqual([false, false, false]);
-    expect(await Promise.all([won, four, capped].map((m) => ratedColumn(m.id)))).toEqual([0, 0, 0]);
+    expect([won.rated, four.rated, capped.rated]).toEqual([true, true, true]);
+    expect(await Promise.all([won, four, capped].map((m) => ratedColumn(m.id)))).toEqual([1, 1, 1]);
+    // One with a scripted side is a test or a demo: not rated, though the tentative line still plays it.
+    const demo = await played([OPUS, SCRIPTED], [0, 1]);
+    expect(demo.rated).toBe(false);
     const live = await create({ factions: [OPUS, SONNET] });
-    expect((await info(live.id)).rated).toBe(false);
+    expect((await info(live.id)).rated).toBe(true); // may count, once it ends
 
     const response = await get('/api/ratings');
     expect(response.headers.get('cache-control')).toBe('public, max-age=60');
     const table = (await response.json()) as RatingsPage;
-    expect([table.models, table.matches]).toEqual([[], 0]);
-    expect(await page<MatchRatingsPage>(`/api/matches/${won.id}/ratings`)).toEqual({ changes: [] });
+    expect(table.matches).toBe(3);
+    expect(table.models.map((m) => [m.model, m.wins, m.draws, m.losses])).toEqual([['claude-opus-5', 2, 0, 1], ['claude-sonnet-5', 1, 0, 2]]);
+    expect(table.unranked).toEqual([]); // ranked now, so not listed again below
+    expect((await page<MatchRatingsPage>(`/api/matches/${won.id}/ratings`)).changes.length).toBeGreaterThan(0);
 
-    // They are listed as unranked, by a tentative line from the single matches; the scripted side is not a model.
-    expect(table.unranked.map((m) => [m.model, m.wins, m.draws, m.losses])).toEqual([['claude-opus-5', 2, 0, 1], ['claude-sonnet-5', 1, 0, 2]]);
+    // One of its matches has a cut: the page names it, so the list can mark it.
+    await E.DB.prepare("UPDATE matches SET commentary = 'done', shots_key = 'replays/x.shots.json' WHERE id = ?").bind(four.id).run();
     const opus = await page<ModelRatingPage>('/api/ratings/model?name=claude-opus-5');
-    expect([opus.model, opus.position, opus.tentativePosition, opus.player]).toEqual([null, null, 1, null]);
-    expect(opus.tentative!.rating).toBe(table.unranked[0].rating);
-    expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
+    expect(opus.commentated).toEqual([four.id]);
+    expect([opus.model?.model, opus.position]).toEqual(['claude-opus-5', 1]);
+    expect(opus.matches.map((c) => [c.match, c.result])).toEqual([[demo.id, 'won'], [capped.id, 'lost'], [four.id, 'won'], [won.id, 'won']]);
     // What it spent, over its finished matches: the model page shows it per match.
-    expect(opus.spend).toEqual({ matches: 3, calls: 30, input: 3000, output: 300, usd: expect.closeTo(0.3), priced: 3 });
+    expect(opus.spend).toEqual({ matches: 4, calls: 40, input: 4000, output: 400, usd: expect.closeTo(0.4), priced: 4, ms: 0, timed: 0 }); // these rows recorded no model time
+  });
+
+  it('a match stopped by hand is not rated', async () => {
+    const stopped = await played([OPUS, SONNET], [0, 1], {}, { stopped: 'stop-requested' });
+    expect(stopped.rated).toBe(false);
+    expect(await ratedColumn(stopped.id)).toBe(0);
   });
 
   it('a void match has no places, is not rated, says why, and is not in the tentative line', async () => {
@@ -79,12 +90,12 @@ describe('model ratings', () => {
     expect(fable.player!.description).toBe('Frontier model from Anthropic.');
   });
 
-  it('a row marked rated before matches stopped counting is passed over', async () => {
-    const old = await played([OPUS, SONNET], [0, 1]);
+  it('a row marked rated after it ended (as the 14 December matches were) counts', async () => {
+    const old = await played([OPUS, SONNET], [0, 1], { public: false });
+    expect(await ratedColumn(old.id)).toBe(0);
     await E.DB.prepare('UPDATE matches SET rated = 1 WHERE id = ?').bind(old.id).run();
-    expect((await info(old.id)).rated).toBe(false);
-    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ models: [], matches: 0 });
-    expect(await page<MatchRatingsPage>(`/api/matches/${old.id}/ratings`)).toEqual({ changes: [] });
+    expect((await info(old.id)).rated).toBe(true);
+    expect(await page<RatingsPage>('/api/ratings')).toMatchObject({ matches: 1 });
   });
 
   it('answers the wrong questions plainly', async () => {

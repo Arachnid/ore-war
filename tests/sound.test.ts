@@ -50,7 +50,7 @@ describe('what is heard', () => {
     expect(shots.length).toBeGreaterThan(0);
     expect(deaths.length).toBeGreaterThan(0);
     const f = shots[0], at = cuesBetween(model, f - 0.5, f + 0.5);
-    expect(at.filter((c) => c.kind === 'shot').length).toBe(model.frame(f).shots.length);
+    expect(at.filter((c) => c.kind === 'shot').length).toBe(model.frame(f).shots.length + (model.frame(f).chops?.length ?? 0));   // a shot at a tree sounds too
     expect(at.every((c) => c.at > f - 0.5 && c.at <= f + 0.5)).toBe(true);
     expect(cuesBetween(model, f + 0.5, f + 1).some((c) => c.kind === 'hit' || c.kind === 'basehit')).toBe(true);
     // played in small steps or one big one, the same sounds come out

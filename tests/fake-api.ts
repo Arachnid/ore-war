@@ -214,8 +214,10 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const from = Number(url.searchParams.get('cursor') ?? 0) || 0;
       // `scripted=no` leaves out the matches a scripted faction played, as the Worker does.
       const modelsOnly = url.searchParams.get('scripted') === 'no', kept = (m: MatchInfo) => !modelsOnly || m.factions.every((f) => f.adapter !== 'scripted');
-      const listed = api.matches.filter(kept);
-      const page: GalleryPage = { matches: listed.slice(from, from + api.pageSize), cursor: from + api.pageSize < listed.length ? String(from + api.pageSize) : null };
+      // `commentary=yes` keeps only the finished matches whose commentary left a cut; `limit` sets the page's size.
+      const cutOnly = url.searchParams.get('commentary') === 'yes', size = Number(url.searchParams.get('limit')) || api.pageSize;
+      const listed = api.matches.filter((m) => kept(m) && (!cutOnly || (m.status === 'done' && !!m.commentary?.shotsUrl)));
+      const page: GalleryPage = { matches: listed.slice(from, from + size), cursor: from + size < listed.length ? String(from + size) : null };
       if (from === 0) page.running = api.running.filter(kept);
       return send(res, 200, page);
     }
@@ -239,6 +241,8 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
         model: ranked, position: ranked ? at + 1 : null, history: ranked ? cannedHistory(ranked) : [],
         tentative, tentativePosition: !ranked && tentative ? waiting + 1 : null, matches: tentative ? cannedSingles(tentative) : [], player,
         spend: api.modelSpend[name ?? ''] ?? null,
+        // Its single matches with a cut, as the Worker lists them.
+        commentated: (tentative ? cannedSingles(tentative) : []).map((c) => c.match).filter((id) => api.matches.some((m) => m.id === id && m.status === 'done' && !!m.commentary?.shotsUrl)),
       };
       return send(res, 200, page);
     }

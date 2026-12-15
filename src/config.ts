@@ -13,7 +13,7 @@ export const RULES = {
   // 'range': the rules before 2026-12-14 (power = range, strength, mixThresholdPct, relayed links), kept so that older
   // replays, whose headers have no `radio`, play as they were recorded.
   radio: 'open' as 'open' | 'range',
-  txFlat: 75, // watt-ticks per transmission with open radio (a base pays nothing)
+  txFlat: 75, // watt-ticks per transmission with open radio (a base pays base.txOre ore instead)
   channels: 8,
   mixThresholdPct: 50, // 'range' radio: signals at least this % as loud as the loudest are XORed together
   touchBytes: 256,
@@ -24,7 +24,11 @@ export const RULES = {
   // ends a game. 1000: the rush ends the game at a median tick of 915 on faultline, two foremen at 2091, and about one
   // foreman game in five runs into the siege (docs/decisions.md, scripts/outcomes.ts).
   // startCrystal 0: crystal lies away from the bases, mostly on ground other factions want too, so it has to be won.
-  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 0 },
+  // txOre: ore a base pays for each word it transmits on open radio (third balance review, 2026-12-14, Nick agreed): a base
+  // needs no power, so free words let one line of base code jam a channel every tick for a whole match at no cost. At 1
+  // ore a word, ordinary orders stay cheap and jamming one channel all match costs about as much as twenty raiders.
+  // Replays recorded before it have no txOre and play with words free.
+  base: { hp: 1000, sight: 7, radioRange: 40, steps: 20000, startOre: 400, startCrystal: 0, txOre: 1 },
   // The base's gun (2026-12-14, after hosted matches where raiders parked beside a base decided the game while every
   // new bot died at the factory door). Its program fires it with fire(id), as a bot does: `range` and `damage` as a
   // weapon's, no power, and then it reloads for `every` ticks (fire() is refused meanwhile). Weak on purpose: at most an
@@ -56,6 +60,12 @@ export const RULES = {
   // only ever caught bots that sat still. Replays keep the numbers they were recorded with (their header's rules).
   flashTicks: 2,   // ticks in a row a bot must spend beside another to overwrite its program
   flashPower: 150, // watts drawn while flashing: 300 Wt for the whole of it, less than a shot, so any battery pays
+  // Only a bot whose battery holds at most this percentage of what it can hold can be flashed (Nick, 2026-12-14, after
+  // the third balance review: with no gate, swarms of the cheapest unarmed boarders beat every counter, 8-0 at any army
+  // size). A bot that has been firing or running is open to boarding; one that keeps a reserve is not, but fires less.
+  // Gated at 50%, no strategy tried averaged over 0.8 and unarmed boarders still scored about 0.75 (40% and 60% gave
+  // boarders 0.86 and 0.93). 100 turns the gate off; replays recorded before it play without it (see checkHeader).
+  flashMaxCharge: 50,
   runawaySteps: 20_000_000, // steps one call into a program may spend, library code included, before it is stopped for good
   // A forest cell ('^') blocks movement, sight and shots like a mountain until bots shoot it down with fireAt: 6 shots
   // of either weapon level. Felled, it is open ground for the rest of the match.
@@ -98,8 +108,11 @@ export const PARTS = {
   // staple), better per bot than level 2 but not out of proportion (Nick, 2026-12-14, after a sample match that three
   // heavies decided): a raider with both is worth about 1.75 to 2 ore-only raiders in a fight, against about 3.5 at
   // 120 hp and 12 damage, so a crystal pays for itself when it is worth about 1.5 to 2 ore. Level 0 armour is for bots
-  // not meant to fight.
-  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 80] },
+  // not meant to fight. Armour 3 went 80 -> 70 hp after the third balance review (2026-12-14): in whole scripted games
+  // between competent strategies, crystal tech at 80 hp beat every ore-only strategy (mean 0.73, no answer above 0.44);
+  // at 70 it averages about 0.59, still beats the same strategy without crystal 0.62, and an early rush beats it 0.59.
+  // Cutting the crystal gun instead (7 -> 6 damage, or 375 Wt a shot) made going for crystal a mistake (0.28-0.31).
+  armour: { min: 0, cost: [0, 30, 50, 60], crystal: [0, 0, 0, 40], hp: [20, 40, 50, 70] },
   // weapon: levels 1 and 2 hit alike; level 2 buys reach and fires a little more often on the same power. Level 3, the
   // crystal gun, hits 40% harder and fires a little faster, at level 2's reach (so it cannot outrange a base).
   weapon: { min: 0, cost: [0, 35, 60, 70], crystal: [0, 0, 0, 50], range: [0, 2, 3, 3], damage: [0, 5, 5, 7], energy: [0, 450, 375, 300] },
@@ -215,9 +228,11 @@ export const HARNESS = {
   mapInReportChars: 1_500, // a known map no bigger than this is shown in every report; a bigger one is read with read_map
   lastSeenInReport: 20, // other factions' units out of sight listed in a report, at their last known place; the rest are counted
   sightingsInReport: 10, // first sightings of enemy bots listed one by one in a report; the rest are counted (enemy bases are always listed)
-  // the report warns when the base has held at least `ore` ore for `ticks` ticks running: a stockpile left at the end is
-  // worth nothing (match tk8adwqkppibw92b: Opus 5.5 lost with 1,400 ore in store, its factory capped by its program)
-  stockpile: { ore: 500, ticks: 300 },
+  // a linked bot that has not moved for this many ticks shows the tick it stopped in the report's unit table (match
+  // wpeicxwy4iqndl3j: raiders still running an old program sat on one cell for 2,259 ticks)
+  stillInReport: 100,
+  // most shooters listed in the report's table of shots that hit the side
+  hurtInReport: 10,
   idleTicks: 1_000, // the report warns of an armed design with no landed shot, or a loaded bot standing still, for this long
   stuckInReport: 10, // loaded bots standing still listed in a report; the rest are counted
   logsInReport: 40, // log lines of the base and linked bots shown in a report: the newest, the rest counted
@@ -258,10 +273,19 @@ export const HARNESS = {
   // its own token budget, counted as the match's is (budgetTokens) and apart from it (Nick, 2026-12-14). Nick, 15:22:
   // debrief 300k tokens, setup 1M and at least 10 minutes, both with warnings when low (Gemini 4 Hydrogen spent its
   // 200k debrief mid-work and never merged; its setup ran out of time reading the help). 15 minutes is my choice.
-  devbox: { turnMs: 180_000, debriefMs: 600_000, setupMs: 900_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000 },
+  // A returning player behind on release notes (src/harness/releases.ts) gets an update turn before its match instead:
+  // lighter than a setup turn, since it only adapts what it has (Nick, 2026-12-14: "a lighter setup phase"). It never
+  // has both, so the setup turn's time covers it in the booking window. 8 minutes and 300k tokens are my choice: a
+  // debrief's tokens, a little less time, room for a practice run or two. A wake-up had 180 s until 2026-12-15, when slow
+  // models (Qwen 3.8 Max, MiMo V2.6 Pro, MiniMax M4) timed out most of theirs before answering; Nick asked for longer:
+  // 300 s is my choice. A turn that ends with no reply in that time counts as failed (outside.ts).
+  devbox: { turnMs: 300_000, debriefMs: 600_000, setupMs: 900_000, updateMs: 480_000, endGraceMs: 3_000, debriefTokens: 300_000, setupTokens: 1_000_000, updateTokens: 300_000 },
   // one run_test call: the test program's own steps, simulated ticks, units placed, and steps by all its units together
   test: { steps: 2_000_000, ticks: 2000, units: 24, botSteps: 20_000_000 },
   image: { cell: 10 },    // pixels per map cell in the agent's map image
+  // A finished match's interest score and pitch (src/commentary/interest.ts): one call to a cheap model, about 2-5K
+  // tokens in (~$0.005 with Haiku). Room for its reasoning: with 300 output tokens it thought and never answered.
+  interest: { model: 'anthropic/claude-haiku-5.5', maxTokens: 2000, perSide: 30, chars: 260 },
   // The commentator: one session over one replay. A commentator config may override the first five.
   commentary: {
     toolCalls: 200,          // tool calls in the whole session

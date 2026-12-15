@@ -2,6 +2,16 @@
 
 Decisions made without the owner, for the owner to revise. Newest first. Each says what was chosen, why, and what to change if it is wrong. Numbers live in `src/config.ts`; the agents' rulebook in `src/harness/prompt.ts` follows them.
 
+## 2026-12-14: update turns and release notes for returning players
+**[Nick]** When the API or anything else that affects an agent changes, a returning player gets a lighter setup phase before its next match, with a list of release notes, and a chance to make any tweaks it needs before the match starts.
+- **[call]** Release notes live in code, `src/harness/releases.ts`: a list of numbered releases (version, date, notes written to the player). AGENT_VERSION is the newest. Kept in code rather than a changelog file so that the runner, the hosted Worker and the tests read the same list with no file to ship.
+- **[call]** Each dev box remembers the newest release its player has seen (`seen` in the DevBox Durable Object, next to `played`), set when a match that began releases the box, to the version current when that match booted. A new player's setup turn shows it the game as it is, so it never gets old notes; a deleted repository forgets `seen` along with `played`.
+- **[call]** Backfill: version 1 is the baseline, the game as it stood at the reset of 2026-12-14 ~13:05 UTC (all player repositories erased, agent docs reviewed). Every player since started from at least that, so a box that played before `seen` was kept counts as having seen version 1. Versions 2 to 8 are today's agent-facing changes after the reset, grouped by when they merged: captured programs written into the repo and read_fallen_base (PRs 233/234); base hit always wakes, stockpile warning, bigger debrief (236/238); crystal parts toned down and power budgets (239); wake(code) replacing wake_on (249); example changes and the tick-0 "program: none" fix (253/254/260); wake reports on the agent's own side (270); the debrief's match record (279). Some of today's players saw some of these already in the rules; hearing them once more is cheap, and their notes may still say otherwise. Flash in 2 ticks (PR 231) merged before the reset, so it is in the baseline.
+- **[call]** The update turn: 8 minutes and 300,000 tokens (a debrief's tokens; a setup turn is 15 minutes and 1M), prep's tools and simulate runs, the release notes since the player's version and no rulebook (`orewar rules` has it; the match's first wake-up sends the whole rulebook, since it changed). The match plays the head of the match branch, read again afterwards as after a setup turn, and the agent is told to merge what it changes into `main` too, so that it lasts if the match is called off. Kept in the replay as a `setup` line with `update: <version>`.
+- **[call]** Booking: a player gets a setup turn or an update turn, never both, so the booking window and the room's deadline allow the longer of the two (the setup turn's 15 minutes): no change to today's spans.
+- **[call]** A guard: `tests/releases.test.ts` hashes what agents read (both rulebooks, the bot API, every tool definition, the examples, the setup and debrief prompts and the box's AGENTS.md) and fails when it changes without AGENT_FINGERPRINT being updated. The thread making the change then decides whether players need a release note; a reworded sentence only updates the fingerprint. Wake-up reports are not in it (they depend on a match).
+- What changes if this is wrong: the numbers are HARNESS.devbox.updateMs/updateTokens; to change what agents read without an update turn, update only the fingerprint; to show a player everything again, delete `seen` in its DevBox (or reset the player).
+
 ## 2026-12-14: crystal is a late-game upgrade that is fought for
 **[Nick]** (match review comment on P2, "Crystal should never lock a faction out of fighting") More parts available without crystal, the crystal variants proportionally quite powerful, and nearly all crystal in contested areas, so that crystal is a late-game upgrade that is fought for rather than a staple.
 - **[call]** Only the top level of a part takes crystal; every level below needs only ore. Armour 2 and weapon 2 lost their crystal price (they were the ordinary fighter's parts: in M1 Sonnet's raider needed 80 crystal and its army stopped). New crystal levels: armour 3 is 120 hp (was 70) for 60 ore + 40 crystal; weapon 3 (new) hits for 12 at 300 Wt, range 3, for 70 ore + 50 crystal. Range 3, not 4, so that a crystal camper cannot outrange the base gun. The other top levels (drive, plant, battery, cargo, sensor 3) keep 20 crystal and roughly double level 2.
@@ -33,6 +43,10 @@ Decisions made without the owner, for the owner to revise. Newest first. Each sa
 ## 2026-12-14: the debrief and setup turns have token budgets of their own
 **[Nick]** Give the wrap-up a token cap (200K) and 10 minutes instead of 5. Until now the debrief and the setup turn were limited only by time.
 - **[call]** `HARNESS.devbox.extraTokens` 200,000 for each of the debrief and the setup turn, counted as the match budget is (budgetTokens: uncached prompt plus output) and apart from it; OpenCode's meter watch stops the turn there. Both prompts say the time and the tokens. `debriefMs` 600,000.
+
+## 2026-12-14: example attackers search; nothing in the examples hints at mirrored bases
+**[Nick]** Nothing the agents see should make them expect the enemy base opposite their own. The example attack code (`TARGET` in src/harness/examples.ts, used by the starter raider, fighter and heavy) no longer tries the point opposite home first: with no base known it searches. Comments that spoke of mirror maps, turned maps and corners are reworded, and simulate_match's `site` is "which of the map's two bases is yours", not "the corner you start in".
+- Rush v foreman on 12 random 2-player maps went from rush 2 (one on hit points) to rush 4, no draws. tests/rush.test.ts now plays random maps rather than mirror-image faultline, where the guess used to land.
 
 ## 2026-12-14: enemies are remembered where last seen
 **[Nick]** Maps show the last known positions of enemy bases and bots that are no longer visible.
@@ -295,6 +309,14 @@ From the critics' review, section 7. Only what is priced in ore or is a plain st
 - **Why it went unused:** a wreck pays half its build cost in ore and its program to read, but only to a bot that happens to be beside it with a hitch. At 15 ore on every bot that might pass one, nobody paid.
 - **Chosen:** 5 ore, the price of the smallest sensor: cheap enough to put on a miner or a fighter on the chance.
 - **Not settled by this:** the critics' deeper reason is that scrap ore is worth little while ore piles up and fuel is the limit. That is for the fuel replacement, which also ends the towing of dry bots; if ore becomes the limit, salvage starts to matter by itself. `scrapPct` (50) is not changed here.
+
+## 2026-12-14: cuts slow a little instead of stopping; faction-view shots labelled and exact in video
+
+- **Asked (Nick):** let commentators queue a shot showing what one agent could see (fog of war); when a shot's voice lines run longer than the shot, slow it slightly rather than pause.
+- **Faction view already existed** as a shot's `view` (since the commentary milestone) but cuts rarely used it. Now: a badge on the picture says whose view it is ("As Blue saw it", with a key to the fog and grey ghosts); the commentator's prompt says what the view shows and when it earns a shot (what a side knew when it decided; same ticks as the side saw them, then the truth); the writers' room is told a shot is seen through a side's eyes. A frame-by-frame render now waits for the faction's view of each frame's own tick before taking it (`DirectorView.settle()`), so a video never shows a view held from a nearby tick; the look_at_shot preview waits the same way.
+- **Slowing, chosen:** the director slows a moving shot that is on screen longer than its ticks and hold take (`playSpeed` in `src/commentary/shots.ts`), down to two thirds of its speed (`SLOW_MAX` 1.5, matching what the writers' room was already told: "up to half as long again"); past that, the rest is held on the last frame. It is worked out from the file as it plays, so the live viewer, the frame-stepped render and parallel render parts all slow a shot the same way, and a shot's length (and so every voice cue) is unchanged.
+- **Replaced:** voicing used to rewrite each shot's `speed` to fit its lines with no limit (some live cuts play shots at 3 to 5 ticks a second). Voicing now leaves speeds alone. Cuts voiced before keep their rewritten speeds and play as they did.
+- **Also:** a shot with lines no longer counts its narration's reading time, since a shot with lines shows the lines as its caption and never the narration; that reading time was one cause of shots stopping on their last frame.
 
 ## 2026-12-13: base hit points retuned against the rush
 
@@ -938,3 +960,115 @@ asked for tests of four ways to rein crystal in, and for energy costs to be look
   visible. Made visible instead: save_design / edit_design / set_parts now say, for each bot design, what the drive
   leaves of the plant and how often it fires standing and moving (config.ts `powerBudget`, tools.ts `powerLine`), and
   the rulebook works it through for a drive 2 / plant 2 / weapon 2 fighter and gives the crystal levels' real worth.
+
+## Example radio on a channel per faction (2026-12-14)
+
+In the cheap-model sample matches both sides ran the stock foreman, which sent every word on channel 1 at the same
+ticks, so on open radio their beacons and calls XOR-garbled each other all match. The examples' shared radio code now
+picks `CH = 1 + faction() % 7` (faction 0 on channel 1, faction 1 on 2, up to 7 players before two share one), and
+every example bot and base program uses it. The foreman's NEED_CRYSTAL call keeps its per-faction tick as well, in
+case an agent moves both sides back onto one channel. Only new repositories get the new starter code.
+
+## Flashing needs a half-empty battery (2026-12-14)
+
+Third balance review, meta pass (Claude Doc "Ore Wars balance: where the meta settles"): with flashing at 2 ticks and
+nothing else in the way, a swarm of the cheapest unarmed boarders (plant 2, battery 2, about 95 ore) beat every
+counter tried, 8-0 at 450 and 1500 ore: kiting, focus fire, counter-flashing with a reserve, recapture, armed
+boarders, escorts, heavies. Initiative is symmetric (a counter-flash only swaps one for one, then both sit idle next
+to more boarders), firmware cannot protect itself, and six raiders need about 56 ticks to kill a boarder that needs 2.
+Nick did not want a hit-point gate (only mostly-dead bots could be taken) and asked for others to be tried. Measured
+in an open-field arena (18 strategies, 8 fights a cell, seats swapped): shots breaking the flash (2, 4 or 6 ticks),
+flash time by armour, a hack part, cooldowns, captured bots arriving empty, and draining the target all left the swarm
+on top. Gating on the target's charge worked: `RULES.flashMaxCharge` 50 (a bot can be flashed only while its battery
+holds at most half of what it can hold, checked every tick of the count) left no strategy averaging over 0.8 at
+either size, unarmed boarders at about 0.75, and a cycle: boarders beat shooters who have drained themselves,
+shooters keeping a high reserve beat boarders, free-firing shooters beat the high-reserve ones. 40% and 60% gave
+boarders 0.86 and 0.93; an absolute Wt gate made big batteries armour. `flash()` returns -2 while the target is too
+charged. Nick (22:17): bots should be able to see it, so `seenCharge(i)` after scan gives any seen bot's battery as a
+percentage (no part levels revealed), for base programs too, and the wake report's foes table has a "charge %" column. Replays recorded before play with the gate at 100
+(checkHeader). Open: two unarmed boarders cannot board each other (both stay full).
+## Forest that matters on random maps (2026-12-14)
+
+Nick: random maps made forests seldom a blocker; make them matter, but never so that felling is the only way
+anywhere. Moves are four-way, so trees in open ground are walked round at no cost; they only lengthen a way where they
+close a gap between rock, water and the edge, and gates only closed natural passes (most random maps have none). On 60
+two-player maps the way between bases was a median 0% shorter with every tree felled; 12 maps had a 15%+ shortcut.
+
+- **Belts** (two-player maps; `addBelts`): hedges two trees deep, with ragged edges, across the ways between the bases
+  and their ways to the rich middle deposits, alone or paired at equal distances from each base so both ways grow
+  alike. They may end in open ground. Same limits as gates: no way grows past 60% of its treeless length, no base's
+  way to its own deposits changes, everything stays reachable with every tree standing. Three- and four-player maps
+  keep gates (a belt between two of three bases always unevens the spacing).
+- **Groves** (every map; `addGroves`): a ragged ring of trees round each rich middle deposit, open where each base's
+  shortest way comes in. Ways in are unchanged; miners inside are hidden, and felling opens a flank.
+- **Contested-deposit slack**: PR 282's check (trees may not make a contested deposit more than 2 steps more uneven)
+  turned down 94% of belts, mostly over outpost and neutral deposits. Agreed with the balance thread: the slack is now
+  2 steps or 10% of the nearer base's walk (`CONTEST_SHARE`), like CONTESTED's 20%. Rich deposits' standing gap p90
+  3 -> 6 steps; felled, p90 3 as before. Keeping the rich pair on the flat rule halved the belts, so it is not.
+- Measured (scripts/forest-survey.ts, 60 two-player maps, against master with PR 282): 15%+ shortcut between bases
+  on 14 maps (5); 6+ step shortcut to a rich deposit on 26 (0); share of the way between bases within 2 cells of
+  trees 29% (22%).
+  Scripted games (scripts/forest-games.ts, 40 maps x 10 games): which site wins is unchanged (mean |site win rate -
+  0.5| 0.067 v 0.055, no one-sided map), game length unchanged, examples fell a median 6 trees (4).
+- Tried and dropped: a solid wood with one winding trail across the way between bases; on open ground the way just
+  goes round it. A walkable thicket that hides units would need a rule change; not built.
+
+## Armour 3 at 70 hp (2026-12-14)
+
+Third balance review, meta pass: in whole scripted games between competent strategies (fleet census, miners sent to
+the middle, rally and regroup), the ore-only strategies cycle (rush > greedy > turtle > rush) and crystal tech beat
+all of them at 80 hp (mean 0.73; no answer above 0.44). Nick wants crystal to stay the best thing to fight for, so
+the target was tech clearly ahead but beatable. Armour 3 at 70 hp: tech mean 0.59, tech beats the same strategy without
+crystal 0.62, and an early rush beats tech 0.59 (32 games). Weakening the crystal gun instead (7 -> 6 damage, or
+375 Wt a shot) made going for crystal a mistake (tech v no-crystal tech 0.28-0.31); dearer crystal (60/75) at 80 hp
+worked about as well as the hp cut. tests/part-levels.test.ts now checks the whole crystal fighter (armour 3 and
+weapon 3) holds its own against level 2 at 1 ore a crystal and loses at 2, instead of armour 3 alone winning at 1.
+
+## A base pays 1 ore a radio word (2026-12-14)
+
+Third balance review, information pass: a base needs no power, so on open radio its words were free, and one line of
+base code could jam a channel every tick for a whole match (it took the example radio to 0% delivery and swung a
+radio-reliant rush from 16-8 to 22-2 in scripted matches). Everything else in radio and code security settles on the
+defender's side (per-bot keys handed over by touch survive capture), so this was the one dominant action. Nick
+agreed to a cost or a send-rate cap; a cost was chosen because a cap still leaves free jamming on some ticks and
+slows the one-order-per-bot schemes the secure end state needs. `RULES.base.txOre` 1: ordinary orders stay cheap,
+jamming one channel all match costs about 4,000 ore. Replays recorded before have no txOre and play with words free.
+
+## Hosted matches deal seats at random (2026-12-14)
+
+Third balance review, map fairness: a random map is deterministic from its name and faction i always took site i, so
+whoever wrote a match request with a named seed (random-2p-N) and a fixed order of sides could hand one model the
+better seat. Fixtures already pick a fresh seed, but nothing stopped a named one. The runner now shuffles which
+faction gets which site per match (`shuffleSeats`, Math.random; tests can fix it with RunnerOptions.seats). The
+replay header records each faction's site, so replays and re-runs are unaffected. Series and arena runs keep their
+own site rotation.
+
+## A wake-up that times out before the model answers counts as failed; wake-ups get 300 s (2026-12-15)
+
+In the overnight bracket some models were too slow for the 180 s turn limit: Qwen 3.8 Max timed out 48 of its 52
+wake-ups, 46 of them before a single model reply, and won two matches on its untouched starter code; MiMo V2.6 Pro
+timed out all 21 wake-ups of one match and MiniMax M4 went silent from tick 888 of another. Those wake-ups were not
+counted as failed, so the void rule (more than 25% failed) never saw them. Now `OutsideAgent` records a turn stopped
+by the clock with no completed model call and no game command as skipped ("no reply from the model within N s"), so it
+counts toward voiding the match like a harness failure. A turn that times out after the model has answered is still
+an ordinary turn. Nick asked for a longer limit too: `HARNESS.devbox.turnMs` is 300 s (my number), and the room's
+wall clock (`WALL_CLOCK_LIMIT_S`) goes from 90 to 120 minutes so that slower wake-ups don't cut matches short.
+
+## Every finished match gets an interest score; a commentary can wait for one (2026-12-15)
+
+Nick wanted a cheap way to tell which matches are worth a commentary (about $1.50-2.50 each). When a match ends, the
+room scores it from the saved replay (`src/commentary/interest.ts`, `cloud/src/interest.ts`). The free part reads
+how it ended, how often the lead changed hands (base hit points and bots, sampled every 50 ticks), how close it
+finished, deaths, flashes, captures, wrecks read, and how often a side's model failed to answer. A side that was mostly
+absent scales the score down. Then one call to Claude Haiku 5.5 reads those facts and up to 30 things each agent said
+at its wake-ups (about 2-5K tokens, about $0.005). It answers a score and a one-line pitch. The stored score is the two
+averaged, or the signals' alone when the call fails. The weights are my guesses, checked against the overnight bracket
+(the matches I had picked by hand scored highest). The admin's finished list shows the score and the pitch.
+
+The new-match form has a slider: above 0, the commentary is not the runner's. The room starts it afterwards, as the
+admin's "Commentate" does, only if the match scores at least that. Void matches are not scored.
+
+Nick asked that the commentator never see the score or pitch, so they cannot anchor what it looks for. They live in
+their own columns (`interest`, `pitch`, `interest_json`), and neither the form guide nor the request sent to the
+commentator's runner includes them (cloud/test/interest.test.ts checks both). Model time per match (`spend[].ms`) now
+counts only the match's wake-ups, not setup or update turns or the debrief, so that matches compare (Nick).

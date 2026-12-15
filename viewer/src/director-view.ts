@@ -8,7 +8,7 @@
 // The elements and their styles are made here, so the page itself does not change.
 import { commentaryByline } from '../../src/commentary/cards';
 import { replayNames } from '../../src/commentary/digest';
-import { Director, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
+import { Director, playSpeed, resolveCamera, validateShots, type DirectorState, type ShotsFile } from '../../src/commentary/shots';
 import { TICKS_PER_SECOND, type Controller } from './controller';
 import { CutGraphics } from './cut-graphics';
 import { CutNotes } from './cut-notes';
@@ -172,7 +172,7 @@ export class DirectorView {
       const key = `${shot.view}:${shot.from}`;
       if (typeof shot.view !== 'number' || asked.has(key)) continue;
       asked.add(key);
-      const count = Math.max(1, Math.min(left, shot.to - shot.from + 1, Math.ceil(shot.speed * AHEAD_SECONDS)));
+      const count = Math.max(1, Math.min(left, shot.to - shot.from + 1, Math.ceil(playSpeed(shot) * AHEAD_SECONDS)));
       left -= count;
       jobs.push(this.scene.sight.warm(shot.view, shot.from, count));
     }
@@ -201,6 +201,29 @@ export class DirectorView {
 
   /** Show the cut's moment again, as when the map's part of the page has changed size: the camera's fit depends on it. */
   refresh(): void { this.applied = { ms: -1, playing: this.applied.playing }; }
+
+  /** The map shows what it should for the moment on screen: the truth; or a faction's view of the very tick shown,
+   *  not one held from a frame or two away while the re-simulation catches up; or that view cannot be had. */
+  viewSettled(): boolean {
+    const n = this.scene.sight.now();
+    return n.faction === null || n.error !== null || (!n.waiting && n.lag === 0);
+  }
+
+  /** Wait (at most `timeoutMs`) until `viewSettled`. A recording calls this before each frame it takes, so that a shot
+   *  seen through a faction's eyes is drawn from that faction's view of each frame, however long the re-simulation
+   *  takes: in the viewer the view may trail playback by a frame or two, in a video never. Says whether it waited
+   *  (and so whether the map must be drawn again before the frame is taken). */
+  async settle(timeoutMs = 10_000): Promise<boolean> {
+    if (this.viewSettled()) return false;
+    const until = performance.now() + timeoutMs, sight = this.scene.sight;
+    await new Promise<void>((ok) => {
+      let off = () => {};
+      const check = () => { if (this.viewSettled() || performance.now() >= until) { off(); clearInterval(poll); ok(); } };
+      off = sight.onUpdate(check);
+      const poll = setInterval(check, 50);
+    });
+    return true;
+  }
 
   /** Let this many milliseconds of the cut pass. With `?clock=hand` this is the only way its time moves, so a test
    *  or a script sees every stretch of the cut drawn however slowly the machine draws; the next frame shows it. */

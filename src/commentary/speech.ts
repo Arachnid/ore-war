@@ -1,6 +1,6 @@
 // What voicing a cut needs that runs anywhere (Node, a Worker, the browser): the length of an MP3, the name of
-// each line's clip, slowing a shot to fit its lines, and where each line is heard. voice.ts does the rest in Node.
-import { SHOT_LIMITS, lineStarts, playMs, shotStarts, talkMs, type Shot, type ShotsFile } from './shots';
+// each line's clip, and where each line is heard. (A shot whose lines run long is slowed as it plays: shots.ts playSpeed.) voice.ts does the rest in Node.
+import { lineStarts, shotStarts, type ShotsFile } from './shots';
 
 /** A line's clip: named for its shot and line, never for anything a model wrote. */
 export const clipName = (shot: number, line: number): string => `s${String(shot + 1).padStart(2, '0')}-l${String(line + 1).padStart(2, '0')}.mp3`;
@@ -30,18 +30,6 @@ export function mp3Ms(bytes: Uint8Array): number {
   }
   if (!frames) throw new Error('not an MP3 file');
   return (samples / rate) * 1000;
-}
-
-/**
- * A moving shot whose lines take longer to say than its ticks take to play is slowed, as far as the slowest speed
- * allows, so that its ticks fill the time its lines take (less its hold). A still, or a shot already long enough, is
- * left as it is. Speeds are kept to two decimal places, rounded down, so the shot is never shorter than its lines.
- */
-export function stretch(shot: Shot): Shot {
-  const want = talkMs(shot) - (shot.holdMs ?? 0);
-  if (shot.speed <= 0 || want <= playMs(shot)) return shot;
-  const speed = Math.max(SHOT_LIMITS.speedMin, Math.floor((((shot.to - shot.from + 1) * 1000) / want) * 100) / 100);
-  return { ...shot, speed };
 }
 
 /** Where each voiced line is heard in the cut: its file, and when it starts, in milliseconds from the start of the cut. */

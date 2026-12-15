@@ -23,7 +23,7 @@
 import { Rng } from './rng';
 import { BIOMES, type Biome, type MapFile } from './types';
 import {
-  CHARS, LAND, MIDDLE, ROCK, WATER, addForests, addGates, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
+  CHARS, LAND, MIDDLE, ROCK, WATER, addBelts, addForests, addGates, addGroves, checkMap, connect, disc, fbm, smooth, stepsTo, walk,
   type Ctx, type PlacedDeposit,
 } from './mapgen-core';
 
@@ -53,6 +53,13 @@ const OUTPOST: [PlacedDeposit['kind'], number, number][] = [['ore', 900, 4], ['c
 const CONTESTED = 0.2;
 /** Candidate sites beyond one per faction: at least the first, up to the first plus the second. */
 const EXTRA_SITES: Record<number, [number, number]> = { 2: [2, 2], 3: [1, 1], 4: [1, 1] };
+/** Steps by which trees may make a contested deposit further from one rival than from the other... */
+const CONTEST_SLACK = 2;
+/** ...or this share of the nearer rival's walk, if more (belts across the way between rivals seldom lengthen both
+ *  sites' ways to every contested deposit alike; with 2 flat steps, 94% of belts were turned down). */
+const CONTEST_SHARE = 0.1;
+/** A deposit that rivals should find about equally far: `rich` for the pair placed halfway between two rivals. */
+interface Contest { deposit: number; sites: number[]; rich?: boolean }
 /** Real sites must be at least this share of the map's diagonal apart, in a straight line. */
 const MIN_APART = 0.32;
 /** Steps nearer one base than the other at which an outpost counts wholly as that base's. */
@@ -106,17 +113,37 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   const all = [...sites, ...outposts];
   for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
   connect(c, all);
-  const deposits = placeDeposits(c, sites, outposts, r);
-  if (!deposits) return null;
+  const placedDeposits = placeDeposits(c, sites, outposts, r);
+  if (!placedDeposits) return null;
+  const { deposits, contested } = placedDeposits;
   // Trees lengthen some ways and not others, so each belt and grove must leave the sites evenly spaced on foot
-  // (trees standing), or a little better spaced than they were.
-  const spacing = () => {
-    const steps = sites.map(([x, y]) => walk(W, H, (j) => c.grid[j] === LAND, x, y));
-    return spacingSpread(sites.map((_a, i) => sites.map(([x, y]) => steps[i][y * W + x])));
+  // (trees standing), or a little better spaced than they were. With two sites spacingSpread is always 0, so that
+  // alone let trees put a contested deposit twice as far from one base as from the other (random-2p-878: middle
+  // crystal 38 steps from one base, 18 from the other, 18 / 18 with the trees felled). So trees must also leave each
+  // contested deposit (the rich pair between rivals, contested outpost crystal, neutral deposits) as evenly placed on
+  // foot as it was, or within CONTEST_SLACK steps or CONTEST_SHARE of the nearer walk.
+  const blocked = new Set(deposits.map((d) => d.y * W + d.x));
+  const measure = () => {
+    const steps = sites.map(([x, y]) => walk(W, H, (j) => c.grid[j] === LAND && !blocked.has(j), x, y));
+    const spread = spacingSpread(sites.map((_a, i) => sites.map(([x, y]) => steps[i][y * W + x])));
+    const gaps = contested.map(({ deposit, sites: who }) => {
+      const d = deposits[deposit], v = who.map((s) => stepsTo(W, H, steps[s], d.y * W + d.x));
+      return v.some((x) => x < 0) ? Infinity : Math.max(0, Math.max(...v) - Math.min(...v) - Math.floor(CONTEST_SHARE * Math.min(...v)));
+    });
+    return { spread, gaps };
   };
-  const start = spacing();
-  const keep = () => spacing() <= Math.max(MAX_SPACING, start);
-  const gates = addGates(c, sites, deposits, keep);
+  const spacing = () => measure().spread;
+  const start = measure();
+  const allowedGap = start.gaps.map((g) => Math.max(CONTEST_SLACK, g));
+  const keep = () => { const m = measure(); return m.spread <= Math.max(MAX_SPACING, start.spread) && m.gaps.every((g, k) => g <= allowedGap[k]); };
+  // Forest that matters: with two sites, belts across the ways between them and to the rich deposits (they cannot
+  // keep three or four sites evenly spaced, so those get gates across natural passes as before); groves round the
+  // rich deposits on every map. Then scattered woods up to the biome's share.
+  const richAt = contested.filter((k) => k.rich).map((k) => k.deposit);
+  let gates = sites.length === 2
+    ? addBelts(c, sites, deposits, new Set(richAt.map((k) => deposits[k].y * W + deposits[k].x)), keep)
+    : addGates(c, sites, deposits, keep);
+  gates += addGroves(c, sites, deposits, richAt, keep);
   addForests(c, all, deposits, profile.forest, gates, forestBias, keep);
   if (!checkMap(c, all, deposits)) return null;
   // Generate and test: the finished ground must space the sites evenly on foot.
@@ -347,10 +374,11 @@ export function subsets(n: number, k: number): number[][] {
 
 // ---------------------------------------------------------------- deposits
 
-function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, number][], r: () => number): PlacedDeposit[] | null {
+function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, number][], r: () => number): { deposits: PlacedDeposit[]; contested: Contest[] } | null {
   const { W, H, grid } = c;
   const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND, x, y));
   const out: PlacedDeposit[] = [];
+  const contests: Contest[] = [];
   const taken = new Set<number>();
   const roomy = (i: number) => {
     const x = i % W, y = (i - x) / W;
@@ -391,7 +419,7 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
         const err = Math.abs(d - target) + r() * 0.5;
         if (err < bestErr) { bestErr = err; bestI = i; }
       }
-      if (bestI >= 0 && bestErr <= 4) put(bestI, kind, amount);
+      if (bestI >= 0 && bestErr <= 4) { if (kind === 'crystal') contests.push({ deposit: out.length, sites: sites.map((_s, j) => j) }); put(bestI, kind, amount); }
     }
   }
   // Own-side ore, about a third of the way to the nearest enemy.
@@ -427,7 +455,7 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
         if (g < gap) { gap = g; near = []; }
         if (g === gap) near.push(i);
       }
-      if (near.length) put(near[Math.floor(r() * near.length)], kind, amount);
+      if (near.length) { contests.push({ deposit: out.length, sites: [a, b], rich: true }); put(near[Math.floor(r() * near.length)], kind, amount); }
     }
   }
   // Neutral: a few more deposits 10+ steps from every site and about equally far from all of them (within 3 steps).
@@ -440,9 +468,10 @@ function placeDeposits(c: Ctx, sites: [number, number][], outposts: [number, num
       if (Math.max(...ds) - Math.min(...ds) <= 3) cand.push(i);
     }
     if (!cand.length) break;
+    contests.push({ deposit: out.length, sites: sites.map((_s, j) => j) });
     put(cand[Math.floor(r() * cand.length)], r() < 0.7 ? 'ore' : 'crystal', (600 + Math.floor(r() * 5) * 200) * MIDDLE.neutralScale);
   }
-  return out;
+  return { deposits: out, contested: contests };
 }
 
 // ---------------------------------------------------------------- balance

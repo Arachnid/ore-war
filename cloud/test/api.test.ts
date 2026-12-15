@@ -87,6 +87,16 @@ describe('a match from creation to the gallery', () => {
     expect(replay.headers.get('cache-control')).toBe('no-store');
     expect(new TextDecoder().decode(await replay.arrayBuffer())).toContain('"k":"header"');
   });
+
+  it("lists each side's repository while the match is live, before its replay is saved", async () => {
+    const made = await create();
+    await push(made.id, OPENING);
+    await until(() => info(made.id), (m) => m.status === 'running', 'running');
+    const r = await get(`/api/matches/${made.id}/agents`);
+    expect(r.status).toBe(200);
+    expect(r.headers.get('cache-control')).toBe('no-store');
+    expect(((await r.json()) as { agents: unknown[] }).agents).toEqual([{ faction: 0, branch: `match/${made.id}`, start: TEST_COMMIT, commits: expect.any(Array) }]);
+  });
 });
 
 describe('watching', () => {
@@ -343,6 +353,21 @@ describe('the gallery', () => {
     const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
     expect(await ids('')).toEqual(['c000000000000000', 'b000000000000000', 'a000000000000000']);
     expect(await ids('?scripted=no')).toEqual(['a000000000000000']);
+    await E.DB.exec('DELETE FROM matches');
+  });
+  it('keeps to the matches whose commentary left a cut, when asked', async () => {
+    const insert = E.DB.prepare("INSERT INTO matches (id, created, finished, status, map, seed, ticks, factions, public, stop_token_hash, replay_key, commentary, shots_key) VALUES (?, 1000, ?, 'done', 'faultline', 1, 50, ?, 1, 'h', 'k', ?, ?)");
+    const factions = JSON.stringify([{ name: 'a', adapter: 'devbox', model: 'x/a', place: 0 }, { name: 'b', adapter: 'devbox', model: 'x/b', place: 1 }]);
+    await E.DB.batch([
+      insert.bind('a000000000000000', 5000, factions, 'done', 'replays/a.shots.json'),
+      insert.bind('b000000000000000', 5001, factions, 'done', null), // notes only: no cut
+      insert.bind('c000000000000000', 5002, factions, 'none', null),
+      insert.bind('d000000000000000', 5003, factions, 'done', 'replays/d.shots.json'),
+    ]);
+    const ids = async (q: string) => ((await (await get(`/api/matches${q}`)).json()) as GalleryResponse).matches.map((m: MatchInfo) => m.id);
+    expect(await ids('?scripted=no')).toHaveLength(4);
+    expect(await ids('?scripted=no&commentary=yes')).toEqual(['d000000000000000', 'a000000000000000']);
+    expect(await ids('?commentary=yes&limit=1')).toEqual(['d000000000000000']);
     await E.DB.exec('DELETE FROM matches');
   });
 });

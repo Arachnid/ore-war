@@ -14,9 +14,9 @@ import { join } from 'node:path';
 import { HARNESS } from '../config';
 import type { GatewayConfig } from '../harness/adapters/gateway';
 import { cutMs, type CastMember, type ShotsFile } from './shots';
-import { clipName as name, cues, mp3Ms, stretch } from './speech';
+import { clipName as name, cues, mp3Ms } from './speech';
 
-export { cues, mp3Ms, stretch } from './speech';
+export { cues, mp3Ms } from './speech';
 
 /** Something that speaks: text in, audio (MP3) out. */
 export interface Tts {
@@ -60,9 +60,6 @@ export function cloudflareTts(g: GatewayConfig, model = 'elevenlabs/eleven-v3', 
 // ---- voicing a cut ----
 
 export interface VoiceOptions {
-  /** Slow a moving shot whose lines outlast its ticks, so that the picture keeps moving while they are said instead
-   *  of waiting on its last frame (see `stretch`). Default true. */
-  stretch?: boolean;
   /** Called as each line is voiced (or found already voiced). */
   onLine?: (p: { shot: number; line: number; of: number; made: boolean }) => void;
 }
@@ -104,8 +101,7 @@ export async function voiceCut(file: ShotsFile, tts: Tts, dir: string, o: VoiceO
       lines.push({ ...line, ms: Math.round(mp3Ms(bytes)), audio: clip });
       o.onLine?.({ shot: i, line: j, of: total, made: fresh });
     }
-    const voiced = { ...shot, lines };
-    shots.push(o.stretch === false ? voiced : stretch(voiced));
+    shots.push({ ...shot, lines }); // a shot whose lines run long is slowed as it plays (shots.ts playSpeed), not here
   }
   return { file: { ...file, shots }, made, kept, characters };
 }

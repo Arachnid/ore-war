@@ -1,7 +1,7 @@
 // One match, from request to replay: a setup turn for a new dev-box player, then the match, then (if asked for) a commentary
 // on the finished replay, with everything that happens kept as a numbered list of events that watchers read from
 // wherever they left off.
-import { spreadSites } from '../sim/map';
+import { shuffleSeats, spreadSites } from '../sim/map';
 import { randomUUID } from 'node:crypto';
 import { warmCompiler } from '../bot/compile';
 import { runCommentary } from '../commentary/commentator';
@@ -11,19 +11,21 @@ import type { ShotsFile } from '../commentary/shots';
 import { HARNESS, RULES } from '../config';
 import { makeAdapter, type GatewayConfig } from '../harness/adapters/gateway';
 import type { ModelAdapter } from '../harness/adapters/types';
-import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, unstyled } from '../devbox/debrief';
+import { debriefLastCall, debriefPrompt, setupLastCall, setupPrompt, setupUnstyledPrompt, unstyled, updateLastCall, updatePrompt } from '../devbox/debrief';
 import { OpenCodeHarness } from '../devbox/opencode';
 import { TurnDoor, type DoorSlot, type RepoReader } from '../harness/door';
 import { RepoError } from '../harness/repo';
-import { OutsideAgent, type OutsideHarness } from '../harness/outside';
+import { OutsideAgent, type HarnessTurn, type OutsideHarness } from '../harness/outside';
+import { AGENT_VERSION, releaseNotesText, releasesSince, type Release } from '../harness/releases';
 import { Library, type PrepFile } from '../harness/library';
 import { runMatch, type FactionSetup, type FallenBase } from '../harness/match';
 import { systemPrompt } from '../harness/prompt';
 import { ScriptedAgent } from '../harness/scripted';
+import { MatchRecord } from '../harness/record';
 import { ToolExecutor } from '../harness/tools';
 import { PRICES, addUsage, noUsage, usd, type Price, type Usage } from '../harness/spend';
-import type { ReplayLine, SetupLine } from '../replay/format';
-import { parseReplay } from '../replay/reader';
+import type { Replay, ReplayLine, SetupLine } from '../replay/format';
+import { parseReplay, replayFromLines } from '../replay/reader';
 import { packLines } from '../replay/writer';
 import { voidReason } from './ratings';
 import { LIMITS, type CommentaryRequest, type CommentaryStatus, type FactionSpend, type MatchSummary, type Phase, type RunnerEvent, type StatusEvent, type StopReason } from './protocol';
@@ -33,6 +35,8 @@ export interface RunnerOptions {
   /** The AI Gateway every model call goes through. Without one only scripted factions can play. */
   gateway?: GatewayConfig | null;
   log?: (line: string) => void;
+  /** Deals the seats (which faction plays from which site): a float in [0, 1). Math.random unless a test fixes it. */
+  seats?: () => number;
   /** The prep session's budget. Default: the command line's. */
   prep?: Partial<typeof HARNESS.prep>;
   /** List prices by model name, dollars per million tokens. Default: the built-in table. */
@@ -46,6 +50,8 @@ export interface RunnerOptions {
   debriefMs?: number;
   /** How long a new dev-box player's setup turn may take. Default: HARNESS.devbox.setupMs. */
   setupMs?: number;
+  /** How long a returning dev-box player's update turn may take. Default: HARNESS.devbox.updateMs. */
+  updateMs?: number;
 }
 
 /** A failure whose message may be shown to anyone. Anything else that is thrown is reported without its text. */
@@ -58,6 +64,11 @@ function sizeOf(l: ReplayLine): number {
   if (l.k === 'wake' || l.k === 'header') return JSON.stringify(l).length;
   return 1500;
 }
+
+/** The releases a returning dev-box player has not seen, for its update turn: none for a new player (its setup turn
+ *  shows it the game as it is) or one that is up to date. */
+const unseen = (f: ValidMatch['factions'][number]): Release[] =>
+  !f.box || f.box.firstMatch || f.box.seenVersion === undefined ? [] : releasesSince(f.box.seenVersion);
 
 export class Runner {
   phase: Phase = 'idle';
@@ -91,6 +102,11 @@ export class Runner {
   private match: ValidMatch | null = null;
   /** What each dev-box faction's harness has reported spending, turn by turn. */
   private boxUsage: (Usage | null)[] = [];
+  /** Wall-clock ms each dev-box side's match wake-ups have taken (Nick, 2026-12-15: time beside cost). Only while
+   *  the match is played: setup and update turns and the debrief are left out, so matches compare. */
+  private boxMs: number[] = [];
+  /** True while the match itself is played, when a turn's time counts in boxMs. */
+  private timing = false;
   /** Where dev-box factions' `orewar` commands come in (GET/POST /door/... on the service). */
   readonly door = new TurnDoor();
   /** How the commentary stands; null when none was asked for, and until the match is over. */
@@ -115,8 +131,9 @@ export class Runner {
     const c = match.commentary;
     if (c) this.commentator = this.o.commentatorFor?.(c) ?? makeAdapter({ model: c.model, effort: c.effort, metadata: { app: 'ore-war', match: this.id!, faction: 'commentator' } }, gateway);
     this.boxUsage = match.factions.map((f) => (f.adapter === 'devbox' ? noUsage() : null));
+    this.boxMs = match.factions.map(() => 0);
     // Factions have no prep here, a dev box's repository is its preparation, except for a new player's setup turn.
-    const model = match.factions.some((f) => f.box?.firstMatch);
+    const model = match.factions.some((f) => f.box?.firstMatch || unseen(f).length);
     this.setPhase(model ? 'prep' : 'running');
     this.done = this.run(match, model).catch((e) => this.fail(e));
     return this.id;
@@ -178,7 +195,7 @@ export class Runner {
     const prices = this.o.prices ?? PRICES;
     return (this.match?.factions ?? []).map((f, i) => {
       const usage: Usage = { ...(this.boxUsage[i] ?? noUsage()) };
-      return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]) };
+      return { name: f.name, model: f.model ?? 'scripted', usage, usd: f.adapter === 'scripted' ? 0 : usd(usage, prices[f.model!]), ...(f.adapter === 'devbox' ? { ms: this.boxMs[i] ?? 0 } : {}) };
     });
   }
   private total(): number { return this.spend().reduce((a, s) => a + (s.usd ?? 0), 0); }
@@ -225,9 +242,12 @@ export class Runner {
       void warmCompiler().then((ok) => this.log(ok ? `match ${this.id}: compiler ready after ${Date.now() - began} ms` : `match ${this.id}: the compiler could not be started`));
     }
     if (setup) {
-      await Promise.all(match.factions.map(async (f, i) => { if (f.box?.firstMatch) await this.setupTurn(f, i); }));
+      await Promise.all(match.factions.map(async (f, i) => {
+        if (f.box?.firstMatch) await this.setupTurn(f, i);
+        else if (unseen(f).length) await this.updateTurn(f, i);
+      }));
       if (this.stopRequested) throw new Failure('the match was stopped before it began');
-      if (this.overCap()) throw new Failure('the spend cap was reached during a setup turn, before the match began');
+      if (this.overCap()) throw new Failure('the spend cap was reached during a setup or update turn, before the match began');
       this.setPhase('running');
     }
 
@@ -238,8 +258,9 @@ export class Runner {
       if (f.adapter === 'devbox') return this.boxFaction(f, i, match);
       return { name: f.name, model: 'scripted', prep: null, examples: true, makeAgent: () => new ScriptedAgent() };
     });
+    this.timing = true;
     const r = await runMatch({
-      map: match.map, seed: match.seed, factions, sites: spreadSites(match.map, factions.length), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
+      map: match.map, seed: match.seed, factions, sites: shuffleSeats(spreadSites(match.map, factions.length), this.o.seats ?? Math.random), rules: match.rules, budgets: match.budgets, secrets: this.secrets,
       // A model side that cannot be woken at tick 0 makes the match void: end it there rather than pay for the rest.
       stopOnFailedStart: match.factions.some((f) => f.adapter === 'devbox'),
       // Wake-ups and the end are stamped with the time, so the match page can place each commit an agent made.
@@ -256,6 +277,7 @@ export class Runner {
         return new Promise<void>((ok) => setImmediate(ok));
       },
     });
+    this.timing = false;
     this.flush();
     this.tick = r.ticks;
     this.finalReplay = r.replay;
@@ -279,7 +301,11 @@ export class Runner {
     if (box.repo) slot.repo = httpRepo(box.repo);
     const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
-    const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; } };
+    const harness: OutsideHarness = { turn: async (prompt, signal, tokens) => {
+      const began = Date.now();
+      try { const r = await opencode.turn(prompt, signal, tokens); addUsage(used, r.usage); return r; }
+      finally { if (this.timing) this.boxMs[i] = (this.boxMs[i] ?? 0) + (Date.now() - began); }
+    } };
     this.secrets.push(box.token);
     return (this.boxes[i] = { slot, harness });
   }
@@ -303,23 +329,47 @@ export class Runner {
       catch { return null; }
     };
     const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'setup turn', lastCall: setupLastCall, ...(box.head ? { finish } : {}) });
-    this.log(`match ${this.id}: ${f.name}: setup turn ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
     // The match's first wake-up then sends only what differs, as long as the session got the rules at all.
     if (r.transcript?.length) this.setupRules[i] = rules;
+    await this.afterTurn(f, i, r, prompt, 'setup turn');
+  }
+
+  /**
+   * A returning player's update turn, before a match, when the game has changed since it last played: the release
+   * notes it has not seen (src/harness/releases.ts), and a short turn with prep's tools to adapt its setup and notes.
+   * Then, as after a setup turn, the setup is read again at the head of its match branch, and that is what it plays.
+   */
+  private async updateTurn(f: ValidMatch['factions'][number], i: number): Promise<void> {
+    const box = f.box!, { slot, harness } = this.boxOf(f, i);
+    const ms = this.o.updateMs ?? HARNESS.devbox.updateMs;
+    const P = HARNESS.prep;
+    // Served to `orewar rules` during the turn. Not counted as seen: the match's first wake-up brings the whole rulebook.
+    const rules = systemPrompt({ mode: 'prep', budgets: { toolCallsPerWake: P.toolCalls, outputTokensPerWake: P.outputTokens, maxTokensPerCall: this.match!.budgets.maxTokensPerCall, contextTokens: P.contextTokens }, rules: this.match!.rules, repo: true });
+    const tokens = HARNESS.devbox.updateTokens;
+    const prompt = updatePrompt({ notes: releaseNotesText(unseen(f)), version: AGENT_VERSION, ...(box.branch ? { branch: box.branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: P.toolCalls, tokens });
+    const agent = new OutsideAgent({ model: f.model!, harness, slot, system: rules, budgets: { toolCallsPerWake: P.toolCalls }, turnMs: ms });
+    const r = await agent.extraTurn(prompt, ms, this.stopper.signal, { tools: new ToolExecutor(await Library.fromFile(box.setup)), limit: P.toolCalls }, tokens, { label: 'update turn', lastCall: updateLastCall });
+    await this.afterTurn(f, i, r, prompt, 'update turn', AGENT_VERSION);
+  }
+
+  /** After a setup or update turn: read the setup it left, tell the first wake-up the match is on, keep the turn for the replay. */
+  private async afterTurn(f: ValidMatch['factions'][number], i: number, r: HarnessTurn & { late: boolean }, prompt: string, label: 'setup turn' | 'update turn', version?: number): Promise<void> {
+    const box = f.box!;
+    this.log(`match ${this.id}: ${f.name}: ${label} ${r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished'}`);
     let error = r.error ? this.scrub(r.error).slice(0, 300) : undefined;
     try {
       const made = await readHead(box.head!);
       this.boxStart[i] = made;
     } catch (e) {
-      const why = `its setup could not be read after its setup turn, so it plays the one it started with: ${this.scrub((e as Error).message).slice(0, 200)}`;
+      const why = `its setup could not be read after its ${label}, so it plays the one it started with: ${this.scrub((e as Error).message).slice(0, 200)}`;
       error = error ? `${error}; ${why}` : why;
       if (!this.stopRequested) this.emit({ type: 'error', fatal: false, message: `faction "${f.name}": ${why}` });
     }
     // Kimi K3.1 Pro, whose setup ran out of time, took its first wake-up for more prep: say plainly that the match is on.
     const at = this.boxStart[i]?.commit ?? box.commit;
-    this.setupOver[i] = `Your setup turn is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
+    this.setupOver[i] = `Your ${label} is over${r.late ? ': its time ran out' : ''}. The match has begun, playing your setup${at ? ` at commit ${at.slice(0, 12)}` : ''}. From now on you are woken every ${RULES.wakeInterval} ticks, or when you choose with end_turn's next_wake and your base program's wake(), with the match's budget of ${this.match!.budgets.toolCallsPerWake} \`orewar\` commands a wake-up, not prep's.`;
     const transcript = JSON.parse(this.scrub(JSON.stringify([{ role: 'user', content: [{ type: 'text', text: prompt }] }, ...(r.transcript ?? [])]))) as unknown[];
-    this.setupLines.push({ k: 'setup', faction: i, transcript, ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
+    this.setupLines.push({ k: 'setup', faction: i, transcript, ...(version !== undefined ? { update: version } : {}), ...(r.usage ? { usage: r.usage } : {}), ...(error ? { error } : {}), ...(r.late ? { late: true } : {}), ...(this.boxStart[i] ? { commit: this.boxStart[i]!.commit } : {}) });
   }
 
   /** A faction played by an agent in its dev box: OpenCode there, `orewar` commands back here through the door. */
@@ -351,15 +401,18 @@ export class Runner {
     if (!agents.length || this.stopRequested) return;
     const ms = this.o.debriefMs ?? HARNESS.devbox.debriefMs;
     const names = match.factions.map((f) => f.name);
+    // The match as it was recorded, which each side reads from its own point of view (match_record and the rest).
+    let replay: Replay | undefined;
+    try { if (this.lines) replay = replayFromLines(this.lines); } catch (e) { this.log(`match ${this.id}: no match record in the debrief: ${(e as Error).message}`); }
     await Promise.all(agents.map(async ({ agent, faction, branch, setup }) => {
       // The bases its side blew up (never one that lost on the tiebreak): each one's program as it fell is its to read.
       const won = fallen.filter((b) => b.by.includes(faction) && b.program).map((b) => ({ name: b.name, tick: b.tick, program: b.program! }));
       // Prep's tools, with a library as the match began: practice runs of its own, and its designs read from the branch.
       let practice: { tools: ToolExecutor; limit: number } | undefined;
-      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, won.length ? { fallen: won } : {}), limit: HARNESS.prep.toolCalls }; }
+      try { practice = { tools: new ToolExecutor(await Library.fromFile(setup), undefined, { ...(won.length ? { fallen: won } : {}), ...(replay ? { record: new MatchRecord(replay, faction) } : {}) }), limit: HARNESS.prep.toolCalls }; }
       catch (e) { this.log(`match ${this.id}: ${names[faction]}: no practice in the debrief: ${(e as Error).message}`); }
       const tokens = HARNESS.devbox.debriefTokens;
-      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}) });
+      const prompt = debriefPrompt({ result, me: faction, names, ...(branch ? { branch } : {}), minutes: Math.max(1, Math.round(ms / 60_000)), practice: HARNESS.prep.toolCalls, tokens, ...(practice && won.length ? { fallen: won.map((b) => b.name) } : {}), record: !!(practice && replay) });
       const r = await agent.extraTurn(prompt, ms, this.stopper.signal, practice, tokens, { label: 'debrief', lastCall: debriefLastCall });
       const how = r.late ? 'ran out of time' : r.error ? `failed: ${this.scrub(r.error).slice(0, 200)}` : 'finished';
       this.log(`match ${this.id}: ${names[faction]}: debrief ${how}`);

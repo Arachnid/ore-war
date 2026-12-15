@@ -6,7 +6,7 @@
 // it at once. Why this and not Elo is in docs/decisions.md ("Model ratings"). tests/ratings.test.ts holds this file
 // to the `openskill` package's numbers.
 //
-// What is rated is a pair of a rated series (see `seriesMatches`), not a single match (see RATE_SINGLE_MATCHES).
+// What is rated is a single match that counts (see RATE_SINGLE_MATCHES and `counts`) or a pair of a rated series (see `seriesMatches`).
 // Ratings are never stored: they are a fold over those results, oldest first, so they cannot drift from the
 // match list, two matches ending together cannot race, and a change to the numbers below re-rates everything.
 
@@ -72,11 +72,10 @@ export interface RatedMatch {
   factions: { name: string; model: string | null; place: number | null }[];
 }
 
-/** Whether a single match can count towards the ratings at all. It cannot (the owner's decision, 2026-12-13): one
- *  match between two models is close to noise, so only the pairs of a rated series (series.ts) move a rating, and
- *  matches are for watching. With this off no match is marked rated and none is folded in, whatever its row says.
- *  The rules below are what would apply to matches again if it were turned on. */
-export const RATE_SINGLE_MATCHES: boolean = false;
+/** Whether a single match can count towards the ratings. It can (the owner's decision, 2026-12-14 22:34, reversing
+ *  the one of 2026-12-13 that kept ratings to series alone): a finished, public, non-void match between catalogue
+ *  models moves the ratings, as a pair of a rated series does. The rules below decide which matches count. */
+export const RATE_SINGLE_MATCHES: boolean = true;
 
 /** Whether a new match would be fit to count, from its request. Models are called through the gateway by their
  *  catalogue names, so a faction is the model it says it is; the exception is a custom endpoint ("custom-…"), which
@@ -85,9 +84,10 @@ export const RATE_SINGLE_MATCHES: boolean = false;
 export function eligible(factions: { model?: string | null }[], isPublic: boolean): boolean {
   return isPublic && factions.every((f) => !f.model?.startsWith('custom-'));
 }
-/** Whether a new match can count: never while single matches are not rated. */
+/** Whether a new match can count: when single matches are rated, it is eligible, and every side is a model (a
+ *  scripted side is the examples, not a contestant: such matches are tests and demos). */
 export function rateable(factions: { model?: string | null }[], isPublic: boolean): boolean {
-  return RATE_SINGLE_MATCHES && eligible(factions, isPublic);
+  return RATE_SINGLE_MATCHES && eligible(factions, isPublic) && factions.every((f) => !!f.model);
 }
 /** Whether a match that could count does, now that it is over: it finished with a result, nobody stopped it
  *  (stopping a match you are winning must not be a way to bank it; the spend cap, set beforehand, is fine), and it is
@@ -281,17 +281,19 @@ export interface ModelRatingPage {
   player: Player | null;
   /** What it spent over its finished matches (the Worker fills this in); null with none. */
   spend: ModelSpend | null;
+  /** Which of its single matches have a commentary to watch, by id (the Worker fills this in). */
+  commentated?: string[];
 }
 
 /**
  * What one model spent over its finished matches, its factions in each added together: model calls, prompt tokens
  * (cached ones included) and output tokens. `usd` is the sum over the `priced` matches whose cost is known.
  */
-export interface ModelSpend { matches: number; calls: number; input: number; output: number; usd: number; priced: number }
+export interface ModelSpend { matches: number; calls: number; input: number; output: number; usd: number; priced: number; /** wall-clock ms of its turns, summed over the `timed` matches that recorded it */ ms: number; timed: number }
 
 /** Adds up `model`'s spend in each match's spend (one entry per faction); null when it is in none of them. */
 export function modelSpend(matches: readonly (readonly FactionSpend[] | null)[], model: string): ModelSpend | null {
-  const t: ModelSpend = { matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0 };
+  const t: ModelSpend = { matches: 0, calls: 0, input: 0, output: 0, usd: 0, priced: 0, ms: 0, timed: 0 };
   for (const spend of matches) {
     const mine = (spend ?? []).filter((f) => f?.model === model && f.usage);
     if (!mine.length) continue;
@@ -299,6 +301,8 @@ export function modelSpend(matches: readonly (readonly FactionSpend[] | null)[],
     for (const f of mine) { t.calls += f.usage.calls; t.input += f.usage.input; t.output += f.usage.output; }
     const usd = mine.map((f) => f.usd);
     if (usd.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)) { t.usd += usd.reduce((a, b) => a + b, 0); t.priced++; }
+    const ms = mine.map((f) => f.ms);
+    if (ms.every((v): v is number => typeof v === 'number' && Number.isFinite(v) && v >= 0)) { t.ms += ms.reduce((a, b) => a + b, 0); t.timed++; }
   }
   return t.matches ? t : null;
 }
@@ -313,16 +317,19 @@ export function seriesRatingsPage(r: Ratings, id: string): MatchRatingsPage {
 }
 export const matchRatingsPath = (id: string): string => `/api/matches/${id}/ratings`;
 
+/** A table as the pages list it: a scripted side plays in the fold (a win over it says something) but is not a model. */
+const listed = (table: ModelRating[]): ModelRating[] => table.filter((m) => m.model !== SCRIPTED);
 export function ratingsPage(s: Standings): RatingsPage {
-  return { models: s.rated.table, matches: new Set(s.rated.changes.map((c) => c.match)).size, unranked: unranked(s) };
+  return { models: listed(s.rated.table), matches: new Set(s.rated.changes.map((c) => c.match)).size, unranked: unranked(s) };
 }
 export function modelRatingPage(s: Standings, model: string, player: Player | null = null, spend: ModelSpend | null = null): ModelRatingPage | null {
-  const at = s.rated.table.findIndex((m) => m.model === model);
+  const table = listed(s.rated.table);
+  const at = table.findIndex((m) => m.model === model);
   const tentative = s.tentative.table.find((m) => m.model === model) ?? null;
   if (at < 0 && !tentative && !player) return null;
   const waiting = at < 0 ? unranked(s).findIndex((m) => m.model === model) : -1;
   return {
-    model: at < 0 ? null : s.rated.table[at], position: at < 0 ? null : at + 1,
+    model: at < 0 ? null : table[at], position: at < 0 ? null : at + 1,
     history: s.rated.changes.filter((c) => c.model === model).reverse(),
     tentative, tentativePosition: waiting < 0 ? null : waiting + 1,
     matches: s.tentative.changes.filter((c) => c.model === model && !c.series).reverse(),

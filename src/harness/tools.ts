@@ -13,6 +13,7 @@ import type { ToolDef } from './adapters/types';
 import { Library, slotProblem, type SavedDesign } from './library';
 import type { DesignOrigin } from './prep-file';
 import { capturedFiles, saveDir, type CapturedDesign, type RepoFile } from './captured';
+import type { MatchRecord } from './record';
 import { previewPng } from '../look/raster';
 import { FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import { ALWAYS_TEXT, WAKE_TEXT, parsePlan, planText, type WakePlan } from './wakes';
@@ -36,6 +37,9 @@ export interface Practice {
   /** In a debrief: the bases this faction's side destroyed, with the base program each ran as it fell, which
    *  read_fallen_base shows and writes into its repository. */
   fallen?: { name: string; tick: number; program: CapturedDesign }[];
+  /** In a debrief: the finished match as this faction may see it (src/harness/record.ts), which match_record,
+   *  unit_history and match_events answer from. */
+  record?: MatchRecord;
 }
 /** `png`: a picture to show with the text, to a model that takes images. */
 /** `files`: for the agent's repository, where it has one (`orewar` writes them there). */
@@ -45,9 +49,11 @@ type Args = Record<string, unknown>;
 /** What the game itself adds to a call. `origin`: where a design saved from a repository came from. `library`: the
  *  setup simulate_match plays as yours, in place of this session's library (a repository's, at a commit). */
 export interface Trusted { origin?: DesignOrigin; library?: Library; /** set_base_program at the start of a match: the setup plays as it was left, slots or not. */ unchecked?: boolean }
-interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offered only in a debrief after destroying a base (Practice.fallen). */ fallen?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
+interface Tool { def: ToolDef; matchOnly?: boolean; prepOnly?: boolean; /** Offered only in a debrief after destroying a base (Practice.fallen). */ fallen?: boolean; /** Offered only in a debrief, with its match's record (Practice.record). */ record?: boolean; /** A prep tool also offered in a match whose link allows simulations. */ simulation?: boolean; /** Room for its answer, where that is not HARNESS.toolResultChars. */ maxChars?: number; run: (a: Args, t?: Trusted) => Promise<ToolResult> | ToolResult }
 
 const err = (text: string): ToolResult => ({ text, isError: true });
+/** An answer of the match record: its errors start "error: ". */
+const answer = (text: string): ToolResult => (text.startsWith('error: ') ? err(text.slice('error: '.length)) : { text });
 /** Tools with no use when no agent is ever woken again. */
 const ONE_SHOT_HIDES = new Set(['send_dm', 'concede']);
 const NO_NEED = 'no need to call set_base_program again';
@@ -137,6 +143,12 @@ export class ToolExecutor {
   studied: WreckStudy[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
   private registered = new Map<string, { id: number; design: SavedDesign }>();
+  /** Every version of each design given to the match, by name: their ids, oldest first, and the commit each was read from. */
+  private versions = new Map<string, number[]>();
+  private commitOf = new Map<number, string>();
+  /** How other factions' bots were built, as learned from wrecks studied with read_capture, by the design they were
+   *  built as. Kept for the whole match. */
+  readonly studiedParts = new Map<number, string>();
   private tools: Tool[];
 
   /** simulate_match runs so far this session. */
@@ -158,7 +170,7 @@ export class ToolExecutor {
   }
 
   /** Tool definitions, in a fixed order. Prep has no match, so it gets no match tools. */
-  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? this.inMatch(t) : !t.matchOnly) && (!t.fallen || !!this.practice.fallen?.length) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
+  defs(): ToolDef[] { return this.tools.filter((t) => (this.link ? this.inMatch(t) : !t.matchOnly) && (!t.fallen || !!this.practice.fallen?.length) && (!t.record || !!this.practice.record) && !(this.link?.oneShot && ONE_SHOT_HIDES.has(t.def.name))).map((t) => t.def); }
 
   /** Whether a tool is offered in the match this executor plays. */
   private inMatch(t: Tool): boolean { return !t.prepOnly || (!!t.simulation && !!this.link?.simulate); }
@@ -178,6 +190,7 @@ export class ToolExecutor {
     if (!tool) return err(`unknown tool "${name}". Tools: ${this.defs().map((d) => d.name).join(', ')}`);
     if (tool.matchOnly && !this.link) return err(`"${name}" is not available during prep: there is no match yet`);
     if (tool.fallen && !this.practice.fallen?.length) return err(`"${name}" is only available in a debrief after your side destroyed an enemy base`);
+    if (tool.record && !this.practice.record) return err(`"${name}" is only available in a debrief, once the match is over`);
     if (this.link && !this.inMatch(tool)) return err(`"${name}" is only available during prep`);
     if (this.link?.oneShot && ONE_SHOT_HIDES.has(name)) return err(`"${name}" is not available in a one-shot match: nobody is woken again to receive it`);
     if (input === null || typeof input !== 'object' || Array.isArray(input)) return err('arguments must be a JSON object');
@@ -205,7 +218,24 @@ export class ToolExecutor {
     const id = match.registerDesign({ faction, name: d.name, kind: d.kind, parts: d.parts, source: d.source, wasm: d.wasm });
     recorder?.design(id, d.look, d.origin);
     this.registered.set(d.name, { id, design: d });
+    const v = this.versions.get(d.name) ?? [];
+    v.push(id); this.versions.set(d.name, v);
+    if (d.origin) this.commitOf.set(id, d.origin.commit.slice(0, 7));
     return id;
+  }
+
+  /** How a report names the program a unit of this faction runs, by its design id: the design's name, which version
+   *  it is when there has been more than one (its commit, for a design from a repository), and whether a newer
+   *  version of it has been saved since. */
+  programLabel(id: number): string {
+    const d = this.link?.match.designs[id];
+    if (!d) return '?';
+    const all = this.versions.get(d.name);
+    if (!all || d.faction !== this.link!.faction) return d.name;
+    const commit = this.commitOf.get(id), latest = this.registered.get(d.name), saved = this.lib.designs.get(d.name);
+    const older = latest?.id !== id || (saved !== undefined && saved !== latest.design);
+    const which = commit ? `@${commit}` : all.length > 1 || older ? ` v${all.indexOf(id) + 1}` : '';
+    return `${d.name}${which}${older ? ' (older than saved)' : ''}`;
   }
 
   private send(c: Command): ToolResult | null {
@@ -359,7 +389,7 @@ export class ToolExecutor {
         prepOnly: true, simulation: true,
         // The updates are fitted to recordChars; the rest of the answer is short.
         maxChars: HARNESS.simulate.recordChars + HARNESS.toolResultChars,
-        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, the corner you start in.`,
+        def: { name: 'simulate_match', description: `Play a whole practice match with nobody awake, and read what happened: your starting setup against an opponent's on a random practice map (each seed is a different map, made the way match maps are; none is a map you will play on), from tick 0 to the end. Your setup is the base program and blueprints chosen with set_base_program, unless you name others here, plus an optional opening queue. Costs no ore and nothing in a real match. At most ${HARNESS.simulate.runs} runs per session${this.link ? ' (this whole match is one session)' : ''}. The answer is the whole match as you would have seen it had you been woken: a turn update for every wake-up report you would have been given, map included, each saying only what changed since the one before. It is long (up to about ${Math.round(HARNESS.simulate.recordChars / 1000)},000 characters). updates_every: ticks between updates, ${HARNESS.simulate.updateEvery.map((k) => k * RULES.wakeInterval).join(', ')}; left out, the shortest at which the whole match fits; ask for a longer one for a shorter answer. opponent: "examples" (default: the example foreman base program with the example bots), "rush" (the example rusher base program: two miners, then fighters sent straight at your base) or "mirror" (a copy of your own setup)${this.practice.rivals?.length ? `, or one of the setups yours played its series against: ${this.practice.rivals.map((r) => `"${r.name}"`).join(', ')}` : ''}; or give opponent_base and opponent_blueprints to play another setup from your library, for example the version you had before a change. ticks: length, default ${Math.min(this.practice.rules?.tickCap ?? HARNESS.simulate.defaultTicks, HARNESS.simulate.maxTicks)} (the length of your matches), at most ${HARNESS.simulate.maxTicks}; a setup that only holds up in a short match has not been tried. seed: any whole number; the same seed replays the same match, another changes what chance decides. site: 0 or 1, which of the map's two bases is yours.`,
           schema: obj({
             base: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax },
             opening: { type: 'array', maxItems: HARNESS.buildCountMax, items: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES }, ['design']) },
@@ -580,6 +610,10 @@ export class ToolExecutor {
           const src = page((a.firmware === true && fwd ? fwd : d).source, a.from_line, HARNESS.toolResultChars - head.length - 200);
           if (typeof src !== 'string') return src;
           if (c.fromFaction !== faction && !this.studied.some((x) => x.id === c.id)) this.studied.push({ id: c.id, from: c.fromFaction, design: built.name });
+          if (c.fromFaction !== faction && built.parts && !this.studiedParts.has(c.partsDesign)) {
+            const parts = Object.entries(built.parts).filter(([, n]) => n > 0).map(([k, n]) => `${k} ${n}`).join(', ');
+            this.studiedParts.set(c.partsDesign, `"${built.name}" (${parts}; as studied in wreck ${c.id})`);
+          }
           return { text: head + src, files: capturedFiles(dir, [d, ...(fwd && fwd !== d ? [fwd] : [])]) };
         },
       },
@@ -598,6 +632,23 @@ export class ToolExecutor {
           if (typeof src !== 'string') return src;
           return { text: head + src, files: capturedFiles(dir, [f.program]) };
         },
+      },
+      {
+        record: true, maxChars: 9000,
+        def: { name: 'match_record', description: 'The match just played, from your side: the result; each side\'s bots, ore, crystal and base hit points over time; your fleet by design (built, destroyed, shots, damage, kills); who shot your units and your base, and for how much; how your base fell; your radio (words sent over others, garbled words heard); log lines your out-of-contact bots wrote; your programs\' traps; your failed wake-ups. Other sides\' bots are named, with their parts, only if you studied a wreck built the same way. Start here.', schema: obj({}) },
+        run: () => ({ text: this.practice.record!.summary() }),
+      },
+      {
+        record: true,
+        def: { name: 'unit_history', description: 'One of your units from first to last, from the match record: built when and as what, its program, a sampled path, what it carried, its battery, damage taken and dealt (and from whom), radio, log lines and traps, and how it ended. from_tick and to_tick narrow it to a stretch.',
+          schema: obj({ unit: INT, from_tick: INT, to_tick: INT }, ['unit']) },
+        run: (a) => answer(this.practice.record!.unitLife(a)),
+      },
+      {
+        record: true,
+        def: { name: 'match_events', description: 'What happened to your side in a range of ticks, oldest first, from the match record: built, died, eliminated, flashed, delivered, studied, scrapped, shot, trap, log, command (yours), wake (yours), contact. Without a type, all but log and shot. unit: only what involved it. A long list comes a page at a time: pass from for the next.',
+          schema: obj({ from_tick: INT, to_tick: INT, type: { type: ['string', 'array'], items: { type: 'string' } }, unit: INT, from: INT }) },
+        run: (a) => answer(this.practice.record!.events(a)),
       },
       {
         matchOnly: true,

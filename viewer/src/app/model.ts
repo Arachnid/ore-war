@@ -6,7 +6,7 @@ import './app.css';
 import { spread } from '../../../src/server/ratings';
 import { ApiError, ROUTES, getModelRating, publicPlayers, modelName, type ModelRatingPage, type Player, type RatingChange } from './api';
 import { ratingChart } from './chart';
-import { $, h } from './dom';
+import { $, commentaryBadge, h } from './dom';
 import { spendPerMatch } from './format';
 import { fleetPath } from '../../../src/server/api';
 import { modelNameOf } from '../../../src/pages';
@@ -62,20 +62,27 @@ function historyRow(c: RatingChange, players: Player[]): HTMLElement {
 
 const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew: 'Drew', lost: 'Lost' };
 
-/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. */
-function matchRow(c: RatingChange, players: Player[]): HTMLElement {
+/** A single match: not rated, so the change beside it is to the tentative line. It opens the match report. One
+ *  with a commentary says so. */
+function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>): HTMLElement {
   const word = RESULT_WORDS[c.result] ?? '';
+  const sub = h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`);
+  if (commentated.has(String(c.match))) sub.prepend(commentaryBadge(), ' ');
   return h('li', {}, h('a', { href: ROUTES.report(String(c.match)), 'data-id': String(c.match) }, when(c.finished),
-    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, h('span', { class: 'sub' }, `As ${c.factions.map(String).join(', ')}`)),
+    h('span', {}, h('b', {}, word), ` ${against(c, players)}`, sub),
     deltaOf(c)));
 }
 
 const fact = (label: string, value: string): HTMLElement => h('div', {}, h('dt', {}, label), h('dd', {}, value));
 
+/** Short rows, each a figure per match: one long line of them wraps badly beside its label. */
 function perMatch(page: ModelRatingPage): HTMLElement[] {
   const s = spendPerMatch(page.spend);
-  return s ? [fact('Per match', s.work), fact('Cost per match', s.cost)] : [];
+  return s ? [fact('Model calls per match', s.calls), fact('Tokens per match', s.tokens), fact('Cost per match', s.cost), fact('Model time per match', s.time)] : [];
 }
+
+/** Below this many results a line is a guess: its rating is shown plainly, with no ± and no graph. */
+const SETTLED = 3;
 
 function show(page: ModelRatingPage, id: string, players: Player[]): void {
   const ranked = page.model, line = ranked ?? page.tentative;
@@ -89,7 +96,10 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
   about.textContent = page.player?.description ?? '';
   about.hidden = !page.player?.description;
   $('rating').textContent = line ? String(line.rating) : '–';
-  $('spread').textContent = line ? `±${line.spread}${ranked ? '' : ' · tentative'}` : 'No matches yet';
+  // The results the line stands on (what the graph plots): rated ones once ranked, else the single matches.
+  const results = ranked ? page.history : page.matches, n = line?.matches ?? 0, settled = n >= SETTLED;
+  const counted = `${n} ${ranked ? 'rated result' : 'match'}${n === 1 ? '' : (ranked ? 's' : 'es')}`;
+  $('spread').textContent = !line ? 'No matches yet' : !settled ? `${counted}: not settled yet` : `±${line.spread}${ranked ? '' : ' · tentative'}`;
   $('facts').replaceChildren(
     fact('Won, drawn, lost', line ? `${line.wins}-${line.draws}-${line.losses}` : '–'),
     fact('Rated results', String(ranked?.matches ?? 0)),
@@ -99,10 +109,12 @@ function show(page: ModelRatingPage, id: string, players: Player[]): void {
     ...perMatch(page),
   );
   // Ranked: the rated line. Not yet: the tentative one, which before any series is the single matches alone.
-  drawGraph(ranked ? page.history : page.matches, !ranked);
+  // A graph of one or two dots, under a band wider than the chart, says nothing yet.
+  drawGraph(settled ? results : [], !ranked);
   $('history-box').hidden = page.history.length === 0;
   $('history').replaceChildren(...page.history.map((c) => historyRow(c, players)));
-  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players)));
+  const commentated = new Set(Array.isArray(page.commentated) ? page.commentated.map(String) : []);
+  $('matches').replaceChildren(...page.matches.map((c) => matchRow(c, players, commentated)));
   $('matches-none').hidden = page.matches.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;
@@ -137,7 +149,8 @@ async function load(): Promise<void> {
   try {
     const [page, players] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => [])]);
     show(page, name, players);
-    void showFleet(name);
+    // A model that has not played has no repository yet, so no fleet to ask for.
+    if (page.history.length || page.matches.length) void showFleet(name);
   } catch (e) {
     if (e instanceof ApiError && e.status === 404) { state.replaceChildren(h('p', {}, 'No such model.'), standings); return; }
     const retry = h('button', { type: 'button' }, 'Try again');

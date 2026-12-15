@@ -180,16 +180,27 @@ describe('agents outside the process', () => {
     expect(tools.names).toEqual(['end']);
   });
 
-  it('stops a turn that runs out of time, without counting it lost', async () => {
+  it('stops a turn that runs out of time, without counting it lost once the model has answered', async () => {
     const slot = door.slot();
     const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30, harness: harness(async (_p, signal) => {
       await new Promise((ok) => signal.addEventListener('abort', ok));
-      return { error: 'aborted' };
+      return { error: 'aborted', usage: { calls: 1, input: 10, cacheRead: 0, cacheWrite: 0, output: 5 } };
     }) });
     const w = await agent.wake(obs, fakeTools());
     expect(w.skipped).toBeUndefined();
     expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
     expect(slot.isOpen).toBe(false);
+  });
+
+  it('counts a turn lost when the clock runs out before the model has answered once', async () => {
+    const slot = door.slot();
+    const agent = new OutsideAgent({ model: 'm', slot, budgets: { toolCallsPerWake: 9 }, turnMs: 30, harness: harness(async (_p, signal) => {
+      await new Promise((ok) => signal.addEventListener('abort', ok));
+      return { error: 'aborted', usage: { calls: 0, input: 0, cacheRead: 0, cacheWrite: 0, output: 0 } };
+    }) });
+    const w = await agent.wake(obs, fakeTools());
+    expect(w.skipped).toBe('no reply from the model within 0 s');
+    expect(JSON.stringify(w.transcript)).toMatch(/0 s are up/);
   });
 
   it('counts a turn lost when the harness fails before doing anything', async () => {
@@ -252,6 +263,10 @@ describe('the debrief', () => {
     expect(lost).toContain('`match/x`');
     expect(lost).toContain('NOTES.md');
     expect(debriefPrompt({ result, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/You won\..*\n[\s\S]*branch you have checked out/);
+    // The match record, when it is offered; and "lost" said once.
+    expect(lost).not.toContain('match_record');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 5, record: true })).toContain('`orewar match_record`');
+    expect(lost).not.toMatch(/minutes.*Anything not pushed/);
     expect(debriefPrompt({ result: { ...result, places: [0, 0] }, me: 1, names: ['red', 'blue'], minutes: 5 })).toMatch(/It was a draw\./);
     expect(debriefPrompt({ result: { ...result, places: [0, 0, 2], ranking: [0, 1, 2] }, me: 1, names: ['a', 'b', 'c'], minutes: 5 })).toMatch(/You shared first place\./);
     // OpenCode tells its agent to commit only when asked: here nobody answers, so every opening prompt says so.
@@ -265,7 +280,7 @@ describe('the debrief', () => {
   it('tells the agent its time and its own token budget, apart from the match\'s', () => {
     const capped = debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10, tokens: 200_000 });
     expect(capped).toContain('You have about 10 minutes and 200,000 tokens (prompt tokens not read from the cache, plus output, as the match counts them, but apart from the match\'s budget); the turn stops when either runs out.');
-    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toContain('You have about 10 minutes. Anything');
+    expect(debriefPrompt({ result, me: 0, names: ['red', 'blue'], minutes: 10 })).toMatch(/You have about 10 minutes\.$/);
     expect(setupPrompt({ rules: 'R', minutes: 10, practice: 40, tokens: 200_000 })).toContain('You have about 10 minutes and 200,000 tokens');
   });
 });
@@ -371,6 +386,21 @@ describe('the orewar command line', () => {
     expect(() => parseArgs(['{bad'], schema)).toThrow(/not valid JSON/);
     expect(() => parseArgs(['n', '3'], schema)).toThrow(/expected --argument/);
     expect(() => parseArgs(['--n'], schema)).toThrow(/needs a value/);
+  });
+
+  it('prints the example designs\' source, which the rules list without it, with no game to ask', async () => {
+    const lines: string[] = [];
+    const run = (...a: string[]) => orewar(['examples', ...a], { OREWAR_GAME_URL: 'http://127.0.0.1:1' }, (t) => lines.push(t));
+    expect(await run()).toBe(0);
+    expect(lines.at(-1)).toMatch(/^usage: orewar examples <name>/);
+    expect(lines.at(-1)).toMatch(/\n  foreman +base +Base program/);
+    expect(await run('foreman')).toBe(0);
+    expect(lines.at(-1)).toMatch(/^\/\/ foreman \(base\) blueprint slots \["miner"/);
+    expect(lines.at(-1)).toContain('export function tick');
+    expect(await run('miner')).toBe(0);
+    expect(lines.at(-1)).toMatch(/^\/\/ miner \(bot\) parts \{"drive":1/);
+    expect(await run('nope')).toBe(2);
+    expect(lines.at(-1)).toMatch(/^no example "nope"/);
   });
 
   it('says what went wrong without running anything', async () => {

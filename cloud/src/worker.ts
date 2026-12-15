@@ -1,20 +1,22 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
 import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
-import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type RatedMatch, type Standings } from '../../src/server/ratings';
+import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
 import { ADMIN_SERIES_PATH, SERIES_ID, SERIES_LIMITS, parseSeries, seriesFilePath, seriesPath, summaryOf, type CreateSeriesResponse, type SeriesFile, type SeriesInfo, type SeriesListPage, type SeriesSummary } from '../../src/server/series';
 import { ADMIN_SUGGESTIONS_PATH, suggestMatches, type SuggestionsPage } from '../../src/server/suggest';
-import { playerFor, playersApi } from './players';
+import { labelsFor, playerFor, playersApi } from './players';
 import { accessGate, spendsCredits } from './admin';
-import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader } from './agents';
+import { CodeError, agentsOf, codeAt, diffAt, fleetOf, replayHeader, type RepoSides } from './agents';
 import { EndpointError, Endpoints, parseCreate, parseUpdate, SLUG, type EndpointList } from './endpoints';
 import { limitsOf, type Env, type Limits } from './env';
 import { fixturesApi, runDueFixtures } from './fixtures';
 import { commentaryInfo } from './room';
+import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
 import { withMeta } from './meta';
 import { CLIP, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { sideNames } from '../../src/model-name';
 import { MATCH_ID as ID, canonicalUrl, movedTo, pagePath } from './routes';
 import { BadRequest, readLimitedJson, validateCommentary, validateCreate } from './validate';
 
@@ -24,6 +26,7 @@ interface Row {
   public: number; rated: number; replay_key: string | null; stop_token_hash: string; error: string | null; void_reason?: string | null;
   commentary: 'none' | MatchCommentary['state']; commentary_spend: string | null; commentary_error: string | null;
   notes_key: string | null; shots_key: string | null; tagline?: string | null;
+  interest?: number | null; pitch?: string | null;
   production: NonNullable<MatchCommentary['production']>; production_error: string | null; voice_prefix: string | null;
   video: NonNullable<MatchCommentary['video']>; video_error: string | null; video_key: string | null;
   poster_key?: string | null;
@@ -61,6 +64,7 @@ function infoOf(row: Row): MatchInfo {
     map: row.map, seed: row.seed, ticks: row.ticks, tickCap: row.tick_cap,
     factions: JSON.parse(row.factions) as MatchFaction[], spend: row.spend ? (JSON.parse(row.spend) as FactionSpend[]) : null,
     public: row.public === 1, rated: RATE_SINGLE_MATCHES && row.rated === 1 && row.status !== 'failed', replayUrl: row.replay_key ? replayPath(row.id) : null, posterUrl: row.poster_key ? `${posterPath(row.id)}?v=${posterStamp(row.poster_key)}` : null, error: row.error, void: row.void_reason ?? null,
+    interest: typeof row.interest === 'number' ? { score: row.interest, pitch: row.pitch ?? null } : null,
     commentary: row.commentary === 'none' ? null
       : commentaryInfo(row.id, { state: row.commentary, model: spent.model ?? '', usd: spent.usd ?? null, error: row.commentary_error, notesKey: row.notes_key, shotsKey: row.shots_key, tagline: row.tagline ?? null,
         production: row.production ?? 'none', productionError: row.production_error ?? null, voicePrefix: row.voice_prefix ?? null,
@@ -124,7 +128,12 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   // The concurrency limit, taken and checked in one statement so two requests cannot both take the last slot.
   const id = newId();
   const canRate = rateable(match.factions, isPublic);
+  // A commentary with a threshold is not the runner's: the room asks for it once the match is scored, if it scores
+  // high enough (cloud/src/interest.ts). Until then the match has none.
+  const later = match.commentary?.minInterest ? match.commentary : undefined;
+  if (later) delete match.commentary;
   const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
+  await nameSides(env, match.factions);
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
     `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, commentary, commentary_spend, rated)
@@ -139,7 +148,7 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   try {
     // The writers' room is told what each contestant did before this match.
     if (match.commentary) match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
-    started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate });
+    started = await room(env, id).start({ id, created: now, request: match, public: isPublic, rateable: canRate, ...(later ? { commentaryIf: later } : {}) });
   } catch {
     started = { ok: false as const, status: 502, error: 'the match could not be started' };
     await env.DB.prepare("UPDATE matches SET status = 'failed', finished = ?, error = ?, commentary = CASE commentary WHEN 'none' THEN 'none' ELSE 'failed' END WHERE id = ? AND status = 'running'").bind(Date.now(), started.error, id).run();
@@ -149,6 +158,16 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
     return { ok: false, status: started.status, error: started.error };
   }
   return { ok: true, id, stopToken };
+}
+
+/** Names each model's side by its player's label where the name typed for it said nothing more ("Claude Haiku 5-5"
+ *  becomes "Claude Haiku 5.5"; "red" the label too), by the pages' rule (src/model-name.ts), so the replay, the viewer
+ *  and the commentary all say what the pages say. Names stay unique and within the faction name limit. */
+async function nameSides(env: Env, factions: { name: string; model?: string }[]): Promise<void> {
+  const models = factions.flatMap((f) => (f.model ? [f.model] : []));
+  const labels = await labelsFor(env, models).catch(() => new Map<string, string>());
+  const names = sideNames(factions, (m) => { const label = m ? labels.get(m)?.trim() : undefined; return label && label.length <= 40 ? label : null; });
+  factions.forEach((f, i) => { f.name = names[i]; });
 }
 
 async function getMatch(env: Env, id: string): Promise<Response> {
@@ -275,6 +294,13 @@ async function headerOf(env: Env, id: string): Promise<{ row: Row; header: Await
 
 /** `GET /api/matches/:id/agents`: each side's commits on its match branch (agents.ts). */
 async function agents(env: Env, id: string): Promise<Response> {
+  // A live match's replay is not saved yet: the room has each side's branch and start commit, which is all this needs,
+  // so the match page can show the commits as they are made.
+  const row = await rowOf(env, id);
+  if (row?.status === 'running' && !row.replay_key) {
+    const live = await room(env, id).info().catch(() => null) as { factions: RepoSides['factions'] } | null;
+    if (live) return json(await agentsOf(env.ARTIFACTS, live), 200, { 'cache-control': 'no-store' });
+  }
   const got = await headerOf(env, id);
   if (got instanceof Response) return got;
   if (!got.header) return fail(500, 'the replay cannot be read');
@@ -350,7 +376,9 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   // `?scripted=no`: only matches every faction of which a model played; the public pages leave out tests that way.
   const modelsOnly = params.get('scripted') === 'no';
   const noScripted = ` AND factions NOT LIKE '%"adapter":"scripted"%'`;
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '');
+  // `?commentary=yes`: only matches whose commentary left a cut, the ones the front page may feature.
+  const withCommentary = params.get('commentary') === 'yes';
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '');
   const statement = before
     ? env.DB.prepare(`SELECT * FROM matches WHERE ${where} AND (finished < ?1 OR (finished = ?1 AND id < ?2)) ORDER BY finished DESC, id DESC LIMIT ?3`).bind(before[0], before[1], limit + 1)
     : env.DB.prepare(`SELECT * FROM matches WHERE ${where} ORDER BY finished DESC, id DESC LIMIT ?1`).bind(limit + 1);
@@ -409,9 +437,13 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
   if (path === '/api/ratings') return json(ratingsPage(await ratings(env)), 200, RATINGS_CACHE);
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
-  const [s, player, spend] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name)]);
+  const [s, player, spend, cut] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name),
+    env.DB.prepare("SELECT id FROM matches WHERE status = 'done' AND shots_key IS NOT NULL").all<{ id: string }>()]);
   const found = modelRatingPage(s, name, player, spend);
-  return found ? json(found, 200, RATINGS_CACHE) : fail(404, 'no matches for this model');
+  if (!found) return fail(404, 'no matches for this model');
+  // Commentaries are few (the playoffs), so the whole list of them is read and kept to this model's matches.
+  const mine = new Set(found.matches.map((c) => c.match));
+  return json({ ...found, commentated: cut.results.map((r) => r.id).filter((id) => mine.has(id)) } satisfies ModelRatingPage, 200, RATINGS_CACHE);
 }
 
 /** What a model spent over its finished matches that were not void, for its model page. */
@@ -585,12 +617,7 @@ async function afterword(request: Request, env: Env, id: string): Promise<Respon
   if (request.method === 'GET') { const s = await job.status(); return s ? json(s) : fail(404, 'no commentary has been asked for on this match afterwards'); }
   const limits = limitsOf(env);
   const c = validateCommentary(await readLimitedJson(request, limits.maxBodyBytes), limits);
-  const row = await rowOf(env, id);
-  if (!row) return fail(404, 'no such match');
-  if (row.status !== 'done' || !row.replay_key) return fail(409, 'only a finished match with a replay can have a commentary afterwards');
-  if (row.commentary === 'running') return fail(409, 'a commentary on this match is already being written');
-  c.form = await buildForm(env, JSON.parse(row.factions) as MatchFaction[], row.created, id).catch(() => []);
-  const started = await job.start(id, row.replay_key, c);
+  const started = await startAfterword(env, id, c);
   if (!started.ok) return fail(started.status, started.error);
   return json({ ok: true, model: c.model }, 202);
 }

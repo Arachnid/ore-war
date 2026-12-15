@@ -7,6 +7,9 @@ import { visibleFrom, linkedIds, nearestFirst, KIND, type Seen } from './vision'
 import type {
   GameMap, Design, State, Unit, Wreck, FactionState, TickRecord, Command, CommandResult, SimEvent, Deposit, FactionMemory, OwnRow, Remembered, EnemyRow,
   Combat,
+  FactoryTicks,
+  Hurt,
+  RadioHealth,
 } from './types';
 
 const ORE = 4, CRYSTAL = 5;
@@ -165,13 +168,21 @@ export class Match {
   /** Told of every shot a bot ordered that did not go off for want of range or line of sight (the order is quietly
    *  dropped in play). Set only by practice runs, to tell the agent; not part of a snapshot or of the state hash. */
   missed: ((unit: number, why: 'range' | 'sight') => void) | null = null;
-  /** Each faction's linked bots' shots at units, by design, since the agent's report last read them (observe resets it).
-   *  Shots by bots out of contact are not counted: their owner could not know of them. Not part of a snapshot or of the
-   *  state hash. */
+  /** Each faction's linked bots' shots at units, by design, running counts for the whole match (a report tells what was
+   *  added since the last one). Shots by bots out of contact are not counted: their owner could not know of them. Not
+   *  part of a snapshot or of the state hash. */
   combat: Map<string, Combat>[] = [];
-  /** Each faction's linked bots' last landed shot at a unit, by program design: the tick. Kept for the whole match
+  /** Each faction's linked bots' last landed shot at a unit, by program (design id): the tick. Kept for the whole match
    *  (the wake report flags an armed design that has gone a long time without one). Harness-only, like `combat`. */
-  landedAt: Map<string, number>[] = [];
+  landedAt: Map<number, number>[] = [];
+  /** Each faction's hits taken, on its base and its linked bots, by attacking unit: running counts, like `combat`. */
+  hurt: Map<number, Hurt>[] = [];
+  /** What destroyed each linked bot that was lost: the units whose shots hit it on its last tick. Harness-only. */
+  lostTo = new Map<number, { id: number; faction: number; damage: number }[]>();
+  /** Each faction's factory, tick by tick: running counts, like `combat`. */
+  factory: FactoryTicks[] = [];
+  /** Each faction's radio reception: running counts, like `combat`. */
+  radioHealth: RadioHealth[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
     if (!u.linked) return;
     const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
@@ -468,6 +479,8 @@ export class Match {
     const damage = new Map<number, number>(), chopped = new Map<number, number>();
     /** The factions whose shots hit each bot this tick: those a bot that dies of it counts as destroyed by. */
     const hitBy = new Map<number, Set<number>>();
+    // Shots by other factions that hit a linked bot this tick: what destroyed it, if it dies.
+    const shotAt = new Map<number, { id: number; faction: number; damage: number }[]>();
     for (const u of acting) {
       const at = act(u).fireAt;
       if (!at || u.kind !== 'bot' || !this.here(u)) continue;
@@ -505,7 +518,13 @@ export class Match {
         if (v.hp > 0) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
       } else if (v.kind === 'bot' && v.faction !== u.faction) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
       this.tally(u, (c) => { c.landed++; c.damage += dmg; });
-      if (u.linked) (this.landedAt[u.faction] ??= new Map()).set(this.designs[u.programDesign]?.name ?? '?', t);
+      if (u.linked) (this.landedAt[u.faction] ??= new Map()).set(u.programDesign, t);
+      if (v.faction !== u.faction && (v.kind === 'base' || v.linked)) {
+        const by = (this.hurt[v.faction] ??= new Map());
+        const h = by.get(u.id) ?? { faction: u.faction, hits: 0, damage: 0, perHit: 0, kills: 0, partsDesign: u.partsDesign };
+        h.hits++; h.damage += dmg; h.perHit = dmg; by.set(u.id, h);
+        if (v.kind === 'bot') { let l = shotAt.get(v.id); if (!l) shotAt.set(v.id, (l = [])); l.push({ id: u.id, faction: u.faction, damage: dmg }); }
+      }
       rec.shots.push([u.id, v.id, dmg]);
       u.did |= 2;
     }
@@ -540,6 +559,9 @@ export class Match {
       const power = open ? 0 : Math.max(1, Math.min(x[2], range));
       const cost = open ? R.txFlat : txCost(power, R);
       if (!this.canPay(u, cost)) continue;
+      // On open radio a base pays in ore (rules.base.txOre; older replays have none): no ore, no word.
+      const txOre = open && u.kind === 'base' ? (R.base.txOre ?? 0) : 0;
+      if (txOre > 0) { if (u.ore < txOre) continue; u.ore -= txOre; }
       this.draw(u, this.perWt(cost));
       if (!this.drop?.('tx', u.id, x[0])) txs.push({ from: u.id, x: u.x, y: u.y, ch: x[0], word: x[1], power });
       rec.tx.push([u.id, x[0], x[1], power]);
@@ -568,7 +590,14 @@ export class Match {
         });
         rec.ev.push({ type: 'died', id: u.id, faction: u.faction, x: u.x, y: u.y });
         for (const by of hitBy.get(u.id) ?? []) if (by !== u.faction) s.factions[by].botValueDestroyed = (s.factions[by].botValueDestroyed ?? 0) + u.cost;
-        if (u.linked && f.alive) f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
+        if (u.linked && f.alive) {
+          f.events.push({ tick: t, type: 'lost', id: u.id, x: u.x, y: u.y });
+          const by = shotAt.get(u.id);
+          if (by) {
+            this.lostTo.set(u.id, by);
+            for (const id of new Set(by.map((b) => b.id))) { const h = this.hurt[u.faction]?.get(id); if (h) h.kills++; }
+          }
+        }
       } else {
         f.alive = false; f.eliminatedAt = t; f.queue = [];
         f.fell = { tick: t, designId: u.programDesign, by: [...(hitBy.get(u.id) ?? [])].filter((x) => x !== u.faction).sort((a, b) => a - b) };
@@ -583,7 +612,7 @@ export class Match {
       if (u.kind !== 'bot') continue;
       const id = this.acts.get(u.id)?.flash;
       const v = id === undefined ? undefined : this.byId.get(id);
-      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) { u.flashTarget = 0; u.flashCount = 0; continue; }
+      if (!v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !this.flashable(v)) { u.flashTarget = 0; u.flashCount = 0; continue; }
       this.draw(u, this.perWt(R.flashPower));
       u.flashCount = u.flashTarget === v.id ? u.flashCount + 1 : 1;
       u.flashTarget = v.id;
@@ -620,6 +649,16 @@ export class Match {
         const got = open ? receiveOpen(txs, u, channels) : receive(txs, u, channels, R.mixThresholdPct);
         if (!got.length) continue;
         this.radioIn.set(u.id, got);
+        if (u.kind === 'base' || u.linked) {
+          const rh = (this.radioHealth[u.faction] ??= { heard: 0, garbled: 0, ownTx: 0 });
+          for (const g of got) {
+            rh.heard++;
+            const on = txs.filter((x) => x.ch === g.ch);
+            if (on.length < 2) continue;
+            rh.garbled++;
+            if (on.some((x) => this.byId.get(x.from)?.faction === u.faction)) rh.ownTx++;
+          }
+        }
         for (const g of got) {
           rec.rx.push([u.id, g.ch, g.word, g.bearing, g.strength]);
           if (u.kind === 'base') s.factions[u.faction].heard.push({ tick: t + 1, ...g });
@@ -874,15 +913,20 @@ export class Match {
     s.factions.forEach((f, fi) => {
       const base = this.byId.get(f.baseId);
       const item = f.queue[0];
-      if (!f.alive || !base || !item) return;
+      if (!f.alive || !base) return;
+      const ft = (this.factory[fi] ??= { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 });
+      if (!item) { ft.empty++; return; }
       if (!item.started) {
-        if (base.ore < item.cost || base.crystal < item.crystal) return;
+        if (base.ore < item.cost) { ft.ore++; return; }
+        if (base.crystal < item.crystal) { ft.crystal++; return; }
         base.ore -= item.cost; base.crystal -= item.crystal; item.started = true;
       }
+      const done = item.progress >= item.cost;
       item.progress += R.buildRate;
-      if (item.progress < item.cost) return;
+      if (item.progress < item.cost) { ft.building++; return; }
       const spot = this.spawnSpot(base, bots);
-      if (!spot) return;
+      if (!spot) { if (done) ft.blocked++; else ft.building++; return; }
+      ft.building++;
       const u = this.spawn(fi, item.designId, spot[0], spot[1], undefined, item.firmware);
       if (item.message) this.handTouch(u.id, base.id, item.message);
       f.queue.shift();
@@ -1077,6 +1121,10 @@ export class Match {
   /** Charge in the battery, in watt-ticks. */
   /** Set a bot's charge, in watt-ticks, to at most what its battery holds. */
   setCharge(u: Unit, wt: number): void { u.energy = this.perWt(Math.max(0, Math.min(wt, this.statsOf(u).battery))); }
+  /** How full a bot's battery is, as a whole percentage of what it holds, rounded up so that "at most flashMaxCharge" matches flashable(). */
+  chargePct(u: Unit): number { return Math.ceil(this.chargeOf(u) * 100 / this.statsOf(u).battery); }
+  /** Whether a bot's battery is low enough for it to be flashed (rules.flashMaxCharge percent of what it holds). */
+  flashable(v: Unit): boolean { return this.rules.flashMaxCharge >= 100 || this.chargeOf(v) * 100 <= this.statsOf(v).battery * this.rules.flashMaxCharge; }
   chargeOf(u: Unit): number { return Math.floor(Math.max(0, u.energy) / this.rules.stepsPerWt); }
   /** Does its battery hold this many watt-ticks? */
   private canPay(u: Unit, wt: number): boolean { return u.kind === 'base' || this.perWt(wt) <= u.energy; }
@@ -1151,6 +1199,9 @@ export class Match {
       scan: () => { box.seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return box.seen.length; },
       seenKind: (i) => box.seen[i]?.kind ?? 0, seenId: (i) => box.seen[i]?.id ?? 0, seenFaction: (i) => box.seen[i]?.faction ?? -1,
       seenX: (i) => box.seen[i]?.x ?? -1, seenY: (i) => box.seen[i]?.y ?? -1, seenHp: (i) => box.seen[i]?.hp ?? 0,
+      // How full a seen bot's battery is now, as a percentage: what decides whether it can be flashed. -1 for anything
+      // that is not a bot.
+      seenCharge: (i) => { const x = box.seen[i], v = x && x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; return v && v.kind === 'bot' ? this.chargePct(v) : -1; },
       listen: (ch) => { if (Number.isInteger(ch) && ch >= 0 && ch < R.channels) u.tuned = ch; },
       radioCount: () => this.radioIn.get(u.id)?.length ?? 0,
       radioChannel: (i) => radio(i)?.ch ?? -1, radioWord: (i) => radio(i)?.word ?? 0,
@@ -1170,7 +1221,9 @@ export class Match {
       release: () => (isBot && u.towing ? once('release', true) : 0),
       flash: (id) => {
         const v = this.byId.get(id);
-        if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower) || !once('flash', id)) return -1;
+        if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) return -1;
+        if (!this.flashable(v)) return -2;
+        if (!once('flash', id)) return -1;
         return R.flashTicks - 1 - (u.flashTarget === id ? u.flashCount : 0);
       },
       // A base's own orders, from its blueprints.

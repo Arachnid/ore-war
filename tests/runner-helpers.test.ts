@@ -31,3 +31,13 @@ describe('the runner reading a dev box\'s repository', () => {
     expect(() => r.startCommentary({ model: 'lab/m', budgets: { toolCalls: 1, outputTokens: 1, maxUsd: 1 } } as never, new Uint8Array())).toThrow(/already has a match/);
   });
 });
+
+describe('shuffleSeats', () => {
+  it('deals the sites in a random order, so the order the sides are listed in does not pick their seats', async () => {
+    const { shuffleSeats } = await import('../src/sim/map');
+    expect(shuffleSeats([0, 1], () => 0)).toEqual([1, 0]);
+    expect(shuffleSeats([0, 1], () => 0.99)).toEqual([0, 1]);
+    const four = shuffleSeats([3, 5, 7, 9], Math.random);
+    expect([...four].sort()).toEqual([3, 5, 7, 9]);
+  });
+});

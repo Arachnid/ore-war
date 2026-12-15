@@ -4,6 +4,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { HARNESS } from '../src/config';
 import { orewar } from '../src/devbox/orewar';
 import { Library } from '../src/harness/library';
+import { AGENT_VERSION } from '../src/harness/releases';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import { serve } from '../src/server/http';
@@ -73,11 +74,14 @@ describe('dev-box factions', () => {
     expect(box.said[2]).toMatch(/^Practice match 1 against mirror/);
     expect(box.said[2]).toContain(`${HARNESS.simulate.runs - 1} run(s) left this match`);
     expect(debrief).toContain('orewar simulate_match');
+    // The match record is offered in the debrief.
+    expect(debrief).toContain('orewar match_record');
     expect(box.said[3]).toMatch(/^Practice match 1 against mirror/);
     expect(box.said[3]).toContain('left this session');
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
     expect(spend.usage.calls).toBe(box.prompts.length);
     expect(spend.usage.input).toBe(1000 * box.prompts.length);
+    expect(spend.ms).toBeGreaterThanOrEqual(0); // wall-clock time of its turns, recorded beside the cost
     const replay = parseReplay(s.runner.replay()!);
     const red = replay.wakes.filter((w) => w.faction === 0);
     expect(red[0].commands.some((c) => c.t === 'build')).toBe(true);
@@ -136,6 +140,52 @@ describe('dev-box factions', () => {
     expect((await verifyReplay(replay)).ok).toBe(true); // a setup line changes nothing in the match
   });
 
+  it('give a returning player behind on release notes an update turn with the notes it missed, then play what it left', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const made = { commit: 'c'.repeat(40), setup: { ...setup, notes: 'adapted in the update turn' } };
+    const box = await fakeBox(`${runner}/door`, made);
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION - 1, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(s.runner.phase).toBe('done');
+    // The update turn came first: only the release it missed, no rulebook.
+    expect(box.prompts[0]).toContain('this is your update turn');
+    expect(box.prompts[0]).toContain(`## Version ${AGENT_VERSION} (`);
+    expect(box.prompts[0]).not.toContain(`## Version ${AGENT_VERSION - 1} (`);
+    expect(box.prompts[0]).not.toContain('# Tests');
+    // Then the match, with the whole rulebook (they changed), saying the update turn is over and what it plays.
+    expect(box.prompts[1]).toContain('(These rules are also at `orewar rules`.)');
+    expect(box.prompts[1]).toContain(`Your update turn is over. The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
+    const replay = parseReplay(s.runner.replay()!);
+    expect(replay.header.factions[0].repo).toEqual({ branch: 'match/m1', commit: made.commit });
+    expect(replay.setups).toHaveLength(1);
+    expect(replay.setups![0]).toMatchObject({ faction: 0, update: AGENT_VERSION, commit: made.commit });
+    expect(replay.wakes.find((w) => w.faction === 0)!.notes).toBe('adapted in the update turn');
+  });
+
+  it('give a returning player that is up to date no update turn', async () => {
+    const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
+    closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
+    const runner = `http://127.0.0.1:${s.port}`;
+    const setup = (await Library.withExamples()).toFile('anthropic/claude-haiku-5.5');
+    const box = await fakeBox(`${runner}/door`, { commit: 'c'.repeat(40), setup });
+    const res = await fetch(`${runner}/match`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({
+      map: 'faultline', seed: 2, rules: { tickCap: 100 },
+      factions: [{ name: 'red', adapter: 'devbox', model: 'anthropic/claude-haiku-5.5', box: { url: box.url, token: TOKEN, setup, branch: 'match/m1', commit: 'a'.repeat(40), seenVersion: AGENT_VERSION, head: `${box.url}/head` } }, { name: 'blue', adapter: 'scripted' }],
+    }) });
+    expect(res.status, await res.clone().text()).toBe(202);
+    await s.runner.done;
+    expect(box.prompts[0]).not.toContain('update turn');
+    expect(box.prompts[0]).toContain('(These rules are also at `orewar rules`.)');
+    expect(parseReplay(s.runner.replay()!).setups ?? []).toEqual([]);
+  });
+
   it('play the setup they were sent when the one a setup turn made cannot be read', async () => {
     const s = await serve(0, { keepAliveSeconds: 1 }, '127.0.0.1');
     closers.push(() => { s.server.closeAllConnections(); s.server.close(); });
@@ -164,5 +214,12 @@ describe('dev-box factions', () => {
       [{ url: 'http://x', token: TOKEN, setup: {} }, /setup/], [{ url: 'http://x', token: TOKEN, setup, directory: 'rel' }, /directory/], [{ url: 'http://x', token: TOKEN, setup, extra: 1 }, /extra/], [{ url: 'http://x', token: TOKEN, setup, branch: 'a b' }, /branch/], [{ url: 'http://x', token: TOKEN, setup, meter: 'nope' }, /meter/]] as const)
       expect(() => validateMatchRequest(req({ box }), o)).toThrow(msg);
     expect(() => validateMatchRequest({ map: 'faultline', factions: [{ name: 'a', adapter: 'scripted', box: {} }, { name: 'b', adapter: 'scripted' }] }, o)).toThrow(/only a dev-box faction/);
+  });
+
+  it('may be named by their players\' labels, dots and all, but nothing like a path or markup', () => {
+    const o = { mapsDir: `${__dirname}/../maps`, models: false };
+    const named = (name: string) => validateMatchRequest({ map: 'faultline', factions: [{ name, adapter: 'scripted' }, { name: 'b', adapter: 'scripted' }] }, o);
+    for (const name of ['GLM 5.3', 'DeepSeek V4.1 Flash', 'MiniMax M3.1 Flash', 'x'.repeat(40)]) expect(named(name).factions[0].name).toBe(name);
+    for (const name of ['.hidden', '../up', 'a/b', '<b>', 'x'.repeat(41), '']) expect(() => named(name)).toThrow(/name/);
   });
 });

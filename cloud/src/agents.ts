@@ -51,9 +51,13 @@ export function commitsSince(log: readonly CommitMeta[], start: string): RepoCom
   return out.reverse();
 }
 
+/** The sides as agentsOf reads them: a replay's header, or a live match's factions (the room has each side's
+ *  branch and start commit before the replay is saved). */
+export interface RepoSides { factions: readonly { model?: string | null; repo?: { branch: string; commit: string } }[] }
+
 /** Each side that played from its repository, with its commits since the start of the match. A repository that
  *  cannot be read gives no commits rather than failing the rest. */
-export async function agentsOf(ns: ArtifactsNamespace | undefined, header: HeaderLine): Promise<AgentsPage> {
+export async function agentsOf(ns: ArtifactsNamespace | undefined, header: RepoSides): Promise<AgentsPage> {
   const agents: AgentRepo[] = [];
   for (const [faction, f] of header.factions.entries()) {
     if (!f.repo || !f.model) continue;

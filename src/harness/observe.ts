@@ -4,7 +4,7 @@ import { PNG } from 'pngjs';
 import { HARNESS } from '../config';
 import { COLOURS, FACTION_COLOURS, FACTION_COLOUR_NAMES } from '../palette';
 import type { Match } from '../sim/sim';
-import type { EnemyRow, OwnRow, Remembered } from '../sim/types';
+import type { Combat, EnemyRow, FactoryTicks, Hurt, OwnRow, RadioHealth, Remembered } from '../sim/types';
 import { KIND, visibleFrom, type Seen } from '../sim/vision';
 import { planText, type WakePlan } from './wakes';
 import type { Library } from './library';
@@ -13,7 +13,8 @@ export type { EnemyRow, OwnRow };
 export interface ObsData {
   ore: number; crystal: number; hp: number; queue: number;
   own: OwnRow[];
-  enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number }[];
+  /** charge: how full a bot's battery is, in percent (what decides whether it can be flashed); absent for bases. */
+  enemies: { id: number; faction: number; kind: 'bot' | 'base'; x: number; y: number; hp: number; charge?: number }[];
   /** Other factions' units not in sight now, where and when they were last seen. */
   lastSeen?: EnemyRow[];
   base?: { id: number; x: number; y: number };
@@ -22,11 +23,26 @@ export interface ObsData {
   others?: string[];
 }
 /** One part of a report, by what it is about. The text of a report is its parts, in order, with a blank line between. */
-export interface ReportPart { key: 'head' | 'alarm' | 'budget' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
+export interface ReportPart { key: 'head' | 'failed' | 'alarm' | 'budget' | 'factions' | 'base' | 'queue' | 'linked' | 'lost' | 'foes' | 'lastseen' | 'wrecks' | 'deposits' | 'map' | 'events' | 'hurt' | 'factory' | 'combat' | 'radio' | 'logs' | 'captures' | 'dms' | 'notes' | 'warnings'; text: string }
 export interface Observation {
   tick: number; text: string; png?: Uint8Array; data: ObsData; parts?: ReportPart[];
   /** Tokens the agent may still spend in this match, when it has a budget. */
   tokensLeft?: number;
+}
+
+/** A side's running counts kept by the match (Match.combat, hurt, factory, radioHealth), copied. */
+export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; radio: RadioHealth }
+export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0 } });
+const countsOf = (m: Match, fi: number): Counts => ({
+  combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
+  hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
+  factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
+});
+/** What was added to `now` since `then`, field by field. */
+function minus<T extends object>(now: T, then: T | undefined): T {
+  const out = { ...now } as Record<string, unknown>;
+  if (then) for (const [k, v] of Object.entries(then)) if (typeof v === 'number' && k !== 'perHit' && k !== 'partsDesign' && k !== 'faction') out[k] = (out[k] as number) - v;
+  return out as T;
 }
 
 /** One faction's memory of the match, kept by the harness between wake-ups. */
@@ -34,6 +50,8 @@ export class FactionView {
   readonly deposits = new Map<number, Remembered>();
   /** Own bots believed alive: where and when each was last in contact. */
   readonly own = new Map<number, OwnRow>();
+  /** The design of every own bot the side has known, kept after it is lost, so the report can name what was lost. */
+  readonly designOf = new Map<number, string>();
   /** Other factions' units, where and when last seen (those in sight now included). */
   readonly enemies = new Map<number, EnemyRow>();
   inbox: { from: number; text: string; tick: number }[] = [];
@@ -43,13 +61,19 @@ export class FactionView {
   /** Take back the last report: its messages and events will be reported again. For a wake-up that was lost. */
   undeliver: () => void = () => {};
   private eventsRead = 0;
-  /** Armed linked bots out now, by program design: since when one has been out, the last landed shot seen, and the
-   *  farthest any of them has stood from the base since then. For the report's warnings. */
-  readonly armed = new Map<string, { since: number; landed: number; far: number; count: number }>();
+  /** Armed linked bots out now, by program (one version of a design: a design saved again is another program), since
+   *  when one has been out, the last landed shot seen, and the farthest any of them has stood from the base since then.
+   *  For the report's warnings. */
+  readonly armed = new Map<number, { since: number; landed: number; far: number; count: number }>();
   /** Own linked bots carrying cargo: where they stand and since when they have stood there loaded. */
   readonly still = new Map<number, { x: number; y: number; since: number }>();
-  /** Since when the base has held at least HARNESS.stockpile.ore ore, running; -1 while it holds less. */
-  richSince = -1;
+  /** Every own linked bot: where it stands and since when it has stood there. */
+  readonly here = new Map<number, { x: number; y: number; since: number }>();
+  /** Ticks of wake-ups that failed (the agent's model did not answer) since the last report that was delivered. */
+  failed: number[] = [];
+  /** The match's running counts for this side (shots, hits taken, factory, radio) as the last report read them: each
+   *  report tells what has been added since. */
+  read: Counts = emptyCounts();
   constructor(readonly faction: number) {}
 
   /** Everything in sight of the base or a linked unit right now. */
@@ -60,7 +84,7 @@ export class FactionView {
   track(m: Match): void {
     const mem = m.recall(this.faction);
     this.own.clear(); this.deposits.clear(); this.enemies.clear();
-    for (const [id, row] of mem.own) this.own.set(id, { ...row });
+    for (const [id, row] of mem.own) { this.own.set(id, { ...row }); this.designOf.set(id, row.design); }
     for (const [id, row] of mem.enemies) this.enemies.set(id, { ...row });
     for (const [key, d] of mem.deposits) this.deposits.set(key, { ...d });
     this.eventsRead = mem.eventsRead;
@@ -70,25 +94,26 @@ export class FactionView {
   /** Keep the counters behind the report's warnings. Only linked bots count: nothing else is known to the side. */
   private watch(m: Match): void {
     const t = m.state.tick, base = m.unit(m.state.factions[this.faction].baseId);
-    if ((base?.ore ?? 0) < HARNESS.stockpile.ore) this.richSince = -1;
-    else if (this.richSince < 0) this.richSince = t;
-    const landed = m.landedAt[this.faction], out = new Map<string, { far: number; count: number }>();
+    const landed = m.landedAt[this.faction], out = new Map<number, { far: number; count: number }>();
     for (const row of this.own.values()) {
       const u = row.linked ? m.unit(row.id) : undefined;
-      if (!u) { this.still.delete(row.id); continue; }
+      if (!u) { this.still.delete(row.id); this.here.delete(row.id); continue; }
+      const at = this.here.get(u.id);
+      if (!at || at.x !== u.x || at.y !== u.y) this.here.set(u.id, { x: u.x, y: u.y, since: t });
       const was = this.still.get(u.id);
       if (u.ore + u.cargoCrystal <= 0) this.still.delete(u.id);
       else if (!was || was.x !== u.x || was.y !== u.y) this.still.set(u.id, { x: u.x, y: u.y, since: t });
       if (!base || m.statsOf(u).weaponRange === 0) continue;
-      const name = m.designs[u.programDesign]?.name ?? '?', d = Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y));
-      const o = out.get(name);
-      out.set(name, { far: Math.max(o?.far ?? 0, d), count: (o?.count ?? 0) + 1 });
+      const d = Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y));
+      const o = out.get(u.programDesign);
+      out.set(u.programDesign, { far: Math.max(o?.far ?? 0, d), count: (o?.count ?? 0) + 1 });
     }
     for (const id of this.still.keys()) if (!this.own.get(id)?.linked) this.still.delete(id);
-    for (const name of this.armed.keys()) if (!out.has(name)) this.armed.delete(name);
-    for (const [name, { far, count }] of out) {
-      const a = this.armed.get(name), last = landed?.get(name) ?? -1;
-      if (!a) this.armed.set(name, { since: t, landed: last, far, count });
+    for (const id of this.here.keys()) if (!this.own.get(id)?.linked) this.here.delete(id);
+    for (const id of this.armed.keys()) if (!out.has(id)) this.armed.delete(id);
+    for (const [id, { far, count }] of out) {
+      const a = this.armed.get(id), last = landed?.get(id) ?? -1;
+      if (!a) this.armed.set(id, { since: t, landed: last, far, count });
       else if (a.landed !== last) Object.assign(a, { landed: last, far, count });
       else Object.assign(a, { far: Math.max(a.far, far), count });
     }
@@ -97,13 +122,13 @@ export class FactionView {
   /** What the report warns of: armed designs that have gone `HARNESS.idleTicks` without landing a shot, and loaded
    *  bots that have stood still as long. Match review M2: six guards on a short leash never fired while fifteen
    *  miners died ten cells out, and a relay parked in a doorway trapped a loaded miner. */
-  warnings(m: Match): string[] {
+  warnings(m: Match, program: (id: number) => string = (id) => m.designs[id]?.name ?? '?'): string[] {
     const s = m.state, t = s.tick, f = s.factions[this.faction], base = m.unit(f.baseId), n = HARNESS.idleTicks;
     const out: string[] = [];
-    for (const [name, a] of [...this.armed].sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+    for (const [id, a] of [...this.armed].sort((x, y) => x[0] - y[0])) {
       const from = Math.max(a.since, a.landed);
       if (t - from < n) continue;
-      let line = `${a.count} armed bot${a.count === 1 ? '' : 's'} running ${name} ${a.count === 1 ? 'has' : 'have'} landed no shot in ${t - from} ticks; ${a.count === 1 ? 'it has' : 'they have'} stayed within ${a.far} cells of your base.`;
+      let line = `${a.count} armed bot${a.count === 1 ? '' : 's'} running ${program(id)} ${a.count === 1 ? 'has' : 'have'} landed no shot in ${t - from} ticks; ${a.count === 1 ? 'it has' : 'they have'} stayed within ${a.far} cells of your base.`;
       if (base) {
         const d = f.events.filter((e) => e.type === 'lost' && e.tick >= from).map((e) => Math.max(Math.abs(e.x! - base.x), Math.abs(e.y! - base.y))).sort((x, y) => x - y);
         if (d.length) line += ` In that time ${d.length} of your bots ${d.length === 1 ? 'was' : 'were'} lost, ${d[0] === d[d.length - 1] ? `${d[0]}` : `${d[0]} to ${d[d.length - 1]}`} cells from your base${d.length > 2 ? ` (median ${d[d.length >> 1]})` : ''}.`;
@@ -116,9 +141,6 @@ export class FactionView {
       out.push(`unit ${id} (${this.own.get(id)?.design}) has stood still at (${w.x},${w.y}) for ${t - w.since} ticks carrying ${u.ore} ore and ${u.cargoCrystal} crystal.`);
     }
     if (stuck.length > HARNESS.stuckInReport) out.push(`and ${stuck.length - HARNESS.stuckInReport} more loaded bots standing still as long.`);
-    if (this.richSince >= 0 && t - this.richSince >= HARNESS.stockpile.ticks) {
-      out.push(`your base has held ${HARNESS.stockpile.ore} ore or more for ${t - this.richSince} ticks (${base?.ore ?? 0} now${f.queue.length ? `, ${f.queue.length} in the factory queue` : ', the factory queue is empty'}). Ore in store does nothing and counts for nothing at the end: build with it, or change your base program so it does.`);
-    }
     return out;
   }
 
@@ -140,6 +162,12 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   wake?: { plan: WakePlan; woken: string[] };
   /** The match's token budget: how much the agent has spent of it so far. */
   budget?: { used: number; total: number };
+  /** How the report names the program of a unit, by design id (in a match: its version, and whether a newer one is
+   *  saved). Left out, the design's name. */
+  program?: (designId: number) => string;
+  /** What the agent knows of how another faction's bot was built, by the design it was built as: only what it has
+   *  learned from a wreck it studied with read_capture. Left out, nothing. */
+  studied?: (partsDesign: number) => string | undefined;
 }): Observation {
   const s = m.state, fi = view.faction, f = s.factions[fi];
   const base = m.unit(f.baseId);
@@ -152,43 +180,49 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   data.others = s.factions.filter((o, i) => i !== fi && o.alive && o.baseId).map((o) => o.name);
 
   const plan = opts.wake?.plan ?? { every: m.rules.wakeInterval, on: [] };
+  const program = opts.program ?? ((id: number) => m.designs[id]?.name ?? '?');
   put('head', `=== Wake-up at tick ${s.tick} of at most ${m.rules.tickCap}. ${opts.oneShot ? 'This is your only wake-up: the match runs to its end without you' : `Next wake-up ${planText(plan)}`}. ===`);
+  if (view.failed.length) put('failed', `YOUR LAST ${view.failed.length > 1 ? `${view.failed.length} WAKE-UPS` : 'WAKE-UP'} FAILED (at tick${view.failed.length > 1 ? 's' : ''} ${view.failed.join(', ')}): your model did not answer, so nothing was done then. This report covers everything since tick ${view.lastWake}.`);
   // Woken early: what woke it comes first, so that it is read first.
   if (opts.wake?.woken.length) put('alarm', `WOKEN EARLY: ${opts.wake.woken.join('; ')}`);
   if (opts.budget) put('budget', `Token budget: ${tokens(Math.max(0, opts.budget.total - opts.budget.used))} of ${tokens(opts.budget.total)} left for this match (prompt tokens not read from the cache, and output tokens). When it is spent you are woken no more, and your side plays on by its programs.`);
   put('factions', `Factions still in the match: ${s.factions.map((o, i) => (o.alive && o.baseId ? name(i) : null)).filter(Boolean).join(', ')}`);
   if (base) {
     data.base = { id: base.id, x: base.x, y: base.y };
-    put('base', `Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${m.designs[base.programDesign]?.name ?? 'none'}`);
+    put('base', `Your base: unit ${base.id} at (${base.x},${base.y}), ${base.hp} hp, ${base.ore} ore, ${base.crystal} crystal, program: ${base.programDesign >= 0 ? program(base.programDesign) : 'none'}`);
     put('queue', f.queue.length
       ? 'Factory queue:\n' + table([['#', 'design', 'progress'], ...f.queue.map((q, i) => [i, m.designs[q.designId].name, q.started ? `${Math.min(q.progress, q.cost)}/${q.cost}` : `waiting for ${q.cost} ore${q.crystal ? ` and ${q.crystal} crystal` : ''}`])])
       : 'Factory queue: empty');
   }
 
-  const linked: (string | number)[][] = [['id', 'design', 'x', 'y', 'hp', 'charge Wt', 'ore', 'cargo crystal', 'at base']];
+  const linked: (string | number)[][] = [['id', 'design', 'program', 'x', 'y', 'here since', 'hp', 'charge Wt', 'ore', 'cargo crystal', 'at base']];
   const lostContact: (string | number)[][] = [['id', 'design', 'last x', 'last y', 'last contact']];
   for (const row of [...view.own.values()].sort((a, b) => a.id - b.id)) {
     const u = row.linked ? m.unit(row.id) : undefined;
     data.own.push({ ...row });
-    if (u && base) linked.push([u.id, row.design, u.x, u.y, u.hp, m.chargeOf(u), u.ore, u.cargoCrystal, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
+    if (u && base) {
+      const at = view.here.get(u.id), still = at && at.x === u.x && at.y === u.y && s.tick - at.since >= HARNESS.stillInReport ? `tick ${at.since}` : '';
+      linked.push([u.id, row.design, program(u.programDesign), u.x, u.y, still, u.hp, m.chargeOf(u), u.ore, u.cargoCrystal, Math.max(Math.abs(u.x - base.x), Math.abs(u.y - base.y)) <= 1 ? 'yes' : '']);
+    }
     else lostContact.push([row.id, row.design, row.x, row.y, row.tick === s.tick ? 'in sight now' : `tick ${row.tick}`]);
   }
-  put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}):\n${table(linked)}` : 'Your linked units: none');
+  put('linked', linked.length > 1 ? `Your linked units (${linked.length - 1}). design: what it was built as; program: what it runs now; here since: the tick since which it has not moved, when that is ${HARNESS.stillInReport} ticks or more:\n${table(linked)}` : 'Your linked units: none');
   if (lostContact.length > 1) put('lost', `Out of contact (${lostContact.length - 1}). Position and time are from the last radio contact or sighting; what has happened since is unknown:\n${table(lostContact)}`);
 
-  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp']];
+  const foes: (string | number)[][] = [['id', 'faction', 'kind', 'x', 'y', 'hp', 'charge %']];
   const wrecks: (string | number)[][] = [['id', 'built by', 'x', 'y', 'ore if delivered', 'crystal']];
   for (const v of seen.sort((a, b) => a.id - b.id)) {
     if ((v.kind === KIND.BOT || v.kind === KIND.BASE) && v.faction !== fi) {
       const kind = v.kind === KIND.BASE ? 'base' : 'bot';
-      foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp]);
-      data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp });
+      const bot = v.kind === KIND.BOT ? m.unit(v.id) : undefined, charge = bot ? m.chargePct(bot) : undefined;
+      foes.push([v.id, name(v.faction), kind, v.x, v.y, v.hp, charge ?? '']);
+      data.enemies.push({ id: v.id, faction: v.faction, kind, x: v.x, y: v.y, hp: v.hp, ...(charge === undefined ? {} : { charge }) });
     } else if (v.kind === KIND.WRECK) {
       const w = s.wrecks.find((x) => x.id === v.id);
       wrecks.push([v.id, name(v.faction), v.x, v.y, w ? m.wreckValue(w) : '?', w?.cargoCrystal ?? '?']);
     }
   }
-  put('foes', foes.length > 1 ? `Other factions' units in sight now:\n${table(foes)}` : 'Other factions\' units in sight now: none');
+  put('foes', foes.length > 1 ? `Other factions' units in sight now (charge %: how full a bot's battery is${m.rules.flashMaxCharge < 100 ? `; at ${m.rules.flashMaxCharge} or less it can be flashed` : ''}):\n${table(foes)}` : 'Other factions\' units in sight now: none');
   // Out of sight now: bases first, then the most recently seen.
   const gone = lastSeen(view, s.tick);
   if (gone.length) {
@@ -226,7 +260,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     }
     else if (e.type === 'built') events.push(`tick ${e.tick}: built unit ${e.id} (${m.designs[e.designId!]?.name})`);
     else if (e.type === 'scrapped') events.push(`tick ${e.tick}: unit ${e.id} scrapped at your base for ${e.amount} ore`);
-    else if (e.type === 'lost') events.push(`tick ${e.tick}: unit ${e.id} lost at (${e.x},${e.y})`);
+    else if (e.type === 'lost') events.push(`tick ${e.tick}: ${lostLine(m, view, e, opts.studied)}`);
     else if (e.type === 'seized') events.push(`tick ${e.tick}: your unit ${e.by} took over unit ${e.id} of ${name(e.fromFaction!)} at (${e.x},${e.y}). It is yours now and runs your unit's program.`);
     else if (e.type === 'captured') events.push(`tick ${e.tick}: wreck ${e.id} delivered to your base (built by ${name(e.fromFaction!)})${e.ore === undefined ? '' : `, bringing ${e.ore} ore${e.crystal ? ` and ${e.crystal} crystal` : ''}`}. Study it with read_capture.`);
     else if (e.type === 'base_hit') hits += e.amount ?? 0;
@@ -234,11 +268,27 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   if (unlisted) events.push(`and ${unlisted} more units of other factions first sighted`);
   if (hits) events.push(`your base took ${hits} damage`);
   put('events', events.length ? `Since the last wake-up:\n${events.join('\n')}` : 'Since the last wake-up: nothing to report');
-  const warn = view.warnings(m);
+  // What hit the side: the shots by other factions' units that landed on its base or its linked bots.
+  const counts = countsOf(m, fi), was = view.read;
+  const hurt = [...counts.hurt].map(([id, h]): [number, Hurt] => [id, minus(h, was.hurt.get(id))]).filter(([, h]) => h.hits > 0)
+    .sort((x, y) => y[1].damage - x[1].damage || x[0] - y[0]);
+  if (hurt.length) {
+    const rows = hurt.slice(0, HARNESS.hurtInReport).map(([id, h]) => [id, name(h.faction), h.hits, h.damage, h.perHit, h.kills, opts.studied?.(h.partsDesign) ?? '']);
+    put('hurt', `Shots that hit your base or your linked bots since the last wake-up, by the unit that fired (per hit: its last hit; destroyed: your bots that died on a tick it hit them; built as: only for a design you have studied in a wreck)${hurt.length > rows.length ? `; the ${rows.length} that did most damage of ${hurt.length}` : ''}:\n${table([['shooter', 'faction', 'hits', 'damage', 'per hit', 'destroyed', 'built as'], ...rows])}`);
+  }
+  const ft = minus(counts.factory, was.factory);
+  if (base && m.factory[fi]) {
+    const built = new Map<string, number>();
+    for (const e of f.events) if (e.tick >= view.lastWake && e.type === 'built') { const n = m.designs[e.designId!]?.name ?? '?'; built.set(n, (built.get(n) ?? 0) + 1); }
+    const all = ft.building + ft.empty + ft.ore + ft.crystal + ft.blocked;
+    const why = [[ft.empty, 'queue empty'], [ft.ore, 'waiting for ore'], [ft.crystal, 'waiting for crystal'], [ft.blocked, 'bot finished but no free cell beside the base to put it']].filter(([n]) => n).map(([n, w]) => `${w} ${n}`);
+    put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.`);
+  }
+  const warn = view.warnings(m, program);
   if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
   // Test match 3: defenders fired from beyond their guns' reach all match and nobody was told (play drops such shots).
-  const fights = [...(m.combat[fi] ?? new Map())].sort((x, y) => (x[0] < y[0] ? -1 : 1));
-  m.combat[fi] = new Map();
+  const fights = [...counts.combat].map(([d, c]): [string, Combat] => [d, minus(c, was.combat.get(d))]).filter(([, c]) => c.ordered > 0)
+    .sort((x, y) => (x[0] < y[0] ? -1 : 1));
   if (fights.length) {
     const why = (c: { range: number; sight: number; charge: number; gone: number }) => [[c.range, 'out of range'], [c.sight, 'no clear line'], [c.charge, 'too little charge'], [c.gone, 'target gone']].filter(([n]) => n).map(([n, w]) => `${n} ${w}`).join(', ') || '';
     put('combat', `Shots at units by your linked bots since the last wake-up (a shot that does not land does no damage and costs no energy):\n${table([['design', 'ordered', 'landed', 'damage', 'did not land'], ...fights.map(([d, c]) => [d, c.ordered, c.landed, c.damage, why(c)])])}`);
@@ -247,8 +297,10 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   const heard = f.heard.filter((h) => h.tick >= view.lastWake);
   const perCh = new Map<number, number>();
   for (const h of heard) perCh.set(h.ch, (perCh.get(h.ch) ?? 0) + 1);
+  const rh = minus(counts.radio, was.radio);
   put('radio', `Radio: ${heard.length} word(s) heard by your base since the last wake-up` +
-    (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.'));
+    (heard.length ? ` (${[...perCh].sort((a, b) => a[0] - b[0]).map(([ch, n]) => `channel ${ch}: ${n}`).join(', ')}). See radio_log.` : '.') +
+    (rh?.garbled ? ` Of ${rh.heard} words your base and linked bots heard, ${rh.garbled} were garbled: two or more words sent on one channel in one tick, heard XORed together (bearing -1)${rh.ownTx ? `; ${rh.ownTx} of them on a channel and in a tick your own side was sending` : ''}.` : ''));
   // What its programs logged where its side could hear: the base always, a bot while in radio contact.
   const logs = f.logs.filter((l) => l.tick >= view.lastWake);
   if (logs.length) {
@@ -268,8 +320,25 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   view.knownAtWake = box?.cells ?? 0;
   view.inbox = [];
   view.lastWake = s.tick;
-  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.undeliver = () => {}; };
+  view.read = counts;
+  view.undeliver = () => { view.inbox = [...shown, ...view.inbox]; view.lastWake = since; view.knownAtWake = knownBefore; view.read = was; view.undeliver = () => {}; };
   return obs;
+}
+
+/** A lost bot, for the report: its design, and what destroyed it when shots did (only shots that hit it on its last
+ *  tick count; a bot taken over by flashing is not shot). */
+function lostLine(m: Match, view: FactionView, e: { id?: number; x?: number; y?: number }, studied?: (partsDesign: number) => string | undefined): string {
+  const design = view.designOf.get(e.id!) ?? '?';
+  const by = m.lostTo.get(e.id!);
+  const name = (i: number) => `${m.state.factions[i]?.name ?? '?'} (faction ${i})`;
+  if (!by?.length) return `unit ${e.id} (${design}) lost at (${e.x},${e.y})`;
+  const shooters = new Map<number, { faction: number; hits: number; damage: number; perHit: number }>();
+  for (const b of by) { const x = shooters.get(b.id) ?? { faction: b.faction, hits: 0, damage: 0, perHit: 0 }; x.hits++; x.damage += b.damage; x.perHit = b.damage; shooters.set(b.id, x); }
+  const said = [...shooters].map(([id, x]) => {
+    const u = m.unit(id), w = m.state.wrecks.find((r) => r.id === id), built = studied?.((u ?? w)?.partsDesign ?? -1);
+    return `unit ${id} of ${name(x.faction)}, ${x.perHit} per hit${built ? `, built as ${built}` : ''}`;
+  });
+  return `unit ${e.id} (${design}) destroyed at (${e.x},${e.y}) by ${said.join('; ')}`;
 }
 
 export const MAP_KEY = "'.' open, '#' mountain, '~' water, '^' forest (as last seen), '?' not yet seen; 'E' an enemy base and 'e' an enemy bot, in sight or where last seen";

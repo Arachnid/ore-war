@@ -24,7 +24,8 @@ jobs:
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    # Up to 5.5 hours of it may be spent waiting for model matches to finish (below).
+    timeout-minutes: 380
     # The token is an environment secret: only jobs that name this environment, on the branches it allows, see it.
     environment:
       name: production
@@ -50,6 +51,13 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci
+      # A deploy rolls the Container images out and stops every dev box: a model match running now would lose its
+      # boxes and likely be void. Wait (up to 5.5 h) until none is running; a deploy by hand does not wait.
+      - name: Wait for running model matches
+        if: github.event_name != 'workflow_dispatch'
+        # (A commit from before the script existed has nothing to wait with: this workflow runs from master's newest
+        # copy but checks out the commit whose CI finished.)
+        run: if [ -f scripts/wait-for-matches.ts ]; then npx tsx scripts/wait-for-matches.ts "$ORE_WAR_SITE" 330; fi
       - run: npm run build:viewer
       # Before the Worker that reads them. Each migration is applied once; this does nothing when none is new.
       - name: D1 migrations

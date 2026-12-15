@@ -355,7 +355,7 @@ describe('observation', () => {
     const seen = m.spawn(1, foe, 9, 3), hidden = m.spawn(1, foe, 20, 6);
     step(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`^${scout.id} +\\S+ +7 +2 `, 'm'));
+    expect(o.text).toMatch(new RegExp(`^${scout.id} +\\S+ +\\S+ +7 +2 `, 'm'));
     expect(o.data.own).toEqual([expect.objectContaining({ id: scout.id, linked: true, x: 7, y: 2 })]);
     expect(o.data.enemies.map((e) => e.id)).toEqual([seen.id]);
     expect(o.text).not.toMatch(new RegExp(`^${hidden.id} `, 'm'));
@@ -412,7 +412,7 @@ describe('observation', () => {
     step(1);
     const o = see();
     expect(o.data.own).toEqual([]);
-    expect(o.text).toMatch(new RegExp(`unit ${u.id} lost at \\(4,2\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${u.id} \\(\\S+\\) lost at \\(4,2\\)`));
   });
 
   it('a bot flashed in the field by its own side is still listed under the program its base gave it; reading it at the base tells the truth', async () => {
@@ -422,7 +422,7 @@ describe('observation', () => {
     const PATCH = `let marker: i32 = 0; export function tick(): void { marker += 7; if (marker > ${7 * RULES.flashTicks}) return; const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT) { flash(seenId(i)); return; } }`;
     const hauler = await addDesign(m, 0, IDLE, ANT);
     const patch = m.registerDesign({ ...m.designs[await addDesign(m, 0, PATCH, ANT)], name: 'patched' });
-    const mine = m.spawn(0, hauler, 3, 3);                 // docked at our base, and in contact
+    const mine = m.spawn(0, hauler, 3, 3, 0);              // docked, battery flat (so it can be flashed), at our base, and in contact
     const carrier = m.spawn(0, patch, 4, 4);               // one of ours beside it, carrying the new program
     step(RULES.flashTicks + RULES.reflashTicks + 2);
     expect(m.unit(mine.id)!.programDesign).toBe(patch);
@@ -439,15 +439,18 @@ describe('observation', () => {
     const { m, lib, step, see } = await scene();
     const tools = new ToolExecutor(lib, { match: m, faction: 0 });
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
-    const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3);
+    const mine = m.spawn(0, await addDesign(m, 0, IDLE, ANT), 3, 3, 0); // battery flat, so it can be flashed
     const thief = m.spawn(1, await addDesign(m, 1, VIRUS, { antenna: 0 }), 4, 4); // no antenna: out of contact
     step(RULES.flashTicks + 1);
     expect(m.unit(mine.id)!.faction).toBe(1);
     const o = see();
-    expect(o.text).toMatch(new RegExp(`unit ${mine.id} lost at \\(3,3\\)`));
+    expect(o.text).toMatch(new RegExp(`unit ${mine.id} \\(\\S+\\) lost at \\(3,3\\)`));
     expect(o.data.own.find((u) => u.id === mine.id)).toBeUndefined();
     // It is in plain view of the base, in its new colours, under the id it always had.
     expect(o.data.enemies.find((u) => u.id === mine.id)).toMatchObject({ faction: 1, x: 3, y: 3 });
+    // Its battery is shown as a percentage, as seenCharge gives it to programs.
+    expect(o.data.enemies.find((u) => u.id === mine.id)!.charge).toBe(m.chargePct(m.unit(mine.id)!));
+    expect(o.text).toMatch(/in sight now \(charge %/);
     expect((await tools.call('read_memory', { unit: mine.id })).text).toMatch(/not a unit of yours/);
     // Its new owner was not told of the taking (the thief has no antenna), but the prize has an antenna: from the next
     // tick it is linked to its new base, wherever it is, and in that faction's report.
@@ -461,7 +464,7 @@ describe('observation', () => {
     const { m, lib, view, step } = await scene();
     const VIRUS = `export function tick(): void { const n = scan(); for (let i = 0; i < n; i++) if (seenKind(i) == BOT && seenFaction(i) != faction()) { flash(seenId(i)); return; } }`;
     const ours = m.spawn(0, m.registerDesign({ ...m.designs[await addDesign(m, 0, VIRUS, ANT)], name: 'boarder' }), 3, 3);
-    const prize = m.spawn(1, m.registerDesign({ ...m.designs[await addDesign(m, 1, IDLE, { antenna: 0 })], name: 'theirminer' }), 4, 4);
+    const prize = m.spawn(1, m.registerDesign({ ...m.designs[await addDesign(m, 1, IDLE, { antenna: 0 })], name: 'theirminer' }), 4, 4, 0);
     step(RULES.flashTicks + 1);
     const o = observe(m, view, lib, { image: false });
     expect(o.text).toMatch(new RegExp(`unit ${ours.id} took over unit ${prize.id} of f1 \\(faction 1\\) at \\(4,4\\)`));
