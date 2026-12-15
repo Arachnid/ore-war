@@ -2,6 +2,7 @@
 // settings, and the example bot from rules.json (the build writes it from the examples every player starts with).
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { HARNESS, RULES } from '../../../src/config';
 import { paint } from './highlight';
 import { partTiles } from './parts';

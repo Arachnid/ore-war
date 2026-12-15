@@ -1,6 +1,7 @@
 // The front page: the standings, what is on air, and the latest results.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { ROUTES, listMatches, upcomingFixtures, publicPlayers, listRatings, modelName, type MatchInfo, type ModelRating, type Player } from './api';
 import { $, commentaryBadge, h, richnessBadge } from './dom';
 import { autoplayOf, commentaryComing, hasCommentary, lengthLabel, mapLabel, matchDate, matchOfTheDay, resultDetail, resultWords, standingPlaces, whenNext } from './format';

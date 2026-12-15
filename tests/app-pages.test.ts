@@ -34,7 +34,7 @@ beforeAll(async () => {
 
 beforeEach(async () => {
   await context?.close();
-  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null;
+  api.matches = cannedMatches(); api.running = cannedRunning(); api.pageSize = 3; api.listError = null; api.createError = null; api.ratings = cannedRatings(); api.ratingsError = null; api.unranked = cannedUnranked(); api.publicPlayers = cannedPublicPlayers(); api.playersError = null; api.replay = null; api.fleets = {}; api.agents = null; api.code = {}; api.diffs = {}; api.fixtures = []; api.fixturePosts.length = 0; api.commentaryPosts.length = 0; api.players = cannedPlayers(); api.suggestions = cannedSuggestions(); api.gatewayCap = null; api.endpoints = []; api.endpointPatches.length = 0; api.adminRefusal = null; api.admin = false; api.videoPosts.length = 0;
   api.posts.length = 0; api.paths.length = 0; api.signedOut = false; api.requests.length = 0; consoleText.length = 0;
   context = await browser.newContext({ viewport: { width: 1280, height: 800 } });
   page = await context.newPage();
@@ -956,38 +956,46 @@ describe('the admin fixtures desk', () => {
     expect(errors).toEqual([]);
   });
 
-  it('lists finished matches to commentate, by the model picked, and still takes an id', async () => {
-    api.matches[2].commentary = { state: 'done', model: 'anthropic/claude-opus-5.5', usd: 1, error: null, notesUrl: null, shotsUrl: null };
-    await open();
-    await expect.poll(() => page.locator('#finished li').count()).toBe(3);
-    const rows = (await page.locator('#finished li').allInnerTexts()).map((t) => t.replace(/\s+/g, ' '));
-    expect(rows[0]).toMatch(/claude-opus-5-5 v claude-sonnet-5-5 faultline · 4,312 ticks No commentary Commentate$/);
-    expect(rows[2]).toMatch(/Commentary by claude-opus-5\.5 Video Again$/);
-    expect(await page.locator('#finished li a').first().getAttribute('href')).toBe(`/m/${fakeId(107)}`);
-    // The commentator comes from the listed models, the rest of the catalogue after them.
-    expect(await page.locator('#l-pick').inputValue()).toBe('anthropic/claude-opus-5.5');
-    await page.locator('#l-pick').selectOption('openai/gpt-5.5');
-    await page.locator('#finished li').first().getByRole('button').click();
-    await expect.poll(() => page.locator('#finished li').first().innerText()).toMatch(/Started with gpt-5\.5/);
-    expect(api.commentaryPosts).toEqual([{ id: fakeId(107), model: 'openai/gpt-5.5' }]);
-    expect(await page.locator('#finished li').first().getByRole('button').isDisabled()).toBe(true);
-    // More, page by page.
-    await page.locator('#finished-more').click();
-    await expect.poll(() => page.locator('#finished li').count()).toBeGreaterThan(3);
-    // By id or link, for one the list does not show.
-    await page.locator('#late-go').click();
-    expect(await page.locator('#late-state').innerText()).toMatch(/Give the match's id/);
-    await page.locator('#l-pick').selectOption('__other');
-    await page.locator('#l-model').fill('lab/commentator');
-    await page.locator('#l-match').fill(`https://x.test/m/${fakeId(105)}`);
-    await page.locator('#late-go').click();
-    await expect.poll(() => page.locator('#late-state').innerText()).toMatch(/Started with commentator/);
-    expect(api.commentaryPosts[1]).toEqual({ id: fakeId(105), model: 'lab/commentator' });
+  it("gives the admin, and only the admin, New match on every page and a finished match's commentary on its page", async () => {
+    const id = fakeId(107);
+    // Anyone else: Access answers the question with its sign-in redirect, and no admin button shows.
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#report:not([hidden])');
+    await expect.poll(() => api.requests.some((r) => r.startsWith('GET /api/admin/me'))).toBe(true);
+    expect(await page.locator('#top a.primary').count()).toBe(0);
+    expect(await page.locator('#admin-box').count()).toBe(0);
+    // The admin, signed in: New match at the top right of the public pages, and the match's own buttons.
+    api.admin = true;
+    for (const path of ['/', '/matches', '/how']) {
+      await page.goto(`${api.url}${path}`);
+      await expect.poll(() => page.locator('#top a.primary').getAttribute('href')).toBe('/admin/new');
+      expect(await page.locator('#top a.primary').innerText()).toBe('New match');
+    }
+    await page.goto(`${api.url}/m/${id}`);
+    await page.waitForSelector('#admin-box');
+    expect(await page.locator('#admin-box').innerText()).toContain('No commentary yet.');
+    expect(await page.locator('#admin-video').isHidden()).toBe(true);
+    await page.locator('#admin-commentate').click();
+    await expect.poll(() => page.locator('#admin-box [role="status"]').innerText()).toMatch(/^Started with Opus/);
+    // Always Opus.
+    expect(api.commentaryPosts).toEqual([{ id, model: 'anthropic/claude-opus-5.5' }]);
+    expect(await page.locator('#admin-commentate').isDisabled()).toBe(true);
+    // One with a commentary: written again, or its video made again.
+    api.matches[0].commentary = { state: 'done', model: 'anthropic/claude-opus-5.5', usd: 1, error: null, notesUrl: null, shotsUrl: null, video: 'done' };
+    await page.reload();
+    await page.waitForSelector('#admin-box');
+    expect(await page.locator('#admin-commentate').innerText()).toBe('Rewrite the commentary');
+    await page.locator('#admin-video').click();
+    await expect.poll(() => page.locator('#admin-box [role="status"]').innerText()).toMatch(/^Video queued/);
+    expect(api.videoPosts).toEqual([id]);
     api.createError = 'a commentary on this match is already being written';
-    await page.locator('#late-go').click();
-    await expect.poll(() => page.locator('#late-state').innerText()).toBe('Not started. a commentary on this match is already being written');
+    await page.locator('#admin-commentate').click();
+    await expect.poll(() => page.locator('#admin-box [role="status"]').innerText()).toBe('Not started. a commentary on this match is already being written');
+    expect(await page.locator('#admin-commentate').isDisabled()).toBe(false);
+    // The fixtures desk no longer has its own commentary list.
+    await open();
+    expect(await page.locator('#finished, #late').count()).toBe(0);
     expect(errors).toEqual([]);
-    await page.screenshot({ path: join(root, 'out/app-admin-desktop.png'), fullPage: true });
   });
 
   it('sends the admin to New match to schedule one', async () => {

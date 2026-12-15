@@ -3,6 +3,7 @@
 // left a cut links to it first.
 import './fonts';
 import './app.css';
+import './admin-nav';
 import { FACTION_COLOURS } from '../../../src/palette';
 import { ROUTES, listMatches, type MatchInfo } from './api';
 import { $, commentaryBadge, cssColour, h, richnessBadge } from './dom';
