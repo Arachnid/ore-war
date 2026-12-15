@@ -150,6 +150,12 @@ export const RELEASES: Release[] = [
       '`orewar check` compiles your programs with the game\'s own compiler, in your box: every design and test in `orewar.json`, or the designs, tests or files you name. It reads your working tree (committed or not), gives save_design\'s warnings, costs nothing, saves nothing and works at any time, so use it before save_design. Programs are AssemblyScript, which `tsc` does not understand: use `orewar check`, not tsc.',
     ],
   },
+  {
+    version: 18, date: '2026-12-15 16:40',
+    notes: [
+      '`orewar simulate_match` now plays in your box, from your working tree (uncommitted changes included: no need to commit or push to try a change), with no limit on runs. A match takes a few seconds of your time budget. Same arguments as before; `orewar help simulate_match` lists them.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -160,7 +166,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = '6a59bc11dcd5c8bf';
+export const AGENT_FINGERPRINT = '6429f7b9a79aaeed';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

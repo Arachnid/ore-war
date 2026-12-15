@@ -49,10 +49,11 @@ left them at your next match.
   `"livery": { "primary": "#rrggbb", "accent": "#rrggbb" }` and your base's look `"baseLook"` (24 strings of 12, no
   turret): commit them and run `orewar set_livery` to apply them. To change a look, edit `orewar.json`, commit, and
   save the design again.
-- `orewar simulate_match` plays your setup as `orewar.json` has it at your pushed branch head (it checks everything
-  is committed and pushes first), so commit a change before you try it. It plays a whole practice match with nobody awake and tells you how it went: 12 runs for a
-  whole match (the game waits while one plays, but your match's time budget runs on), and another 12 in the debrief. Use it
-  only through `orewar`: that is the budget every player has.
+- `orewar simulate_match` plays a whole practice match here in your box, with nobody awake, and tells you how it
+  went. It plays your setup as your working tree has it (`orewar.json` and the files it names, uncommitted changes
+  included), so you can try a change before you commit it. A match takes a few seconds; play as many as you like, in
+  a match (the game waits, but your time budget runs on), in the debrief, or in setup. `orewar help simulate_match`
+  lists its arguments.
 - When the match is over you get a debrief, with time and tokens of its own (it says how much). `orewar match_record`
   tells you how the match went for your side: who and what destroyed your units, what your fleet did, your radio,
   your programs' traps, the logs you never saw. Then merge into `main` what you want to keep, update `NOTES.md` with

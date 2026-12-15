@@ -1,10 +1,13 @@
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import type { AddressInfo } from 'node:net';
 import { afterAll, describe, expect, it } from 'vitest';
-import { HARNESS } from '../src/config';
 import { orewar } from '../src/devbox/orewar';
 import { Library } from '../src/harness/library';
 import { AGENT_VERSION } from '../src/harness/releases';
+import { repoFiles, starterSetup } from '../src/harness/repo';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
 import { strandedNote } from '../src/devbox/debrief';
@@ -18,6 +21,8 @@ const TOKEN = 'box-token-0123456789abcdef';
 
 /** OpenCode's session API, answering each prompt by running `orewar` against the runner, as an agent in a box would. */
 async function fakeBox(door: string, made?: { commit: string; setup: unknown }) {
+  const work = mkdtempSync(join(tmpdir(), 'box-'));
+  for (const [path, body] of repoFiles(starterSetup())) { mkdirSync(dirname(join(work, path)), { recursive: true }); writeFileSync(join(work, path), body); }
   const prompts: string[] = [], said: string[] = [];
   let n = 0;
   const messages: unknown[] = [];
@@ -33,7 +38,8 @@ async function fakeBox(door: string, made?: { commit: string; setup: unknown }) 
       if (path.endsWith('/abort')) return send(true);
       const text = JSON.parse(raw).parts[0].text as string;
       prompts.push(text);
-      const sh = async (...argv: string[]) => { const lines: string[] = []; await orewar(argv, { OREWAR_GAME_URL: door, OREWAR_TOKEN: TOKEN }, (t) => lines.push(t)); return lines.join('\n'); };
+      // Practice matches are played in the box from its working tree: here, one holding the starter setup.
+      const sh = async (...argv: string[]) => { const lines: string[] = []; await orewar(argv, { OREWAR_GAME_URL: door, OREWAR_TOKEN: TOKEN }, (t) => lines.push(t), work); return lines.join('\n'); };
       if (text.includes('this is your setup turn')) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
       else if (n === 0) { said.push(await sh('rules')); said.push(await sh('queue_build', '--design', 'miner')); }
       if (n === 1) said.push(await sh('simulate_match', '--ticks', '20', '--opponent', 'mirror'));
@@ -72,13 +78,13 @@ describe('dev-box factions', () => {
     expect(box.said[0].length).toBeGreaterThan(1000);
     expect(box.said[1]).toMatch(/queued 1 × "miner"/);
     // Practice matches during the match and in the debrief, each with runs of its own.
-    expect(box.said[2]).toMatch(/^Practice match 1 against mirror/);
-    expect(box.said[2]).toContain(`${HARNESS.simulate.runs - 1} run(s) left this match`);
+    // Played in the box, by the match's rules (asked of the game), with no ration.
+    expect(box.said[2]).toMatch(/^Practice match against mirror, seed 1, starting at site 0, played here from your working tree in [\d.]+ s\.\n/);
+    expect(box.said[2]).toContain('The match ran 20 ticks.');
     expect(debrief).toContain('orewar simulate_match');
     // The match record is offered in the debrief.
     expect(debrief).toContain('orewar match_record');
-    expect(box.said[3]).toMatch(/^Practice match 1 against mirror/);
-    expect(box.said[3]).toContain('left this session');
+    expect(box.said[3]).toMatch(/^Practice match against mirror/);
     const spend = (s.runner.events.filter((e) => e.type === 'status').at(-1) as StatusEvent).spend[0];
     expect(spend.usage.calls).toBe(box.prompts.length);
     expect(spend.usage.input).toBe(1000 * box.prompts.length);
@@ -127,7 +133,7 @@ describe('dev-box factions', () => {
     // Its first wake-up then says plainly that the match has begun, at the commit it plays.
     expect(box.prompts[1]).toContain(`The match has begun, playing your setup at commit ${made.commit.slice(0, 12)}`);
     expect(box.prompts[0]).toContain('`match/m1`');
-    expect(box.said[0]).toMatch(/^Practice match 1 against mirror/);
+    expect(box.said[0]).toMatch(/^Practice match against mirror/);
     // Then the match: in the same session as the setup turn, so only the rule lines that differ, not the whole rulebook again.
     expect(box.prompts[1]).toMatch(/^The match's rules are the ones you were given at your setup turn, except/);
     expect(box.prompts[1]).toContain('There is no ration of game commands: use as many as you need, up to a safety cap of 200 a wake-up');
