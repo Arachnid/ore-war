@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { HARNESS } from '../src/config';
-import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, estimate, estimateLines, fittingCap, marksCache, spentAll } from '../src/harness/estimate';
+import { BAND, TYPICAL_COMMENTARY, TYPICAL_SIDE, TYPICAL_SIDE_IMPLICIT, dollars, estimate, estimateLines, estimateTotal, fittingCap, range, marksCache, spentAll } from '../src/harness/estimate';
 import { PRICES, budgetTokens, usd } from '../src/harness/spend';
 
 const OPUS = 'anthropic/claude-opus-5.5', HAIKU = 'anthropic/claude-haiku-5.5', KIMI = 'moonshotai/kimi-k3.1-pro';
@@ -87,5 +87,21 @@ describe('a spend cap that fits the token budgets', () => {
     expect(fittingCap(['anthropic/claude-haiku-5.5'], 5, 50)).toBe(5); // cheap: the floor
     expect(fittingCap([], 5, 50)).toBe(5);
     expect(fittingCap(['lab/unpriced'], 5, 50)).toBe(5);
+  });
+
+  it('totals the match and its commentary, and writes dollars as the page shows them', () => {
+    const e = estimate({ models: [OPUS, HAIKU], commentary: { model: OPUS, maxUsd: 5 } });
+    const total = estimateTotal(e)!;
+    expect(total.likely.low).toBeCloseTo(e.match!.likely.low + e.commentary!.likely!.low);
+    expect(total.likely.high).toBeCloseTo(e.match!.likely.high + e.commentary!.likely!.high);
+    expect(total.most).toBeCloseTo(e.match!.most + 5);
+    // No commentary: the match alone. Nothing priced: no total.
+    expect(estimateTotal(estimate({ models: [OPUS] }))!.most).toBeCloseTo(estimate({ models: [OPUS] }).match!.most);
+    expect(estimateTotal(estimate({ models: ['lab/unpriced'], commentary: { model: 'lab/other', maxUsd: 5 } }))).toBeNull();
+    expect(estimateTotal(estimate({ models: [], commentary: { model: OPUS, maxUsd: 5 } }))!.most).toBe(5);
+    // Held to the spend cap: the likely band goes no higher than it.
+    const capped = estimateTotal(estimate({ models: [OPUS, OPUS], spendCapUsd: 3 }))!;
+    expect([capped.likely.high, capped.most]).toEqual([3, 3]);
+    expect([dollars(1.234), dollars(12.6), range({ low: 0.5, high: 14 })]).toEqual(['$1.23', '$13', '$0.50 to $14']);
   });
 });

@@ -12,6 +12,7 @@ import { chromium, type Browser, type BrowserContext, type Page } from 'playwrig
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { startHosted, type Hosted } from '../scripts/dev-hosted';
 import { validateNotes } from '../src/commentary/notes';
+import type { MatchRequest } from '../src/server/protocol';
 import { validateShots } from '../src/commentary/shots';
 import { parseReplay } from '../src/replay/reader';
 import { verifyReplay } from '../src/replay/verify';
@@ -88,17 +89,24 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     page.on('request', (r) => { if (r.method() === 'POST' && r.url().endsWith('/matches')) posted = r.postData()!; });
     await page.goto(`${hosted.url}/admin/new`);
     await page.waitForSelector('#maps input[name="map"]');
-    await page.locator('fieldset.faction').first().locator('[data-f="adapter"]').selectOption('scripted');
-    await page.locator('#maps input[value="faultline"]').check();
+    // The form offers only model sides, random maps and Opus as commentator: the request is changed as it leaves the
+    // page, to scripted sides on faultline and the stand-in commentator, so no model but the stand-in is called.
+    await page.route('**/api/admin/matches', async (route) => {
+      const body = JSON.parse(route.request().postData()!) as MatchRequest;
+      body.map = 'faultline';
+      body.factions = [{ name: 'red', adapter: 'scripted' }, { name: 'blue', adapter: 'scripted' }];
+      delete body.spendCapUsd;
+      body.commentary = { ...body.commentary!, model: 'lab/stand-in-commentator', budgets: { maxUsd: 3 } };
+      await route.continue({ postData: JSON.stringify(body) });
+    });
+    await expect.poll(() => page.locator('#maps canvas').count(), { timeout: 60_000 }).toBeGreaterThan(0);
+    await page.locator('#maps label.map:has(canvas) input').first().check();
     await page.locator('#tick-cap').fill('300');
-    await page.locator('#commentary-on').check();
-    await page.locator('#c-pick').selectOption('__other');
-    await page.locator('#c-model').fill('lab/stand-in-commentator');
-    await page.locator('#c-max-usd').fill('3');
+    await page.locator('#c-tier').fill('4'); // Always
     await page.screenshot({ path: join(root, 'out/hosted-commentary-form.png'), fullPage: true });
     await page.locator('#start').click();
     await page.waitForSelector('#done:not([hidden])', { timeout: 60_000 });
-    expect(JSON.parse(posted).commentary).toEqual({ model: 'lab/stand-in-commentator', budgets: { maxUsd: 3 } });
+    expect(JSON.parse(posted).commentary).toEqual({ model: 'anthropic/claude-opus-5.5', budgets: { maxUsd: 5 } });
     await page.locator('#watch-go').click();
     await page.waitForURL(/\/m\/[a-z0-9]{16}$/);
     const id = /\/m\/([a-z0-9]{16})$/.exec(page.url())![1];

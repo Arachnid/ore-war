@@ -96,8 +96,22 @@ export function fittingCap(models: readonly string[], floor: number, ceiling: nu
   return Math.min(ceiling, Math.max(floor, Math.ceil(most)));
 }
 
-const dollars = (v: number): string => (v < 10 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`);
-const range = (r: Range): string => `${dollars(r.low)} to ${dollars(r.high)}`;
+/** Dollars as the estimate shows them: cents below $10, whole dollars from there. */
+export const dollars = (v: number): string => (v < 10 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`);
+/** A likely band, "$a to $b". */
+export const range = (r: Range): string => `${dollars(r.low)} to ${dollars(r.high)}`;
+
+/** The match and its commentary together, setup turns left out: the cost the New match page puts first. Null when
+ *  neither has a price. */
+export function estimateTotal(e: Estimate): { likely: Range; most: number } | null {
+  const parts: { likely: Range; most: number }[] = [];
+  if (e.match) parts.push(e.match);
+  if (e.commentary?.likely) parts.push({ likely: e.commentary.likely, most: e.commentary.most ?? 0 });
+  if (!parts.length) return null;
+  // A likely figure past the most it can cost (the spend cap) is held to that.
+  const likely = parts.reduce((a, p) => add(a, { low: Math.min(p.likely.low, p.most), high: Math.min(p.likely.high, p.most) }), { low: 0, high: 0 });
+  return { likely, most: parts.reduce((a, p) => a + p.most, 0) };
+}
 
 /** The estimate in plain words, one sentence per entry. */
 export function estimateLines(e: Estimate): string[] {
