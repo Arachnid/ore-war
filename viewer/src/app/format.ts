@@ -177,7 +177,7 @@ export function storyParagraphs(text: string, size = 420): string[] {
   return out;
 }
 
-/** A finished match's interest for the admin's list: its score, and the pitch model's line when there is one. */
-export function interestText(i: { score: number; pitch: string | null }): string {
-  return `Interest ${i.score}${i.pitch ? ` · ${i.pitch}` : ''}`;
+/** A finished match's interest for the admin's list: its score, and the scoring model's tagline when there is one. */
+export function interestText(i: { score: number; tagline?: string | null }): string {
+  return `Interest ${i.score}${i.tagline ? ` · ${i.tagline}` : ''}`;
 }
