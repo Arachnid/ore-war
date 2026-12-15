@@ -53,6 +53,9 @@ export interface Unit {
   /** Why the shot it asked for in the last tick it acted did not land: MISS_* in src/sim/sim.ts, read by fireMiss().
    *  Undefined when it landed or none was asked for. Not part of the state hash. */
   miss?: number;
+  /** For how many ticks in a row its program has run out of steps (0 or undefined once a run finishes within its
+   *  budget). Read by a base with fleetOutOfSteps(). Not part of the state hash. */
+  outOfSteps?: number;
   flashTarget: number; flashCount: number; // the bot it is flashing and for how many ticks in a row
   cost: number;
   reflashUntil: number;

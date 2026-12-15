@@ -187,6 +187,10 @@ export class Match {
   oreFlow: OreFlow[] = [];
   /** Each faction's radio reception: running counts, like `combat`. */
   radioHealth: RadioHealth[] = [];
+  /** Each faction's linked bots' program runs, by program name: how many ran, and how many of them ran out of steps.
+   *  Running counts, like `combat`. Match jvy5527rkpzdigur: MiMo's army stood at GLM's base for 1,200 ticks without
+   *  firing, every fighter out of steps each tick before its fire(), and nothing told the agent. */
+  thinking: Map<string, { runs: number; out: number }>[] = [];
   private tally(u: Unit, f: (c: Combat) => void): void {
     if (!u.linked) return;
     const by = (this.combat[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
@@ -415,10 +419,17 @@ export class Match {
       const full = u.kind === 'base' ? R.base.steps : this.statsOf(u).steps;
       // A bot thinks only as far as its battery pays for: with nothing in it, not at all.
       const budget = u.kind === 'bot' ? Math.min(full, u.energy) : full;
-      if (budget <= 0) continue;
+      if (budget <= 0) { if (u.outOfSteps) u.outOfSteps = 0; continue; }
       const r = inst.runTick(budget);
       rec.steps.push([u.id, r.steps]);
       if (r.trap) rec.traps.push([u.id, r.trap]);
+      if (r.trap === 'budget') u.outOfSteps = (u.outOfSteps ?? 0) + 1; else if (u.outOfSteps) u.outOfSteps = 0;
+      if (u.kind === 'bot' && u.linked) {
+        const by = (this.thinking[u.faction] ??= new Map()), name = this.designs[u.programDesign]?.name ?? '?';
+        const c = by.get(name) ?? { runs: 0, out: 0 };
+        c.runs++; if (r.trap === 'budget') c.out++;
+        by.set(name, c);
+      }
       this.draw(u, r.steps);
     }
     this.radioIn = new Map();
@@ -844,7 +855,7 @@ export class Match {
   fingerprintParts(): unknown[] {
     const s = this.state;
     return [
-      s.tick, this.rng.state, s.units.map(({ miss: _miss, ...u }) => u), s.deposits,
+      s.tick, this.rng.state, s.units.map(({ miss: _miss, outOfSteps: _out, ...u }) => u), s.deposits,
       s.wrecks.map((w) => ({ ...w, memory: sum(w.memory) })),
       s.factions.map((f) => ({ ...f, captures: f.captures.map((c) => ({ ...c, memory: sum(c.memory) })), heard: f.heard.length, events: f.events.length, logs: undefined, botValueDestroyed: undefined, fell: undefined })),
       [...this.instances].sort((a, b) => a[0] - b[0]).map(([id, inst]) => [id, sum(inst.memory()), inst.allGlobals(), inst.dead]),
@@ -1275,6 +1286,7 @@ export class Match {
       fleetTick: (i) => fleet[i]?.tick ?? -1,
       fleetHp: (i) => live(i)?.hp ?? -1, fleetCharge: (i) => { const b = live(i); return b ? this.chargeOf(b) : -1; },
       fleetOre: (i) => live(i)?.ore ?? -1, fleetCargoCrystal: (i) => live(i)?.cargoCrystal ?? -1,
+      fleetOutOfSteps: (i) => { const b = live(i); return b ? b.outOfSteps ?? 0 : -1; },
       deposits: () => {
         known = isBot ? [] : [...mem().deposits.values()].map((d) => ({ kind: d.kind === 'ore' ? KIND.ORE : KIND.CRYSTAL, id: d.tick, faction: -1, x: d.x, y: d.y, hp: d.amount, d2: dist2(u.x, u.y, d.x, d.y) }));
         // Nearest first, like scan; when it was seen plays no part in the order.

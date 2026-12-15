@@ -40,11 +40,12 @@ export interface Observation {
 export const BUDGET_WARNINGS = [0.25, 0.1] as const;
 
 /** A side's running counts kept by the match (Match.combat, hurt, factory, oreFlow, radioHealth), copied. */
-export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth }
-export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, ore: { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 } });
+export interface Counts { combat: Map<string, Combat>; hurt: Map<number, Hurt>; factory: FactoryTicks; ore: OreFlow; radio: RadioHealth; thinking: Map<string, { runs: number; out: number }> }
+export const emptyCounts = (): Counts => ({ combat: new Map(), hurt: new Map(), thinking: new Map(), factory: { building: 0, empty: 0, ore: 0, crystal: 0, blocked: 0 }, ore: { unloaded: 0, salvaged: 0, refunded: 0, builds: 0, radio: 0, loaded: 0 }, radio: { heard: 0, garbled: 0, ownTx: 0, baseSent: 0 } });
 const countsOf = (m: Match, fi: number): Counts => ({
   combat: new Map([...(m.combat[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   hurt: new Map([...(m.hurt[fi] ?? [])].map(([k, h]) => [k, { ...h }])),
+  thinking: new Map([...(m.thinking[fi] ?? [])].map(([k, c]) => [k, { ...c }])),
   factory: { ...(m.factory[fi] ?? emptyCounts().factory) }, ore: { ...(m.oreFlow[fi] ?? emptyCounts().ore) }, radio: { ...(m.radioHealth[fi] ?? emptyCounts().radio) },
 });
 /** What was added to `now` since `then`, field by field. */
@@ -372,6 +373,14 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
     put('factory', `Factory since the last wake-up (${all} ticks): built ${built.size ? [...built].map(([d, n]) => `${n} ${d}`).join(', ') : 'nothing'}; building ${ft.building} ticks${why.length ? `, idle ${all - ft.building}: ${why.join(', ')}` : ''}.${flow}`);
   }
   const warn = view.warnings(m, program);
+  // Match jvy5527rkpzdigur: a whole army out of steps every tick, its fire() never reached, and the agent never told.
+  const lim = HARNESS.outOfSteps;
+  for (const [d, c] of [...counts.thinking].map(([d, c]): [string, { runs: number; out: number }] => [d, minus(c, was.thinking.get(d))]).sort((x, y) => (x[0] < y[0] ? -1 : 1))) {
+    if (c.out < lim.min || c.out < c.runs * lim.share) continue;
+    const now = [...view.own.values()].filter((r) => r.linked).flatMap((r) => m.unit(r.id) ?? []).filter((u) => (m.designs[u.programDesign]?.name ?? '?') === d);
+    const stuck = now.filter((u) => (u.outOfSteps ?? 0) > 0).length;
+    warn.push(`bots running ${d} ran out of steps on ${c.out} of their ${c.runs} program runs since the last wake-up (${Math.round((100 * c.out) / c.runs)}%)${now.length ? `; ${stuck} of the ${now.length} in contact did on their last run` : ''}. A run that runs out of steps stops where it is: what the program asked for before that point happens, nothing after it does (a fire() at the end of tick() never runs). Do less each tick, put what matters first, or give the design a bigger cpu part.`);
+  }
   if (warn.length) put('warnings', `Warnings (your bots may not be doing what you meant):\n${warn.map((w) => `- ${w}`).join('\n')}`);
   // Test match 3: defenders fired from beyond their guns' reach all match and nobody was told (play drops such shots).
   const fights = [...counts.combat].map(([d, c]): [string, Combat] => [d, minus(c, was.combat.get(d))]).filter(([, c]) => c.ordered > 0)
