@@ -40,7 +40,7 @@ export const patientFetch = ((input: string | URL | Request, init?: RequestInit)
 interface Part { type: string; text?: string; callID?: string; tool?: string; state?: { status?: string; input?: unknown; output?: string; error?: string }; tokens?: { input?: number; output?: number; reasoning?: number; cache?: { read?: number; write?: number } } }
 /** OpenCode's errors are `{ name, data: { message, ... } }`; older shapes carry `message` or `type` directly. */
 interface MessageError { name?: string; message?: string; type?: string; data?: { message?: string; statusCode?: number } }
-interface Message { info: { id: string; role: string; error?: MessageError; finish?: string }; parts: Part[] }
+interface Message { info: { id: string; role: string; error?: MessageError; finish?: string; summary?: boolean }; parts: Part[] }
 const errorText = (e: MessageError): string => {
   const what = e.data?.message ?? e.message ?? e.type ?? e.name ?? 'error';
   return e.data?.statusCode ? `${what} (HTTP ${e.data.statusCode})` : what;
@@ -98,7 +98,10 @@ export class OpenCodeHarness implements OutsideHarness {
     const usage = (await this.meterSince()) ?? recorded;
     const last = fresh.filter((m) => m.info.role === 'assistant').at(-1);
     const error = failed ?? (last?.info.error && !signal.aborted && !spent ? errorText(last.info.error) : undefined);
-    return { transcript, usage, ...(error ? { error } : {}) };
+    // OpenCode compacts a long conversation into a summary (a "compaction" part, then a summary message): what the
+    // reports before it showed in full may be gone, so the next report shows it again.
+    const compacted = fresh.some((m) => m.info.summary === true || m.parts.some((p) => p.type === 'compaction'));
+    return { transcript, usage, ...(error ? { error } : {}), ...(compacted ? { compacted } : {}) };
   }
 
   /**
