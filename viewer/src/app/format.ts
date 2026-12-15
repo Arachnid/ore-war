@@ -184,10 +184,11 @@ export function interestText(i: { score: number; tagline?: string | null }): str
 
 /** How rich a match is, from its interest score (0-100, src/commentary/interest.ts): ore words, never a bare number,
  *  so the score cannot read as a mark for the winner (Nick, 2026-12-15). Richest first; below the last, no tier. The
- *  cut-offs are a first guess until the standing matches are scored. `short` is the filter's word. */
+ *  cut-offs come from the 16 standing matches as first scored (2026-12-15: 16 to 74, median 46): about the top
+ *  eighth a lode, the next quarter a vein, the next quarter a seam. `short` is the filter's word. */
 export const RICHNESS = [
-  { key: 'lode', min: 85, name: 'Mother lode', short: 'Lode' },
-  { key: 'vein', min: 65, name: 'Rich vein', short: 'Vein' },
+  { key: 'lode', min: 65, name: 'Mother lode', short: 'Lode' },
+  { key: 'vein', min: 50, name: 'Rich vein', short: 'Vein' },
   { key: 'seam', min: 40, name: 'Good seam', short: 'Seam' },
 ] as const;
 export type Richness = (typeof RICHNESS)[number];
