@@ -67,6 +67,22 @@ function showNotes(id: string, file: NotesFile): void {
   $('story').hidden = false;
 }
 
+/** A match with no commentary: the short tagline and story the interest call wrote when it was scored
+ *  (src/commentary/interest.ts), with no moment-by-moment notes. Nothing when it has neither. */
+function showShortStory(m: MatchInfo): void {
+  const i = m.interest, words = String(i?.tagline ?? '').trim(), story = String(i?.story ?? '').trim();
+  if (!i || (!words && !story)) return;
+  const tagline = $('tagline');
+  tagline.textContent = words;
+  tagline.hidden = !words;
+  $('summary').replaceChildren(...storyParagraphs(story).map((p) => h('p', {}, p)));
+  $('analysis').hidden = true;
+  const author = $('story-author');
+  author.textContent = i.author ? `Written by ${modelLabel(i.author)} from the match record.` : 'Written from the match record.';
+  author.hidden = false;
+  $('story').hidden = false;
+}
+
 const isLive = (m: MatchInfo): boolean => m.status !== 'done' && m.status !== 'failed';
 
 /** The title, the line above it and the sides: for a live match, who plays whom and how it stands. */
@@ -164,7 +180,8 @@ async function fill(id: string, m: MatchInfo): Promise<void> {
   if (m.status === 'done' && m.replayUrl) { const url = m.replayUrl; void import('./box-view').then((v) => v.showBox(url, sideNames(m.factions))).catch(() => { /* no replay to read */ }); }
   // What each side's agent made: from the same replay, and the commits its repository lists.
   if (m.status === 'done' && m.replayUrl) void showAgents(id, m, m.replayUrl);
-  if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => { /* no account: the result stands alone */ });
+  if (m.commentary?.notesUrl) void getNotes(m.commentary.notesUrl).then((file) => showNotes(id, file)).catch(() => showShortStory(m));
+  else showShortStory(m);
 }
 
 async function load(): Promise<void> {

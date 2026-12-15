@@ -69,8 +69,9 @@ function card(m: MatchInfo): HTMLElement {
   const date = matchDate(m);
   const factions = Array.isArray(m.factions) ? m.factions : [];
   const what = h('div', { class: 'what' }, headline(m));
-  // The commentary's few words on the match, when it wrote some.
-  if (m.commentary?.tagline) what.append(h('span', { class: 'tagline' }, String(m.commentary.tagline)));
+  // A few words on the match: the commentary's when it wrote some, else those written when the match was scored.
+  const tagline = m.commentary?.tagline || m.interest?.tagline;
+  if (tagline) what.append(h('span', { class: 'tagline' }, String(tagline)));
   if (m.status !== 'done') what.append(h('span', { class: `status ${live ? 'live' : 'failed'}` }, STATUS[m.status] ?? String(m.status)));
   else if (m.void) what.append(h('span', { class: 'status failed', title: String(m.void) }, 'Void'));
   const meta = [mapLabel(String(m.map)), typeof m.ticks === 'number' ? matchClock(m.ticks) : ''].filter(Boolean).join(' · ');
