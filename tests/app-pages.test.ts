@@ -283,6 +283,38 @@ describe('home', () => {
   });
 });
 
+describe('home: the match of the day', () => {
+  it('leads with the tagline, then the sides face off: robot, name, result and standing', async () => {
+    const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
+    const files = repoFiles({ ...starterSetup(), livery: { primary: '#2f6fd0', accent: '#f0c419' } });
+    api.fleets = { 'claude-opus-5-5': await fleetAt({ commit: 'f'.repeat(40), read: async (p) => files.get(p) ?? null }) };
+    api.matches[0].commentary = { ...withCut(fakeId(107)), tagline: 'Early fighters, dry factory' };
+    api.matches[0].interest = { score: 70, tagline: 'Not this one', story: null, author: 'claude-haiku-5-5' };
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#motd .vs .fighter');
+    // The commentator's tagline is the headline, linked to the match; the result is on the card.
+    expect(await page.locator('#motd-link').innerText()).toBe('Early fighters, dry factory');
+    expect(await page.locator('#motd-link').getAttribute('href')).toBe(`/m/${fakeId(107)}`);
+    expect(await page.locator('#motd-rich .badge.rich').innerText()).toBe('MOTHER LODE');
+    expect(await page.locator('#motd .vs .who').allInnerTexts()).toEqual(['Claude Opus 5 5', 'Claude Sonnet 5 5']);
+    expect(await page.locator('#motd .vs .outcome').allInnerTexts()).toEqual(['WON', 'LOST']);
+    expect(await page.locator('#motd .vs .fighter').evaluateAll((els) => els.map((e) => e.className))).toEqual(['fighter won', 'fighter lost']);
+    await expect.poll(() => page.locator('#motd .vs .rank').allInnerTexts()).toEqual(['#1 · 1104', '#2 · 1010']);
+    expect(await page.locator('#motd .vs .fighter').first().getAttribute('href')).toBe('/models/claude-opus-5-5');
+    // Opus has a repository, so one of its robots stands on its side; Sonnet has none and keeps only its colour.
+    await expect.poll(() => page.locator('#motd .vs .fighter').first().locator('canvas').count()).toBe(1);
+    expect(await page.locator('#motd .vs .fighter').nth(1).locator('canvas').count()).toBe(0);
+  });
+
+  it('falls back to the scorer\'s tagline, then to the result', async () => {
+    api.matches[0].commentary = withCut(fakeId(107));
+    api.matches[0].interest = { score: 20, tagline: 'Raiders overran the base', story: null, author: 'claude-haiku-5-5' };
+    await page.goto(`${api.url}/`);
+    await expect.poll(() => page.locator('#motd-link').innerText()).toBe('Raiders overran the base');
+    expect(await page.locator('#motd-rich .badge').count()).toBe(0);
+  });
+});
+
 describe('a model', () => {
   it("shows its fleet now and a line of its notes, from its repository", async () => {
     const { repoFiles, starterSetup, fleetAt } = await import('../src/harness/repo');
