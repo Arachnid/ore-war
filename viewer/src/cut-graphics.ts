@@ -5,7 +5,9 @@
 import { RULES } from '../../src/config';
 import { statItem, type Stat } from './icons';
 import { cardModelLine, quoteByline, quoteSource, quoteText } from '../../src/commentary/cards';
-import type { DirectorState } from '../../src/commentary/shots';
+import type { DirectorState, Outro } from '../../src/commentary/shots';
+import { placesOf } from '../../src/replay/format';
+import { matchClock } from '../../src/replay/bot-names';
 import type { ReplayModel } from './model';
 import type { Scene } from './scene';
 
@@ -36,7 +38,17 @@ const STYLE = `
   #cut-eyes.alone { top: 14px; }
   #cut-eyes .who { font-size: 16px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
   #cut-eyes .key { font-size: 12px; color: var(--dim); white-space: nowrap; }
-  #cut-score[hidden], #cut-lower[hidden], #cut-eyes[hidden], #cut-quote[hidden], #cut-callouts .call[hidden] { display: none; }
+  #cut-outro { position: absolute; inset: 0; z-index: 6; display: grid; place-content: center; justify-items: center; gap: 18px; padding: 90px 8% 120px; text-align: center; background: radial-gradient(ellipse at center, rgba(26, 20, 16, 0.78), rgba(26, 20, 16, 0.92)); pointer-events: none; animation: cut-outro-in 0.9s ease-out both; }
+  @keyframes cut-outro-in { from { opacity: 0; } to { opacity: 1; } }
+  #cut-outro .logo { height: 44px; width: auto; }
+  #cut-outro h2 { margin: 0; font-size: 40px; line-height: 1.15; color: var(--c, #FAFAF8); overflow-wrap: anywhere; text-wrap: balance; }
+  #cut-outro .when { margin-top: -10px; font-size: 15px; color: var(--dim); }
+  #cut-outro .takes { display: grid; gap: 12px; width: min(820px, 100%); text-align: left; }
+  #cut-outro .take { background: rgba(14, 16, 19, 0.85); border-left: 6px solid var(--c); border-radius: 3px; padding: 10px 18px 12px; }
+  #cut-outro .take .who { font-size: 14px; font-weight: 700; color: var(--c); text-transform: uppercase; letter-spacing: 0.06em; }
+  #cut-outro .take blockquote { margin: 4px 0 0; font-size: 20px; line-height: 1.35; font-style: italic; overflow-wrap: anywhere; text-wrap: pretty; }
+  #cut-outro .site { font-size: 15px; letter-spacing: 0.08em; color: #D4651D; font-weight: 700; }
+  #cut-score[hidden], #cut-lower[hidden], #cut-eyes[hidden], #cut-quote[hidden], #cut-outro[hidden], #cut-callouts .call[hidden] { display: none; }
   body.record #cut-score { top: 18px; }
   /* Upright and wide enough to lay cards over the map (an upright video; a phone has its own layout, frame.css): the
      cards take the width. */
@@ -65,6 +77,13 @@ const STYLE = `
     body.record #cut-eyes .who { font-size: 22px; }
     body.record #cut-eyes .key { font-size: 15px; white-space: normal; text-wrap: balance; text-align: center; }
     body.record #cut-callouts .call { font-size: 22px; padding: 4px 12px; }
+    body.record #cut-outro { gap: 26px; padding: 160px 6% 260px; }
+    body.record #cut-outro .logo { height: 70px; }
+    body.record #cut-outro h2 { font-size: 56px; }
+    body.record #cut-outro .when { font-size: 22px; }
+    body.record #cut-outro .take .who { font-size: 20px; }
+    body.record #cut-outro .take blockquote { font-size: 30px; }
+    body.record #cut-outro .site { font-size: 24px; }
   }
 `;
 
@@ -83,6 +102,8 @@ export class CutGraphics {
   private calls = el('div');
   private eyes = el('div');
   private eyesKey = '';
+  private outro = el('div');
+  private outroKey = '';
   private sides: { root: HTMLElement; bar: HTMLElement; stats: HTMLElement; key: string }[] = [];
   private lowerKey = '';
   private quoteKey = '';
@@ -109,7 +130,8 @@ export class CutGraphics {
     this.quote.id = 'cut-quote'; this.quote.hidden = true;
     this.calls.id = 'cut-callouts';
     this.eyes.id = 'cut-eyes'; this.eyes.hidden = true;
-    stage.append(this.score, this.lower, this.quote, this.calls, this.eyes);
+    this.outro.id = 'cut-outro'; this.outro.hidden = true;
+    stage.append(this.score, this.lower, this.quote, this.calls, this.eyes, this.outro);
   }
 
   /** Show what the director wants at this moment. `time`: the playback position, with fraction, for callouts on moving units. */
@@ -119,8 +141,37 @@ export class CutGraphics {
     this.quoteCard(s);
     this.callouts(s, time);
     this.whoseEyes(s);
+    this.closing(s.outro);
     // A quote under the scoreboard and the badge saying whose eyes these are goes below the badge, never over it.
     this.quote.classList.toggle('below-eyes', !this.eyes.hidden && !this.eyes.classList.contains('alone'));
+  }
+
+  /** The closing card: the logo, the result, each side's takeaway in its own words, and where to see more. */
+  private closing(o: Outro | null): void {
+    const key = o ? JSON.stringify(o) : '';
+    if (key === this.outroKey) return;
+    this.outroKey = key;
+    this.outro.hidden = !o;
+    this.outro.replaceChildren();
+    if (!o) return;
+    const logo = document.createElement('img');
+    logo.className = 'logo'; logo.src = '/brand/logo.svg'; logo.alt = 'Ore Wars';
+    const end = this.model.replay.end, factions = this.model.factions, head = el('h2');
+    if (end) {
+      const places = placesOf(end), winners = factions.flatMap((f, i) => (places[i] === 0 ? [f] : []));
+      if (winners.length === 1) { head.textContent = `${winners[0].name} wins`; head.style.setProperty('--c', hex(winners[0].colour)); }
+      else head.textContent = 'A draw';
+    } else head.textContent = 'Full time';
+    const takes = el('div', 'takes');
+    for (const t of o.takeaways) {
+      const f = factions[t.faction];
+      if (!f) continue;
+      const take = el('div', 'take');
+      take.style.setProperty('--c', hex(f.colour));
+      take.append(el('div', 'who', `${f.name} takes away`), el('blockquote', undefined, `“${quoteText(t.text)}”`));
+      takes.append(take);
+    }
+    this.outro.append(logo, head, ...(end ? [el('div', 'when', `after ${matchClock(end.tick)}`)] : []), ...(takes.children.length ? [takes] : []), el('div', 'site', 'orewars.ai'));
   }
 
   /** On a shot drawn as a faction saw it, say whose view it is and how to read it: the map is that faction's own. */
@@ -206,5 +257,5 @@ export class CutGraphics {
     });
   }
 
-  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls, this.eyes]) e.remove(); this.scene.bannered = new Set(); }
+  destroy(): void { for (const e of [this.score, this.lower, this.quote, this.calls, this.eyes, this.outro]) e.remove(); this.scene.bannered = new Set(); }
 }
