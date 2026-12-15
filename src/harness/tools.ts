@@ -456,7 +456,7 @@ export class ToolExecutor {
         },
       },
       {
-        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has. A base design saved with slots names the design it expects at each number, and blueprints that do not match are refused. In a match the base holds each design as it was saved when given: after saving a new version, call this again. During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
+        def: { name: 'set_base_program', description: `Run a saved base design on your base, from the next tick. Its memory starts empty. blueprints: optional, up to ${RULES.blueprintMax} saved bot designs the base holds for its own program to build, reflash and carry as firmware, numbered from 0 in the order given (build(0, ...) is the first); left out, the base keeps the blueprints it has${this.link ? ', each at its newest saved version' : ''}. A base design saved with slots names the design it expects at each number, and blueprints that do not match are refused. In a match the base holds each design as it was saved when given: after saving a new version, call this again (blueprints can be left out). During prep this only chooses, by name, the program and blueprints your base starts each match with: a design saved again under the same name is used as it is saved last, with no need to call this again.`,
           schema: obj({ design: STR, blueprints: { type: 'array', items: STR, maxItems: RULES.blueprintMax } }, ['design']) },
         run: (a, t) => {
           const d = this.design(a.design, 'base');
@@ -466,6 +466,12 @@ export class ToolExecutor {
             if (!Array.isArray(a.blueprints) || a.blueprints.length > RULES.blueprintMax) return err(`blueprints must be a list of at most ${RULES.blueprintMax} saved bot designs`);
             prints = [];
             for (const name of a.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
+          } else if (this.link && this.lib.blueprints.length) {
+            // Left out in a match: the same blueprints, each at its newest saved version. Agents saved a new version,
+            // called this again as save_design told them, and believed the base built it while it kept the old one
+            // (review #8, 2026-12-15). The ids go into the command, so the game itself, and old replays, are unchanged.
+            prints = [];
+            for (const name of this.lib.blueprints) { const b = this.design(name, 'bot'); if (typeof b === 'string') return err(`blueprints: ${b}`); prints.push(b); }
           }
           const slotted = slotProblem(d, prints ? prints.map((b) => b.name) : this.lib.blueprints);
           if (slotted && !t?.unchecked) return err(`not set: ${slotted}`);
@@ -475,13 +481,14 @@ export class ToolExecutor {
           }
           this.lib.baseProgram = d.name;
           if (prints) this.lib.blueprints = prints.map((b) => b.name);
-          const held = this.lib.blueprints;
+          // In a match, the versions the base holds (src/harness/tools.ts programLabel), so an old one shows.
+          const held = this.link ? this.link.match.state.factions[this.link.faction].blueprints.map((id) => this.programLabel(id)) : this.lib.blueprints;
           return ok(`base program is now "${d.name}". Blueprints: ${held.length ? held.map((n, i) => `${i} ${n}`).join(', ') : 'none (its program cannot build or reflash)'}`);
         },
       },
       {
         matchOnly: true,
-        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
+        def: { name: 'queue_build', description: `Add bots of a saved design to the end of your factory queue (up to ${HARNESS.buildCountMax} per call). Ore is taken when a build starts. Bots are built as the design was saved when queued; saving it again later does not change them. ${MESSAGE}; every bot in this call gets the same message. firmware: optional, a saved bot design whose program these bots will write when they flash another bot; left out, a bot writes its own program.`,
           schema: obj({ design: STR, count: { type: 'integer', minimum: 1, maximum: HARNESS.buildCountMax }, message: BYTES, firmware: STR }, ['design']) },
         run: (a) => {
           const d = this.design(a.design, 'bot');
