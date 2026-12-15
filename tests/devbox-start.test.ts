@@ -64,6 +64,8 @@ describe('a dev box starting', () => {
       expect(git('-C', remote, 'show', 'main:orewar.json')).toContain('"designs"');
       expect(git('-C', work, 'branch', '--show-current')).toBe('match/1');
       expect(git('-C', work, 'status', '--porcelain')).toBe(''); // AGENTS.md is the game's, not the player's
+      expect(readFileSync(join(work, 'orewar.d.ts'), 'utf8')).toContain('declare function scan(): i32;'); // the API, documented, outside git
+      expect(readFileSync(join(work, 'orewar-test.d.ts'), 'utf8')).toContain('declare function world(w: i32, h: i32): void;');
       // OpenCode is given the player's own model, served at ai.internal.
       const cfg = JSON.parse(readFileSync(join(root, 'opencode.json'), 'utf8'));
       expect(cfg.model).toBe('orewar/google/gemini-3.5-flash');

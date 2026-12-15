@@ -2,7 +2,8 @@
 // game tools (src/harness/tools.ts), listed by the game itself, so this file never needs to change when they do.
 //
 //   orewar help [command]                 what there is, or one command's arguments (also orewar <command> --help)
-//   orewar rules                          the rules of the game, as given at the first wake-up
+//   orewar rules [api]                    the rules of the game, as given at the first wake-up (or only the API part)
+//   orewar check [design|test|file ...]   compile programs as the game does, locally and free (default: all in orewar.json)
 //   orewar examples [name]                the example designs' source (kept out of the rules to save tokens)
 //   orewar <command> [--arg value ...]    run one; a value is read as JSON where the argument is not text, and a
 //                                         --source that is the path of a .ts file is read from the file
@@ -13,19 +14,23 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, relative, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { TEST_TARGET } from '../bench/testbench';
+import { BOT_TARGET, compileProgram } from '../bot/compile';
+import type { Parts } from '../config';
 import type { ToolDef } from '../harness/adapters/types';
 import { mergeManifest, savedLine, type RepoFile } from '../harness/captured';
 import { EXAMPLES } from '../harness/examples';
-import { checkPath } from '../harness/repo';
+import { baseChecks, botChecks } from '../harness/lint';
+import { checkPath, MANIFEST } from '../harness/repo';
 
 type Out = (text: string) => void;
 interface Env { OREWAR_GAME_URL?: string; OREWAR_TOKEN?: string; OREWAR_BRANCH?: string; OREWAR_PICTURES?: string }
 interface SchemaProp { type?: string | string[]; description?: string; enum?: unknown[]; items?: { type?: string } }
 interface Schema { properties?: Record<string, SchemaProp>; required?: string[] }
 
-const USAGE = 'usage: orewar help [command] | orewar rules | orewar examples [name] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
+const USAGE = 'usage: orewar help [command] | orewar rules [api] | orewar examples [name] | orewar check [design|test|file ...] | orewar <command> [--arg value ...] | orewar <command> \'{"arg": value}\'';
 
 export async function orewar(argv: string[], env: Env, out: Out, cwd = process.cwd()): Promise<number> {
   const base = (env.OREWAR_GAME_URL || 'http://game.internal').replace(/\/$/, '');
@@ -37,27 +42,29 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
 
   const [cmd, ...rest] = argv;
   if (cmd === 'examples') return examples(rest[0], out);
+  if (cmd === 'check') return check(rest, cwd, out);
   if (cmd === 'rules') {
     try {
       const r = await request('/rules');
-      out(r.json.text ?? '');
+      out(rest[0] === 'api' && r.status === 200 ? apiPart(r.json.text ?? '') : r.json.text ?? '');
       return r.status === 200 ? 0 : 2;
     } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
   }
   let defs: ToolDef[];
+  const helpAsked = !cmd || ((cmd === 'help' || cmd === '--help') && !rest[0]);
   try {
     const r = await request('/tools');
-    if (r.status !== 200) { out(r.json.text ?? `the game answered ${r.status}`); return 2; }
+    if (r.status !== 200) { out(`${helpAsked ? `${LOCAL}\n\n` : ''}${r.json.text ?? `the game answered ${r.status}`}`); return 2; }
     defs = r.json.tools ?? [];
-  } catch (e) { out(`cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
+  } catch (e) { out(`${helpAsked ? `${LOCAL}\n\n` : ''}cannot reach the game at ${base}: ${(e as Error).message}`); return 2; }
 
   // `orewar <command> --help` is `orewar help <command>`: it runs nothing.
   const asked = cmd && cmd !== 'help' && cmd !== '--help' && rest.includes('--help');
   if (!cmd || cmd === 'help' || cmd === '--help' || asked) {
     const name = asked ? cmd : cmd ? rest[0] : undefined;
     if (!name) {
-      if (!defs.length) { out('No commands yet: they are listed once you have been woken.'); return 0; }
-      out([USAGE, '', ...defs.map((d) => `  ${d.name.padEnd(18)} ${firstSentence(d.description)}`)].join('\n'));
+      if (!defs.length) { out(`${LOCAL}\n\nNo game commands yet: they are listed once you have been woken.`); return 0; }
+      out([USAGE, '', LOCAL, '', 'Game commands (only while you are woken):', ...defs.map((d) => `  ${d.name.padEnd(18)} ${firstSentence(d.description)}`)].join('\n'));
       return 0;
     }
     const d = defs.find((t) => t.name === name);
@@ -100,6 +107,75 @@ export async function orewar(argv: string[], env: Env, out: Out, cwd = process.c
   }
   if (r.status !== 200) return 2;
   return r.json.isError ? 1 : 0;
+}
+
+/** What `orewar help` says of the commands that need no game. */
+const LOCAL = [
+  'Local commands (free, at any time):',
+  '  rules [api]        the rules of the game; `rules api` only the bot API, its constants and helpers, and the test API',
+  '  examples [name]    the example designs, or one example\'s source',
+  '  check [name ...]   compile your programs as the game does (default: every design and test in orewar.json)',
+  'The bot API is declared, with documentation, in orewar.d.ts at the top of your repository; the test API in orewar-test.d.ts.',
+].join('\n');
+
+/** The API part of the rulebook: the constants and helpers, the bot API, and the test API. The whole text if they cannot be found. */
+export function apiPart(rules: string): string {
+  const from = rules.indexOf('- Constants:'), to = rules.indexOf('\n# ', from);
+  const test = rules.indexOf('Test API'), testEnd = rules.indexOf('\nExample test:', test);
+  if (from < 0 || test < 0) return rules;
+  return [
+    'The bot API, also in orewar.d.ts at the top of your repository, with each function documented:', '',
+    rules.slice(from, to < 0 ? undefined : to).trim(), '',
+    'The test API (run_test), also in orewar-test.d.ts:', '',
+    rules.slice(test, testEnd < 0 ? undefined : testEnd).trim(),
+  ].join('\n');
+}
+
+interface Manifest { designs?: { name?: string; kind?: string; source?: string; parts?: Parts }[]; tests?: { name?: string; source?: string }[] }
+interface Job { path: string; test: boolean; kind?: string; parts?: Parts }
+
+/**
+ * `orewar check [design|test|file ...]`: compiles programs with the game's own compiler, here in the box, as
+ * save_design and run_test would, and prints the warnings save_design gives. Nothing is saved and no game command is
+ * spent. Reads the working tree: uncommitted changes are checked too. Exit 1 if any program does not compile.
+ */
+export async function check(names: string[], cwd: string, out: Out): Promise<number> {
+  let top = cwd;
+  try { top = execFileSync('git', ['rev-parse', '--show-toplevel'], { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim() || cwd; } catch { /* not in a repository: here */ }
+  let m: Manifest = {};
+  try { m = JSON.parse(readFileSync(join(top, MANIFEST), 'utf8')) as Manifest; } catch (e) {
+    if (!names.length) { out(`cannot read ${join(top, MANIFEST)}: ${(e as Error).message}. Name the files to check.`); return 2; }
+  }
+  const designs = (m.designs ?? []).filter((d) => typeof d?.source === 'string');
+  const tests = (m.tests ?? []).filter((t) => typeof t?.source === 'string');
+  const jobs: Job[] = [];
+  if (!names.length) {
+    for (const d of designs) jobs.push({ path: d.source!, test: false, kind: d.kind, parts: d.parts });
+    for (const t of tests) jobs.push({ path: t.source!, test: true });
+  }
+  for (const n of names) {
+    const d = designs.find((x) => x.name === n), t = tests.find((x) => x.name === n);
+    if (d) { jobs.push({ path: d.source!, test: false, kind: d.kind, parts: d.parts }); continue; }
+    if (t) { jobs.push({ path: t.source!, test: true }); continue; }
+    const rel = relative(top, resolve(cwd, n));
+    const dd = designs.find((x) => x.source === rel), tt = tests.find((x) => x.source === rel);
+    jobs.push(dd ? { path: rel, test: false, kind: dd.kind, parts: dd.parts } : { path: rel, test: !!tt });
+  }
+  if (!jobs.length) { out('nothing to check: orewar.json names no designs or tests'); return 2; }
+  let failed = 0;
+  for (const j of jobs) {
+    let source: string;
+    try { source = readFileSync(join(top, j.path), 'utf8'); } catch (e) { out(`${j.path}: cannot read it (${(e as Error).message})`); failed++; continue; }
+    // A file orewar.json does not name: a test if it exports run() and no tick().
+    const test = j.test || (j.kind === undefined && /export\s+function\s+run\s*\(/.test(source) && !/export\s+function\s+tick\s*\(/.test(source));
+    const r = await compileProgram(source, test ? TEST_TARGET : BOT_TARGET);
+    const what = test ? 'test' : j.kind ?? 'program';
+    if (!r.ok) { failed++; out(`${j.path} (${what}): does not compile\n${r.errors.replace(/\bbot\.ts\(/g, `${j.path}(`).trimEnd()}`); continue; }
+    const warn = j.kind === 'base' ? baseChecks(source) : j.kind === 'bot' && j.parts ? botChecks(j.parts, source) : [];
+    out(`${j.path} (${what}): compiles, ${r.wasm.length} bytes${warn.length ? `\n${warn.map((w) => `  warning: ${w}`).join('\n')}` : ''}`);
+  }
+  out(failed ? `${failed} of ${jobs.length} did not compile.` : `All ${jobs.length} compile. save_design and run_test still check against the match in play.`);
+  return failed ? 1 : 0;
 }
 
 /** `orewar examples [name]`: the list, or one example design's parts and source, as the game has it now. Needs no game. */

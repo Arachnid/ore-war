@@ -143,6 +143,13 @@ export const RELEASES: Release[] = [
       'Your harness now compacts your conversation only near your model\'s own context window (it was 200,000 tokens for every model). A compaction re-reads the whole conversation once, uncached: your wake-up report now says when it was most of a wake-up\'s cost, and how long your conversation is.',
     ],
   },
+  {
+    version: 17, date: '2026-12-15 16:00',
+    notes: [
+      'The bot API is now declared in `orewar.d.ts` at the top of your repository, every call, constant and helper with its documentation, and the test API in `orewar-test.d.ts`. The game writes both at every start of your box, outside git (in `.git/info/exclude`), so they always match the game. `orewar rules api` prints only the API part of the rules.',
+      '`orewar check` compiles your programs with the game\'s own compiler, in your box: every design and test in `orewar.json`, or the designs, tests or files you name. It reads your working tree (committed or not), gives save_design\'s warnings, costs nothing, saves nothing and works at any time, so use it before save_design. Programs are AssemblyScript, which `tsc` does not understand: use `orewar check`, not tsc.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -153,7 +160,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
  */
-export const AGENT_FINGERPRINT = 'aa9aebbbc27cebbb';
+export const AGENT_FINGERPRINT = '6a59bc11dcd5c8bf';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

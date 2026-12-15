@@ -11,6 +11,8 @@ REPO=${OREWAR_REPO_URL:-http://git.internal/repo.git}
 WORK=${OREWAR_WORK:-/work}
 HOMEDIR=${HOME:-/home/node}
 GAME_SRC=${OREWAR_SRC:-/opt/ore-war}
+# The game's scripts: bundled in the image (/opt/ore-war/<name>.mjs), or run from source (tests, a checkout).
+game() { name=$1; shift; if [ -f "$GAME_SRC/$name.mjs" ]; then node "$GAME_SRC/$name.mjs" "$@"; else tsx "$GAME_SRC/src/devbox/$name.ts" "$@"; fi; }
 PORT=${OREWAR_BOX_PORT:-4096}
 # OpenCode's model: this player's, as a chat-completions provider at ai.internal, which the Worker answers with its
 # AI binding (so the box holds no key). Written to a file of its own, outside the saved disk, at every start.
@@ -62,7 +64,7 @@ fi
 if ! git rev-parse -q --verify refs/remotes/origin/main >/dev/null; then
   # A new player: the starter setup, pushed to main.
   git checkout -q -B main
-  tsx "$GAME_SRC/src/devbox/init.ts" "$WORK"
+  game init "$WORK"
   git fetch -q origin
 fi
 BRANCH=${OREWAR_BRANCH:-match/local}
@@ -76,8 +78,11 @@ else
   git checkout -q -B "$BRANCH" refs/remotes/origin/main
   git push -q -u origin HEAD
 fi
+# The box's instructions and the API declarations (orewar.d.ts, orewar-test.d.ts), fresh from this image every start,
+# and kept out of git.
 cp "$GAME_SRC/AGENTS.md" AGENTS.md
-grep -qx AGENTS.md .git/info/exclude 2>/dev/null || echo AGENTS.md >> .git/info/exclude
+game types "$WORK" >/dev/null
+for f in AGENTS.md orewar.d.ts orewar-test.d.ts; do grep -qx "$f" .git/info/exclude 2>/dev/null || echo "$f" >> .git/info/exclude; done
 
 ${OREWAR_SERVE:-opencode serve --hostname 0.0.0.0 --port $PORT} &
 PID=$!

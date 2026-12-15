@@ -7,22 +7,40 @@
 # Container, and only /home/node and /work come back from the saved disk (tests/devbox-image.test.ts).
 #   docker build -f cloud/devbox/Dockerfile -t ore-war-devbox .
 ARG NODE_IMAGE=node:22-slim
+
+# The game's own scripts for the box, bundled: `orewar` (with the AssemblyScript compiler, for `orewar check`), the
+# starter-setup writer and the API declarations writer. The box gets these bundles and the compiler, not the game's
+# source: agents read the rules and the API docs, not the engine, the harness or the commentator's prompts.
+FROM ${NODE_IMAGE} AS bundle
+WORKDIR /app
+COPY package.json package-lock.json tsconfig.json ./
+RUN npm install --prefix /opt/esbuild --no-audit --no-fund "esbuild@$(node -p "require('./package-lock.json').packages['node_modules/esbuild'].version")" \
+ && mkdir /out && cd /out \
+ && npm install --no-audit --no-fund --ignore-scripts "assemblyscript@$(node -p "require('/app/package-lock.json').packages['node_modules/assemblyscript'].version")" \
+ && npm cache clean --force
+COPY src ./src
+RUN /opt/esbuild/node_modules/.bin/esbuild src/devbox/orewar.ts src/devbox/init.ts src/devbox/types.ts --bundle --platform=node \
+      --format=esm --target=node22 --outdir=/out --out-extension:.js=.mjs --external:assemblyscript \
+      "--banner:js=import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" \
+ && cp src/bot/asc-worker.mjs /out/
+
 FROM ${NODE_IMAGE}
 # ripgrep: OpenCode's grep and glob tools run `rg` and fail without it ("ripgrep execution failed": it would fetch
 # one, and there is no internet). python3 (no pip): agents reach for it to script over a practice match's answer; it
 # can do nothing node cannot already do here, and it adds about 50 MB to a 1 GB image. Review #11, 2026-12-15.
 RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates curl ripgrep python3 \
  && rm -rf /var/lib/apt/lists/*
-# Pinned: a new OpenCode is a change to the arena, made on purpose. tsx runs the game's sources as they are.
+# Pinned: a new OpenCode is a change to the arena, made on purpose. tsx is kept for agents' own scripts.
 ARG OPENCODE_VERSION=1.19.6
 ARG TSX_VERSION=4.23.15
 # The install runs as root and leaves /tmp/opencode and /tmp/node-compile-cache behind it, owned by root, so the agent
 # (user node) could not write there: "Permission denied" for every file it put in /tmp/opencode (review #11).
 RUN npm install -g --no-audit --no-fund "opencode-ai@${OPENCODE_VERSION}" "tsx@${TSX_VERSION}" && npm cache clean --force \
  && rm -rf /tmp/* /tmp/.[!.]*
-# `orewar` and the starter-setup writer use nothing outside Node itself, so the sources are all they need.
-COPY package.json tsconfig.json /opt/ore-war/
-COPY src /opt/ore-war/src
+COPY --from=bundle /out /opt/ore-war
+# The two game files start.sh reads as they are: OpenCode's plugin and the models' context windows.
+COPY src/devbox/opencode-plugin.ts /opt/ore-war/src/devbox/opencode-plugin.ts
+COPY src/harness/catalogue-context.json /opt/ore-war/src/harness/catalogue-context.json
 COPY cloud/devbox/orewar /usr/local/bin/orewar
 COPY cloud/devbox/start.sh /usr/local/bin/devbox-start
 COPY --chown=node:node cloud/devbox/opencode.json /home/node/.config/opencode/opencode.json

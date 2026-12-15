@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { apiReference } from '../src/bot/prelude';
 import { debriefPrompt, setupPrompt, updateLastCall, updatePrompt } from '../src/devbox/debrief';
+import { botDeclarations, testDeclarations } from '../src/devbox/types';
 import { EXAMPLES } from '../src/harness/examples';
 import { Library } from '../src/harness/library';
 import { DEFAULT_BUDGETS } from '../src/harness/match';
@@ -24,6 +25,8 @@ function agentSurface(): string {
     systemPrompt({ mode: 'prep', budgets: DEFAULT_BUDGETS, repo: true }),
     systemPrompt({ mode: 'match', budgets: DEFAULT_BUDGETS, repo: true, simulate: true }),
     apiReference(),
+    botDeclarations(),
+    testDeclarations(),
     JSON.stringify(new ToolExecutor(new Library()).defs()),
     JSON.stringify(new ToolExecutor(new Library(), { match: m, faction: 0, simulate: true }).defs()),
     JSON.stringify(EXAMPLES),
