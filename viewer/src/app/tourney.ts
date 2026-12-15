@@ -82,3 +82,22 @@ export function placeholderCard(s: Slot, name: Name): HTMLElement {
   const sides = s.a !== null ? [h('div', {}, name(s.a)), h('div', {}, s.b === null ? 'Bye' : name(s.b))] : [h('div', { class: 'l' }, capital(s.pending ?? 'to be paired'))];
   return h('div', { class: 'm soon' }, ...sides, h('small', {}, `Expected ${whenText(s.at)}`));
 }
+
+/** A crown chip for one tournament won, linking to it: "Open Weights Cup Dec 2026". */
+export function winChip(t: Pick<TournamentSummary, 'name' | 'path'>): HTMLElement {
+  return h('a', { class: 'chip', href: t.path, title: `Won the ${t.name}` }, crown(), t.name);
+}
+/** The chips for the tournaments a model won, newest first: two, then "×N more" linking to `more` (its page). */
+export function winChips(won: readonly Pick<TournamentSummary, 'name' | 'path'>[], more: string): HTMLElement[] {
+  const out = won.slice(0, 2).map(winChip);
+  if (won.length > 2) out.push(h('a', { class: 'chip more', href: more, title: `${won.length} tournaments won` }, crown(), `×${won.length - 2} more`));
+  return out;
+}
+/** Tournaments won, by model, newest first. */
+export function winsByModel(ts: readonly TournamentSummary[]): Map<string, TournamentSummary[]> {
+  const out = new Map<string, TournamentSummary[]>();
+  for (const t of [...ts].filter((x) => x.status === 'done' && x.winner).sort((a, b) => (b.finished ?? 0) - (a.finished ?? 0))) {
+    out.set(t.winner!, [...(out.get(t.winner!) ?? []), t]);
+  }
+  return out;
+}

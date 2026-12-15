@@ -279,6 +279,8 @@ export interface ModelTournament {
   /** Its playoff games in order: who it met and whether it won. */
   playoff: { label: string; opponent: string; won: boolean | null }[];
   withdrawn: boolean;
+  /** Its games that have a match, void ones left out, each with its round's name: to tag them in its list of matches. */
+  games: { matchId: string; label: string }[];
 }
 export interface ModelTournamentsPage { tournaments: ModelTournament[]; labels: Record<string, string> }
 

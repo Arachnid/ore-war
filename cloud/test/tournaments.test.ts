@@ -129,7 +129,7 @@ describe('playing one', () => {
     expect(after).toMatchObject({ status: 'done', winner: final.b, runnerUp: final.a, upcoming: [] });
     expect(after.places.find((p) => p.model === final.b)).toEqual({ model: final.b, place: 1, shared: false });
     const mine = (await (await get(`/api/tournaments/model?name=${encodeURIComponent(final.b!)}`)).json()) as ModelTournamentsPage;
-    expect(mine.tournaments).toEqual([expect.objectContaining({ place: 1, shared: false, playoff: [{ label: 'Final', opponent: final.a, won: true }], withdrawn: false })]);
+    expect(mine.tournaments).toEqual([expect.objectContaining({ place: 1, shared: false, playoff: [{ label: 'Final', opponent: final.a, won: true }], withdrawn: false, games: expect.arrayContaining([{ matchId: expect.any(String), label: 'Final' }]) })]);
   });
 
   it('starts nothing before its time, while paused, or outside the window', async () => {

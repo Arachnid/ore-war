@@ -44,7 +44,8 @@ export function modelEntry(t: Tournament, model: string, now: number, values: Va
   const swissRank = standings({ ...t, games: t.games.filter((g) => g.stage !== 'playoff') }, values).findIndex((r) => r.model === model) + 1;
   const playoff = t.games.filter((g) => g.stage === 'playoff' && (g.a === model || g.b === model) && g.status !== 'void' && !t.games.some((h) => h.replayOf === g.id))
     .sort((x, y) => x.round - y.round).map((g) => ({ label: stageLabel(g, t.config.playoff), opponent: (g.a === model ? g.b : g.a)!, won: g.status === 'done' || g.status === 'dropped' ? g.winner === model : null }));
-  return { tournament: summaryOf(t, now, values), place: p?.place ?? null, shared: p?.shared ?? false, swiss: { wins: row.wins + row.byes, draws: row.draws, losses: row.losses, rank: swissRank }, playoff, withdrawn: row.withdrawn };
+  const games = t.games.filter((g) => g.matchId && g.status !== 'void' && (g.a === model || g.b === model)).map((g) => ({ matchId: g.matchId!, label: stageLabel(g, t.config.playoff) }));
+  return { tournament: summaryOf(t, now, values), place: p?.place ?? null, shared: p?.shared ?? false, swiss: { wins: row.wins + row.byes, draws: row.draws, losses: row.losses, rank: swissRank }, playoff, withdrawn: row.withdrawn, games };
 }
 
 /** Every entrant's name on the site, for the model page's list. */

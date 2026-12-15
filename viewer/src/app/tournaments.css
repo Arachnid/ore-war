@@ -8,7 +8,7 @@
 a.chip:hover { color: var(--text); background: #ffd04d; }
 svg.crown { flex: none; }
 svg.crown path { fill: var(--accent); stroke: var(--text); stroke-width: 1.3; stroke-linejoin: round; }
-.chip svg.crown path { fill: #fff3c4; }
+.chip svg.crown path { fill: var(--text); stroke: none; }
 .winner { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; }
 
 /* Open tournaments: a card each. */
@@ -76,3 +76,13 @@ table.t-table { border-collapse: collapse; width: 100%; min-width: 640px; }
 .t-table .why { font-size: 14px; color: #3d342d; }
 .t-table tr.out td { color: #7a6f66; }
 .t-table tr.out .rank { color: #a89d94; }
+
+/* Crown chips beside a model's name (standings, model page): one per tournament won. */
+.crowns { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; vertical-align: middle; margin-left: 10px; }
+.chip.more { background: var(--bar); color: var(--accent); }
+.chip.more:hover { background: #3d342d; color: var(--accent); }
+.chip.more svg.crown path { fill: var(--accent); }
+.t-tag.small { font-size: 11px; padding: 3px 6px; text-decoration: none; color: var(--text); }
+a.t-tag.small:hover { background: var(--card); }
+.crowns-line { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 6px; margin: 10px 0 14px; }
+.t-table .mono.small { font-size: 12px; margin-top: 2px; }

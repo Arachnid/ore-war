@@ -581,6 +581,30 @@ describe('tournaments', () => {
     await page.screenshot({ path: join(root, 'out/app-tournament-mobile.png'), fullPage: true });
   });
 
+  it('crowns a winner in the standings, folding past two into "×N more", and lists its tournaments on its page', async () => {
+    const [open, done] = cannedTournaments();
+    const won = (month: string, finished: number) => ({ ...done, id: `w${month}`, month, name: `Frontier Cup ${month}`, winner: 'claude-opus-5-5', finished, config: { ...done.config, entrants: ['claude-opus-5-5', ...done.config.entrants.slice(1)] }, games: done.games.map((g) => ({ ...g, a: g.a === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.a, b: g.b === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.b, winner: g.stage === 'playoff' ? 'claude-opus-5-5' : g.winner === 'anthropic/claude-opus-5.5' ? 'claude-opus-5-5' : g.winner })) });
+    api.tournaments = [open, won('2026-09', 3), won('2026-10', 2), won('2026-11', 1)];
+    await page.goto(`${api.url}/`);
+    await page.waitForSelector('#standings-rows tr');
+    const chips = page.locator('#standings-rows tr').first().locator('.crowns a');
+    expect(await chips.allInnerTexts()).toEqual(['Frontier Cup 2026-09', 'Frontier Cup 2026-10', '×1 more']);
+    expect(await chips.first().getAttribute('href')).toBe('/tournaments/frontier-cup/2026-09');
+    expect(await chips.last().getAttribute('href')).toBe('/models/claude-opus-5-5');
+    expect(await page.locator('#standings-rows tr').nth(1).locator('.crowns').count()).toBe(0);
+    await page.screenshot({ path: join(root, 'out/app-standings-crowns.png') });
+    await page.goto(`${api.url}/models/claude-opus-5-5`);
+    await page.waitForSelector('#tournaments-rows tr');
+    expect(await page.locator('#crowns .chip').count()).toBe(3);
+    expect(await page.locator('#facts').innerText()).toMatch(/Tournaments\s+3 won · 3 entered/);
+    const rows = await page.locator('#tournaments-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
+    expect(rows[0]).toMatch(/^Frontier Cup 2026-09 4 models · .+ WINNER 2-0 · 1st Beat Claude Sonnet 5.5 in the final$/);
+    // Its tournament games carry their round in its list of matches.
+    expect(await page.locator(`#matches a[data-id="${fakeId(105)}"] .t-tag`).first().innerText()).toMatch(/frontier cup · final/i);
+    expect(errors).toEqual([]);
+    await page.screenshot({ path: join(root, 'out/app-model-tournaments.png'), fullPage: true });
+  });
+
   it('says so for an unknown tournament', async () => {
     await page.goto(`${api.url}/tournaments/frontier-cup/2030-01`);
     await expect.poll(() => page.locator('#state').innerText()).toContain('No such tournament.');

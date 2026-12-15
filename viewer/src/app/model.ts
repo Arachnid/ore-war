@@ -3,12 +3,14 @@
 // match report) and pairs of rated series (each linking to its series).
 import './fonts';
 import './app.css';
+import './tournaments.css';
 import './admin-nav';
 import { spread } from '../../../src/server/ratings';
-import { ApiError, ROUTES, getModelRating, listMatches, publicPlayers, modelName, type MatchInfo, type ModelRatingPage, type Player, type RatingChange } from './api';
+import { ApiError, ROUTES, getModelRating, listMatches, modelTournaments, publicPlayers, modelName, type MatchInfo, type ModelRatingPage, type ModelTournament, type ModelTournamentsPage, type Player, type RatingChange } from './api';
+import { capital, crown, datesText, placeText, whenText, winChips } from './tourney';
 import { ratingChart } from './chart';
 import { $, commentaryBadge, h } from './dom';
-import { spendPerMatch, wrappingUp } from './format';
+import { ordinal, spendPerMatch, wrappingUp } from './format';
 import { fleetPath } from '../../../src/server/api';
 import { modelNameOf } from '../../../src/pages';
 import type { Fleet } from '../../../src/harness/repo';
@@ -57,11 +59,15 @@ const RESULT_WORDS: Record<RatingChange['result'], string> = { won: 'Won', drew:
 
 /** One row of the model's matches: a single match (opens its report; one with a commentary says so) or a pair of a
  *  rated series (opens the series). The change beside it is to the line the graph shows. */
-function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>): HTMLElement {
+/** A tournament game's tag in the list of matches: "Open Weights Cup · Final". */
+type Tags = Map<string, { text: string }>;
+function matchRow(c: RatingChange, players: Player[], commentated: ReadonlySet<string>, tags: Tags = new Map()): HTMLElement {
   const word = RESULT_WORDS[c.result] ?? '';
   const href = c.series ? ROUTES.series(String(c.series)) : ROUTES.report(String(c.match));
   const sub = h('span', { class: 'sub' }, `${c.series ? 'Series, as' : 'As'} ${c.factions.map(String).join(', ')}`);
   if (!c.series && commentated.has(String(c.match))) sub.prepend(commentaryBadge(), ' ');
+  const tag = c.series ? undefined : tags.get(String(c.match));
+  if (tag) sub.prepend(h('span', { class: 't-tag small' }, tag.text), ' ');
   return h('li', {}, h('a', { href, 'data-id': String(c.match) }, when(c.finished),
     h('span', {}, h('b', {}, word), ` ${against(c, players)}`, sub),
     deltaOf(c)));
@@ -108,7 +114,44 @@ function perMatch(page: ModelRatingPage): HTMLElement[] {
 /** Below this many results a line is a guess: its rating is shown plainly, with no ± and no graph. */
 const SETTLED = 3;
 
-function show(page: ModelRatingPage, id: string, players: Player[], live: readonly MatchInfo[]): void {
+/** What a model did in a tournament's playoffs: "Beat MiMo, then Muse in the final", "Lost the semi-final to GLM". */
+export function playoffText(e: ModelTournament, name: (m: string) => string): string {
+  const parts = e.playoff.map((p) => p.won === true ? `beat ${name(p.opponent)}${p.label === 'Final' ? ' in the final' : ''}`
+    : p.won === false ? `lost the ${p.label.toLowerCase()} to ${name(p.opponent)}` : `plays ${name(p.opponent)} in the ${p.label.toLowerCase()}`);
+  return parts.length ? capital(parts.join(', then ')) : '';
+}
+
+function tournamentRow(e: ModelTournament, name: (m: string) => string): HTMLElement {
+  const t = e.tournament;
+  const sub = t.status === 'scheduled' ? `Starts ${whenText(t.startAt)}` : `${t.entrants.length} models · ${datesText(t)}`;
+  const place = e.withdrawn ? h('span', { class: 'note' }, 'Withdrew')
+    : e.place === 1 ? h('span', { class: 'chip' }, crown(), 'WINNER')
+    : e.place !== null ? h('b', {}, placeText(e.place, e.shared))
+    : h('span', { class: 'note' }, t.status === 'scheduled' ? 'Entered' : 'Playing');
+  const played = e.swiss.wins + e.swiss.draws + e.swiss.losses;
+  const swiss = played ? `${e.swiss.draws ? `${e.swiss.wins}-${e.swiss.draws}-${e.swiss.losses}` : `${e.swiss.wins}-${e.swiss.losses}`} · ${ordinal(e.swiss.rank)}` : '–';
+  return h('tr', {},
+    h('td', {}, h('a', { href: t.path, style: 'font-weight:600' }, t.name), h('div', { class: 'note mono small' }, sub)),
+    h('td', {}, place),
+    h('td', { class: 'num' }, swiss),
+    h('td', { class: 'why' }, playoffText(e, name)));
+}
+
+/** The tournaments it entered: crowns under its name, a count among its facts, a table, and tags on its matches. */
+function showTournaments(page: ModelTournamentsPage, players: Player[]): Tags {
+  const name = (m: string) => page.labels[m] ?? modelName(m, players);
+  const all = page.tournaments, won = all.filter((e) => e.place === 1).map((e) => e.tournament);
+  $('crowns').replaceChildren(...winChips(won, '#tournaments-box'));
+  $('crowns').hidden = won.length === 0;
+  $('tournaments-rows').replaceChildren(...all.map((e) => tournamentRow(e, name)));
+  $('tournaments-box').hidden = all.length === 0;
+  if (all.length) $('facts').append(fact('Tournaments', `${won.length} won · ${all.length} entered`));
+  const tags: Tags = new Map();
+  for (const e of all) for (const g of e.games) tags.set(g.matchId, { text: `${e.tournament.series.name} · ${g.label}` });
+  return tags;
+}
+
+function show(page: ModelRatingPage, id: string, players: Player[], live: readonly MatchInfo[], tournaments: ModelTournamentsPage | null = null): void {
   const ranked = page.model, line = ranked ?? page.tentative;
   const name = page.player?.label ?? modelName(id, players);
   const latest = Math.max(...[...page.history, ...page.matches].map((c) => c.finished), -Infinity);
@@ -137,10 +180,11 @@ function show(page: ModelRatingPage, id: string, players: Player[], live: readon
   drawGraph(settled ? results : [], !ranked);
   const commentated = new Set(Array.isArray(page.commentated) ? page.commentated.map(String) : []);
   const rows = oneList(page.history, page.matches, !!ranked);
+  const tags = tournaments ? showTournaments(tournaments, players) : new Map();
   // Ones already on record show once, as on record.
   const recorded = new Set(rows.map((c) => String(c.match)));
   const now = live.filter((m) => !recorded.has(String(m.id))).sort((x, y) => y.created - x.created);
-  $('matches').replaceChildren(...now.map((m) => liveRow(m, id, players)), ...rows.map((c) => matchRow(c, players, commentated)));
+  $('matches').replaceChildren(...now.map((m) => liveRow(m, id, players)), ...rows.map((c) => matchRow(c, players, commentated, tags)));
   $('matches-none').hidden = rows.length + now.length > 0;
   $('state').hidden = true;
   $('profile').hidden = false;
@@ -173,8 +217,9 @@ async function load(): Promise<void> {
   if (!name) { state.replaceChildren(h('p', {}, 'No model named.'), standings); return; }
   state.replaceChildren(h('p', {}, 'Loading…'));
   try {
-    const [page, players, live] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => []), liveMatches(name)]);
-    show(page, name, players, live);
+    // Tournaments only add to the page: without them it stands.
+    const [page, players, live, tournaments] = await Promise.all([getModelRating(name), publicPlayers().catch((): Player[] => []), liveMatches(name), modelTournaments(name).catch(() => null)]);
+    show(page, name, players, live, tournaments);
     // A model that has not played has no repository yet, so no fleet to ask for.
     if (page.history.length || page.matches.length || live.length) void showFleet(name);
   } catch (e) {
