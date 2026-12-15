@@ -325,6 +325,9 @@ function cameraOf(c: unknown, where: string, errors: string[], extras: (o: Field
 
 // ---- the camera ----
 
+/** The most whole-map shots a commentator may put in a cut: past the establishing shot and perhaps a closing one, every bot is a speck. */
+export const WHOLE_MAP_SHOTS = 2;
+
 /** The viewer's camera: the map position at the centre of the view, in cells (a cell's centre is at +0.5), and the zoom. */
 export interface CameraAt { x: number; y: number; zoom: number }
 /** The part of the map a fitted view leaves as margin, as the viewer's own Fit does. */
@@ -341,13 +344,22 @@ export function resolveCamera(camera: ShotCamera, viewport: { width: number; hei
    *  at a tilt, so it knows better), or else as for a map seen flat from above. */
   const fit = (cols: number, rows: number) => (viewport.width <= 0 || viewport.height <= 0 ? 1
     : clamp(viewport.fit ? viewport.fit(cols, rows) : Math.min(viewport.width / (cols * viewport.cell), viewport.height / (rows * viewport.cell)) * FIT_MARGIN));
+  /** Keep the view on the map: move the centre in from an edge so the ground fills the view, as near as a flat look
+   *  from above can tell (the camera may be turned, so the narrower half of the view is kept in on both axes). A view
+   *  wider than the map stays on its middle. */
+  const onMap = (x: number, y: number, zoom: number): CameraAt => {
+    if (viewport.width <= 0 || viewport.height <= 0) return { x, y, zoom };
+    const half = Math.min(viewport.width, viewport.height) / (2 * viewport.cell * zoom);
+    const keep = (v: number, size: number) => (half * 2 >= size ? size / 2 : Math.max(half, Math.min(size - half, v)));
+    return { x: keep(x, map.width), y: keep(y, map.height), zoom };
+  };
   if ('fit' in camera) {
     if (camera.fit === 'map') return { x: map.width / 2, y: map.height / 2, zoom: fit(map.width, map.height) };
     const r = camera.fit;
-    return { x: r.x + r.width / 2, y: r.y + r.height / 2, zoom: fit(r.width, r.height) };
+    return onMap(r.x + r.width / 2, r.y + r.height / 2, fit(r.width, r.height));
   }
-  if ('follow' in camera) return unit ? { x: unit.x + 0.5, y: unit.y + 0.5, zoom: clamp(camera.zoom) } : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
-  return { x: camera.x + 0.5, y: camera.y + 0.5, zoom: clamp(camera.zoom) };
+  if ('follow' in camera) return unit ? onMap(unit.x + 0.5, unit.y + 0.5, clamp(camera.zoom)) : { x: map.width / 2, y: map.height / 2, zoom: clamp(camera.zoom) };
+  return onMap(camera.x + 0.5, camera.y + 0.5, clamp(camera.zoom));
 }
 
 // ---- the director ----

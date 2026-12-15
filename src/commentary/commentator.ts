@@ -25,7 +25,7 @@ import type { Moment } from './preview';
 import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
 import { engineFault, impossibleSpans } from './spectator';
-import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, type Shot, type ShotsFile } from './shots';
+import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, WHOLE_MAP_SHOTS, type Shot, type ShotsFile } from './shots';
 
 export const COMMENTARY_BUDGETS: CommentaryBudgets = (({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }) => ({ toolCalls, outputTokens, maxUsd, contextTokens, maxTokensPerCall }))(HARNESS.commentary);
 
@@ -205,6 +205,7 @@ export class Draft {
 
   // ---------- shots ----------
 
+
   /** What is wrong with a shot for this replay, beyond what the format's validator says. */
   private shotFaults(s: Shot): string[] {
     const out: string[] = [], m = this.map, c = s.camera;
@@ -214,6 +215,10 @@ export class Draft {
       if (c.fit !== 'map' && (c.fit.x >= m.width || c.fit.y >= m.height || c.fit.x + c.fit.width <= 0 || c.fit.y + c.fit.height <= 0)) out.push(`camera.fit: that region is off the map, which is ${m.width} by ${m.height}`);
     } else if (c.x < 0 || c.y < 0 || c.x >= m.width || c.y >= m.height) out.push(`camera: cell (${c.x},${c.y}) is off the map, which is ${m.width} by ${m.height} (x 0 to ${m.width - 1}, y 0 to ${m.height - 1})`);
     if (s.select !== undefined) unit(s.select, 'select');
+    // A side's view with nothing of its own on the map is a black screen.
+    if (typeof s.view === 'number' && ![s.from, s.speed > 0 ? s.to : s.from].some((t) => this.replay.ticks[t]?.units.some((u) => u[2] === s.view))) {
+      out.push(`view: faction ${s.view} has nothing on the map at tick ${s.from}${s.speed > 0 && s.to !== s.from ? ` or tick ${s.to}` : ''}, so its view is dark; show the truth instead`);
+    }
     // A key or an address in hex means nothing to a viewer, and reads as noise on the card.
     if (s.quote && /\b0x[0-9a-f]{4,}/i.test(s.quote.text)) out.push('quote: it has a hex number in it, which means nothing to a viewer: quote a stretch of it without the number, or another passage');
     if (s.quote && !findQuote(this.replay, s.quote.faction, s.quote.text)) out.push(`quote: those words are not in faction ${s.quote.faction}'s record word for word (find_quote finds what it did write; quote it exactly, or a shorter stretch of it)`);
@@ -264,6 +269,10 @@ export class Draft {
       return bad(tooLong ? `with this the ${r.errors[0].slice(4)}. Shorten or remove a shot (list_shots shows each one's length)` : r.errors.map(mine).join('; '));
     }
     const faults = this.shotFaults(r.file.shots[i]);
+    const wholeMap = (s: Shot) => 'fit' in s.camera && s.camera.fit === 'map';
+    if (wholeMap(r.file.shots[i]) && r.file.shots.filter(wholeMap).length > WHOLE_MAP_SHOTS) {
+      faults.push(`camera: the cut already has ${WHOLE_MAP_SHOTS} whole-map shots, where every bot is a speck; frame the part of the map where this happens (fit a region, or a cell and zoom)`);
+    }
     if (faults.length) return bad(faults.join('; '));
     return { shot: r.file.shots[i], warnings: r.warnings.map(mine) };
   }

@@ -203,7 +203,15 @@ describe('a shot\'s angle', () => {
 describe('resolveCamera', () => {
   const view = { width: 960, height: 480, cell: 24 }, map = { width: 40, height: 20 };
   it('puts a fixed camera on the middle of its cell', () => {
-    expect(resolveCamera({ x: 4, y: 7, zoom: 2 }, view, map)).toEqual({ x: 4.5, y: 7.5, zoom: 2 });
+    expect(resolveCamera({ x: 14, y: 7, zoom: 2 }, view, map)).toEqual({ x: 14.5, y: 7.5, zoom: 2 });
+  });
+  it('keeps the view on the map, moving it in from an edge', () => {
+    // at zoom 2 the narrower half of the view is 480 / 48 / 2 = 5 cells
+    expect(resolveCamera({ x: 0, y: 19, zoom: 2 }, view, map)).toEqual({ x: 5, y: 15, zoom: 2 });
+    expect(resolveCamera({ follow: 9, zoom: 2 }, view, map, { x: 39, y: 0 })).toEqual({ x: 35, y: 5, zoom: 2 });
+    expect(resolveCamera({ fit: { x: 0, y: 0, width: 4, height: 2 } }, view, map)).toEqual({ x: 2, y: 1.25, zoom: 8 });
+    // a view wider than the map stays on its middle
+    expect(resolveCamera({ x: 0, y: 0, zoom: 0.5 }, view, map)).toEqual({ x: 20, y: 10, zoom: 0.5 });
   });
   it('fits the whole map, or a rectangle of it, to the view', () => {
     expect(resolveCamera({ fit: 'map' }, view, map)).toEqual({ x: 20, y: 10, zoom: 0.96 });
@@ -212,7 +220,7 @@ describe('resolveCamera', () => {
     // a viewport with its own rule for what fits (the viewer's map is seen at a tilt) is asked, and held to the limits
     const asked: number[][] = [], own = { ...view, fit: (cols: number, rows: number) => { asked.push([cols, rows]); return 0.7; } };
     expect(resolveCamera({ fit: 'map' }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });
-    expect(resolveCamera({ fit: { x: 2, y: 3, width: 6, height: 4 } }, own, map)).toEqual({ x: 5, y: 5, zoom: 0.7 });
+    expect(resolveCamera({ fit: { x: 17, y: 8, width: 6, height: 4 } }, own, map)).toEqual({ x: 20, y: 10, zoom: 0.7 });
     expect(asked).toEqual([[40, 20], [6, 4]]);
     expect(resolveCamera({ fit: 'map' }, { ...view, fit: () => 1000 }, map).zoom).toBe(SHOT_LIMITS.zoomMax);
     expect(resolveCamera({ fit: 'map' }, { width: 0, height: 0, cell: 24, fit: () => 3 }, map).zoom).toBe(1);
