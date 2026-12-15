@@ -71,6 +71,7 @@ describe('a dev box starting', () => {
       expect(Object.keys(cfg.provider.orewar.models)).toEqual(['google/gemini-3.5-flash']);
       expect(cfg.provider.orewar.models['google/gemini-3.5-flash'].limit.output).toBe(32000);
       expect(cfg.permission).toMatchObject({ question: 'deny', webfetch: 'deny', bash: 'allow', edit: 'allow', doom_loop: 'deny' });
+      expect(cfg.tools).toEqual({ task: false, skill: false });
       // The agent leaves things lying about, in its repository and in its home.
       writeFileSync(join(work, 'idea.ts'), 'unfinished\n');
       writeFileSync(join(home, 'scratch.txt'), 'kept\n');
