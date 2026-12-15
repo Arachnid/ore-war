@@ -5,6 +5,8 @@
 import { botPhrase, matchClock, nameBots, type BotNamer } from '../replay/bot-names';
 import type { Replay } from '../replay/format';
 
+const clip = (text: string, n: number): string => (text.length > n ? text.slice(0, n - 1) + '…' : text);
+
 /** The id-to-name table for a prompt: one line a bot, in the order they appeared. At most `limit` lines. */
 export function botTable(replay: Replay, namer: BotNamer = nameBots(replay), limit = 400): string {
   const names = replay.header.factions.map((f) => f.name), all = namer.all();
@@ -56,8 +58,85 @@ export function engineWords(text: string, ids: ReadonlySet<number>, ticks?: numb
   return [...out];
 }
 
-/** A field's engine words as one fault, or null. `ticks`: the match's length, to catch impossible lengths of time. */
-export function engineFault(what: string, text: string | undefined, ids: ReadonlySet<number>, ticks?: number): string | null {
-  const found = text ? engineWords(text, ids, ticks) : [];
-  return found.length ? `${what} is for spectators: ${found.join(', ')}. Use bot names from the table and match time` : null;
+/** What the replay counts, for checking numbers said in text people read. */
+export interface Tally {
+  /** How many bots each faction had at each tick (bases and wrecks not counted). */
+  bots: number[][];
+  /** The tick of each time a bot changed sides (a capture), in order. */
+  flips: number[];
+}
+
+/** Count the replay's bots per faction per tick, and when bots changed sides. */
+export function tally(replay: Replay): Tally {
+  const n = replay.header.factions.length, flips: number[] = [];
+  const bots = replay.ticks.map((t, tick) => {
+    const c = new Array<number>(n).fill(0);
+    for (const u of t.units) if (u[1] === 0 && u[2] >= 0 && u[2] < n) c[u[2]]++;
+    for (const e of t.ev ?? []) if (e.type === 'flashed' && e.from !== undefined && e.from !== e.faction) flips.push(tick);
+    return c;
+  });
+  return { bots, flips };
+}
+
+/** How far either side of a time said in the text a count may have held, in ticks: "by 1:30" is not to the second, but it is not 1:35 either. */
+const COUNT_SLACK = 30;
+/** A side's bot count said as standing ("down to four bots", "had 12 bots", "five bots left"), not a part of an army. */
+const STANDING = new RegExp(String.raw`\b(?:down to|left with|up to|grew to|had|has|have|fielding|fields)\s+(${COUNT})\s+bots?\b|\b(${COUNT})\s+bots?\s+(?:left|remaining|standing|alive|to (?:its|their|his|her) name)\b`, 'gi');
+/** Words for bots changing sides, a stretch of seconds, and how many bots or times: a sentence with all three claims so
+ *  many captures in so short a time ("eighteen bots change sides in under five seconds", "in six seconds bots changed
+ *  sides 18 times"), in whatever order. */
+const SIDES = /\b(?:changed? sides|changes sides|changing sides|turned|flipped|captured|boarded)\b/i;
+const SECONDS = new RegExp(String.raw`\bin (?:under |less than |just |about |only |barely )?(${COUNT})\s+(?:match\s+)?seconds?\b`, 'i');
+const HOW_MANY = new RegExp(String.raw`\b(${COUNT})\s+(?:(?!in\b|seconds?\b)[\w'-]+\s+){0,3}?(?:bots|units|raiders|fighters|miners|heavies|defenders|times)\b`, 'gi');
+
+/**
+ * Numbers in `text` that the match does not bear out. A bot count said as a side's standing with a match time in its
+ * sentence ("By 1:30 MiniMax is down to four bots") must be some side's count within three seconds of that time. So
+ * many captures in so many seconds ("eighteen bots change sides in under five seconds") must have happened in some
+ * stretch that long (with a second to spare). Other numbers are not checked.
+ */
+export function wrongCounts(text: string, facts: Tally): string[] {
+  const out = new Set<string>(), counts = facts.bots;
+  if (!counts.length) return [];
+  for (const sentence of text.split(/(?<=[.!?;])\s+|\n+/)) {
+    const times = [...sentence.matchAll(/\b(\d{1,2}):([0-5]\d)\b/g)].map((m) => (Number(m[1]) * 60 + Number(m[2])) * 10);
+    if (times.length) for (const m of sentence.matchAll(STANDING)) {
+      const n = countOf(m[1] ?? m[2]);
+      if (n === null || n !== Math.floor(n)) continue;
+      const seen = times.map((tick) => {
+        const from = Math.min(Math.max(0, tick - COUNT_SLACK), counts.length - 1), to = Math.min(counts.length - 1, tick + COUNT_SLACK);
+        const lo = [...counts[from]], hi = [...lo];
+        for (let t = from; t <= to; t++) counts[t].forEach((c, f) => { lo[f] = Math.min(lo[f], c); hi[f] = Math.max(hi[f], c); });
+        return { tick, lo, hi };
+      });
+      if (seen.some(({ lo, hi }) => lo.some((l, f) => n >= l && n <= hi[f]))) continue;
+      const at = seen[0], had = at.lo.map((l, f) => (l === at.hi[f] ? `${l}` : `${l} to ${at.hi[f]}`)).join(' and ');
+      out.add(`"${m[0].trim()}" near ${matchClock(at.tick)}: no side had that many bots then (the sides had ${had}). Count them with the tools, or leave the number out`);
+    }
+    const secs = SECONDS.exec(sentence);
+    if (secs && SIDES.test(sentence)) {
+      const within = countOf(secs[1]), said = [...sentence.matchAll(HOW_MANY)].filter((m) => m.index !== secs.index + secs[0].indexOf(secs[1]));
+      const n = said.reduce<number | null>((most, m) => { const c = countOf(m[1]); return c === null ? most : Math.max(most ?? 0, c); }, null); // the claim is the biggest number ("all three heavies: eighteen bots")
+      if (within !== null && n !== null && n >= 2) {
+        const span = (within + 1) * 10, f = facts.flips;
+        let most = 0;
+        for (let i = 0, j = 0; i < f.length; i++) { while (f[i] - f[j] > span) j++; most = Math.max(most, i - j + 1); }
+        if (most < n) {
+          // How long the quickest run of that many captures took, if there were that many at all.
+          let fastest = Infinity;
+          for (let i = n - 1; i < f.length; i++) fastest = Math.min(fastest, f[i] - f[i - n + 1]);
+          out.add(`"${clip(sentence.trim(), 90)}": at most ${most} bots changed sides in any ${within} seconds${Number.isFinite(fastest) ? ` (${n} took ${Math.round(fastest / 10)} seconds at the quickest)` : ` (${f.length} changed sides in the whole match)`}. Count them with the tools, or say it without the numbers`);
+        }
+      }
+    }
+  }
+  return [...out];
+}
+
+/** A field's engine words as one fault, or null. `ticks`: the match's length, to catch impossible lengths of time.
+ *  `counts`: the replay's tally, to catch numbers the match does not bear out (wrongCounts). */
+export function engineFault(what: string, text: string | undefined, ids: ReadonlySet<number>, ticks?: number, counts?: Tally): string | null {
+  const found = text ? engineWords(text, ids, ticks) : [], wrong = text && counts ? wrongCounts(text, counts) : [];
+  const parts = [...(found.length ? [`${what} is for spectators: ${found.join(', ')}. Use bot names from the table and match time`] : []), ...(wrong.length ? [`${what} miscounts: ${wrong.join('; ')}`] : [])];
+  return parts.length ? parts.join('. ') : null;
 }
