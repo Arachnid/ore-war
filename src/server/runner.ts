@@ -318,7 +318,8 @@ export class Runner {
     const box = f.box!, used = this.boxUsage[i]!;
     const slot = this.door.slot(box.token);
     if (box.repo) slot.repo = httpRepo(box.repo);
-    const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}) });
+    const opencode = new OpenCodeHarness({ url: box.url, directory: box.directory ?? '/work', model: f.model!, ...(box.meter ? { meter: box.meter } : {}),
+      ...(box.restart ? { restart: box.restart, onRestart: (why: string) => this.log(`match ${this.id}: ${f.name}: dev box restarted (${why})`) } : {}) });
     // Spend is counted as each turn reports it, so the spend cap is checked at the next wake-up as for any faction.
     const harness: OutsideHarness = { turn: async (prompt, signal, tokens, onSpent, live) => {
       const began = Date.now();

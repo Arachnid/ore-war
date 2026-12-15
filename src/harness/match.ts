@@ -259,7 +259,7 @@ export async function runMatch(setup: MatchSetup): Promise<MatchResult> {
           ...(setup.clock ? { at: setup.clock() } : {}),
         };
         addUsage(usage[fi], record.usage);
-        took[fi] += ms;
+        took[fi] += Math.max(0, ms - (record.downMs ?? 0));
         lastWake[fi] = { tick, tokens: record.usage ? budgetTokens(record.usage) : 0, calls: record.usage?.calls ?? 0, ms, ...(record.compacted ? { compacted: true } : {}), ...(record.context ? { context: record.context } : {}) };
         writer.push(scrub(line));
       }

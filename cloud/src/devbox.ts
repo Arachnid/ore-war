@@ -74,6 +74,9 @@ export const USAGE_PATH = '/_orewar/usage';
 export const REPO_PATH = '/_orewar/repo';
 /** Where the runner reads the setup at the head of the match's branch (after a new player's setup turn). */
 export const HEAD_PATH = '/_orewar/head';
+/** POST here restarts the box (its disk saved and put back): the runner asks when the box's OpenCode stops answering
+ *  its health checks (src/devbox/opencode.ts). Answered here, not by the box. */
+export const RESTART_PATH = '/_orewar/restart';
 /** Sampling settings a harness may add on its own (OpenCode sends a temperature); some models refuse them, and every
  *  player gets its model's defaults. */
 const SAMPLING = ['temperature', 'top_p', 'top_k'];
@@ -165,6 +168,26 @@ export class DevBox extends Container<Env> {
     await this.shutDown(matchId);
   }
 
+  /**
+   * The runner found the box's OpenCode not answering: stop the box (it saves its disk, or is killed if it will not
+   * stop) and start it again, which puts the disk back. Only for the match it is playing, before its deadline.
+   * Answers how long it took.
+   */
+  async restart(matchId: string): Promise<{ ms: number }> {
+    const cfg = await this.config();
+    if (!cfg || cfg.matchId !== matchId || Date.now() >= cfg.deadline) throw new Error('that box is not playing this match');
+    const began = Date.now();
+    console.warn(`dev box ${this.ctx.id}: match ${matchId}: OpenCode stopped answering; restarting the box`);
+    if (this.running) await this.stopAndWait();
+    this.envVars = boxEnv(cfg);
+    await this.startAndWaitForPorts({
+      ports: BOX_PORT,
+      startOptions: { envVars: this.envVars },
+      cancellationOptions: { instanceGetTimeoutMS: 90_000, portReadyTimeoutMS: 120_000 },
+    });
+    return { ms: Date.now() - began };
+  }
+
   /** Scheduled at boot. */
   async deadline(matchId: string): Promise<void> {
     if ((await this.config())?.matchId !== matchId || !this.running) return;
@@ -197,7 +220,7 @@ export class DevBox extends Container<Env> {
   }
 }
 
-type BoxStub = { config(): Promise<BoxConfig | undefined>; addUsage(matchId: string, u: CompletionUsage | null): Promise<void>; usage(matchId: string): Promise<BoxUsage> };
+type BoxStub = { config(): Promise<BoxConfig | undefined>; addUsage(matchId: string, u: CompletionUsage | null): Promise<void>; usage(matchId: string): Promise<BoxUsage>; restart(matchId: string): Promise<{ ms: number }> };
 const stubOf = (env: Env, ctx: OutboundHandlerContext): BoxStub => {
   const ns = (env as unknown as DevBoxEnv).DEVBOX!;
   return ns.get(ns.idFromString(ctx.containerId)) as unknown as BoxStub;
@@ -268,6 +291,10 @@ export async function boxFetch(request: Request, env: DevBoxEnv): Promise<Respon
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(decodeURIComponent(m[1])))) as unknown as Fetcher & BoxStub;
   if ((await box.config())?.matchId !== decodeURIComponent(m[2])) return refuse(409, 'that box is not playing this match');
   if (m[3] === USAGE_PATH) return Response.json(await box.usage(decodeURIComponent(m[2])));
+  if (m[3] === RESTART_PATH) {
+    if (request.method !== 'POST') return refuse(405, 'POST to restart the box');
+    try { return Response.json(await box.restart(decodeURIComponent(m[2]))); } catch (e) { return refuse(409, String((e as Error).message ?? e)); }
+  }
   if (m[3] === REPO_PATH) {
     if (!env.ARTIFACTS) return refuse(503, 'repositories are not set up on this server');
     return repoRead(url, await env.ARTIFACTS.get(decodeURIComponent(m[1])), matchBranch(decodeURIComponent(m[2])));
@@ -317,7 +344,7 @@ export async function headRead(repo: ArtifactsRepo, branch: string, model: strin
 
 /** What the room tells the runner about a dev-box faction. `commit`: what its match branch started from. `first`:
  *  a new player, given a setup turn before the match; `head` is where the runner reads what that turn made. */
-export interface BootedBox { url: string; meter: string; repo: string; head: string; branch: string; commit: string; setup: PrepFile; first: boolean; /** A returning player: the newest release it has seen. */ seen?: number; /** The branch of its last match, which was void. */ stranded?: string }
+export interface BootedBox { url: string; meter: string; repo: string; head: string; restart: string; branch: string; commit: string; setup: PrepFile; first: boolean; /** A returning player: the newest release it has seen. */ seen?: number; /** The branch of its last match, which was void. */ stranded?: string }
 
 /**
  * Makes sure a player's repository exists, then boots its box for a match (which writes the starter setup into an
@@ -343,7 +370,7 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));
   if (!commit) throw new Error(`the repository of ${o.model} has no commit on ${branch} or main`);
-  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first, ...(!booted?.first && booted?.seen !== undefined ? { seen: booted.seen } : {}), ...(!booted?.first && booted?.stranded ? { stranded: booted.stranded } : {}) };
+  return { url, meter: url + USAGE_PATH, repo: url + REPO_PATH, head: url + HEAD_PATH, restart: url + RESTART_PATH, branch, commit, setup: await prepFromRepo(artifactsSnapshot(handle, commit), o.model), first: !!booted?.first, ...(!booted?.first && booted?.seen !== undefined ? { seen: booted.seen } : {}), ...(!booted?.first && booted?.stranded ? { stranded: booted.stranded } : {}) };
 }
 
 /** The match is over: its player's box stops (saving its disk). Nothing is lost that was pushed or saved. `played`:

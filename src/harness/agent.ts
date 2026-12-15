@@ -22,6 +22,8 @@ export interface WakeRecord {
   compacted?: boolean;
   /** How long the agent's conversation is after this wake-up, in tokens, where its harness can say. */
   context?: number;
+  /** Time in the wake-up its dev box was down and being restarted (ms): not charged to the side's time budget. */
+  downMs?: number;
 }
 export interface Agent {
   readonly model: string;

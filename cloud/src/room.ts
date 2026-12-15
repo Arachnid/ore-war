@@ -186,9 +186,9 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, repo, head, branch, commit, setup, first, seen, stranded } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          const { url, meter, repo, head, restart, branch, commit, setup, first, seen, stranded } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline }), BOX_START_MS, `starting the dev box of "${f.name}"`);
           // A new player gets a setup turn; a returning one behind on release notes, an update turn (the runner decides).
-          f.box = { url, token, setup, branch, meter, repo, commit, head, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}), ...(stranded ? { strandedBranch: stranded } : {}) };
+          f.box = { url, token, setup, branch, meter, repo, commit, head, restart, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}), ...(stranded ? { strandedBranch: stranded } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };
         }));
       }
