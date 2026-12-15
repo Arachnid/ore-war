@@ -11,8 +11,11 @@ import { $, commentaryBadge, cssColour, h } from './dom';
 import { loadModelNames, modelLabel, plainSideName, sideNames } from './names';
 import { commentaryComing, hasCommentary, lengthLabel, mapLabel, matchClock, matchDate, placeLabels, resultWords, storyParagraphs } from './format';
 import { openWatchBox, type WatchBox } from './watchbox';
+import { shareButton } from './share';
 
 let viewer: WatchBox | null = null;
+/** The match as last shown, for the Share button. */
+let shown: MatchInfo | null = null;
 /** How a live match stands, as the viewer last told it; null for a finished one, or before the viewer has said. */
 let score: LiveScore | null = null;
 
@@ -84,6 +87,11 @@ function head(m: MatchInfo, changes: readonly RatingChange[]): void {
 function show(m: MatchInfo, changes: readonly RatingChange[]): void {
   const id = String(m.id);
   head(m, changes);
+  if (!shown) $('expand').before(shareButton(() => ({
+    url: `${location.origin}${ROUTES.report(id)}`, title: $('headline').textContent ?? '', tagline: $('tagline').textContent || undefined,
+    video: shown?.commentary?.videoUrl ? `${location.origin}${shown.commentary.videoUrl}` : null,
+  })));
+  shown = m;
   const replay = $<HTMLAnchorElement>('replay');
   // The viewer, small at the top: a finished match from its replay, one being played as it runs. A failed match
   // with no replay has nothing to show.

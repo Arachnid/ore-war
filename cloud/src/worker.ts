@@ -14,8 +14,8 @@ import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash } from './busy';
 import { buildForm } from './form';
-import { withMeta } from './meta';
-import { CLIP, RENDER_LIFE_S, makePoster, overviewKeyOf, posterStamp } from './studio';
+import { oembed, withMeta } from './meta';
+import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
 import { sideNames } from '../../src/model-name';
 import { validateShots } from '../../src/commentary/shots';
@@ -264,7 +264,7 @@ async function video(request: Request, env: Env, id: string): Promise<Response> 
   const object = await env.REPLAYS.get(row.video_key, m ? { range: request.headers } : {});
   if (!object) return fail(404, 'the video is gone');
   const headers: Record<string, string> = { 'content-type': 'video/mp4', 'accept-ranges': 'bytes', etag: object.httpEtag, 'cache-control': 'public, max-age=3600' };
-  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-war-${id}.mp4"`;
+  if (new URL(request.url).searchParams.get('download') === '1') headers['content-disposition'] = `attachment; filename="ore-wars-${id}.mp4"`;
   const r = (object as R2ObjectBody & { range?: { offset?: number; length?: number } }).range;
   if (m && r && r.offset !== undefined && r.length !== undefined) {
     headers['content-range'] = `bytes ${r.offset}-${r.offset + r.length - 1}/${object.size}`;
@@ -294,10 +294,19 @@ async function subtitles(request: Request, env: Env, id: string): Promise<Respon
 async function poster(request: Request, env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row?.poster_key) return fail(404, row ? 'this match has no poster yet' : 'no such match');
-  const overview = new URL(request.url).searchParams.get('view') === 'overview';
-  const object = await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
+  const view = new URL(request.url).searchParams.get('view'), overview = view === 'overview';
+  // The share card, where it was made; the poster itself where not (older matches), so a preview always has a picture.
+  const object = (view === 'card' ? await env.REPLAYS.get(cardKeyOf(row.poster_key)) : null)
+    ?? await env.REPLAYS.get(overview ? overviewKeyOf(row.poster_key) : row.poster_key);
   if (!object) return fail(404, overview ? 'this match has no overview' : 'the poster is gone');
   return new Response(object.body, { headers: { 'content-type': 'image/jpeg', 'content-length': String(object.size), etag: object.httpEtag, 'cache-control': 'public, max-age=604800' } });
+}
+
+/** The response as it is for GET; for HEAD its status and headers alone. */
+function headless(method: string, res: Response): Response {
+  if (method !== 'HEAD') return res;
+  void res.body?.cancel();
+  return new Response(null, { status: res.status, headers: res.headers });
 }
 
 /** The match's replay header, for the calls about its sides' repositories. */
@@ -620,6 +629,7 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (path === '/api/players' || path === '/api/admin/players' || path.startsWith('/api/admin/players/')) return playersApi(request, env, path);
   if (path === '/api/fixtures' || path === '/api/admin/fixtures' || path.startsWith('/api/admin/fixtures/')) return fixturesApi(request, env, path);
   if (path === '/api/series' || path.startsWith('/api/series/') || path === ADMIN_SERIES_PATH || path.startsWith(`${ADMIN_SERIES_PATH}/`)) return seriesApi(request, env, path);
+  if (path === '/api/oembed') return method === 'GET' ? oembed(env, request) : fail(405, 'method not allowed', { allow: 'GET' });
   const clip = /^\/api\/matches\/([^/]+)\/voice\/([^/]+)$/.exec(path);
   if (clip && method === 'GET') return ID.test(clip[1]) ? voiceClip(request, env, clip[1], clip[2]) : fail(404, 'no such match');
   const codeAsk = /^\/api\/matches\/([^/]+)\/(code|diff)\/(\d{1,2})$/.exec(path);
@@ -633,9 +643,10 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
   if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
-  if (action === '/video' && method === 'GET') return video(request, env, id);
+  // Link-preview fetchers ask some files with HEAD first (size and type): the poster and the video answer it.
+  if (action === '/video' && (method === 'GET' || method === 'HEAD')) return headless(method, await video(request, env, id));
   if (action === '/subtitles' && method === 'GET') return subtitles(request, env, id);
-  if (action === '/poster' && method === 'GET') return poster(request, env, id);
+  if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
   if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');

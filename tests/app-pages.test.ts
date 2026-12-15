@@ -491,12 +491,25 @@ describe('a match report', () => {
     expect(await page.locator('#notes .tick').nth(1).getAttribute('href')).toBe(`/m/${id}?t=1600`);
     expect(await page.locator('#notes li').nth(1).innerText()).toContain('Blue runs out of <b>ore</b>.'); // a model's words stay text
     expect(await page.locator('#notes b').count()).toBe(3);
+    // Share: the link, posts to other sites, the embed code and the video, in a panel by Full screen.
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
+    await page.locator('#share').click();
+    expect(await page.locator('#share-panel input').inputValue()).toBe(`${api.url}/m/${id}`);
+    expect(await page.locator('#share-panel .to a').allInnerTexts()).toEqual(['X', 'Bluesky', 'Reddit']);
+    expect(await page.locator('#share-panel a[download]').getAttribute('href')).toBe(`${api.url}/api/matches/${id}/video?download=1`);
+    await page.screenshot({ path: join(root, 'out/app-match-share.png') });
+    await page.keyboard.press('Escape');
+    expect(await page.locator('#share-panel').isVisible()).toBe(false);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     expect(errors).toEqual([]);
     await page.screenshot({ path: join(root, 'out/app-match-desktop.png'), fullPage: true });
     await page.setViewportSize({ width: 390, height: 800 });
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
     await page.screenshot({ path: join(root, 'out/app-match-mobile.png'), fullPage: true });
+    // On a phone without a share sheet the panel still fits the screen.
+    await page.locator('#share').click();
+    const box = (await page.locator('#share-panel').boundingBox())!;
+    expect(box.x >= 0 && box.x + box.width <= 390).toBe(true);
   });
 
   it('shows the box score and the bases\' hit points from the replay', async () => {
