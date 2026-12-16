@@ -226,8 +226,12 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * 2026-12-16, no release (Nick: agents see the new prompt and keep nothing of the old one): OpenCode's own
  * coding-assistant system prompt replaced by ours (src/devbox/opencode-prompt.md), and the box's AGENTS.md now reaches
  * the model in the system prompt, as it was always meant to.
+ *
+ * 2026-12-16, no release (same reason): OpenCode's tool descriptions rewritten where they were for a coding assistant
+ * with a user (opencode-plugin.ts TOOL_TEXT): a short shell description without git rules, a short todo one, and no
+ * "never create files or docs" or "use the Task tool" lines.
  */
-export const AGENT_FINGERPRINT = '1a145ba747594e66';
+export const AGENT_FINGERPRINT = '4bd00778eb845c89';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
