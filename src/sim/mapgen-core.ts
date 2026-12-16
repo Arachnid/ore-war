@@ -74,6 +74,22 @@ export function disc(c: Ctx, cx: number, cy: number, r: number, what: number) {
 
 export const STEPS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
+/** Cells a walk may use: a test per cell, or a mask (1 open) for the hot paths, which saves a call per cell. */
+export type Cells = ((i: number) => boolean) | Uint8Array;
+function cellMask(cells: Cells, n: number): Uint8Array {
+  if (cells instanceof Uint8Array) return cells;
+  const m = new Uint8Array(n);
+  for (let i = 0; i < n; i++) m[i] = cells(i) ? 1 : 0;
+  return m;
+}
+/** Masks of the ground (LAND) and of the ground a bot can stand on (LAND and no deposit), for `walk`. */
+export function groundMasks(c: { W: number; H: number; grid: Uint8Array }, blocked: Set<number>): { stand: Uint8Array; land: Uint8Array } {
+  const n = c.W * c.H, land = new Uint8Array(n), stand = new Uint8Array(n), grid = c.grid;
+  for (let i = 0; i < n; i++) land[i] = stand[i] = grid[i] === LAND ? 1 : 0;
+  for (const i of blocked) stand[i] = 0;
+  return { stand, land };
+}
+
 /** The eight steps: the four straight ones (STEPS) and then the diagonals. */
 export const STEPS8: [number, number][] = [...STEPS, [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
@@ -82,9 +98,26 @@ export const STEPS8: [number, number][] = [...STEPS, [1, -1], [1, 1], [-1, 1], [
  * 1 and a diagonal one 1.5, and a diagonal may not cut past a cell `corner` refuses (the game refuses mountain, forest
  * and water there, but not a deposit, so pass the terrain when `open` also leaves out deposits). -1 where it cannot go.
  */
-export function walk(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, corner: (i: number) => boolean = open): Float64Array {
+export function walk(W: number, H: number, open: Cells, sx: number, sy: number, corner: Cells = open): Float64Array {
   return walkFrom(W, H, open, sx, sy, undefined, corner);
 }
+/** Which cells (sx, sy) reaches over cells `open` allows: 1 or 0. Straight steps only, which reach the same cells as
+ *  `walk` when diagonals may not cut past a closed cell, and cost far less, for pockets that need no distances. */
+function reaches(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number): Uint8Array {
+  const seen = new Uint8Array(W * H), q = new Int32Array(W * H);
+  let head = 0, tail = 0;
+  seen[sy * W + sx] = 1; q[tail++] = sy * W + sx;
+  while (head < tail) {
+    const i = q[head++], x = i % W, y = (i - x) / W;
+    for (const [dx, dy] of STEPS) {
+      const nx = x + dx, ny = y + dy, j = ny * W + nx;
+      if (nx < 0 || ny < 0 || nx >= W || ny >= H || seen[j] || !open(j)) continue;
+      seen[j] = 1; q[tail++] = j;
+    }
+  }
+  return seen;
+}
+
 /** Joins every sizeable pocket of open ground to the ground round the first site, and fills in the small ones. */
 export function connect(c: Ctx, sites: [number, number][]) {
   const { W, H, grid } = c;
@@ -92,9 +125,9 @@ export function connect(c: Ctx, sites: [number, number][]) {
     const comp = new Int32Array(W * H).fill(-1), sizes: number[] = [];
     for (let i = 0; i < W * H; i++) {
       if (grid[i] !== LAND || comp[i] >= 0) continue;
-      const id = sizes.length, d = walk(W, H, (j) => grid[j] === LAND, i % W, Math.floor(i / W));
+      const id = sizes.length, d = reaches(W, H, (j) => grid[j] === LAND, i % W, Math.floor(i / W));
       let n = 0;
-      for (let j = 0; j < W * H; j++) if (d[j] >= 0) { comp[j] = id; n++; }
+      for (let j = 0; j < W * H; j++) if (d[j]) { comp[j] = id; n++; }
       sizes.push(n);
     }
     const main = comp[sites[0][1] * W + sites[0][0]];
@@ -146,11 +179,11 @@ interface Route { kind: 'site' | 'home' | 'shared'; from: number; target: number
 
 /** Steps from site 0 to each route's target over open ground, around deposits; -1 if it cannot get there. */
 export function routeLengths(c: Ctx, sites: [number, number][], blocked: Set<number>, routes: Route[], parents?: Int32Array[]): number[] {
-  const { W, H, grid } = c;
+  const { W, H } = c, g = groundMasks(c, blocked);
   const d = new Map<number, Float64Array>();
   for (const r of routes) if (!d.has(r.from)) {
     if (parents) parents[r.from] ??= new Int32Array(W * H);
-    d.set(r.from, walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[r.from][0], sites[r.from][1], parents?.[r.from], (j) => grid[j] === LAND));
+    d.set(r.from, walkFrom(W, H, g.stand, sites[r.from][0], sites[r.from][1], parents?.[r.from], g.land));
   }
   return routes.map((r) => (r.deposit ? stepsTo(W, H, d.get(r.from)!, r.target) : d.get(r.from)![r.target]));
 }
@@ -172,36 +205,42 @@ export function stepsTo(W: number, H: number, d: Float64Array, target: number): 
  * `walk`, also noting each cell's parent on a shortest way when asked. Dijkstra with a bucket queue over doubled
  * costs (2 straight, 3 diagonal): the buckets in use at once are four, so a ring of four lists does.
  */
-export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array,
-  corner: (i: number) => boolean = open): Float64Array {
-  const n = W * H, best = new Int32Array(n).fill(-1), done = new Uint8Array(n);
-  const ring: number[][] = [[], [], [], []];
-  const s = sy * W + sx;
-  best[s] = 0; ring[0].push(s);
+(globalThis as any).__wc = 0;
+export function walkFrom(W: number, H: number, open: Cells, sx: number, sy: number, parent?: Int32Array,
+  corner: Cells = open): Float64Array {
+  const n = W * H, BIG = 0x3fffffff, best = new Int32Array(n).fill(BIG);
+  // The predicates once per cell, not once per look from every neighbour (8 of them).
+  const pass = cellMask(open, n), side = corner === open ? pass : cellMask(corner, n);
+  const ring = new Int32Array(4 * n), len = new Int32Array(4);
   if (parent) parent.fill(-1);
+  const s = sy * W + sx;
+  best[s] = 0; ring[0] = s; len[0] = 1;
   let pending = 1;
+  // A cell is settled when it comes out of its bucket at its own cost; costs only grow, so no settled cell improves.
+  // Neighbours: E, W, S, N straight (cost 2), then NE, SE, SW, NW (cost 3, both cells cut past must be `corner`).
+  const off = [1, -1, W, -W, 1 - W, 1 + W, W - 1, -W - 1];
   for (let cost = 0; pending > 0; cost++) {
-    const bucket = ring[cost & 3];
-    for (let k = 0; k < bucket.length; k++) {
-      const i = bucket[k];
+    const b = cost & 3, base = b * n;
+    for (let k = 0; k < len[b]; k++) {
+      const i = ring[base + k];
       pending--;
-      if (done[i] || best[i] !== cost) continue;
-      done[i] = 1;
-      const x = i % W, y = (i - x) / W;
+      if (best[i] !== cost) continue;
+      const x = i % W, e = x + 1 < W, w = x > 0, no = i >= W, so = i + W < n;
+      const ok = (e ? 1 : 0) | (w ? 2 : 0) | (so ? 4 : 0) | (no ? 8 : 0)
+        | (e && no && side[i + 1] && side[i - W] ? 16 : 0) | (e && so && side[i + 1] && side[i + W] ? 32 : 0)
+        | (w && so && side[i - 1] && side[i + W] ? 64 : 0) | (w && no && side[i - 1] && side[i - W] ? 128 : 0);
       for (let m = 0; m < 8; m++) {
-        const [dx, dy] = STEPS8[m], nx = x + dx, ny = y + dy, j = ny * W + nx;
-        if (nx < 0 || ny < 0 || nx >= W || ny >= H || done[j] || !open(j)) continue;
-        if (m >= 4 && (!corner(y * W + nx) || !corner(ny * W + x))) continue;
-        const c = cost + (m >= 4 ? 3 : 2);
-        if (best[j] >= 0 && best[j] <= c) continue;
-        best[j] = c; ring[c & 3].push(j); pending++;
+        if (!(ok & (1 << m))) continue;
+        const j = i + off[m], c = cost + (m < 4 ? 2 : 3);
+        if (!pass[j] || best[j] <= c) continue;
+        best[j] = c; const nb = c & 3; ring[nb * n + len[nb]++] = j; pending++;
         if (parent) parent[j] = i;
       }
     }
-    bucket.length = 0;
+    len[b] = 0;
   }
   const d = new Float64Array(n);
-  for (let i = 0; i < n; i++) d[i] = best[i] < 0 ? -1 : best[i] / 2;
+  for (let i = 0; i < n; i++) d[i] = best[i] === BIG ? -1 : best[i] / 2;
   return d;
 }
 
@@ -210,7 +249,8 @@ export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx:
 export function gateRoutes(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): Route[] {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, (j) => grid[j] === LAND));
+  const gm = groundMasks(c, blocked);
+  const dist = sites.map(([x, y]) => walk(W, H, gm.stand, x, y, gm.land));
   // On a symmetric map the ways from site 0 stand for every site's; otherwise each site's are its own.
   const froms = c.orbit(0, 0).length > 1 ? [0] : sites.map((_s, i) => i);
   const routes: Route[] = [];
@@ -353,7 +393,8 @@ export function addForests(c: Ctx, sites: [number, number][], deposits: PlacedDe
 export function reachable(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): number {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const d = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[0][0], sites[0][1], (j) => grid[j] === LAND);
+  const gm = groundMasks(c, blocked);
+  const d = walk(W, H, gm.stand, sites[0][0], sites[0][1], gm.land);
   if (!sites.every(([x, y]) => d[y * W + x] >= 0)) return -1;
   const ok = deposits.every((dep) => STEPS.some(([dx, dy]) => {
     const x = dep.x + dx, y = dep.y + dy;
@@ -487,7 +528,8 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
       if (!cells.every(allowed)) continue;
       for (const i of cells) grid[i] = TREE;
       // First, cheaply: the belt must lengthen the way it was made for.
-      const rt = routes[route], one = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[rt.from][0], sites[rt.from][1], (j) => grid[j] === LAND);
+      const gm = groundMasks(c, blocked);
+      const rt = routes[route], one = walk(W, H, gm.stand, sites[rt.from][0], sites[rt.from][1], gm.land);
       const len = rt.deposit ? stepsTo(W, H, one, rt.target) : one[rt.target];
       if (len >= 0 && len - now[route] < o.gain) { for (const i of cells) grid[i] = LAND; continue; }
       const after = routeLengths(c, sites, blocked, routes);
@@ -522,7 +564,8 @@ export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDep
   let planted = 0;
   for (const dep of rich.map((k) => deposits[k])) {
     const parents: Int32Array[] = sites.map(() => new Int32Array(W * H));
-    const d = sites.map(([x, y], s) => walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, parents[s], (j) => grid[j] === LAND));
+    const gm = groundMasks(c, blocked);
+    const d = sites.map(([x, y], s) => walkFrom(W, H, gm.stand, x, y, parents[s], gm.land));
     // Each site's way in: the cells of its shortest way within `outer` + 1 of the deposit, and their neighbours.
     const keepOpen = new Set<number>();
     sites.forEach((_s, s) => {
