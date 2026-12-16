@@ -107,7 +107,7 @@ describe('surveyMap', () => {
     expect(s.unreachableSites).toBe(1);
     expect(s.unreachableDeposits).toBe(1);
     expect(s.cutOffByTrees).toBeGreaterThan(0);
-    expect(s.siteToSiteFelled).toBe(10);
+    expect(s.siteToSiteFelled).toBe(9); // 4.5 to the gap's near side (one diagonal), 2 through it, 2.5 to the site
     expect(s.nearerFelled).toBe(0);
     expect(s.nearestKept).toBe(false); // the ore is nearer once the belt is down
   });

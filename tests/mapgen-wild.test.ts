@@ -61,8 +61,10 @@ describe('asymmetric random maps', () => {
       expect(map.deposits.filter((d) => d.kind === 'ore' && d.amount === 900).length, where).toBeGreaterThanOrEqual(1);
       // Crystal is all away from the bases, and there is some: a rich deposit between each pair of rivals.
       expect(map.deposits.filter((d) => d.kind === 'crystal' && d.amount >= 3000).length, where).toBeGreaterThanOrEqual(1);
-      // The sites are about equally far apart on foot with every tree standing.
-      const g = grid(map), walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0, a.x, a.y));
+      // The sites are about equally far apart on foot with every tree standing, walking round deposits as the
+      // generator measures it (with diagonal steps, through a deposit is a different number).
+      const g = grid(map), dep = new Set(map.deposits.map((d) => d.y * g.W + d.x));
+      const walked = map.sites.map((a) => walk(g.W, g.H, (j) => g.grid[j] === 0 && !dep.has(j), a.x, a.y, (j) => g.grid[j] === 0));
       expect(spacingSpread(map.sites.map((_a, i) => map.sites.map((b) => walked[i][b.y * g.W + b.x]))), where).toBeLessThanOrEqual(0.15);
       // The generator's balance score, recomputed from the file.
       const b = measureBalance(grid(map), map.sites.map((p) => [p.x, p.y]), map.deposits);

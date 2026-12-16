@@ -16,7 +16,7 @@ export function forestStats(m: MapFile) {
   const ch = (j: number) => m.rows[Math.floor(j / W)][j % W];
   const standing = (j: number) => ch(j) === '.' && !blocked.has(j);
   const felled = (j: number) => (ch(j) === '.' || ch(j) === '^') && !blocked.has(j);
-  const to = (d: Int32Array, x: number, y: number) => { let b = -1; for (const [dx, dy] of STEPS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const v = d[ny * W + nx]; if (v >= 0 && (b < 0 || v + 1 < b)) b = v + 1; } return b; };
+  const to = (d: Float64Array, x: number, y: number) => { let b = -1; for (const [dx, dy] of STEPS) { const nx = x + dx, ny = y + dy; if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue; const v = d[ny * W + nx]; if (v >= 0 && (b < 0 || v + 1 < b)) b = v + 1; } return b; };
   const ps = m.sites.map(() => new Int32Array(W * H));
   const ds = m.sites.map((s, i) => walkFrom(W, H, standing, s.x, s.y, ps[i]));
   const pf = m.sites.map(() => new Int32Array(W * H));

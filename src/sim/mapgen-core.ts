@@ -74,22 +74,17 @@ export function disc(c: Ctx, cx: number, cy: number, r: number, what: number) {
 
 export const STEPS: [number, number][] = [[1, 0], [-1, 0], [0, 1], [0, -1]];
 
-/** Walking distance from (sx, sy) over cells `open` allows; -1 where it cannot go. */
-export function walk(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number): Int32Array {
-  const d = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H);
-  let head = 0, tail = 0;
-  d[sy * W + sx] = 0; q[tail++] = sy * W + sx;
-  while (head < tail) {
-    const i = q[head++], x = i % W, y = (i - x) / W;
-    for (const [dx, dy] of STEPS) {
-      const nx = x + dx, ny = y + dy, j = ny * W + nx;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H || d[j] >= 0 || !open(j)) continue;
-      d[j] = d[i] + 1; q[tail++] = j;
-    }
-  }
-  return d;
-}
+/** The eight steps: the four straight ones (STEPS) and then the diagonals. */
+export const STEPS8: [number, number][] = [...STEPS, [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
+/**
+ * Walking distance from (sx, sy) over cells `open` allows, as the game walks it (rules.diagonal): a straight step is
+ * 1 and a diagonal one 1.5, and a diagonal may not cut past a cell `corner` refuses (the game refuses mountain, forest
+ * and water there, but not a deposit, so pass the terrain when `open` also leaves out deposits). -1 where it cannot go.
+ */
+export function walk(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, corner: (i: number) => boolean = open): Float64Array {
+  return walkFrom(W, H, open, sx, sy, undefined, corner);
+}
 /** Joins every sizeable pocket of open ground to the ground round the first site, and fills in the small ones. */
 export function connect(c: Ctx, sites: [number, number][]) {
   const { W, H, grid } = c;
@@ -152,16 +147,16 @@ interface Route { kind: 'site' | 'home' | 'shared'; from: number; target: number
 /** Steps from site 0 to each route's target over open ground, around deposits; -1 if it cannot get there. */
 export function routeLengths(c: Ctx, sites: [number, number][], blocked: Set<number>, routes: Route[], parents?: Int32Array[]): number[] {
   const { W, H, grid } = c;
-  const d = new Map<number, Int32Array>();
+  const d = new Map<number, Float64Array>();
   for (const r of routes) if (!d.has(r.from)) {
     if (parents) parents[r.from] ??= new Int32Array(W * H);
-    d.set(r.from, walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[r.from][0], sites[r.from][1], parents?.[r.from]));
+    d.set(r.from, walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[r.from][0], sites[r.from][1], parents?.[r.from], (j) => grid[j] === LAND));
   }
   return routes.map((r) => (r.deposit ? stepsTo(W, H, d.get(r.from)!, r.target) : d.get(r.from)![r.target]));
 }
 
-/** Steps to a deposit's cell: to its nearest reachable side, plus one. */
-export function stepsTo(W: number, H: number, d: Int32Array, target: number): number {
+/** Steps to a deposit's cell: to its nearest reachable straight side (where pathDir ends), plus one. */
+export function stepsTo(W: number, H: number, d: Float64Array, target: number): number {
   const x = target % W, y = (target - x) / W;
   let best = -1;
   for (const [dx, dy] of STEPS) {
@@ -173,21 +168,40 @@ export function stepsTo(W: number, H: number, d: Int32Array, target: number): nu
   return best;
 }
 
-/** `walk`, also noting each cell's parent on a shortest way when asked. */
-export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array): Int32Array {
-  const d = new Int32Array(W * H).fill(-1), q = new Int32Array(W * H);
-  let head = 0, tail = 0;
-  d[sy * W + sx] = 0; q[tail++] = sy * W + sx;
+/**
+ * `walk`, also noting each cell's parent on a shortest way when asked. Dijkstra with a bucket queue over doubled
+ * costs (2 straight, 3 diagonal): the buckets in use at once are four, so a ring of four lists does.
+ */
+export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx: number, sy: number, parent?: Int32Array,
+  corner: (i: number) => boolean = open): Float64Array {
+  const n = W * H, best = new Int32Array(n).fill(-1), done = new Uint8Array(n);
+  const ring: number[][] = [[], [], [], []];
+  const s = sy * W + sx;
+  best[s] = 0; ring[0].push(s);
   if (parent) parent.fill(-1);
-  while (head < tail) {
-    const i = q[head++], x = i % W, y = (i - x) / W;
-    for (const [dx, dy] of STEPS) {
-      const nx = x + dx, ny = y + dy, j = ny * W + nx;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H || d[j] >= 0 || !open(j)) continue;
-      d[j] = d[i] + 1; q[tail++] = j;
-      if (parent) parent[j] = i;
+  let pending = 1;
+  for (let cost = 0; pending > 0; cost++) {
+    const bucket = ring[cost & 3];
+    for (let k = 0; k < bucket.length; k++) {
+      const i = bucket[k];
+      pending--;
+      if (done[i] || best[i] !== cost) continue;
+      done[i] = 1;
+      const x = i % W, y = (i - x) / W;
+      for (let m = 0; m < 8; m++) {
+        const [dx, dy] = STEPS8[m], nx = x + dx, ny = y + dy, j = ny * W + nx;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H || done[j] || !open(j)) continue;
+        if (m >= 4 && (!corner(y * W + nx) || !corner(ny * W + x))) continue;
+        const c = cost + (m >= 4 ? 3 : 2);
+        if (best[j] >= 0 && best[j] <= c) continue;
+        best[j] = c; ring[c & 3].push(j); pending++;
+        if (parent) parent[j] = i;
+      }
     }
+    bucket.length = 0;
   }
+  const d = new Float64Array(n);
+  for (let i = 0; i < n; i++) d[i] = best[i] < 0 ? -1 : best[i] / 2;
   return d;
 }
 
@@ -196,7 +210,7 @@ export function walkFrom(W: number, H: number, open: (i: number) => boolean, sx:
 export function gateRoutes(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): Route[] {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y));
+  const dist = sites.map(([x, y]) => walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, (j) => grid[j] === LAND));
   // On a symmetric map the ways from site 0 stand for every site's; otherwise each site's are its own.
   const froms = c.orbit(0, 0).length > 1 ? [0] : sites.map((_s, i) => i);
   const routes: Route[] = [];
@@ -339,7 +353,7 @@ export function addForests(c: Ctx, sites: [number, number][], deposits: PlacedDe
 export function reachable(c: Ctx, sites: [number, number][], deposits: PlacedDeposit[]): number {
   const { W, H, grid } = c;
   const blocked = new Set(deposits.map((d) => d.y * W + d.x));
-  const d = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[0][0], sites[0][1]);
+  const d = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[0][0], sites[0][1], (j) => grid[j] === LAND);
   if (!sites.every(([x, y]) => d[y * W + x] >= 0)) return -1;
   const ok = deposits.every((dep) => STEPS.some(([dx, dy]) => {
     const x = dep.x + dx, y = dep.y + dy;
@@ -473,7 +487,7 @@ export function addBelts(c: Ctx, sites: [number, number][], deposits: PlacedDepo
       if (!cells.every(allowed)) continue;
       for (const i of cells) grid[i] = TREE;
       // First, cheaply: the belt must lengthen the way it was made for.
-      const rt = routes[route], one = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[rt.from][0], sites[rt.from][1]);
+      const rt = routes[route], one = walk(W, H, (j) => grid[j] === LAND && !blocked.has(j), sites[rt.from][0], sites[rt.from][1], (j) => grid[j] === LAND);
       const len = rt.deposit ? stepsTo(W, H, one, rt.target) : one[rt.target];
       if (len >= 0 && len - now[route] < o.gain) { for (const i of cells) grid[i] = LAND; continue; }
       const after = routeLengths(c, sites, blocked, routes);
@@ -508,7 +522,7 @@ export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDep
   let planted = 0;
   for (const dep of rich.map((k) => deposits[k])) {
     const parents: Int32Array[] = sites.map(() => new Int32Array(W * H));
-    const d = sites.map(([x, y], s) => walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, parents[s]));
+    const d = sites.map(([x, y], s) => walkFrom(W, H, (j) => grid[j] === LAND && !blocked.has(j), x, y, parents[s], (j) => grid[j] === LAND));
     // Each site's way in: the cells of its shortest way within `outer` + 1 of the deposit, and their neighbours.
     const keepOpen = new Set<number>();
     sites.forEach((_s, s) => {
@@ -529,9 +543,12 @@ export function addGroves(c: Ctx, sites: [number, number][], deposits: PlacedDep
       if (deposits.some((o) => o !== dep && Math.max(Math.abs(o.x - x), Math.abs(o.y - y)) < 2)) continue;
       ring.push(i);
     }
+    const reach = reachable(c, sites, deposits);
     for (const i of ring) grid[i] = TREE;
     const after = routeLengths(c, sites, blocked, routes);
-    const ok = reachable(c, sites, deposits) >= 0 && routes.every((r, k) => after[k] >= 0 && (r.kind !== 'home' || after[k] === homeLen[k])) && (!keep || keep());
+    // Nothing reachable goes, but for the ring itself: a grove shuts no glade behind it (with diagonal steps a way in
+    // can come from a side where the ring meets the map's edge or rock).
+    const ok = reachable(c, sites, deposits) >= reach - ring.length && routes.every((r, k) => after[k] >= 0 && (r.kind !== 'home' || after[k] === homeLen[k])) && (!keep || keep());
     if (ok) planted += ring.length; else for (const i of ring) grid[i] = LAND;
   }
   return planted;
