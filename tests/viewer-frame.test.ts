@@ -265,17 +265,28 @@ describe('viewer, frame', () => {
     await page.close();
   }, 120_000);
 
-  it('on a phone, a tap opens the one-line cards and score to two lines with every number, and another tap shuts them', async () => {
+  it('on a phone, a tap opens the one-line cards and score to a second line with the other numbers, and another tap shuts them', async () => {
     const page = await open('/index.html?replay=/replay.gz&shots=/cut.json&play=1', { width: 390, height: 844 });
     await ready(page);
     await expect.poll(() => page.locator('#cut-score').isVisible(), SLOW).toBe(true);
     await page.evaluate(() => (window as any).__arena.director.pause());
-    const shown = (sel: string) => page.locator(sel).evaluateAll((els) => els.filter((e) => (e as HTMLElement).offsetParent !== null).map((e) => e.getAttribute('data-stat')));
+    /** The stats shown in the first card, by line: the name's line first. */
+    const lines = (card: string) => page.locator(card).first().evaluate((c) => {
+      const top = c.querySelector('.name')!.getBoundingClientRect().top, rows: Record<string, string[]> = {};
+      for (const s of c.querySelectorAll('.stat')) {
+        const r = s.getBoundingClientRect();
+        if (!r.width) continue;
+        (rows[r.top - top < 8 ? 'first' : 'second'] ??= []).push(s.getAttribute('data-stat')!);
+      }
+      return rows;
+    });
+    const where = (card: string) => page.locator(card).first().evaluate((c) => [...c.querySelectorAll('[data-stat="bots"], [data-stat="kills"]')].filter((s) => s.getBoundingClientRect().width).map((s) => Math.round(s.getBoundingClientRect().left)));
     const height = async (sel: string) => (await page.locator(sel).first().boundingBox())!.height;
-    expect(await shown('#cut-score .side:first-child .stat')).toEqual(['bots', 'kills']);
-    const one = await height('#cut-score .side');
+    expect(await lines('#cut-score .side')).toEqual({ first: ['bots', 'kills'] });
+    const one = await height('#cut-score .side'), kept = await where('#cut-score .side');
     await page.locator('#cut-score .side').first().click();
-    expect(await shown('#cut-score .side:first-child .stat')).toEqual(['ore', 'crystal', 'bots', 'kills', 'destroyed']);
+    expect(await lines('#cut-score .side')).toEqual({ first: ['bots', 'kills'], second: ['ore', 'crystal', 'destroyed'] });
+    expect(await where('#cut-score .side')).toEqual(kept); // bots and kills stay where they were
     const two = await height('#cut-score .side');
     expect(two).toBeGreaterThan(one * 1.5);
     expect(two).toBeLessThan(one * 2.6); // two lines, not more
@@ -283,19 +294,21 @@ describe('viewer, frame', () => {
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone-open.png') });
     await page.locator('#cut-score .side').nth(1).click();
-    expect(await shown('#cut-score .side:first-child .stat')).toEqual(['bots', 'kills']);
+    expect(await lines('#cut-score .side')).toEqual({ first: ['bots', 'kills'] });
 
     // The timeline's cards likewise; a tap opens them rather than flying to the side's base.
     await page.locator('#modes [data-mode="timeline"]').click();
     const camera = await page.evaluate(() => JSON.stringify((window as any).__arena.controller.state.camera));
-    expect(await shown('#factions .faction:first-child .stat')).toEqual(['bots', 'kills']);
+    await expect.poll(() => lines('#factions .faction'), SLOW).toEqual({ first: ['bots', 'kills'] });
+    const keptCard = await where('#factions .faction');
     await page.locator('#factions .faction').first().click();
-    await expect.poll(() => shown('#factions .faction:first-child .stat'), SLOW).toEqual(['kills', 'destroyed', 'ore', 'crystal', 'bots']);
+    await expect.poll(() => lines('#factions .faction'), SLOW).toEqual({ first: ['bots', 'kills'], second: ['ore', 'crystal', 'destroyed'] });
+    expect(await where('#factions .faction')).toEqual(keptCard);
     expect(await height('#factions .faction')).toBeGreaterThan(34);
     expect(await page.evaluate(() => JSON.stringify((window as any).__arena.controller.state.camera))).toBe(camera);
     await page.screenshot({ path: join(root, 'out/viewer-frame-phone-cards-open.png') });
     await page.locator('#factions .faction').first().click();
-    await expect.poll(() => shown('#factions .faction:first-child .stat'), SLOW).toEqual(['bots', 'kills']);
+    await expect.poll(() => lines('#factions .faction'), SLOW).toEqual({ first: ['bots', 'kills'] });
     await page.close();
   }, 120_000);
 

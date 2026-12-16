@@ -173,7 +173,9 @@ export class Ui {
         h('div', { class: 'bar' }, h('i', { style: `width:${Math.max(0, Math.min(100, (100 * f.baseHp) / baseHp))}%;background:${css(f.colour)}` })),
         f.alive
           ? h('div', { class: 'row stats' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('bots', 'bots', f.bots))
-          : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`));
+          : h('div', { class: 'row stats' }, `eliminated${f.bots ? ` · ${f.bots} bots still running` : ''}`),
+        // The one-line card tapped open (frame.css): the numbers its line leaves out, on a line of their own.
+        h('div', { class: 'row more' }, statItem('ore', 'ore', f.ore), statItem('crystal', 'crystal', f.crystal), statItem('destroyed', 'ore value destroyed', f.destroyed), ...(f.taken ? [statItem('taken', 'bots taken over', f.taken)] : [])));
       chip.addEventListener('click', () => {
         const base = this.model.units(this.ctl.state.tick).find((u) => u.kind === 'base' && u.faction === i);
         if (!base) return;
