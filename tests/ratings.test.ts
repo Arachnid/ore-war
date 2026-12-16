@@ -296,7 +296,7 @@ describe('tentative standings: models with no rated series yet', () => {
     expect(page.matches.map((c) => c.match)).toEqual(['m3']);
   });
   it('a player with no matches still has a page; anyone else is not found', () => {
-    const player: Player = { model: 'luna', repo: 'luna', label: 'Luna', vendor: 'OpenAI', tier: 'cheap', enabled: true, note: null, description: 'Low-cost model from OpenAI.', narrate: false, created: 0 };
+    const player: Player = { model: 'luna', repo: 'luna', label: 'Luna', vendor: 'OpenAI', tier: 'cheap', enabled: true, note: null, description: 'Low-cost model from OpenAI.', narrate: false, effort: null, created: 0 };
     expect(modelRatingPage(s, 'luna', player)).toEqual({ model: null, position: null, history: [], tentative: null, tentativePosition: null, matches: [], player, spend: null });
     expect(modelRatingPage(s, 'luna')).toBeNull();
   });

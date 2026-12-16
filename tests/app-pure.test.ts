@@ -599,7 +599,7 @@ describe('a commentary on a finished match, from the admin page', () => {
 });
 
 describe('the models page', () => {
-  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, description: null, narrate: false, created: 0 };
+  const opus: Player = { model: 'anthropic/claude-opus-5.5', repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, description: null, narrate: false, effort: null, created: 0 };
   const form = { model: 'openai/gpt-5.5', label: 'GPT-5.5', vendor: 'OpenAI', tier: 'frontier', note: '', enabled: true };
   it('names the endpoint a model plays through', () => {
     expect(endpointOf('custom-lab/llama-4')).toBe('lab');
@@ -623,6 +623,10 @@ describe('the models page', () => {
     expect(buildPlayer({ ...form, narrate: true }, null)).toMatchObject({ create: { narrate: true } });
     expect(buildPlayer({ ...same, narrate: false }, opus)).toEqual({ update: {} });
     expect(buildPlayer({ ...same, narrate: true }, opus)).toEqual({ update: { narrate: true } });
+    expect(buildPlayer({ ...form, effort: 'high' }, null)).toMatchObject({ create: { effort: 'high' } });
+    expect(buildPlayer({ ...same, effort: null }, opus)).toEqual({ update: {} });
+    expect(buildPlayer({ ...same, effort: 'low' }, opus)).toEqual({ update: { effort: 'low' } });
+    expect(buildPlayer({ ...same, effort: null }, { ...opus, effort: 'high' })).toEqual({ update: { effort: null } });
   });
   it('says what is wrong', () => {
     const errors = (over: Partial<typeof form>, known: Player[] = []) => { const r = buildPlayer({ ...form, ...over }, null, known); return 'errors' in r ? r.errors : {}; };

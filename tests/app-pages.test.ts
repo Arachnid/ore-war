@@ -1317,6 +1317,16 @@ describe('the admin models page', () => {
     await page.locator('#p-note').fill('trial');
     await page.locator('#p-save').click();
     await expect.poll(() => api.players.at(-1)?.note).toBe('trial');
+    // How it is asked to think: out loud, and at a thinking effort chosen on the slider.
+    await row.getByRole('button', { name: 'Change DeepSeek V4' }).click();
+    expect(await page.locator('#p-effort-value').innerText()).toBe('Default: no effort is sent.');
+    await page.locator('#p-effort').fill('2');
+    expect(await page.locator('#p-effort-value').innerText()).toMatch(/^Medium: /);
+    await page.locator('#p-narrate').check();
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.at(-1)?.effort).toBe('medium');
+    expect(api.players.at(-1)?.narrate).toBe(true);
+    await expect.poll(() => row.innerText()).toMatch(/Thinks out loud[\s\S]*Thinking effort: Medium/);
     await row.getByRole('button', { name: 'Turn off DeepSeek V4' }).click();
     await expect.poll(() => api.players.at(-1)?.enabled).toBe(false);
     const del = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]').getByRole('button', { name: 'Delete DeepSeek V4' });

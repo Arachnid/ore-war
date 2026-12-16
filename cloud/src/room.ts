@@ -23,7 +23,7 @@ import { notesPath, replayPath, shotsPath, videoPath, voicePath, type GapMessage
 import type { AdapterName as Adapter, CommentaryRequest, CommentaryStatus, FactionSpend, MatchRequest, RunnerEvent, StatusEvent } from '../../src/server/protocol';
 import { counts } from '../../src/server/ratings';
 import { bootBox, releaseBox, repoName } from './devbox';
-import { narrates } from './players';
+import { thinkingOf } from './players';
 import { HARNESS } from '../../src/config';
 import { HttpRunnerClient, RunnerError, RunnerGone, type RunnerClient, type RunnerTarget } from './runner';
 
@@ -188,7 +188,7 @@ export class MatchRoom extends DurableObject<Env> {
           const token = [...crypto.getRandomValues(new Uint8Array(18))].map((b) => b.toString(16).padStart(2, '0')).join('');
           // The box stops itself after the room's own hard stop, with time to save its disk, whatever the room does.
           const deadline = this.meta!.deadline + this.limits.stopGraceMs + BOX_SPARE_MS;
-          const { url, meter, repo, head, restart, branch, commit, setup, first, seen, stranded } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline, narrate: await narrates(this.env, f.model!).catch(() => false) }), BOX_START_MS, `starting the dev box of "${f.name}"`);
+          const { url, meter, repo, head, restart, branch, commit, setup, first, seen, stranded } = await timeout(bootBox(this.env, { matchId: init.id, model: f.model!, token, deadline, ...await thinkingOf(this.env, f.model!).catch(() => ({})) }), BOX_START_MS, `starting the dev box of "${f.name}"`);
           // A new player gets a setup turn; a returning one behind on release notes, an update turn (the runner decides).
           f.box = { url, token, setup, branch, meter, repo, commit, head, restart, ...(first ? { firstMatch: true } : seen !== undefined ? { seenVersion: seen } : {}), ...(stranded ? { strandedBranch: stranded } : {}) };
           this.meta!.factions[i].repo = { name: repoName(f.model!), branch, commit };

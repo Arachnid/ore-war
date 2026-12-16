@@ -70,6 +70,14 @@
         <label class="check" for="p-enabled"><input type="checkbox" id="p-enabled" checked>On</label>
         <label class="check" for="p-narrate"><input type="checkbox" id="p-narrate" aria-describedby="p-narrate-hint">Ask it to think out loud</label>
         <p class="note" id="p-narrate-hint">For a model whose own thinking never comes back to us (OpenAI's): it is asked to write a short summary of its thoughts each turn.</p>
+        <div class="field">
+          <label for="p-effort">Thinking effort</label>
+          <input type="range" id="p-effort" min="0" max="3" step="1" value="0" list="p-efforts" aria-describedby="p-effort-value p-effort-hint">
+          <ol class="ticks" aria-hidden="true"><li>Default</li><li>Low</li><li>Medium</li><li>High</li></ol>
+          <datalist id="p-efforts"><option value="0"></option><option value="1"></option><option value="2"></option><option value="3"></option></datalist>
+          <output id="p-effort-value" for="p-effort"></output>
+          <p class="note" id="p-effort-hint">The reasoning effort its calls ask for. Default sends none, so the model thinks as it would anyway. Claude returns a summary of its thinking only when an effort is set (High is Anthropic's own default). For other models an effort changes how hard they think.</p>
+        </div>
         <div class="row">
           <button type="submit" id="p-save" class="primary">Add</button>
           <button type="button" id="p-cancel" hidden>Cancel</button>
