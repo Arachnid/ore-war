@@ -122,7 +122,7 @@ describe('the studio', () => {
     expect(p.state).toBe('failed');
     expect(await E.DB.prepare('SELECT shots_key, production, production_error FROM matches WHERE id = ?').bind(id).first())
       .toEqual({ shots_key: key, production: 'failed', production_error: 'the speech service failed: line 2 of 5: quota' });
-    expect(await info(id)).toMatchObject({ commentary: { production: 'failed', voiceUrl: null } });
+    expect(await info(id)).toMatchObject({ commentary: { production: 'failed', voiceUrl: null, shotsUrl: `/api/matches/${id}/shots` } });
   });
 
   it('is started on a cut with lines, not on one without; and without the AI binding it says why', async () => {
@@ -133,7 +133,13 @@ describe('the studio', () => {
     const id = 'studio0000000004', key = await matchWith(id);
     expect(await studio(id).start(id, key)).toEqual({ lines: 5 });
     expect(await studio(id).start(id, key)).toEqual({ lines: -1 }); // the same file again: the voicing in hand goes on
-    expect((await info(id)).commentary).toMatchObject({ production: 'voicing', voiceUrl: null });
+    // Its cut is held back until its voices are in (and so it is in no list of matches with one).
+    expect((await info(id)).commentary).toMatchObject({ production: 'voicing', voiceUrl: null, shotsUrl: null });
+    const listed = async () => (await (await get('/api/matches?commentary=yes')).json<{ matches: { id: string }[] }>()).matches.map((m) => m.id);
+    expect(await listed()).not.toContain(id);
+    await E.DB.prepare(`UPDATE matches SET production = 'done' WHERE id = ?`).bind(id).run();
+    expect(await listed()).toContain(id);
+    await E.DB.prepare(`UPDATE matches SET production = 'voicing' WHERE id = ?`).bind(id).run();
     await runDurableObjectAlarm(studio(id));
     expect(await studio(id).status()).toMatchObject({ state: 'voicing', tries: 1, error: 'line 1 of 5: this Worker has no AI binding' });
   });
