@@ -7,8 +7,8 @@ import { AgentFeed } from './feed';
 import { Bubbles } from './bubbles';
 import { Frame, liveScore } from './frame';
 import { DevSource, LiveSession, SocketSource, type LiveSource } from './live';
-import { matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
-import { offerCut, settled, showOpening } from './hosted';
+import { cutPath, matchPath, notesPath, replayPath, shotsPath, voicePath, type MatchInfo } from '../../src/server/api';
+import { matchInfo, offerCut, settled, showOpening } from './hosted';
 import { LiveView, liveText, stopButton } from './live-view';
 import { ActivityView } from './activity-view';
 import { ReplayModel } from './model';
@@ -76,16 +76,57 @@ async function start(bytes: Uint8Array): Promise<void> {
     if (!file || file.size > MAX_DROPPED) return;
     try { const j = JSON.parse(await file.text()); if (!j || typeof j !== 'object' || !('shots' in j) || 'notes' in j) return; } catch { return; }
     const url = URL.createObjectURL(file);
-    try {
-      const cut = await openCut(new URLSearchParams({ shots: url, play: '1' }), bytes, arena, message);
-      if (!cut) return; // refused, with the reasons on the page: a cut that was playing stays
-      arena.director?.destroy();
-      arena.director = cut;
-      arena.frame?.attach(cut, true);
-      delete message.dataset.cut;
-      message.hidden = true;
-    } finally { URL.revokeObjectURL(url); }
+    try { await replaceCut?.(new URLSearchParams({ shots: url, play: '1' }), false); } finally { URL.revokeObjectURL(url); }
   });
+  replaceCut = async (cutParams, keepPlace) => {
+    const old = arena.director, was = old?.director.state, mode = arena.frame?.mode ?? 'commentary';
+    const cut = await openCut(cutParams, bytes, arena, message);
+    if (!cut) return false; // refused, with the reasons on the page: a cut that was playing stays
+    old?.destroy();
+    arena.director = cut;
+    if (!keepPlace) arena.frame?.attach(cut, true);
+    else {
+      // The same cut, voiced: on at the shot that was on, playing if it was, in the view the listener had.
+      if (was && was.phase !== 'title') cut.director.seek(was.shot);
+      arena.frame?.attach(cut, !!was?.playing, mode);
+      if (!arena.frame && was?.playing) cut.start();
+    }
+    delete message.dataset.cut;
+    message.hidden = true;
+    return true;
+  };
+}
+
+/** Puts another cut over the replay in place of the one there (set by `start` once the explorer is up). `keepPlace`:
+ *  the new one starts where the old one stood. False if the new one was refused (the old one plays on). */
+let replaceCut: ((cutParams: URLSearchParams, keepPlace: boolean) => Promise<boolean>) | null = null;
+
+/** How long a page waits for a cut's voices: the studio records them a line at a time once the commentary is out. */
+const VOICING_POLLS = 60, VOICING_POLL_MS = 10_000;
+
+/** The match's cut is held back while its voices are recorded (the server's commentaryInfo: a minute or few after
+ *  the commentary is written), or, from an older server, plays without them. Once they are in: a cut playing is
+ *  swapped for the voiced one where it stood; a small viewer with none opens on it, as it would have; a full one
+ *  is offered it (Highlights), and keeps the moment the listener is watching. */
+async function voicesLater(id: string, tries = VOICING_POLLS, waitMs = VOICING_POLL_MS): Promise<void> {
+  const e = encodeURIComponent(id);
+  for (let i = 0; i < tries; i++) {
+    await new Promise((ok) => setTimeout(ok, waitMs));
+    const c = (await matchInfo(id))?.commentary;
+    if (c?.production === 'voicing') continue;
+    if (!c?.shotsUrl) return;
+    const voice: Record<string, string> = c.voiceUrl ? { voice: voicePath(e) } : {};
+    const arena = (window as unknown as { __arena?: { director?: DirectorView | null } }).__arena;
+    const link = document.getElementById('watch-cut') as HTMLAnchorElement | null;
+    if (link) link.href = cutPath(e, !!c.notesUrl, !!c.voiceUrl);
+    if (arena?.director) {
+      if (c.voiceUrl && params.get('shots') === shotsPath(e)) await replaceCut?.(new URLSearchParams({ shots: shotsPath(e), ...voice }), true);
+    } else if (arena && document.body.classList.contains('layout-small') && !params.has('t')) {
+      params.set('shots', shotsPath(e));
+      await replaceCut?.(new URLSearchParams({ shots: shotsPath(e), ...voice, play: '1' }), false);
+    } else if (!link) offerCut(id, !!c.notesUrl, !!c.voiceUrl);
+    return;
+  }
 }
 
 /** How long a page on a match wrapping up waits for its commentary: debriefs and commentary can take half an hour. */
@@ -97,6 +138,7 @@ async function afterCommentary(id: string, tries?: number, waitMs?: number): Pro
   const c = (await settled(id, tries, waitMs))?.commentary;
   if (!c) return;
   if (c.shotsUrl) offerCut(id, !!c.notesUrl, !!c.voiceUrl);
+  if (!c.voiceUrl && c.production === 'voicing') void voicesLater(id);
   if (!c.notesUrl) return;
   const page = window as unknown as { __arena?: { ready?: boolean; notes?: NotesView } };
   for (let i = 0; i < 100 && !page.__arena?.ready; i++) await new Promise((ok) => setTimeout(ok, 200));
@@ -246,12 +288,14 @@ async function watch(id: string): Promise<void> {
       // A finished match with a cut opens on it, playing (the sound button says if the browser keeps the voices
       // back until a press). `?cut=0` opens the explorer alone; a link to a moment (`?t=`) opens there, on the
       // timeline, with the cut a switch away.
-      if (c?.shotsUrl && !params.has('shots') && params.get('cut') !== '0') {
+      const ours = !!c?.shotsUrl && !params.has('shots') && params.get('cut') !== '0';
+      if (ours) {
         params.set('shots', shotsPath(encodeURIComponent(id)));
-        if (c.voiceUrl) params.set('voice', voicePath(encodeURIComponent(id)));
+        if (c!.voiceUrl) params.set('voice', voicePath(encodeURIComponent(id)));
         if (!params.has('t')) params.set('play', '1');
       }
       await load(info.replayUrl);
+      if (c?.production === 'voicing' && params.get('cut') !== '0' && (ours || !params.has('shots'))) void voicesLater(id);
       if (c?.shotsUrl && !params.has('shots')) offerCut(id, !!c.notesUrl);
       return;
     }

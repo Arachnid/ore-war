@@ -38,6 +38,8 @@ interface Row {
 }
 
 const GALLERY_PAGE = 24;
+/** A match whose cut is out: not while its voices are being recorded (commentaryInfo, room.ts). */
+const VOICED = "(production IS NULL OR production != 'voicing')";
 
 const json = (body: unknown, status = 200, headers: Record<string, string> = {}): Response =>
   Response.json(body, { status, headers: { 'cache-control': 'no-store', ...headers } });
@@ -436,7 +438,7 @@ async function gallery(request: Request, env: Env): Promise<Response> {
   // `?void=no`: no void matches (a side's model or harness could not be used, so there was no real game); the public
   // pages ask for that, the admin's lists do not.
   const noVoid = params.get('void') === 'no';
-  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (noVoid ? ' AND void_reason IS NULL' : '') + (withCommentary ? ' AND shots_key IS NOT NULL' : '') + (min > 0 ? ` AND interest >= ${min}` : '');
+  const where = "public = 1 AND status = 'done'" + (modelsOnly ? noScripted : '') + (noVoid ? ' AND void_reason IS NULL' : '') + (withCommentary ? ` AND shots_key IS NOT NULL AND ${VOICED}` : '') + (min > 0 ? ` AND interest >= ${min}` : '');
   const rich = 'COALESCE(interest, -1)';
   const statement = byInterest
     ? (before
@@ -504,7 +506,7 @@ async function ratingsApi(request: Request, env: Env, path: string): Promise<Res
   const name = new URL(request.url).searchParams.get('name');
   if (!name || name.length > 120) return fail(400, 'name: the model to look up');
   const [s, player, spend, cut] = await Promise.all([ratings(env), playerFor(env, name), spendOf(env, name),
-    env.DB.prepare("SELECT id FROM matches WHERE status = 'done' AND shots_key IS NOT NULL").all<{ id: string }>()]);
+    env.DB.prepare(`SELECT id FROM matches WHERE status = 'done' AND shots_key IS NOT NULL AND ${VOICED}`).all<{ id: string }>()]);
   const found = modelRatingPage(s, name, player, spend);
   if (!found) return fail(404, 'no matches for this model');
   // Commentaries are few (the playoffs), so the whole list of them is read and kept to this model's matches.

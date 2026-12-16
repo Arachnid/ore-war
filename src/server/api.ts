@@ -26,12 +26,13 @@ export interface MatchCommentary {
   usd: number | null;
   /** Why it failed, or why it was cut short. Model-free text from the server, safe to show. */
   error: string | null;
-  /** Set once the file is saved. A match "has a cut" when it has a `shotsUrl`. */
+  /** Set once the file is saved (the cut's only once its voices are in: null while `voicing`). A match "has a cut"
+   *  when it has a `shotsUrl`. */
   notesUrl: string | null; shotsUrl: string | null;
   /** The match in a few words, from the notes, for lists ("Lone raider topples an idle base"). Null when the
    *  commentary has none (older ones, or one that ran out before writing it). */
   tagline?: string | null;
-  /** The voicing of the cut's spoken lines: `none` when it has none. While `voicing`, the cut is the unvoiced one. */
+  /** The voicing of the cut's spoken lines: `none` when it has none. While `voicing`, the cut is held back. */
   production?: 'none' | 'voicing' | 'done' | 'failed';
   productionError?: string | null;
   /** Where a voiced cut's clips are: a line's `audio` is a name under it. Null until voiced. */

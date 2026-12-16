@@ -40,6 +40,10 @@ const FAKE_AUDIO = `(() => {
 })()`;
 
 let cut: ShotsFile;
+/** The hosted match's voices are in; `early`: its cut is out before them (as from the server before 2026-12-16). */
+const hosted = { voiced: false, early: false };
+/** The cut as it is before its voices are in: the same lines, with no clips. */
+const unvoiced = (file: ShotsFile): ShotsFile => ({ ...file, shots: file.shots.map((s) => s.lines ? { ...s, lines: s.lines.map(({ speaker, text }) => ({ speaker, text })) } : s) });
 beforeAll(async () => {
   const dir = mkdtempSync(join(tmpdir(), 'arena-voice-')), dist = join(dir, 'dist');
   expect(await main(['run', join(root, 'examples/scripted.json'), '--out', dir, '--ticks', '200'], () => {})).toBe(0);
@@ -54,6 +58,14 @@ beforeAll(async () => {
   server = http.createServer((req, res) => {
     const path = (req.url ?? '/').split('?')[0];
     if (path === '/replay.gz') { res.writeHead(200); res.end(replay); return; }
+    // A hosted match whose voices are still being recorded until `hosted.voiced` (its cut is then the voiced one).
+    if (path === '/api/matches/v1') {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'v1', status: 'done', replayUrl: '/replay.gz', commentary: { state: 'done', shotsUrl: hosted.voiced || hosted.early ? '/api/matches/v1/shots' : null, notesUrl: null,
+        production: hosted.voiced ? 'done' : 'voicing', voiceUrl: hosted.voiced ? '/api/matches/v1/voice/' : null } }));
+      return;
+    }
+    if (path === '/api/matches/v1/shots') { res.writeHead(200, { 'content-type': 'application/json' }); res.end(JSON.stringify(hosted.voiced ? cut : unvoiced(cut))); return; }
     const c = /^\/cuts\/(.+)$/.exec(path)?.[1];
     if (c && cuts.has(c)) { res.writeHead(200, { 'content-type': 'application/json' }); res.end(cuts.get(c)); return; }
     const file = resolve(dist, '.' + (path === '/' ? '/index.html' : path));
@@ -159,4 +171,60 @@ describe('voices in the browser', () => {
       await page.close();
     }
   });
+
+  async function hostedPage(query: string): Promise<Page> {
+    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
+    page.on('pageerror', (e) => errors.push(String(e)));
+    await page.addInitScript(FAKE_AUDIO);
+    await page.clock.install();
+    await page.goto(`${url}?match=v1&clock=hand${query}`);
+    await page.waitForFunction(() => (window as any).__arena?.ready, undefined, { timeout: 30_000 });
+    return page;
+  }
+  const clips = (page: Page) => page.evaluate(() => (window as any).__clips.map((c: { src: string }) => c.src));
+  const VOICED_CLIPS = ['/api/matches/v1/voice/s01-l01.mp3', '/api/matches/v1/voice/s01-l02.mp3', '/api/matches/v1/voice/s03-l01.mp3'];
+
+  it('holds a hosted match\'s cut back until its voices are in, then a small viewer opens on it', async () => {
+    Object.assign(hosted, { voiced: false, early: false });
+    const page = await hostedPage('&frame=small');
+    expect(await page.evaluate(() => (window as any).__arena.director ?? null)).toBeNull();
+    await page.clock.runFor(11_000); // still recording: nothing changes
+    expect(await page.evaluate(() => (window as any).__arena.director ?? null)).toBeNull();
+    hosted.voiced = true;
+    await page.clock.runFor(11_000);
+    await page.waitForFunction(() => (window as any).__arena.director?.voice, undefined, { timeout: 10_000 });
+    expect(await clips(page)).toEqual(VOICED_CLIPS);
+    expect(await page.evaluate(() => (window as any).__arena.director.director.playing)).toBe(true);
+    await page.close();
+  }, 60_000);
+
+  it('offers the voiced cut to a full viewer once its voices are in, leaving the match as it is', async () => {
+    Object.assign(hosted, { voiced: false, early: false });
+    const page = await hostedPage('');
+    expect(await page.locator('#watch-cut').count()).toBe(0);
+    hosted.voiced = true;
+    await page.clock.runFor(11_000);
+    await page.waitForSelector('#watch-cut', { state: 'attached', timeout: 10_000 });
+    expect(await page.getAttribute('#watch-cut', 'href')).toContain(`voice=${encodeURIComponent('/api/matches/v1/voice/')}`);
+    expect(await page.evaluate(() => (window as any).__arena.director ?? null)).toBeNull();
+    await page.close();
+  }, 60_000);
+
+  it('swaps a cut that came out before its voices for the voiced one, at the shot it was on', async () => {
+    Object.assign(hosted, { voiced: false, early: true });
+    const page = await hostedPage('');
+    await page.waitForFunction(() => (window as any).__arena?.director, undefined, { timeout: 30_000 });
+    // Opened while the voices are being recorded: the cut plays, silent.
+    expect(await page.evaluate(() => (window as any).__arena.director.voice)).toBeNull();
+    await page.evaluate(() => { const d = (window as any).__arena.director; d.director.seek(2); d.pass(100); });
+    hosted.voiced = true;
+    await page.clock.runFor(11_000);
+    await page.waitForFunction(() => (window as any).__arena.director.voice, undefined, { timeout: 10_000 });
+    expect(await clips(page)).toEqual(VOICED_CLIPS);
+    const state = await page.evaluate(() => { const s = (window as any).__arena.director.director.state; return { shot: s.shot, playing: s.playing }; });
+    expect(state).toEqual({ shot: 2, playing: true });
+    // One cut on the page: the silent one's bar is gone.
+    expect(await page.locator('#cut-bar').count()).toBe(1);
+    await page.close();
+  }, 60_000);
 });

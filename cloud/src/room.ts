@@ -88,10 +88,12 @@ export const replayKeyOf = (id: string): string => `replays/${id}.replay.gz`;
 export const fileKeyOf = (id: string, what: 'notes' | 'shots'): string => `replays/${id}.${what}.json`;
 
 /** A commentary as the API gives it, from what is stored of it (the room's meta, or the D1 row). */
+/** A match's commentary as the API tells it. Its cut is held back while its voices are being recorded (Nick,
+ *  2026-12-16): a page opened in those minutes would play it silent, captions and all, and never pick them up. */
 export function commentaryInfo(id: string, c: { state: MatchCommentary['state']; model: string; usd: number | null; error: string | null; notesKey: string | null; shotsKey: string | null; tagline?: string | null;
   production?: MatchCommentary['production']; productionError?: string | null; voicePrefix?: string | null;
   video?: MatchCommentary['video']; videoError?: string | null; videoKey?: string | null }): MatchCommentary {
-  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey ? shotsPath(id) : null, tagline: c.tagline ?? null,
+  return { state: c.state, model: c.model, usd: c.usd, error: c.error, notesUrl: c.notesKey ? notesPath(id) : null, shotsUrl: c.shotsKey && c.production !== 'voicing' ? shotsPath(id) : null, tagline: c.tagline ?? null,
     ...(c.production !== undefined ? { production: c.production, productionError: c.productionError ?? null, voiceUrl: c.voicePrefix ? voicePath(id) : null } : {}),
     ...(c.video !== undefined ? { video: c.video, videoError: c.videoError ?? null, videoUrl: c.videoKey ? videoPath(id) : null } : {}) };
 }
