@@ -363,7 +363,7 @@ body.viewer-full { overflow: hidden; }
 .actions .button { flex: 1 1 200px; max-width: 260px; }
 
 /* What this is: the home page's pitch strip and the How it works page */
-.pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; max-width: 30ch; }
+.pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; text-wrap: balance; }
 .pitch-strip { margin: 0 0 40px; }
 .pitch-strip .more { display: block; text-align: left; margin: 12px 0 0; font-weight: 500; }
 .steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); border-top: 4px solid var(--text); }
