@@ -16,6 +16,11 @@ function stepsFromSites(m: MapFile) {
   });
 }
 
+/** Generating a big map takes ~5 s alone but 7x that under v8 coverage, and more again on a busy CI runner (55-80 s
+ *  seen there since ways are measured with diagonal steps), so the tests that generate the largest maps get longer
+ *  than the suite's 60 s. */
+const GENERATE_TIMEOUT = 180_000;
+
 function grid(m: MapFile) {
   const W = m.width, g = new Uint8Array(W * m.height);
   m.rows.forEach((row, y) => [...row].forEach((ch, x) => { g[y * W + x] = '.#~^'.indexOf(ch); }));
@@ -69,7 +74,7 @@ describe('asymmetric random maps', () => {
       // The generator's balance score, recomputed from the file.
       const b = measureBalance(grid(map), map.sites.map((p) => [p.x, p.y]), map.deposits);
       expect(b.score, where).toBeLessThan(1);
-    });
+    }, GENERATE_TIMEOUT);
   });
 
   it('does not give away the enemy base: with two factions it is seldom opposite one\'s own', () => {
@@ -134,5 +139,5 @@ describe('trees and contested deposits', () => {
         expect(Math.abs(steps[0][k] - steps[1][k]), `${map.name} ${d.kind} ${d.amount}`).toBeLessThanOrEqual(4 + Math.floor(near / 10));
       });
     }
-  });
+  }, GENERATE_TIMEOUT);
 });

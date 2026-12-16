@@ -376,6 +376,9 @@ body.viewer-full { overflow: hidden; }
 .kit section { display: flex; gap: 16px; align-items: flex-start; padding: 16px 0; border-bottom: 1px solid var(--edge); }
 .kit h3 { font: 800 18px/1.2 var(--display); margin: 4px 0 4px; }
 .kit p { margin: 0; color: var(--dim); font-size: 15px; }
+.rating-points { list-style: none; padding: 0; margin: 0; border-top: 4px solid var(--text); max-width: 820px; }
+.rating-points li { padding: 12px 0; border-bottom: 1px solid var(--edge); color: var(--dim); font-size: 15px; }
+.rating-points b { color: var(--text); }
 /* Voxel icons, drawn at twice the size they are shown (icon-looks.ts) */
 img.icon { width: 72px; height: 72px; object-fit: contain; flex: none; }
 .steps.with-icons img.icon { display: block; margin: 0 0 6px -6px; }
