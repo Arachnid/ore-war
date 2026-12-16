@@ -81,8 +81,10 @@ describe('the mirror-rush example', () => {
   // Since attackers search rather than make for the point opposite home (2026-12-14), the test plays the random maps
   // matches use, not mirror-image faultline: over 12 of them rush 4, foreman 8, no draw (it was rush 2 before).
   it('against the foreman on random maps no game is a draw, and the rush wins its share', async () => {
+    // The rush wins about 3 in 10 of these (11 of random-2p-1..40 with diagonal belts, 12 before), so 6 seeds could
+    // miss it by chance (about 1 in 7): eight, in the same steps of three.
     let wins = 0;
-    for (const seed of [3, 5, 8, 11, 14, 17]) {
+    for (const seed of [3, 5, 8, 11, 14, 17, 20, 23]) {
       const o = await playGame(generateMap({ seed, factions: 2 }), seed, 3000, {}, ['rush', 'foreman']);
       expect(o.end, `seed ${seed}`).not.toBe('draw');        // a base comes down, or one is ahead on hit points
       if (o.baseHp[1] === 0 && o.baseHp[0] > 0) wins++;
