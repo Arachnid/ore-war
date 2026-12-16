@@ -7,7 +7,7 @@ import { ApiError, ROUTES, getTournament, modelName, type Slot, type TournamentG
 import { $, h } from './dom';
 import { ordinal } from './format';
 import { tournamentOf } from '../../../src/pages';
-import { capital, crown, datesText, gameCard, placeText, placeholderCard, statusTag, whenText, type Name } from './tourney';
+import { capital, crown, datesText, tableOrder, gameCard, placeText, placeholderCard, statusTag, whenText, type Name } from './tourney';
 
 const dayText = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 
@@ -69,14 +69,17 @@ function result(t: TournamentView, model: string): Node | string {
 }
 
 function standings(t: TournamentView, name: Name): HTMLElement[] {
-  return t.standings.map((r, i) => {
-    const above = t.standings[i - 1];
+  const order = tableOrder(t), byPlace = order.some((o) => o.place !== null);
+  const playoffs = new Set(t.games.filter((g) => g.stage === 'playoff').flatMap((g) => [g.a, g.b]));
+  return order.map(({ row: r, place }, i) => {
+    const above = order[i - 1]?.row;
     const tied = r.decidedBy === 'value' || above?.decidedBy === 'value';
-    const why = r.withdrawn ? '' : r.decidedBy === 'head-to-head' ? 'Ahead on head-to-head' : tied && r.value !== null ? `${r.value.toLocaleString('en-US')} destroyed or captured` : r.decidedBy === 'seed' && t.status === 'done' ? 'Level: entry order' : '';
+    // A place the playoffs decided needs no Swiss tiebreak beside it.
+    const why = r.withdrawn || (byPlace && playoffs.has(r.model)) ? '' : r.decidedBy === 'head-to-head' ? 'Ahead on head-to-head' : tied && r.value !== null ? `${r.value.toLocaleString('en-US')} destroyed or captured` : r.decidedBy === 'seed' && t.status === 'done' ? 'Level: entry order' : '';
     const record = r.draws ? `${r.wins}-${r.draws}-${r.losses}` : `${r.wins}-${r.losses}`;
     return h('tr', { class: r.withdrawn ? 'out' : '' },
-      h('td', { class: 'rank' }, r.withdrawn ? '–' : String(r.rank)),
-      h('td', {}, h('a', { href: ROUTES.model(r.model), style: i < Math.max(t.playoff, 1) ? 'font-weight:600' : null }, name(r.model))),
+      h('td', { class: 'rank' }, r.withdrawn ? '–' : String(byPlace ? place ?? '–' : r.rank)),
+      h('td', {}, h('a', { href: ROUTES.model(r.model), style: (byPlace ? playoffs.has(r.model) : i < Math.max(t.playoff, 1)) ? 'font-weight:600' : null }, name(r.model))),
       h('td', { class: 'num' }, r.withdrawn && !r.played ? '–' : record),
       h('td', { class: 'why' }, why),
       h('td', {}, result(t, r.model)));
@@ -135,6 +138,7 @@ export function show(t: TournamentView): void {
   $('hero').replaceChildren(...(top ?? []));
   $('playoffs-box').hidden = t.playoff === 0;
   if (t.playoff) $('bracket').replaceChildren(...bracket(t, name, seeds));
+  $('standings-title').textContent = t.status === 'done' ? 'Final standings' : 'Standings';
   $('standings-rows').replaceChildren(...standings(t, name));
   $('rounds').replaceChildren(...swissRounds(t, name));
   $('state').hidden = true;

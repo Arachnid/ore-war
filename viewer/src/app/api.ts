@@ -12,7 +12,7 @@ export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, Fixtur
 import { tidyModelId } from './names';
 import { TOURNAMENTS_PAGE, matchPagePath, modelPagePath, seriesPagePath, tournamentPagePath } from '../../../src/pages';
 import { ADMIN_TOURNAMENTS_PATH, TOURNAMENTS_PATH, modelTournamentsPath, tournamentApiPath, type AdminTournamentsPage, type CreateTournamentBody, type EarlierPage, type ModelTournamentsPage, type TournamentAction, type TournamentView, type TournamentsPage } from '../../../src/server/api';
-export type { AdminTournamentsPage, CreateTournamentBody, EarlierMatch, TournamentAction, TournamentSeries, ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
+export type { AdminTournamentsPage, CreateTournamentBody, EarlierMatch, TournamentAction, TournamentSeries, ModelTournament, ModelTournamentsPage, Slot, StandingRow, TournamentGame, TournamentPlace, TournamentSummary, TournamentView, TournamentsPage } from '../../../src/server/api';
 
 export const API = '/api';
 

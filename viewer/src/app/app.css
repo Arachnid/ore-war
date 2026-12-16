@@ -290,9 +290,9 @@ input[type="datetime-local"] { font: inherit; color: var(--text); background: va
 .faction .side { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .faction .side select, .faction .side input { flex: 1 1 260px; min-width: 0; }
 .faction .side .remove { margin: 0; }
-#c-tier { width: 100%; max-width: 520px; display: block; margin: 8px 0 0; accent-color: var(--text); }
+#c-tier, #p-effort { width: 100%; max-width: 520px; display: block; margin: 8px 0 0; accent-color: var(--text); }
 .ticks { display: flex; justify-content: space-between; max-width: 520px; list-style: none; margin: 2px 0 6px; padding: 0; font: 500 13px var(--mono); color: var(--dim); }
-#c-tier-value { display: block; font-weight: 600; margin: 4px 0; }
+#c-tier-value, #p-effort-value { display: block; font-weight: 600; margin: 4px 0; }
 .costs { max-width: 720px; }
 .costs th, .costs td { padding: 10px 12px; }
 .costs .num { white-space: normal; } /* "$a to $b" may wrap at "to" on a phone */
@@ -363,7 +363,7 @@ body.viewer-full { overflow: hidden; }
 .actions .button { flex: 1 1 200px; max-width: 260px; }
 
 /* What this is: the home page's pitch strip and the How it works page */
-.pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; max-width: 30ch; }
+.pitch { font: 800 30px/1.1 var(--display); letter-spacing: -0.01em; margin: 0 0 8px; text-wrap: balance; }
 .pitch-strip { margin: 0 0 40px; }
 .pitch-strip .more { display: block; text-align: left; margin: 12px 0 0; font-weight: 500; }
 .steps { list-style: none; margin: 16px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); border-top: 4px solid var(--text); }
@@ -463,7 +463,7 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
    (Not class "side": a global .side rule belongs to the new-match form.) */
 .motd.fight { display: grid; grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); grid-template-areas: "stage head" "stage card" "stage links"; align-items: start; align-content: center; gap: 0 40px; }
 .motd.fight > * { min-width: 0; }
-.motd.fight .stage { grid-area: stage; align-self: center; }
+.motd.fight .stage { grid-area: stage; align-self: stretch; aspect-ratio: auto; min-height: 240px; }
 .motd.fight .motd-head { grid-area: head; align-self: end; }
 .motd.fight .vs { grid-area: card; }
 .motd.fight .motd-foot { grid-area: links; }
@@ -483,7 +483,7 @@ pre { background: var(--bar); color: #f3efe9; padding: 14px 16px; overflow-x: au
 .motd .vs .v { align-self: center; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; margin: 0 -14px; background: var(--text); color: var(--accent); font: 800 22px/1 var(--display); text-transform: uppercase; letter-spacing: -0.02em; transform: rotate(-6deg); }
 @media (max-width: 860px) {
   .motd.fight { grid-template-columns: minmax(0, 1fr); grid-template-areas: "head" "stage" "card" "links"; }
-  .motd.fight .stage { margin: 4px 0 0; }
+  .motd.fight .stage { margin: 4px 0 0; aspect-ratio: 16 / 9; min-height: 0; }
 }
 @media (max-width: 640px) {
   .motd .vs .bot { height: 88px; }

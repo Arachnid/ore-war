@@ -573,13 +573,15 @@ describe('tournaments', () => {
     await page.screenshot({ path: join(root, 'out/app-tournament-open.png'), fullPage: true });
   });
 
-  it('crowns the winner of a finished one, with places and the head-to-head tiebreak', async () => {
+  it('crowns the winner of a finished one, with the table in final places', async () => {
     await page.goto(`${api.url}/tournaments/frontier-cup/2026-11`);
     await page.waitForSelector('#tournament:not([hidden])');
     expect(await page.locator('#tag').innerText()).toMatch(/finished/i);
     expect((await page.locator('#hero').innerText()).replace(/\s+/g, ' ')).toMatch(/winner Claude Sonnet 5.5 Beat Claude Opus 5.5 in the final. Watch the final/i);
     const rows = await page.locator('#standings-rows tr').evaluateAll((els) => els.map((e) => (e as HTMLElement).innerText.replace(/\s+/g, ' ').trim()));
-    expect(rows).toEqual(['1 Claude Opus 5.5 2-0 Runner-up', '2 Claude Sonnet 5.5 1-1 Ahead on head-to-head WINNER', '3 GPT-5.5 1-1 3rd', '4 Kimi K3.1 Pro 0-2 4th']);
+    // Opus led the Swiss, but Sonnet won the final: a finished table goes by place, playoff places with no Swiss tiebreak.
+    expect(await page.locator('#standings-title').innerText()).toBe('Final standings');
+    expect(rows).toEqual(['1 Claude Sonnet 5.5 1-1 WINNER', '2 Claude Opus 5.5 2-0 Runner-up', '3 GPT-5.5 1-1 3rd', '4 Kimi K3.1 Pro 0-2 4th']);
     expect(await page.locator('#bracket .m.final .w').innerText()).toContain('✓ Claude Sonnet 5.5');
     expect(await page.locator('#bracket a.m').getAttribute('href')).toBe(`/m/${fakeId(105)}`);
   });
@@ -1317,6 +1319,16 @@ describe('the admin models page', () => {
     await page.locator('#p-note').fill('trial');
     await page.locator('#p-save').click();
     await expect.poll(() => api.players.at(-1)?.note).toBe('trial');
+    // How it is asked to think: out loud, and at a thinking effort chosen on the slider.
+    await row.getByRole('button', { name: 'Change DeepSeek V4' }).click();
+    expect(await page.locator('#p-effort-value').innerText()).toBe('Default: no effort is sent.');
+    await page.locator('#p-effort').fill('2');
+    expect(await page.locator('#p-effort-value').innerText()).toMatch(/^Medium: /);
+    await page.locator('#p-narrate').check();
+    await page.locator('#p-save').click();
+    await expect.poll(() => api.players.at(-1)?.effort).toBe('medium');
+    expect(api.players.at(-1)?.narrate).toBe(true);
+    await expect.poll(() => row.innerText()).toMatch(/Thinks out loud[\s\S]*Thinking effort: Medium/);
     await row.getByRole('button', { name: 'Turn off DeepSeek V4' }).click();
     await expect.poll(() => api.players.at(-1)?.enabled).toBe(false);
     const del = page.locator('#m-rows tr[data-model="deepseek/deepseek-v4"]').getByRole('button', { name: 'Delete DeepSeek V4' });

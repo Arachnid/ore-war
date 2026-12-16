@@ -46,6 +46,7 @@ COPY cloud/devbox/orewar /usr/local/bin/orewar
 COPY cloud/devbox/start.sh /usr/local/bin/devbox-start
 COPY --chown=node:node cloud/devbox/opencode.json /home/node/.config/opencode/opencode.json
 COPY --chown=node:node cloud/devbox/AGENTS.md /opt/ore-war/AGENTS.md
+COPY --chown=node:node cloud/devbox/NARRATE.md /opt/ore-war/NARRATE.md
 RUN chmod +x /usr/local/bin/orewar /usr/local/bin/devbox-start && mkdir /work && chown node:node /work
 USER node
 WORKDIR /home/node

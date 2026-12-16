@@ -1,15 +1,19 @@
 // The models page's rules for players, apart from the page: every model that can play, whether from Cloudflare's
 // catalogue ("vendor/name") or on one of the admin's custom endpoints ("custom-{slug}/name"). The admin API
 // (cloud/src/players.ts) checks the same again. A new player is created whole; a changed one sends only what changed.
-import type { CreatePlayerBody, Player, PlayerTier, UpdatePlayerBody } from '../../../src/server/api';
+import { THINKING_EFFORTS, type CreatePlayerBody, type Player, type PlayerTier, type ThinkingEffort, type UpdatePlayerBody } from '../../../src/server/api';
 
-export type { CreatePlayerBody, Player, PlayerTier, UpdatePlayerBody };
+export type { CreatePlayerBody, Player, PlayerTier, ThinkingEffort, UpdatePlayerBody };
+
+/** The thinking effort slider's stops, from 0: none sent (the model's own), then each effort. */
+export const EFFORT_STOPS: readonly (ThinkingEffort | null)[] = [null, ...THINKING_EFFORTS];
+export const effortLabel = (e: ThinkingEffort | null): string => (e ? e[0].toUpperCase() + e.slice(1) : 'Default');
 export const TIERS: readonly PlayerTier[] = ['frontier', 'mid', 'cheap'];
 export const TIER_NAMES: Record<PlayerTier, string> = { frontier: 'Frontier', mid: 'Mid', cheap: 'Cheap' };
 const MODEL = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 export type PlayerField = 'model' | 'label' | 'vendor' | 'tier' | 'note';
-export interface PlayerForm { model: string; label: string; vendor: string; tier: string; note: string; enabled: boolean }
+export interface PlayerForm { model: string; label: string; vendor: string; tier: string; note: string; enabled: boolean; narrate?: boolean; effort?: ThinkingEffort | null }
 
 /** The custom endpoint a model plays through, or null for a catalogue model. */
 export function endpointOf(model: string): string | null {
@@ -52,12 +56,14 @@ export function buildPlayer(form: PlayerForm, editing: Player | null, known: rea
   if (note.length > 300 || /[\u0000-\u001f]/.test(note)) errors.note = 'At most 300 characters, on one line.';
   if (Object.keys(errors).length) return { errors };
   const tier = form.tier as PlayerTier;
-  if (!editing) return { create: { model, label: form.label.trim(), vendor: form.vendor.trim(), tier, enabled: form.enabled, note: note || null } };
+  if (!editing) return { create: { model, label: form.label.trim(), vendor: form.vendor.trim(), tier, enabled: form.enabled, note: note || null, ...(form.narrate ? { narrate: true } : {}), ...(form.effort ? { effort: form.effort } : {}) } };
   const update: UpdatePlayerBody = {};
   if (form.label.trim() !== editing.label) update.label = form.label.trim();
   if (form.vendor.trim() !== editing.vendor) update.vendor = form.vendor.trim();
   if (tier !== editing.tier) update.tier = tier;
   if (form.enabled !== editing.enabled) update.enabled = form.enabled;
+  if (form.narrate !== undefined && form.narrate !== editing.narrate) update.narrate = form.narrate;
+  if (form.effort !== undefined && form.effort !== editing.effort) update.effort = form.effort;
   if ((note || null) !== editing.note) update.note = note || null;
   return { update };
 }

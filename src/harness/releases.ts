@@ -187,8 +187,11 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * A hash of everything agents read about the game (rules, bot API, commands, the box's AGENTS.md, the starter setup,
  * the setup and debrief prompts), checked by tests/releases.test.ts. When it changes, the change needs either a
  * release (above) or a conscious decision that agents need not hear about it.
+ *
+ * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
+ * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
  */
-export const AGENT_FINGERPRINT = '10e3f0097372f59b';
+export const AGENT_FINGERPRINT = '6f804d2c1b909af1';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

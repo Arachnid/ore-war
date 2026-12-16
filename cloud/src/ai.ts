@@ -76,6 +76,19 @@ function metadataOf(header: string | null): Record<string, string | number> | nu
 }
 
 /**
+ * A message's thinking, where the model put it at the start of its text as <think>...</think> (Gemini does, asked to
+ * include its thoughts, through the gateway's chat completions; checked 2026-12-16), moved to `reasoning_content`,
+ * where OpenCode and every other model put it: so it is shown as thinking, and not sent back as the model's words.
+ */
+export function thoughtsApart(message: Record<string, unknown>): Record<string, unknown> {
+  if (typeof message.content !== 'string' || message.reasoning_content) return message;
+  const m = /^\s*<think>([\s\S]*?)<\/think>\s*/.exec(message.content);
+  if (!m) return message;
+  const rest = message.content.slice(m[0].length);
+  return { ...message, content: rest || null, reasoning_content: m[1].trim() };
+}
+
+/**
  * A chat completion as a stream: a single chunk carrying the whole message (its text, its tool calls, the extra fields
  * a model adds) with the finish reason and the usage, then [DONE]. What a streaming client reads it as is the same
  * answer, all at once.
@@ -87,7 +100,7 @@ export function asStream(completion: unknown): Response {
     id: c.id ?? 'completion', object: 'chat.completion.chunk', created: c.created ?? Math.floor(Date.now() / 1000), model: c.model,
     choices: choices.map((ch, i) => {
       const o = isObject(ch) ? ch : {};
-      const message = isObject(o.message) ? o.message : {};
+      const message = isObject(o.message) ? thoughtsApart(o.message) : {};
       const toolCalls = Array.isArray(message.tool_calls) ? message.tool_calls.map((t, index) => ({ index, ...(isObject(t) ? t : {}) })) : undefined;
       return { index: o.index ?? i, delta: { ...message, role: message.role ?? 'assistant', ...(toolCalls ? { tool_calls: toolCalls } : {}) }, finish_reason: o.finish_reason ?? 'stop' };
     }),
