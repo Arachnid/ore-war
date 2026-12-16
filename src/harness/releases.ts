@@ -191,6 +191,13 @@ export const RELEASES: Release[] = [
       'New: armedNear() returns the id of the nearest armed bot within 2 cells, or -1, in one call: step away from it, or keep clear of anything you see arming.',
     ],
   },
+  {
+    version: 24, date: '2026-12-16 11:30',
+    notes: [
+      'New calls that replace loops over scan() results, at 15 steps each (a loop costs 25 to 50 steps per thing in sight): seenNearest(kinds, who, maxD2) for the nearest match, e.g. seenNearest(1 << BOT, 2, weaponRange() * weaponRange()) for the nearest enemy bot in range; seenBest(kinds, who, maxD2, key) for the lowest hit points (key 0) or charge (key 1); seenIndex(id) to find a tracked unit again. Cheaper thinking leaves more power for moving and shooting.',
+      'New: touchRead(i, ptr, max) copies a whole touch packet into memory at once. Reading a long packet with touchByte in a loop could run out of steps before the end, and a packet is gone after its tick. terrainRect(x, y, w, h, ptr) reads a block of the map, and baseId() gives your base\'s id.',
+    ],
+  },
 ];
 
 /** The newest version: what a player has seen once it has played a match after this deploy. */
@@ -210,7 +217,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * unitLinked() no longer speaks of relay chains. Also: towing says the towed bot follows behind; a captured wreck's
  * owner is no longer said to think it "out of range"; Programs gives the example bots' steps a tick for scale.
  */
-export const AGENT_FINGERPRINT = '23e5d72d2b9664fe';
+export const AGENT_FINGERPRINT = 'e9424d9fd3d5b6c7';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {

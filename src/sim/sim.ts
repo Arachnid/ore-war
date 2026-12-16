@@ -1243,6 +1243,8 @@ export class Match {
     const once = <K extends keyof Acts>(k: K, v: Acts[K]): number => { const x = a(); if (x[k] !== undefined) return 0; x[k] = v; return 1; };
     const radio = (i: number): Rx | undefined => this.radioIn.get(u.id)?.[i];
     const touch = (i: number): TouchPacket | undefined => this.touchIn.get(u.id)?.[i];
+    const queryMatch = (x: Seen, kinds: number, who: number, maxD2: number): boolean =>
+      (!kinds || ((kinds >> x.kind) & 1) === 1) && (who === 0 || (who === 1 ? x.faction === u.faction : who === 2 && x.faction >= 0 && x.faction !== u.faction)) && (maxD2 <= 0 || x.d2 <= maxD2);
     const isBot = u.kind === 'bot';
     const dir = (d: number) => Number.isInteger(d) && d >= 0 && d < 4;
     const slotOk = (slot: number): boolean => s.factions[u.faction].blueprints[slot] !== undefined;
@@ -1290,6 +1292,42 @@ export class Match {
       scan: () => { box.seen = visibleFrom(s, this.notWall, u.x, u.y, isBot ? this.statsOf(u).sight : R.base.sight, u.id, this.map); return box.seen.length; },
       seenKind: (i) => box.seen[i]?.kind ?? 0, seenId: (i) => box.seen[i]?.id ?? 0, seenFaction: (i) => box.seen[i]?.faction ?? -1,
       seenX: (i) => box.seen[i]?.x ?? -1, seenY: (i) => box.seen[i]?.y ?? -1, seenHp: (i) => box.seen[i]?.hp ?? 0,
+      // Queries: one call for what a bot would otherwise loop over its scan for, at rules.queryCost steps each.
+      // kinds: a mask of 1 << kind (BOT, BASE, WRECK, ORE, CRYSTAL); 0 means any. who: 0 any, 1 own faction, 2 other
+      // factions (deposits have none and match only 0). maxD2: squared distance limit, 0 or less for none.
+      seenNearest: (kinds, who, maxD2) => { inst.charge(R.queryCost ?? 15); return box.seen.findIndex((x) => queryMatch(x, kinds, who, maxD2)); },
+      seenBest: (kinds, who, maxD2, key) => {
+        inst.charge(R.queryCost ?? 15);
+        let best = -1, bv = Infinity;
+        box.seen.forEach((x, i) => {
+          if (!queryMatch(x, kinds, who, maxD2)) return;
+          let v: number;
+          if (key === 1) { const b = x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; if (!b || b.kind !== 'bot') return; v = this.chargePct(b); } else v = x.hp;
+          if (v < bv) { bv = v; best = i; }
+        });
+        return best;
+      },
+      seenIndex: (id) => { inst.charge(R.queryCost ?? 15); return id ? box.seen.findIndex((x) => x.id === id) : -1; },
+      touchRead: (i, ptr, max) => {
+        inst.charge(R.queryCost ?? 15);
+        const p = touch(i);
+        if (!p || max <= 0) return 0;
+        const bytes = p.bytes.subarray(0, Math.min(max, p.bytes.length));
+        return inst.writeBytes(ptr, bytes) ? bytes.length : 0;
+      },
+      terrainRect: (x0, y0, w, h, ptr) => {
+        inst.charge(R.queryCost ?? 15);
+        if (w <= 0 || h <= 0 || w * h > 4096) return 0;
+        const out = new Uint8Array(w * h);
+        for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+          const cx = x0 + x, cy = y0 + y;
+          let v = 2;
+          if (this.inside(cx, cy)) { const c = this.cell(cx, cy), k = knows(c); v = !k ? 4 : k === FOREST ? 5 : this.map.walls[c] ? 1 : this.map.water[c] ? 3 : 0; }
+          out[y * w + x] = v;
+        }
+        return inst.writeBytes(ptr, out) ? out.length : 0;
+      },
+      baseId: () => { inst.charge(R.queryCost ?? 15); return this.byId.get(s.factions[u.faction].baseId) ? s.factions[u.faction].baseId : -1; },
       // How full a seen bot's battery is now, as a percentage: what decides whether it can be flashed. -1 for anything
       // that is not a bot.
       seenCharge: (i) => { const x = box.seen[i], v = x && x.kind === KIND.BOT ? this.byId.get(x.id) : undefined; return v && v.kind === 'bot' ? this.chargePct(v) : -1; },

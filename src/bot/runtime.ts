@@ -210,6 +210,15 @@ export class BotInstance {
     return m.slice(ptr, ptr + len);
   }
 
+  /** Copy bytes into the program's memory at ptr; false (nothing written) if they do not fit. */
+  writeBytes(ptr: number, bytes: Uint8Array): boolean {
+    const m = this.memory();
+    ptr >>>= 0;
+    if (ptr + bytes.length > m.length) return false;
+    m.set(bytes, ptr);
+    return true;
+  }
+
   /** Read an AssemblyScript string (UTF-16, byte length stored just before the pointer). */
   readString(ptr: number): string {
     const m = this.memory();
