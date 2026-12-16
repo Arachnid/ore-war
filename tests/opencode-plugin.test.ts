@@ -34,6 +34,23 @@ describe('the dev box\'s OpenCode plugin', () => {
     expect(other.args.timeout).toBe(3_600_000);
   });
 
+  it('rewrites the tool descriptions written for a coding assistant with a user, and leaves others alone', async () => {
+    const hooks = await OrewarPlugin();
+    const tool = async (toolID: string, description: string) => {
+      const out = { description, parameters: {} };
+      await hooks['tool.definition']({ toolID }, out);
+      return out.description;
+    };
+    const bash = await tool('bash', 'Executes a given bash command...\n# Git and GitHub\n- Only commit, amend, push, or create PRs when explicitly requested.');
+    expect(bash).not.toMatch(/explicitly requested|GitHub/);
+    expect(bash).toContain('at most 10 minutes');
+    expect(await tool('write', 'Writes a file.\n- ALWAYS prefer editing existing files in the codebase. NEVER write new files unless explicitly required.\n- NEVER proactively create documentation files (*.md).\n- Overwrites.'))
+      .toBe('Writes a file.\n- Overwrites.');
+    expect(await tool('grep', '- Fast content search\n- When you are doing an open-ended search, use the Task tool instead')).toBe('- Fast content search');
+    expect(await tool('todowrite', 'Surfaces status to the user.')).not.toContain('user');
+    expect(await tool('read', 'Read a file. NEVER write new files.')).toBe('Read a file. NEVER write new files.');
+  });
+
   it('exports nothing but the plugin: OpenCode takes every export for one', async () => {
     expect(Object.keys(await import('../src/devbox/opencode-plugin'))).toEqual(['OrewarPlugin']);
   });
