@@ -5,7 +5,7 @@
 import { HARNESS } from '../config';
 import type { Parts } from '../config';
 import type { Livery, Look } from '../look/types';
-import { repairLivery } from '../look/repair';
+import { repairLivery, repairLook } from '../look/repair';
 import { EXAMPLE_LIVERY, EXAMPLE_LOOKS } from '../look/examples';
 import { EXAMPLES } from './examples';
 import type { DesignOrigin, PrepFile } from './prep-file';
@@ -137,7 +137,10 @@ export async function fleetAt(snap: RepoSnapshot): Promise<Fleet> {
   const picked = wanted
     ? [...(base ? [base] : []), ...[...new Set(wanted)].flatMap((n) => all.filter((d) => d.kind === 'bot' && d.name === n).slice(0, 1))]
     : all.filter((d) => d.kind === 'bot' || d === base);
-  const designs = picked.map((d) => ({ name: String(d.name), kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, ...(d.look ? { look: d.look } : {}) }));
+  // A base is drawn in the faction's base look (orewar.json "baseLook"), not a look of its own.
+  const baseLook = repairLook(m.baseLook, 'base', false).look;
+  const lookOf = (d: (typeof picked)[number]) => (d.kind === 'base' ? baseLook : d.look);
+  const designs = picked.map((d) => { const look = lookOf(d); return { name: String(d.name), kind: d.kind, parts: d.kind === 'bot' ? (d.parts ?? null) : null, ...(look ? { look } : {}) }; });
   let notes = '';
   try { notes = notesLine((await snap.read(checkPath(m.notes ?? NOTES, 'notes'))) ?? ''); } catch { /* no notes to show */ }
   return { commit: snap.commit, ...(m.livery ? { livery: m.livery } : {}), designs, notes };

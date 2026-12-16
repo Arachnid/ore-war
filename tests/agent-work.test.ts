@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Parts } from '../src/config';
 import type { DesignLine, Replay, WakeLine } from '../src/replay/format';
-import { agentWork, commitQuote, designsOf, partsLine, placeCommits, prose, quoteOf, subject } from '../src/replay/agents';
+import { agentWork, baseOf, commitQuote, designsOf, partsLine, placeCommits, prose, quoteOf, subject } from '../src/replay/agents';
 
 const P = (over: Partial<Parts> = {}): Parts => ({ drive: 1, plant: 1, battery: 1, armour: 0, weapon: 0, cargo: 0, hitch: 0, antenna: 0, sensor: 0, cpu: 0, ...over });
 const design = (id: number, faction: number, name: string, over: Partial<DesignLine> = {}): DesignLine =>
@@ -17,6 +17,20 @@ function replay(over: Partial<Replay> = {}): Replay {
   };
 }
 const built = (t: number, designId: number) => ({ k: 'tick' as const, t, units: [], wrecks: [], deposits: [], tx: [], rx: [], touch: [], shots: [], ev: [{ type: 'built', id: 100 + t, faction: 0, designId }], logs: [], traps: [] }) as unknown as Replay['ticks'][number];
+
+describe("a side's base", () => {
+  it('is its last base program in its last base look, else "base" in the default look', () => {
+    const look = { colour: ['P'] } as unknown as DesignLine['look'];
+    const style = (tick: number, faction: number, baseLook?: unknown) => ({ k: 'style' as const, tick, faction, livery: { primary: '#000000', accent: '#ffffff' }, team: 1, ...(baseLook ? { baseLook } : {}) }) as Replay['styles'][number];
+    const r = replay({
+      designs: [design(1, 0, 'keep', { kind: 'base', parts: null }), design(2, 0, 'foreman', { kind: 'base', parts: null, origin: { commit: 'c9', path: 'base/foreman.ts', blob: 'x' } }), design(3, 1, 'miner')],
+      styles: [style(0, 0), style(50, 0, look), style(0, 1)],
+    });
+    expect(baseOf(r, 0)).toEqual({ name: 'foreman', kind: 'base', parts: null, look, built: 0, commit: 'c9' });
+    expect(baseOf(r, 1)).toEqual({ name: 'base', kind: 'base', parts: null, built: 0 });
+    expect(agentWork(r, 0).base.name).toBe('foreman');
+  });
+});
 
 describe("a side's designs", () => {
   it('keeps the latest version of each, counts bots built from any version, most built first', () => {

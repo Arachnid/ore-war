@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { main } from '../src/cli';
 import { Library } from '../src/harness/library';
+import { LOOK } from '../src/look/types';
 import { MANIFEST, RepoError, checkPath, fleetAt, notesLine, prepFromRepo, repoFiles, starterSetup, type RepoSnapshot } from '../src/harness/repo';
 import { gitSnapshot, writeRepo } from '../src/harness/repo-git';
 
@@ -212,6 +213,16 @@ describe("a player's fleet, for its model page", () => {
     expect(odd.livery).toEqual({ primary: '#112233', accent: '#445566' });
     expect(odd.designs).toHaveLength(fleet.designs.length);
     await expect(fleetAt(snapOf({}))).rejects.toBeInstanceOf(RepoError);
+  });
+  it("draws its base in the faction's base look, repaired; the default look when it has none or it is unusable", async () => {
+    const files = repoFiles(starterSetup());
+    const m = JSON.parse(files.get(MANIFEST)!) as { base: string | null; baseLook?: unknown };
+    const baseOf = async (man: unknown) => (await fleetAt(snapOf({ [MANIFEST]: JSON.stringify(man) }))).designs.find((d) => d.kind === 'base');
+    expect((await baseOf({ ...m, baseLook: undefined }))?.look).toBeUndefined();
+    expect((await baseOf({ ...m, baseLook: 'nonsense' }))?.look).toBeUndefined();
+    const colour = Array.from({ length: LOOK.base.rows }, (_, y) => (y === 0 ? 'T'.repeat(LOOK.base.half) : 'P'.repeat(LOOK.base.half)));
+    const look = (await baseOf({ ...m, baseLook: { colour } }))?.look;
+    expect(look?.colour).toHaveLength(LOOK.base.rows);
   });
   it("shows only the base program and the bots its slots name, in slot order", async () => {
     const files = repoFiles(starterSetup());

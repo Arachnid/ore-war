@@ -18,6 +18,9 @@ export interface AgentDesign { name: string; kind: 'bot' | 'base'; parts: Parts 
 export interface AgentWork {
   faction: number;
   designs: AgentDesign[];
+  /** Its base as it stood at the end: the base program it last saved (named "base" when none) in the base look it
+   *  last set (left out: the default look). */
+  base: AgentDesign;
   /** Wake-ups it had, how many it asked for early (a trigger fired), and how many failed. */
   wakes: number; early: number; failed: number;
   /** Model calls in the match: setup turn, wake-ups and debrief. */
@@ -119,13 +122,20 @@ function saidAt(w: WakeLine): string[] {
   return out;
 }
 
+/** A faction's base at the end of the match: its last base program's name, and its last base look. */
+export function baseOf(replay: Replay, faction: number): AgentDesign {
+  const line = replay.designs.filter((d) => d.faction === faction && d.kind === 'base').at(-1);
+  const look = replay.styles.filter((s) => s.faction === faction).at(-1)?.baseLook;
+  return { name: line?.name ?? 'base', kind: 'base', parts: null, ...(look ? { look } : {}), built: 0, ...(line?.origin ? { commit: line.origin.commit } : {}) };
+}
+
 /** Everything the page shows about one side's agent that the replay holds. */
 export function agentWork(replay: Replay, faction: number): AgentWork {
   const wakes = replay.wakes.filter((w) => w.faction === faction);
   const calls = [...wakes, ...(replay.setups ?? []).filter((s) => s.faction === faction), ...(replay.debriefs ?? []).filter((d) => d.faction === faction)]
     .reduce((n, l) => n + (l.usage?.calls ?? 0), 0);
   return {
-    faction, designs: designsOf(replay, faction),
+    faction, designs: designsOf(replay, faction), base: baseOf(replay, faction),
     wakes: wakes.length, early: wakes.filter((w) => w.woken?.length).length, failed: wakes.filter((w) => w.skipped).length,
     calls, quote: quoteOf(replay, faction),
   };
