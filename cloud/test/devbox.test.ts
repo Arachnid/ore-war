@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { E } from './helpers';
 import { repoFiles, starterSetup } from '../../src/harness/repo';
 import { AGENT_VERSION } from '../../src/harness/releases';
-import { BASELINE_VERSION, artifactsSnapshot, bootBox, playerState, boxFetch, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
+import { BASELINE_VERSION, artifactsSnapshot, bootBox, boxEnv, playerState, boxFetch, withThoughtsShown, headRead, refUpdates, repoRead, DISK_MAX_BYTES, gitFetch, modelFetch, releaseBox, repoName, storeFetch, type ArtifactsNamespace, type ArtifactsRepo } from '../src/devbox';
 import type { Env } from '../src/env';
 
 function recorder() {
@@ -48,6 +48,25 @@ describe('dev boxes', () => {
     expect(await res.text()).toContain('"content":"hi"');
     expect(inputs).toEqual([{ messages: [], max_tokens: 9 }]);
     expect(counted).toEqual([{ input: 100, output: 7, cacheRead: 80, cacheWrite: 0 }]);
+  });
+
+  it('ask Claude and Gemini for their thinking, which they hide otherwise, and leave every other model as it is', async () => {
+    const inputs: Record<string, unknown>[] = [];
+    const env = { AI: { run: async (_m: string, input: Record<string, unknown>) => { inputs.push(input); return { choices: [] }; } } } as unknown as Env;
+    const cfg = { matchId: 'm1', repo: 'google-gemini-4-carbon', model: 'google/gemini-4-carbon' };
+    await modelFetch(new Request('http://ai.internal/v1/chat/completions', { method: 'POST', body: JSON.stringify({ model: cfg.model, messages: [] }) }), env, cfg);
+    expect(inputs).toEqual([{ messages: [], google: { thinking_config: { include_thoughts: true } } }]);
+    expect(withThoughtsShown({ model: 'anthropic/claude-opus-5.5', messages: [] })).toEqual({ model: 'anthropic/claude-opus-5.5', messages: [], reasoning_effort: 'high' });
+    // What the caller set itself stands.
+    expect(withThoughtsShown({ model: 'anthropic/claude-opus-5.5', reasoning_effort: 'low' })).toEqual({ model: 'anthropic/claude-opus-5.5', reasoning_effort: 'low' });
+    expect(withThoughtsShown({ model: 'google/gemini-4-carbon', google: { x: 1 } })).toEqual({ model: 'google/gemini-4-carbon', google: { x: 1 } });
+    for (const model of ['openai/gpt-6.3-astra', 'xai/grok-4.7', 'z-ai/glm-5.3', 'custom-lab/llama-4']) expect(withThoughtsShown({ model })).toEqual({ model });
+  });
+
+  it('tell a box whose player thinks out loud so, and no other', () => {
+    const cfg = { token: 't', branch: 'match/m1', model: 'openai/gpt-6.2-sol' };
+    expect(boxEnv(cfg)).toEqual({ OREWAR_TOKEN: 't', OREWAR_BRANCH: 'match/m1', OREWAR_MODEL: 'openai/gpt-6.2-sol' });
+    expect(boxEnv({ ...cfg, narrate: true })).toMatchObject({ OREWAR_NARRATE: '1' });
   });
 
   it('reach the player\'s repository with a token added on the way out, and nothing else there', async () => {
@@ -147,6 +166,9 @@ describe('dev boxes', () => {
     // The repository is there now: the next match is an ordinary one.
     const again = await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm2', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99 });
     expect(booted[1]).not.toHaveProperty('fresh');
+    expect(booted[1]).not.toHaveProperty('narrate');
+    await bootBox({ ARTIFACTS, DEVBOX, REPLAYS }, { matchId: 'm3', model: 'anthropic/claude-haiku-5.5', token: 'tok', deadline: 99, narrate: true });
+    expect(booted[2]).toMatchObject({ matchId: 'm3', narrate: true });
     // A returning player: the newest release it has seen goes to the runner, which gives it an update turn if behind.
     expect(again).toMatchObject({ first: false, seen: 3 });
     expect(deleted).toHaveLength(1);

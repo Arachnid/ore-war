@@ -36,7 +36,7 @@ export const PLAYERS = 'players';
 /** `fresh`: its repository was made just now, so the player starts over (a deleted repository resets a player).
  *  `version`: the newest release (src/harness/releases.ts) when the match began; the player has seen it once the match
  *  has been played (a setup turn or an update turn shows it everything up to it). */
-export interface BoxConfig { matchId: string; repo: string; model: string; token: string; branch: string; deadline: number; fresh?: boolean; version?: number }
+export interface BoxConfig { matchId: string; repo: string; model: string; token: string; branch: string; deadline: number; fresh?: boolean; version?: number; /** Asked to summarise its thinking (players.narrate). */ narrate?: boolean }
 
 /** The release a player that has played before release notes were kept is taken to have seen: the baseline. */
 export const BASELINE_VERSION = 1;
@@ -81,6 +81,23 @@ export const RESTART_PATH = '/_orewar/restart';
  *  player gets its model's defaults. */
 const SAMPLING = ['temperature', 'top_p', 'top_k'];
 
+/**
+ * What a box's model call adds so the model's thinking comes back to us, where the model hides it otherwise (checked
+ * through the gateway 2026-12-16, with the bodies OpenCode sends). Claude thinks without being asked but returns
+ * nothing of it; given a reasoning effort it returns a summary (`reasoning_content`). "high" is Anthropic's own
+ * default, and the thinking measured at it matched the thinking with none given. Gemini returns its summary, inline
+ * as <think>...</think> at the start of its text (ai.ts moves it to `reasoning_content`), when asked to include its
+ * thoughts; the field is Google's, so other models are not sent it. OpenAI's models return no reasoning at any
+ * setting, and Grok and the open-weights models return theirs unasked: nothing is added for them (an effort would
+ * change how hard they think). What the caller set itself is kept.
+ */
+export function withThoughtsShown(body: Record<string, unknown>): Record<string, unknown> {
+  const model = String(body.model ?? '');
+  if (model.startsWith('anthropic/') && body.reasoning_effort === undefined) return { ...body, reasoning_effort: 'high' };
+  if (model.startsWith('google/') && body.google === undefined) return { ...body, google: { thinking_config: { include_thoughts: true } } };
+  return body;
+}
+
 export interface DevBoxEnv { ARTIFACTS?: ArtifactsNamespace; DEVBOX?: DurableObjectNamespace; REPLAYS?: R2Bucket }
 
 /** A player's repository name: its model, made safe. One repository per model. */
@@ -93,7 +110,7 @@ export const matchBranch = (matchId: string): string => `match/${matchId}`;
 export const diskKey = (repo: string): string => `devbox/${repo}/home.tgz`;
 
 /** What start.sh is told about the match it starts for. */
-export const boxEnv = (cfg: Pick<BoxConfig, 'token' | 'branch' | 'model'>): Record<string, string> => ({ OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model });
+export const boxEnv = (cfg: Pick<BoxConfig, 'token' | 'branch' | 'model' | 'narrate'>): Record<string, string> => ({ OREWAR_TOKEN: cfg.token, OREWAR_BRANCH: cfg.branch, OREWAR_MODEL: cfg.model, ...(cfg.narrate ? { OREWAR_NARRATE: '1' } : {}) });
 
 export class DevBox extends Container<Env> {
   defaultPort = BOX_PORT;
@@ -239,7 +256,7 @@ export async function modelFetch(request: Request, env: Env, cfg: Pick<BoxConfig
   try { body = await request.clone().json(); } catch { body = null; }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return aiFetch(request, env);
   if ((body as { model?: unknown }).model !== cfg.model) return refuse(403, `this box may call ${cfg.model} only`);
-  const clean = Object.fromEntries(Object.entries(body).filter(([k]) => !SAMPLING.includes(k)));
+  const clean = withThoughtsShown(Object.fromEntries(Object.entries(body).filter(([k]) => !SAMPLING.includes(k))));
   const headers = new Headers(request.headers);
   headers.set('cf-aig-metadata', JSON.stringify({ app: 'ore-war', match: cfg.matchId, player: cfg.repo, via: 'devbox' }));
   headers.delete('content-length');
@@ -351,7 +368,7 @@ export interface BootedBox { url: string; meter: string; repo: string; head: str
  * empty repository, and checks out the match's branch). Answers where the runner finds it, and the setup the
  * faction starts from: the repository's `main` once the box is up. `deadline`: when the box is stopped regardless.
  */
-export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: string; token: string; deadline: number }): Promise<BootedBox> {
+export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: string; token: string; deadline: number; /** players.narrate */ narrate?: boolean }): Promise<BootedBox> {
   if (!env.ARTIFACTS || !env.DEVBOX) throw new Error('dev boxes are not set up on this server');
   const repo = repoName(o.model);
   let handle: ArtifactsRepo;
@@ -365,7 +382,7 @@ export async function bootBox(env: DevBoxEnv, o: { matchId: string; model: strin
   }
   const branch = matchBranch(o.matchId);
   const box = env.DEVBOX.get(env.DEVBOX.idFromName(boxName(repo))) as unknown as { boot(cfg: BoxConfig): Promise<{ first?: boolean; seen?: number; stranded?: string } | void> };
-  const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline, version: AGENT_VERSION, ...(fresh ? { fresh } : {}) });
+  const booted = await box.boot({ matchId: o.matchId, repo, model: o.model, token: o.token, branch, deadline: o.deadline, version: AGENT_VERSION, ...(fresh ? { fresh } : {}), ...(o.narrate ? { narrate: true } : {}) });
   const url = `http://${BOX_HOST}/${encodeURIComponent(repo)}/${encodeURIComponent(o.matchId)}`;
   // The box made the match's branch from main and pushed it before its server came up: that commit is the start.
   const commit = (await headOf(handle, branch)) ?? (await headOf(handle, 'main'));

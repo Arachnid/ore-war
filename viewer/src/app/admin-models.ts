@@ -117,7 +117,7 @@ function playerRow(p: Player): HTMLElement {
     setTimeout(() => { if (remove.isConnected && !remove.disabled) { delete remove.dataset.armed; remove.classList.remove('danger'); remove.textContent = 'Delete'; } }, 5000);
   });
   return h('tr', { class: state.ok ? '' : 'off', 'data-model': p.model },
-    h('th', { scope: 'row', class: 'who' }, p.label, h('small', {}, p.model), p.note ? h('small', { class: 'pnote' }, p.note) : ''),
+    h('th', { scope: 'row', class: 'who' }, p.label, h('small', {}, p.model), p.note ? h('small', { class: 'pnote' }, p.note) : '', p.narrate ? h('small', { class: 'pnote' }, 'Thinks out loud') : ''),
     h('td', { class: 'hm' }, TIER_NAMES[p.tier]),
     h('td', { class: 'hm' }, via),
     h('td', {}, state.why),
@@ -155,6 +155,7 @@ function startPlayerEdit(p: Player): void {
   $<HTMLSelectElement>('p-tier').value = p.tier;
   input('p-note').value = p.note ?? '';
   input('p-enabled').checked = p.enabled;
+  input('p-narrate').checked = p.narrate;
   $('p-cancel').hidden = false;
   $('m-edit').scrollIntoView({ block: 'start' });
   input('p-label').focus({ preventScroll: true });
@@ -175,7 +176,7 @@ function showPlayerErrors(errors: Partial<Record<PlayerField, string>>): void {
 async function submitPlayer(): Promise<void> {
   const built = buildPlayer({
     model: input('p-model').value, label: input('p-label').value, vendor: input('p-vendor').value,
-    tier: $<HTMLSelectElement>('p-tier').value, note: input('p-note').value, enabled: input('p-enabled').checked,
+    tier: $<HTMLSelectElement>('p-tier').value, note: input('p-note').value, enabled: input('p-enabled').checked, narrate: input('p-narrate').checked,
   }, editingPlayer, players);
   const note = $('p-save-state');
   if ('errors' in built) { showPlayerErrors(built.errors); note.textContent = ''; return; }

@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Player, PlayersPage } from '../../src/server/api';
-import { parseCreatePlayer, parseUpdatePlayer } from '../src/players';
-import { BASE, app, asAdmin, cleanUp, create, info } from './helpers';
+import { narrates, parseCreatePlayer, parseUpdatePlayer } from '../src/players';
+import { BASE, E, app, asAdmin, cleanUp, create, info } from './helpers';
 
 afterEach(cleanUp);
 
@@ -16,7 +16,10 @@ describe('players', () => {
     expect(all).toHaveLength(15);
     expect(all.map((p) => p.tier)).toEqual([...all.map((p) => p.tier)].sort((a, b) => ['frontier', 'mid', 'cheap'].indexOf(a) - ['frontier', 'mid', 'cheap'].indexOf(b)));
     const opus = all.find((p) => p.model === 'anthropic/claude-opus-5.5')!;
-    expect(opus).toMatchObject({ repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null });
+    expect(opus).toMatchObject({ repo: 'anthropic-claude-opus-5-5', label: 'Claude Opus 5.5', vendor: 'Anthropic', tier: 'frontier', enabled: true, note: null, narrate: false });
+    // OpenAI's models return none of their reasoning: they are the ones asked to think out loud.
+    expect(all.filter((p) => p.narrate).map((p) => p.model).sort()).toEqual(all.filter((p) => p.model.startsWith('openai/')).map((p) => p.model).sort());
+    expect(all.some((p) => p.narrate)).toBe(true);
     const glm = all.find((p) => p.model === 'z-ai/glm-5.3')!;
     expect(glm.enabled).toBe(false);
     expect(glm.note).toMatch(/OpenCode/);
@@ -37,7 +40,10 @@ describe('players', () => {
   it('adds, changes and removes a player, keyed by its repository name', async () => {
     const made = await call('POST', '/api/admin/players', NEW);
     expect(made.status).toBe(201);
-    expect(await made.json()).toMatchObject({ ...NEW, repo: 'openai-gpt-6-1-terra', enabled: true, note: null });
+    expect(await made.json()).toMatchObject({ ...NEW, repo: 'openai-gpt-6-1-terra', enabled: true, note: null, narrate: false });
+    expect(await (await call('PATCH', '/api/admin/players/openai-gpt-6-1-terra', { narrate: true })).json()).toMatchObject({ narrate: true, enabled: true });
+    expect(await narrates(E, 'openai/gpt-6.1-terra')).toBe(true);
+    expect(await narrates(E, 'no/such-model')).toBe(false);
     expect((await call('POST', '/api/admin/players', NEW)).status).toBe(409);
     // A different id that makes the same repository name would share a box.
     const twin = await call('POST', '/api/admin/players', { ...NEW, model: 'openai/gpt-6-1-terra' });
@@ -82,7 +88,10 @@ describe('players', () => {
   });
 
   it('parses bodies', () => {
-    expect(parseCreatePlayer({ ...NEW, enabled: false, note: ' x ' })).toEqual({ ...NEW, enabled: false, note: 'x', description: null });
+    expect(parseCreatePlayer({ ...NEW, enabled: false, note: ' x ' })).toEqual({ ...NEW, enabled: false, note: 'x', description: null, narrate: false });
+    expect(parseCreatePlayer({ ...NEW, narrate: true }).narrate).toBe(true);
+    expect(parseUpdatePlayer({ narrate: false })).toEqual({ narrate: false });
+    expect(() => parseUpdatePlayer({ narrate: 'yes' })).toThrow(/narrate: true or false/);
     expect(parseCreatePlayer({ ...NEW, description: 'Cheap.' }).description).toBe('Cheap.');
     expect(parseUpdatePlayer({ label: 'L', vendor: 'V', tier: 'mid', note: null })).toEqual({ label: 'L', vendor: 'V', tier: 'mid', note: null });
     expect(parseUpdatePlayer({ description: ' A line. ' })).toEqual({ description: 'A line.' });

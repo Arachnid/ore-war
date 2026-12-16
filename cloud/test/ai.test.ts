@@ -1,7 +1,7 @@
 // The model endpoint the runner's Container calls, and who may start a match that uses it.
 import { afterEach, describe, expect, it } from 'vitest';
 import { spendsCredits } from '../src/admin';
-import { AI_CALL_MS, AI_HOST, AI_URL, aiFetch, usageOf, type AiEnv } from '../src/ai';
+import { AI_CALL_MS, AI_HOST, AI_URL, aiFetch, asStream, thoughtsApart, usageOf, type AiEnv } from '../src/ai';
 import { BASE, E, accessToken, app, asAdmin, forgersKey, cleanUp, matchBody, post } from './helpers';
 
 afterEach(cleanUp);
@@ -164,5 +164,16 @@ describe('token counts of a completion', () => {
   it('adds the cached part back when the provider left it out of prompt_tokens', () => {
     expect(usageOf({ usage: { prompt_tokens: 3, completion_tokens: 7, prompt_tokens_details: { cached_tokens: 50_000, cache_write_tokens: 2_000 } } })).toEqual({ input: 52_003, output: 7, cacheRead: 50_000, cacheWrite: 2_000 });
     expect(usageOf({})).toBeNull();
+  });
+});
+
+describe('thinking put inline', () => {
+  it('moves the thinking a model puts at the start of its text to reasoning_content, where OpenCode reads thinking', async () => {
+    expect(thoughtsApart({ role: 'assistant', content: '<think>\n**Plan**\nGo east.\n</think>\n\nMoving east.' })).toEqual({ role: 'assistant', content: 'Moving east.', reasoning_content: '**Plan**\nGo east.' });
+    // Only thoughts, then tool calls: no text is left.
+    expect(thoughtsApart({ role: 'assistant', content: '<think>Go east.</think>', tool_calls: [] })).toEqual({ role: 'assistant', content: null, reasoning_content: 'Go east.', tool_calls: [] });
+    for (const m of [{ content: 'I think <think> is a tag.' }, { content: null }, { content: '<think>a</think>b', reasoning_content: 'kept' }]) expect(thoughtsApart(m)).toBe(m);
+    const streamed = await asStream({ choices: [{ message: { role: 'assistant', content: '<think>Go east.</think>Moving east.' } }] }).text();
+    expect(streamed).toContain('"content":"Moving east.","reasoning_content":"Go east."');
   });
 });

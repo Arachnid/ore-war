@@ -68,6 +68,8 @@
           </div>
         </div>
         <label class="check" for="p-enabled"><input type="checkbox" id="p-enabled" checked>On</label>
+        <label class="check" for="p-narrate"><input type="checkbox" id="p-narrate" aria-describedby="p-narrate-hint">Ask it to think out loud</label>
+        <p class="note" id="p-narrate-hint">For a model whose own thinking never comes back to us (OpenAI's): it is asked to write a short summary of its thoughts each turn.</p>
         <div class="row">
           <button type="submit" id="p-save" class="primary">Add</button>
           <button type="button" id="p-cancel" hidden>Cancel</button>

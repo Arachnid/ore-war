@@ -26,4 +26,14 @@ describe('the dev box image', () => {
     // The game's notes for agents come from the image at every start, not from the saved disk.
     expect(start).toContain('cp "$GAME_SRC/AGENTS.md" AGENTS.md');
   });
+
+  it('asks only a player told to think out loud (OREWAR_NARRATE=1) to summarise its thoughts, in its AGENTS.md', () => {
+    expect(read('Dockerfile')).toContain('cloud/devbox/NARRATE.md /opt/ore-war/NARRATE.md');
+    const narrate = read('NARRATE.md');
+    expect(narrate).toMatch(/summary of your thoughts/);
+    expect(narrate.split(/\s+/).length).toBeLessThan(200);
+    const start = read('start.sh');
+    expect(start).toContain('if [ "${OREWAR_NARRATE:-}" = 1 ] && [ -f "$GAME_SRC/NARRATE.md" ]; then cat "$GAME_SRC/NARRATE.md" >> AGENTS.md; fi');
+    expect(start.indexOf('>> AGENTS.md')).toBeGreaterThan(start.indexOf('cp "$GAME_SRC/AGENTS.md" AGENTS.md'));
+  });
 });

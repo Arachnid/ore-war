@@ -9,7 +9,7 @@ export const TIER_NAMES: Record<PlayerTier, string> = { frontier: 'Frontier', mi
 const MODEL = /^[a-z0-9][a-z0-9._-]{0,63}\/[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 export type PlayerField = 'model' | 'label' | 'vendor' | 'tier' | 'note';
-export interface PlayerForm { model: string; label: string; vendor: string; tier: string; note: string; enabled: boolean }
+export interface PlayerForm { model: string; label: string; vendor: string; tier: string; note: string; enabled: boolean; narrate?: boolean }
 
 /** The custom endpoint a model plays through, or null for a catalogue model. */
 export function endpointOf(model: string): string | null {
@@ -52,12 +52,13 @@ export function buildPlayer(form: PlayerForm, editing: Player | null, known: rea
   if (note.length > 300 || /[\u0000-\u001f]/.test(note)) errors.note = 'At most 300 characters, on one line.';
   if (Object.keys(errors).length) return { errors };
   const tier = form.tier as PlayerTier;
-  if (!editing) return { create: { model, label: form.label.trim(), vendor: form.vendor.trim(), tier, enabled: form.enabled, note: note || null } };
+  if (!editing) return { create: { model, label: form.label.trim(), vendor: form.vendor.trim(), tier, enabled: form.enabled, note: note || null, ...(form.narrate ? { narrate: true } : {}) } };
   const update: UpdatePlayerBody = {};
   if (form.label.trim() !== editing.label) update.label = form.label.trim();
   if (form.vendor.trim() !== editing.vendor) update.vendor = form.vendor.trim();
   if (tier !== editing.tier) update.tier = tier;
   if (form.enabled !== editing.enabled) update.enabled = form.enabled;
+  if (form.narrate !== undefined && form.narrate !== editing.narrate) update.narrate = form.narrate;
   if ((note || null) !== editing.note) update.note = note || null;
   return { update };
 }
