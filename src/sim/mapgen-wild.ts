@@ -108,7 +108,9 @@ function attempt(o: WildOptions, biome: Biome, style: MapStyle, seed: number): {
   const forestBias = terrain(c, style, profile, r);
 
   const placed = placeSites(c, n, r);
-  if (!placed) return null;
+  // Three or four sites spaced far from evenly never come right with deposits and trees (they move the spread a few
+  // hundredths), so give up on them before the costly part.
+  if (!placed || placed.spread > 2 * MAX_SPACING) return null;
   const { sites, outposts } = placed;
   const all = [...sites, ...outposts];
   for (const [sx, sy] of all) disc(c, sx, sy, SITE_CLEAR, LAND);
@@ -306,7 +308,7 @@ export function spacingSpread(d: number[][]): number {
 }
 
 /** Picks n base sites and the outposts beside them: see the comment inside. */
-function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, number][]; outposts: [number, number][] } | null {
+function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, number][]; outposts: [number, number][]; spread: number } | null {
   const { W, H, grid } = c;
   const margin = 6, cx = (W - 1) / 2, cy = (H - 1) / 2, diag = Math.hypot(W, H);
   const [lo, more] = EXTRA_SITES[n] ?? [1, 1];
@@ -363,7 +365,7 @@ function placeSites(c: Ctx, n: number, r: () => number): { sites: [number, numbe
   // The bases in a random order, so that site 0 says nothing either.
   const seats = [...chosen.seats];
   for (let i = seats.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [seats[i], seats[j]] = [seats[j], seats[i]]; }
-  return { sites: seats.map((i) => chosen.all[i]), outposts: chosen.all.filter((_p, i) => !seats.includes(i)) };
+  return { sites: seats.map((i) => chosen.all[i]), outposts: chosen.all.filter((_p, i) => !seats.includes(i)), spread: n === 2 ? 0 : chosen.score };
 }
 
 /** Every way of choosing k of 0..n-1, each in increasing order. */
