@@ -6,7 +6,7 @@ import type { MatchRequest } from '../../src/server/protocol';
 import { freshMap } from '../../src/server/map-pick';
 import { accessGate } from './admin';
 import { fixtureTournaments } from './tournaments';
-import { clashMessage, findClash } from './busy';
+import { clashMessage, playersOf } from './busy';
 import { limitsOf, type Env } from './env';
 import { MATCH_ID } from './routes';
 import { BadRequest, readLimitedJson, validateCreate } from './validate';
@@ -56,17 +56,21 @@ async function schedule(request: Request, env: Env): Promise<Response> {
   if (runAt > now + MAX_AHEAD_MS) throw new BadRequest('runAt: at most 90 days ahead');
   if (typeof match !== 'object' || match === null || Array.isArray(match)) throw new BadRequest('match: the match to play, as POST /api/matches takes it');
   const { request: valid, isPublic } = validateCreate(match, limits);
-  // A model has one dev box: refused, not moved, when it is booked then (the admin picks the time; say what is in the way).
-  const clash = await findClash(env, limits, valid, runAt);
-  if (clash) return fail(409, clashMessage(clash));
+  // A model has one dev box: a fixture whose model is busy when it falls due waits its turn (runDueFixtures).
+  const fixture = await enqueue(env, valid, isPublic, runAt, now);
+  return fixture ? json(fixture, 201) : fail(409, `there are already ${MAX_SCHEDULED} matches scheduled`);
+}
+
+/** Adds a fixture; null when the queue is full. Also how a match started now whose model is busy is queued. */
+export async function enqueue(env: Env, valid: Request_, isPublic: boolean, runAt: number, now = Date.now(), waiting: string | null = null): Promise<Fixture | null> {
   const id = crypto.randomUUID().replace(/-/g, '').slice(0, 16);
   // Counted and added in one statement, so two requests cannot both take the last place.
   const added = await env.DB.prepare(
-    `INSERT INTO fixtures (id, created, run_at, status, request, public)
-     SELECT ?1, ?2, ?3, 'scheduled', ?4, ?5 WHERE (SELECT COUNT(*) FROM fixtures WHERE status = 'scheduled') < ?6`,
-  ).bind(id, now, runAt, JSON.stringify(valid), isPublic ? 1 : 0, MAX_SCHEDULED).run();
-  if (added.meta.changes !== 1) return fail(409, `there are already ${MAX_SCHEDULED} matches scheduled`);
-  return json(fixtureOf((await env.DB.prepare('SELECT * FROM fixtures WHERE id = ?').bind(id).first<Row>())!), 201);
+    `INSERT INTO fixtures (id, created, run_at, status, request, public, error)
+     SELECT ?1, ?2, ?3, 'scheduled', ?4, ?5, ?7 WHERE (SELECT COUNT(*) FROM fixtures WHERE status = 'scheduled') < ?6`,
+  ).bind(id, now, runAt, JSON.stringify(valid), isPublic ? 1 : 0, MAX_SCHEDULED, waiting).run();
+  if (added.meta.changes !== 1) return null;
+  return fixtureOf((await env.DB.prepare('SELECT * FROM fixtures WHERE id = ?').bind(id).first<Row>())!);
 }
 
 async function cancel(env: Env, id: string): Promise<Response> {
@@ -107,14 +111,36 @@ export async function fixturesApi(request: Request, env: Env, path: string): Pro
 }
 
 /** Starts the fixtures that are due, oldest first, a few per run. One that finds the server full waits for the
- *  next run, and so do those after it; one whose model is still in another match waits alone; one that cannot start is marked failed with the reason. Returns what it did, for the log and the tests. */
+ *  next run, and so do those after it. One whose model is still in another match waits, and so does every later one
+ *  that shares a model with a waiting one: each model plays its matches in the order they were due (first come, first
+ *  served), and the others go ahead. A waiting fixture keeps what it waits for in `error`. One that cannot start is
+ *  marked failed with the reason. Returns what it did, for the log and the tests. */
 export async function runDueFixtures(env: Env, now: number, start: StartMatch): Promise<{ started: string[]; failed: string[]; waiting: number }> {
   const out = { started: [] as string[], failed: [] as string[], waiting: 0 };
   // A run that died between taking a fixture and starting it leaves it 'starting': say so rather than start it late or twice.
   await env.DB.prepare("UPDATE fixtures SET status = 'failed', error = 'the start was interrupted' WHERE status = 'starting' AND claimed < ?").bind(now - CLAIM_STALE_MS).run();
-  const due = (await env.DB.prepare("SELECT * FROM fixtures WHERE status = 'scheduled' AND run_at <= ? ORDER BY run_at, id LIMIT ?").bind(now, PER_RUN).all<Row>()).results;
+  // All that are due, so a queue of waiting ones cannot hide those behind it; at most PER_RUN start.
+  const due = (await env.DB.prepare("SELECT * FROM fixtures WHERE status = 'scheduled' AND run_at <= ? ORDER BY run_at, id LIMIT ?").bind(now, MAX_SCHEDULED).all<Row>()).results;
+  /** Players (by repository name) with a fixture waiting for them in this run, and that fixture. */
+  const queued = new Map<string, { id: string; model: string }>();
+  const wait = async (row: Row, why: string): Promise<void> => {
+    await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL, error = ? WHERE id = ?").bind(why.slice(0, 300), row.id).run();
+    for (const [name, model] of playersOf((JSON.parse(row.request) as Request_).factions)) if (!queued.has(name)) queued.set(name, { id: row.id, model });
+    out.waiting++;
+  };
+  let tried = 0;
   for (let i = 0; i < due.length; i++) {
     const row = due[i];
+    const ahead = [...playersOf((JSON.parse(row.request) as Request_).factions).keys()].map((name) => queued.get(name)).find(Boolean);
+    if (ahead) {
+      const why = `waiting behind fixture ${ahead.id}, queued earlier for ${ahead.model}; one model plays one match at a time`;
+      if (row.error !== why) await env.DB.prepare("UPDATE fixtures SET error = ? WHERE id = ? AND status = 'scheduled'").bind(why, row.id).run();
+      for (const [name, model] of playersOf((JSON.parse(row.request) as Request_).factions)) if (!queued.has(name)) queued.set(name, { id: row.id, model });
+      out.waiting++;
+      continue;
+    }
+    if (tried >= PER_RUN) { out.waiting++; continue; }
+    tried++;
     const taken = await env.DB.prepare("UPDATE fixtures SET status = 'starting', claimed = ? WHERE id = ? AND status = 'scheduled'").bind(now, row.id).run();
     if (taken.meta.changes !== 1) continue; // cancelled, or another run has it
     let result: Awaited<ReturnType<StartMatch>>;
@@ -128,12 +154,11 @@ export async function runDueFixtures(env: Env, now: number, start: StartMatch): 
       result = { ok: false, status: e instanceof BadRequest ? 400 : 500, error: e instanceof BadRequest ? e.message : 'the match could not be started' };
     }
     if (result.ok) {
-      await env.DB.prepare("UPDATE fixtures SET status = 'started', match_id = ? WHERE id = ?").bind(result.id, row.id).run();
+      await env.DB.prepare("UPDATE fixtures SET status = 'started', match_id = ?, error = NULL WHERE id = ?").bind(result.id, row.id).run();
       out.started.push(row.id);
     } else if (result.busy) {
-      // A player is still in a match that ran late: this one waits for it, and those after it go ahead.
-      await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL WHERE id = ?").bind(row.id).run();
-      out.waiting++;
+      // A player is still in another match: this one waits for it, and so do later ones that share a model with it.
+      await wait(row, result.error);
     } else if (result.status === 503) {
       // No free slot: it, and those after it, wait their turn.
       await env.DB.prepare("UPDATE fixtures SET status = 'scheduled', claimed = NULL WHERE id = ?").bind(row.id).run();

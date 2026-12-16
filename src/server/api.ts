@@ -8,6 +8,9 @@ import type { CommentaryPlan, Game, PlayoffSize, ScheduleSettings, Slot, Standin
 export type CreateMatchBody = MatchRequest & { public?: boolean };
 /** `POST /api/matches` answers 201 with this. Only the admin stops a match early (`adminStopPath`). */
 export interface CreateMatchResponse { id: string; /** `/m/<id>` */ watchUrl: string }
+/** `202` from `POST /api/admin/matches` when a model is busy (in a match, or with a match queued ahead): the match is
+ *  queued as a fixture due now, and starts as soon as its models are free, each model's matches in turn. */
+export interface QueuedMatchResponse { queued: Fixture; /** What it waits for. */ why: string }
 
 /** `starting`: created, the runner not yet begun. Then the runner's phases (`commentary`: the match itself is
  *  over and its replay saved; the commentator is still writing). */

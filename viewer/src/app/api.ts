@@ -1,5 +1,5 @@
 // The hosted API as the app pages use it. The shapes are the server's own: src/server/api.ts and protocol.ts.
-import { ADMIN_FIXTURES_PATH, ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, adminStopPath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type GalleryPage, type GatewayCap, type MatchInfo } from '../../../src/server/api';
+import { ADMIN_FIXTURES_PATH, ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, FIXTURES_PATH, ADMIN_PLAYERS_PATH, PLAYERS_PATH, type CreatePlayerBody, type Player, type PlayersPage, type UpdatePlayerBody, adminFixturePath, adminStopPath, cutPath, matchPath, watchPath, type CreateFixtureBody, type Fixture, type FixturesPage, type CreateMatchBody, type CreateMatchResponse, type QueuedMatchResponse, type GalleryPage, type GatewayCap, type MatchInfo } from '../../../src/server/api';
 import type { NotesFile } from '../../../src/commentary/notes';
 import { ADMIN_SUGGESTIONS_PATH, type Suggestion, type SuggestionsPage } from '../../../src/server/suggest';
 import type { CreateEndpointBody, Endpoint, UpdateEndpointBody } from './endpoints';
@@ -7,7 +7,7 @@ import { seriesListPath, seriesPath, type SeriesInfo, type SeriesListPage } from
 import { matchRatingsPath, modelRatingPath, ratingsPath, type MatchRatingsPage, type ModelRating, type ModelRatingPage, type RatingChange, type RatingsPage } from '../../../src/server/ratings';
 
 export type { AdapterName as Adapter, CommentaryRequest, FactionRequest, FactionSpend, MatchRequest } from '../../../src/server/protocol';
-export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
+export type { Player, Suggestion, SeriesInfo, CreateFixtureBody, Fixture, FixturesPage, CreateMatchBody, CreateMatchResponse, QueuedMatchResponse, GalleryPage, MatchInfo, MatchRatingsPage, ModelRating, ModelRatingPage, NotesFile, RatingChange, RatingsPage };
 
 import { tidyModelId } from './names';
 import { TOURNAMENTS_PAGE, matchPagePath, modelPagePath, seriesPagePath, tournamentPagePath } from '../../../src/pages';
@@ -214,12 +214,14 @@ export async function getNotes(url: string, doFetch: Fetch = theFetch): Promise<
 
 /** Starts a match. One that spends the server's AI credits (a model, a commentary) goes to the admin address, which
  *  Cloudflare Access lets through only for the admin: their sign-in at /admin goes with it as a cookie. */
-export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, admin = false): Promise<CreateMatchResponse> {
-  const res = await json<CreateMatchResponse>(doFetch, admin ? ADMIN_MATCHES_PATH : `${API}/matches`, {
+export async function createMatch(request: CreateMatchBody, doFetch: Fetch = theFetch, admin = false): Promise<CreateMatchResponse | QueuedMatchResponse> {
+  const res = await json<CreateMatchResponse | QueuedMatchResponse>(doFetch, admin ? ADMIN_MATCHES_PATH : `${API}/matches`, {
     method: 'POST', headers: { 'content-type': 'application/json', accept: 'application/json' }, body: JSON.stringify(request),
     cache: 'no-store', credentials: 'same-origin', referrerPolicy: 'no-referrer', redirect: 'manual',
   });
-  if (!res || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
+  // A model that is busy: the admin's match waits in the queue and starts when its models are free.
+  if (res && 'queued' in res && res.queued && typeof res.queued.id === 'string' && typeof res.why === 'string') return res;
+  if (!res || !('id' in res) || typeof res.id !== 'string' || !res.id || typeof res.watchUrl !== 'string') throw new ApiError('The server sent an answer this page could not read.', 200);
   return res;
 }
 

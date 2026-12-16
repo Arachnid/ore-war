@@ -323,8 +323,10 @@ function showStarted(res: CreateMatchResponse): void {
   done.focus();
 }
 
-function showScheduled(runAt: number): void {
-  $('scheduled-text').textContent = `It starts ${whenText.format(runAt)}.`;
+function showScheduled(runAt: number, why?: string): void {
+  $('scheduled-title').textContent = why ? 'Queued' : 'Scheduled';
+  // A busy model: the match waits its turn and starts by itself once the matches ahead of it are over.
+  $('scheduled-text').textContent = why ? `It starts by itself as soon as its models are free: ${why}.` : `It starts ${whenText.format(runAt)}.`;
   form.hidden = true;
   $('suggest').hidden = true;
   const done = $('scheduled');
@@ -354,7 +356,7 @@ form.addEventListener('submit', (ev) => {
   const request = buildRequest(values);
   const sent = when && 'runAt' in when
     ? createFixture({ runAt: when.runAt, match: request }).then((f) => showScheduled(f.runAt))
-    : createMatch(request, undefined, true).then(showStarted);
+    : createMatch(request, undefined, true).then((res) => 'queued' in res ? showScheduled(res.queued.runAt, res.why) : showStarted(res));
   sent.catch((e: unknown) => {
     showErrors([{ field: '', message: `The match was not ${when ? 'scheduled' : 'started'}. ${e instanceof Error ? e.message : ''}` }]);
   }).finally(() => { sending = false; start.disabled = false; progress.textContent = ''; });
