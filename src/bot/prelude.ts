@@ -3,11 +3,12 @@
 
 import { HARNESS, RULES } from '../config';
 
-export interface ApiFn { name: string; params: string[]; ret: 'i32' | 'void'; doc: string }
+/** `legacy`: still compiled, so older programs keep working, but left out of what agents read (it does nothing). */
+export interface ApiFn { name: string; params: string[]; ret: 'i32' | 'void'; doc: string; legacy?: boolean }
 
-const f = (sig: string, doc: string): ApiFn => {
+const f = (sig: string, doc: string, legacy = false): ApiFn => {
   const m = /^(\w+)\(([^)]*)\): (i32|void)$/.exec(sig)!;
-  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc };
+  return { name: m[1], params: m[2] ? m[2].split(',').map((s) => s.trim()) : [], ret: m[3] as 'i32' | 'void', doc, ...(legacy ? { legacy } : {}) };
 };
 
 export const BOT_API: ApiFn[] = [
@@ -52,8 +53,8 @@ export const BOT_API: ApiFn[] = [
   f('radioChannel(i: i32): i32', 'Channel of message i.'),
   f('radioWord(i: i32): i32', 'The 32-bit word. If several units sent on this channel in the same tick, this is the XOR of all their words.'),
   f('radioBearing(i: i32): i32', 'Direction of the sender, 0..15 clockwise from north, or -1 if several words were mixed.'),
-  f('radioStrength(i: i32): i32', 'Always 0: radio has no signal strength (kept so that older programs compile).'),
-  f('transmit(channel: i32, word: i32, power: i32 = 0): i32', `Send one word to every unit on the map listening on the channel; it arrives next tick. Needs an antenna; costs ${RULES.txFlat} Wt (a base: ${RULES.base.txOre} ore from its store, and with less the word is not sent). power is ignored (kept so that older programs compile). One per tick. Returns 1 when the request is taken.`),
+  f('radioStrength(i: i32): i32', 'Always 0: radio has no signal strength.', true),
+  f('transmit(channel: i32, word: i32, power: i32 = 0): i32', `Send one word to every unit on the map listening on the channel; it arrives next tick. Needs an antenna; costs ${RULES.txFlat} Wt (a base: ${RULES.base.txOre} ore from its store, and with less the word is not sent). power is ignored. One per tick. Returns 1 when the request is taken.`),
   // touch
   f('touchCount(): i32', 'Touch packets received this tick. A packet can be read only on the tick it arrives: copy what you need into your own variables.'),
   f('touchFrom(i: i32): i32', 'Sender id of packet i: the true id, of whoever it was. Any unit beside you can send you one.'),
@@ -77,7 +78,7 @@ export const BOT_API: ApiFn[] = [
   f('blueprints(): i32', 'Base only. How many bot designs this base holds: the blueprints given with set_base_program, numbered from 0 in that order.'),
   f('blueprintCost(slot: i32): i32', 'Base only. Ore cost of the design in a blueprint slot, or -1 if there is none.'),
   f('blueprintCrystal(slot: i32): i32', 'Base only. Crystal the design in a blueprint slot takes when its build starts, or -1 if there is none.'),
-  f('wake(code: i32): i32', `Base only. Wake your agent early, telling it the code (any number you choose). It is woken no sooner than ${HARNESS.wake.minGap} ticks after its last wake-up; calls before then are all shown to it at that wake-up. Each wake-up costs the agent tokens, and it does nothing in a match where nobody is woken again. One per tick. Returns 1 when the request is taken (0 for a bot).`),
+  f('wake(code: i32): i32', `Base only. Wake your agent early, telling it the code (any number you choose). It is woken no sooner than ${HARNESS.wake.minGap} ticks after its last wake-up; calls before then are all shown to it at that wake-up. Each wake-up costs the agent tokens. One per tick. Returns 1 when the request is taken (0 for a bot).`),
   f('queueLen(): i32', 'Base only. Builds in the factory queue, counting the one under way.'),
   f('build(slot: i32, firmware: i32, ptr: i32, len: i32): i32', `Base only. Add one bot of a blueprint to the end of the factory queue, as queue_build does; ore and crystal are taken when the build starts, and the factory waits while the store is short of either. firmware: the blueprint slot of the program the bot will write when it flashes another, or -1 for its own. ptr, len: a touch message for the new bot (len 0 for none), in its inbox on the first tick it runs. One per tick. Returns 0, and queues nothing, if a slot is empty or the queue already holds ${RULES.baseQueueMax}. Use buildBot() or buildBotWith().`),
   f('cancelBuild(index: i32): i32', 'Base only. Remove the build at a position in the queue (0 is the one under way); ore and crystal already taken come back. One per tick.'),
@@ -112,7 +113,7 @@ export const BOT_API: ApiFn[] = [
   f('enemyY(i: i32): i32', 'Base only. y of unit i, likewise.'),
   f('enemyHp(i: i32): i32', 'Base only. Hit points of unit i when it was last seen.'),
   f('enemyTick(i: i32): i32', 'Base only. The tick unit i was last seen (now, if it is in sight).'),
-  f('log(msg: string): void', 'Write a line for your agent. It reads the base\'s lines, and a bot\'s lines written while the bot was in radio contact, in its next report; every line shows in tests and replays. At most 16 lines a tick for each unit. Building strings costs hundreds of steps; prefer logi.'),
+  f('log(msg: string): void', 'Write a line for your agent. It reads the base\'s lines, and a bot\'s lines written while the bot was in radio contact, in its next report; every line shows in tests. At most 16 lines a tick for each unit. Building strings costs hundreds of steps; prefer logi.'),
   f('logi(tag: i32, value: i32): void', 'Write a line "tag: value", as log does. Cheap.'),
 ];
 
@@ -143,5 +144,5 @@ export const BOT_PRELUDE =
   'function reflashBotWith(target: i32, slot: i32, data: StaticArray<u8>): i32 { return reflash(target, slot, -1, changetype<i32>(data), data.length); }';
 
 export function apiReference(api: ApiFn[] = BOT_API): string {
-  return api.map((a) => `${a.name}(${a.params.join(', ')}): ${a.ret}  // ${a.doc}`).join('\n');
+  return api.filter((a) => !a.legacy).map((a) => `${a.name}(${a.params.join(', ')}): ${a.ret}  // ${a.doc}`).join('\n');
 }

@@ -134,7 +134,7 @@ describe('the match token budget', () => {
     expect(seen[0].text).toContain('Token budget: 1M of 1M left for this match (prompt tokens not read from the cache, and output tokens)');
     const budgets = { toolCallsPerWake: 10, outputTokensPerWake: 1000, maxTokensPerCall: 1000, contextTokens: 10_000 };
     expect(systemPrompt({ mode: 'match', budgets })).toContain('You have a token budget for the whole match, 1 million');
-    expect(systemPrompt({ mode: 'match', budgets })).toContain('It counts each prompt token once');
+    expect(systemPrompt({ mode: 'match', budgets })).toContain('It counts the prompt tokens of your model calls that are not read from the cache');
     expect(systemPrompt({ mode: 'match', budgets, oneShot: true })).not.toContain('token budget');
     expect(systemPrompt({ mode: 'match', budgets, oneShot: true })).not.toContain('time budget');
   });
