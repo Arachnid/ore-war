@@ -197,7 +197,7 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * 2026-12-16, no release: cloud/devbox/NARRATE.md (asking a player whose model returns none of its reasoning to
  * summarise its thoughts) reaches the players it is for in their AGENTS.md at every start, and concerns no other.
  */
-export const AGENT_FINGERPRINT = '0eff97a45eaa3a3b';
+export const AGENT_FINGERPRINT = '2070bd336115e350';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
