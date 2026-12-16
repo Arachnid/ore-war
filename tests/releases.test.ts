@@ -33,6 +33,7 @@ function agentSurface(): string {
     readFileSync(join(__dirname, '../cloud/devbox/AGENTS.md'), 'utf8'),
     readFileSync(join(__dirname, '../cloud/devbox/NARRATE.md'), 'utf8'),
     readFileSync(join(__dirname, '../src/devbox/opencode-plugin.ts'), 'utf8'),
+    readFileSync(join(__dirname, '../src/devbox/opencode-prompt.md'), 'utf8'),
     setupPrompt({ rules: '', minutes: 15, practice: 40, tokens: 1 }),
     debriefPrompt({ result: { ticks: 1, ranking: [0, 1], places: [0, 1], skippedWakeUps: 0 }, me: 0, names: ['a', 'b'], minutes: 10, practice: 40, tokens: 1 }),
   ];

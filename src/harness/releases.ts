@@ -222,8 +222,12 @@ export const AGENT_VERSION = RELEASES[RELEASES.length - 1].version;
  * older programs compile"; radioStrength() and sentPower() (always 0) left out of the reference and .d.ts files;
  * unitLinked() no longer speaks of relay chains. Also: towing says the towed bot follows behind; a captured wreck's
  * owner is no longer said to think it "out of range"; Programs gives the example bots' steps a tick for scale.
+ *
+ * 2026-12-16, no release (Nick: agents see the new prompt and keep nothing of the old one): OpenCode's own
+ * coding-assistant system prompt replaced by ours (src/devbox/opencode-prompt.md), and the box's AGENTS.md now reaches
+ * the model in the system prompt, as it was always meant to.
  */
-export const AGENT_FINGERPRINT = '4ac828c517a6bc65';
+export const AGENT_FINGERPRINT = '1a145ba747594e66';
 
 /** The releases a player that has seen `seen` has not: none for a player that is up to date. */
 export function releasesSince(seen: number): Release[] {
