@@ -281,10 +281,9 @@ export const HARNESS = {
   simulate: { runs: 12, maxTicks: 9000, samples: 6, logLines: 12, updateEvery: [1, 2, 4, 8, 16], recordChars: 60_000 },
   // When agents are woken (src/harness/wakes.ts). Each sets its own next wake-up, minTicks to maxTicks ahead; its base
   // program's wake() wakes it sooner, but no sooner than minGap ticks after its last wake-up.
-  // baseHitGap: a hit on the base always wakes the agent, even when its base program does not call wake(), but no
-  // sooner than this many ticks after its last wake-up (Nick, 2026-12-14: a required wake with a cooldown; Opus 5.5
-  // slept 700 ticks with its base under fire and never woke again).
-  wake: { minTicks: 10, maxTicks: 2000, minGap: 10, baseHitGap: 100 },
+  // A hit on the base no longer wakes the agent by itself (Nick, 2026-12-16): its base program can read hp() and call
+  // wake(). The forced wake (baseHitGap 100, from 2026-12-14) woke a losing side every 100 ticks with nothing to do.
+  wake: { minTicks: 10, maxTicks: 2000, minGap: 10 },
   // Tokens one agent may spend in one match, setup and debrief turns apart, counting each prompt token once: prompt
   // tokens not read from the cache, plus output (reasoning included). Nick, 2026-12-14: "give each agent a fixed
   // per-match budget in tokens, and let them manage it"; then (11:27) count input once, as if everything is cached after
