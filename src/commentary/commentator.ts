@@ -22,8 +22,9 @@ import { ANALYST_TOOLS, Analyst, type ToolAnswer } from './analyst';
 import { replayDigest } from './digest';
 import { findQuote, searchQuotes } from './quotes';
 import type { Moment } from './preview';
-import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, validateNotes, type Note, type NotesFile } from './notes';
+import { CONFIDENCES, NOTES_LIMITS, NOTE_KINDS, NOVELTIES, validateNotes, type Note, type NotesFile } from './notes';
 import { commentatorPrompt } from './prompt';
+import type { ArenaContext } from './scouting';
 import { engineFault, impossibleSpans, tally, wrongCounts, type Tally } from './spectator';
 import { SHOT_ANGLE, SHOT_LIMITS, cutMs, playMs, playSpeed, shotMs, shotStarts, titleMs, validateShots, WHOLE_MAP_SHOTS, type Shot, type ShotsFile } from './shots';
 
@@ -44,6 +45,8 @@ export interface CommentaryOptions {
   budgets?: Partial<CommentaryBudgets>;
   /** Extra text for the prompt from whoever ordered the commentary. */
   instructions?: string;
+  /** What the arena and each contestant did before this match (scouting.ts). */
+  arena?: ArenaContext;
   /** API keys: taken out of everything in the result. */
   secrets?: string[];
   /** Called after each round. */
@@ -83,7 +86,7 @@ const clock = (ms: number): string => `${Math.floor(ms / 60000)}:${String(Math.f
 const minutes = (ms: number): string => `${Math.floor(ms / 60000)} min ${Math.round((ms % 60000) / 1000)} s`;
 const plural = (n: number, one: string): string => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-const NOTE_ARGS = ['tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence'] as const;
+const NOTE_ARGS = ['tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence', 'novelty'] as const;
 const SHOT_ARGS = ['from', 'to', 'speed', 'holdMs', 'camera', 'angle', 'view', 'select', 'narration', 'notes', 'card', 'quote', 'callouts', 'hud'] as const;
 
 /**
@@ -151,7 +154,7 @@ export class Draft {
     return ok(`${verb} note ${clean.id}: ${this.noteRow(clean)}. ${plural(this.notes.length, 'note')} now.` + (warned.length ? ` Note: ${warned.join('; ')}.` : ''));
   }
   private noteRow(n: Note): string {
-    return `tick ${n.tick}${n.endTick === undefined ? '' : `-${n.endTick}`}, ${n.kind}, ${n.confidence ?? 'no confidence given'}, "${clip(n.title, NOTES_LIMITS.title)}"`;
+    return `tick ${n.tick}${n.endTick === undefined ? '' : `-${n.endTick}`}, ${n.kind}, ${n.confidence ?? 'no confidence given'}${n.novelty ? `, ${n.novelty}` : ''}, "${clip(n.title, NOTES_LIMITS.title)}"`;
   }
   addNote(a: Args): ToolAnswer {
     const C = HARNESS.commentary;
@@ -430,6 +433,7 @@ const NOTE_PROPS = {
   cells: { type: 'array', items: obj({ x: INT, y: INT }, ['x', 'y']), description: `Map cells to highlight, at most ${NOTES_LIMITS.cells}.` },
   evidence: { type: 'array', items: { type: 'string' }, description: `What it rests on: one checkable fact a line, with its tick. Each at most ${NOTES_LIMITS.evidence} characters, at most ${NOTES_LIMITS.evidenceItems} lines.` },
   confidence: { type: 'string', enum: CONFIDENCES, description: 'seen: read straight from the record or shown by a counterfactual. inferred: follows from it. guess: your reading.' },
+  novelty: { type: 'string', enum: NOVELTIES, description: 'Set against the earlier films in "The arena coming in", when you were given them: new (not seen in the arena before), new-for-side (seen elsewhere, new for this side), familiar.' },
 };
 const SHOT_PROPS = {
   from: { type: 'integer', description: 'First tick shown.' },
@@ -454,7 +458,7 @@ export const DRAFT_TOOLS: DraftTool[] = [
   { name: 'add_note', description: 'Write down a finding as a note on the replay. Answers with the note\'s id. Checked against the match: ticks, factions, units and cells must exist.',
     schema: obj(NOTE_PROPS, ['tick', 'kind', 'title', 'text']), run: (d, a) => d.addNote(a) },
   { name: 'edit_note', description: 'Change a note: give its id and only the fields to change.',
-    schema: obj({ id: described(INT, 'The note\'s id.'), ...optional(NOTE_PROPS, ['endTick', 'factions', 'units', 'cells', 'evidence', 'confidence']) }, ['id']), run: (d, a) => d.editNote(a) },
+    schema: obj({ id: described(INT, 'The note\'s id.'), ...optional(NOTE_PROPS, ['endTick', 'factions', 'units', 'cells', 'evidence', 'confidence', 'novelty']) }, ['id']), run: (d, a) => d.editNote(a) },
   { name: 'remove_note', description: 'Delete a note by id. Shots that name it must then be edited.', schema: obj({ id: INT }, ['id']), run: (d, a) => d.removeNote(a) },
   { name: 'list_notes', description: 'Your notes so far, one row each, and which shots show them. With an id: that note in full.', schema: obj({ id: INT }), run: (d, a) => d.listNotes(a) },
   { name: 'add_shot', description: 'Add a shot to the cut: at the end, or at a position. Answers with how long it is on screen and how long the cut now is. Checked against the match: ticks, units, the faction of a view, note ids, and the length of the whole cut.',
@@ -546,7 +550,7 @@ export async function runCommentary(o: CommentaryOptions): Promise<CommentaryRes
   const meter = new Meter(o.adapter, () => { if ((cost() ?? 0) >= B.maxUsd || o.shouldStop?.()) tools.stop = true; });
   const left = () => ({ calls: B.toolCalls - tools.calls, output: B.outputTokens - meter.usage.output });
 
-  const system = commentatorPrompt({ replay, budgets: B, priced: !!price, instructions: o.instructions, sees: !!o.look });
+  const system = commentatorPrompt({ replay, budgets: B, priced: !!price, instructions: o.instructions, sees: !!o.look, arena: o.arena });
   // The loop's per-turn budgets are the session's: one more turn may use all that is left.
   const budgets: Budgets = { toolCallsPerWake: B.toolCalls, outputTokensPerWake: B.outputTokens, maxTokensPerCall: B.maxTokensPerCall, contextTokens: B.contextTokens };
   const agent = new LlmAgent(meter, {

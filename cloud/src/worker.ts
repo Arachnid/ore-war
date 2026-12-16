@@ -16,6 +16,7 @@ import { commentaryInfo } from './room';
 import { startAfterword } from './afterword';
 import { clashMessage, findClash, queuedAhead } from './busy';
 import { buildForm } from './form';
+import { buildArena } from './scouting';
 import { oembed, withMeta } from './meta';
 import { CLIP, RENDER_LIFE_S, cardKeyOf, makePoster, overviewKeyOf, overviewStamp, posterStamp } from './studio';
 import { consumeRenders, type RenderJob } from './renders';
@@ -169,6 +170,9 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
     // And, for a tournament game, where it stands in the tournament. Only the site sets these, never the request.
     if (match.commentary) {
       match.commentary.form = await buildForm(env, match.factions, now, id).catch(() => []);
+      // And the commentator and the writers what the arena and these contestants have been doing.
+      const arena = await buildArena(env, match.factions, now, id).catch(() => null);
+      if (arena) match.commentary.arena = arena; else delete match.commentary.arena;
       const tournament = tournamentGame ? await tournamentContextOf(env, match.factions, now, { game: tournamentGame }) : null;
       if (tournament) match.commentary.tournament = tournament; else delete match.commentary.tournament;
     }

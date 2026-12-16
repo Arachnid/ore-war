@@ -10,6 +10,7 @@ import { makePoster, produce } from './studio';
 import { taglineOf } from '../../src/commentary/tagline';
 import { HttpRunnerClient, RunnerError, type RunnerTarget } from './runner';
 import { buildForm } from './form';
+import { buildArena } from './scouting';
 import { tournamentContextOf } from './tournaments';
 import type { MatchFaction } from '../../src/server/api';
 
@@ -36,7 +37,7 @@ export const afterwordKeyOf = (id: string, what: 'notes' | 'shots', started: num
 export const afterwordRunnerName = (id: string): string => `commentary:${id}`;
 
 /** Starts a commentary on finished match `id`: the admin's ask afterwards, or the room's when the match scored above
- *  its commentary threshold. The writers' room gets the contestants' form, as at a match's start. */
+ *  its commentary threshold. The writers' room gets the contestants' form and both get the arena, as at a match's start. */
 export async function startAfterword(env: Env, id: string, c: CommentaryRequest): Promise<AfterwordStart> {
   const row = await env.DB.prepare('SELECT status, replay_key, commentary, factions, created FROM matches WHERE id = ?').bind(id)
     .first<{ status: string; replay_key: string | null; commentary: string; factions: string; created: number }>();
@@ -46,6 +47,9 @@ export async function startAfterword(env: Env, id: string, c: CommentaryRequest)
   delete c.minInterest;
   const factions = JSON.parse(row.factions) as MatchFaction[];
   c.form = await buildForm(env, factions, row.created, id).catch(() => []);
+  // The commentator and the writers get the arena as it stood when the match began.
+  const arena = await buildArena(env, factions, row.created, id).catch(() => null);
+  if (arena) c.arena = arena; else delete c.arena;
   // A tournament game's commentary knows where it stood in the tournament as the match began, not what came after.
   const tournament = await tournamentContextOf(env, factions, row.created, { match: id });
   if (tournament) c.tournament = tournament; else delete c.tournament;

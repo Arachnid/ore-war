@@ -112,12 +112,17 @@ export class HttpRunnerClient implements RunnerClient {
     return (await response.json()) as { id: string };
   }
 
-  /** Boots the runner and starts a commentary on a finished match, whose replay (gzip) is sent to it. */
+  /** Boots the runner and starts a commentary on a finished match, whose replay (gzip) is sent to it. The commentary
+   *  asked for goes first in the body, its length in `x-commentary-bytes`: with the arena context it is too big for a
+   *  header. */
   async commentary(replay: ArrayBuffer, c: CommentaryRequest): Promise<{ id: string }> {
     await this.target.boot();
     this.booted = true;
+    const asked = new TextEncoder().encode(JSON.stringify(c));
+    const body = new Uint8Array(asked.length + replay.byteLength);
+    body.set(asked); body.set(new Uint8Array(replay), asked.length);
     const response = await this.target.fetch(new Request(`${BASE}/commentary`, {
-      method: 'POST', headers: { 'content-type': 'application/gzip', 'x-commentary': asciiJson(c) }, body: replay,
+      method: 'POST', headers: { 'content-type': 'application/octet-stream', 'x-commentary-bytes': String(asked.length) }, body,
     }));
     if (!response.ok) throw new RunnerError(response.status, await errorText(response));
     return (await response.json()) as { id: string };

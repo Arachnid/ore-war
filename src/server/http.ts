@@ -65,16 +65,27 @@ export function createService(o: ServiceOptions = {}): { server: http.Server; ru
     } finally { claimed = false; }
   }
 
-  /** A commentary on a finished match: the body is its replay (gzip), the `x-commentary` header the commentary
-   *  asked for, as a match request's `commentary`. */
+  /** A commentary on a finished match: the body is its replay (gzip), and the commentary asked for, as a match
+   *  request's `commentary`, is either the `x-commentary` header or, when `x-commentary-bytes` gives its length in
+   *  bytes, the start of the body (JSON, before the replay). */
   async function createCommentary(req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     if (claimed || runner.busy) { req.resume(); return refuse(res, 409, 'this runner already has a match; it runs one match in its lifetime'); }
     claimed = true;
     try {
-      let asked: unknown;
-      try { asked = JSON.parse(String(req.headers['x-commentary'] ?? '')); } catch { req.resume(); throw new RequestError(400, 'x-commentary: must be the commentary asked for, as JSON'); }
+      let asked: unknown, replay: Uint8Array;
+      const inBody = req.headers['x-commentary-bytes'];
+      if (inBody !== undefined) {
+        const n = /^\d{1,9}$/.test(String(inBody)) ? Number(inBody) : -1;
+        if (n < 0 || n > LIMITS.bodyBytes) { req.resume(); throw new RequestError(400, `x-commentary-bytes: must be the length of the commentary asked for, at most ${LIMITS.bodyBytes} bytes`); }
+        const body = await readBytes(req, LIMITS.replayBytes + n);
+        if (body.length < n) throw new RequestError(400, 'x-commentary-bytes: the body is shorter than that');
+        try { asked = JSON.parse(new TextDecoder().decode(body.subarray(0, n))); } catch { throw new RequestError(400, 'the start of the body must be the commentary asked for, as JSON'); }
+        replay = body.subarray(n);
+      } else {
+        try { asked = JSON.parse(String(req.headers['x-commentary'] ?? '')); } catch { req.resume(); throw new RequestError(400, 'x-commentary: must be the commentary asked for, as JSON'); }
+        replay = await readBytes(req, LIMITS.replayBytes);
+      }
       const c = validateCommentary(asked, { models: !!o.gateway || !!o.commentatorFor });
-      const replay = await readBytes(req, LIMITS.replayBytes);
       let id: string;
       try { id = runner.startCommentary(c, replay); } catch (e) { throw new RequestError(400, `the replay: ${(e as Error).message}`); }
       send(res, 202, { id } satisfies MatchAccepted);

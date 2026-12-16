@@ -115,10 +115,11 @@ export class FakeRunner extends DurableObject implements RunnerTarget {
       return Response.json({ ok: true });
     }
     if (request.method === 'POST' && url.pathname === '/commentary') {
-      // A commentary on a finished match: the replay as the body, what is asked for in a header.
-      const replay = new TextDecoder().decode(await request.arrayBuffer());
+      // A commentary on a finished match: what is asked for, then the replay, as the body (x-commentary-bytes long).
+      const body = new Uint8Array(await request.arrayBuffer()), n = Number(request.headers.get('x-commentary-bytes') ?? 0);
+      const replay = new TextDecoder().decode(body.subarray(n));
       if (replay.startsWith('BROKEN')) return Response.json({ error: 'the replay: it has no end' }, { status: 400 });
-      this.afterword = { replay, asked: request.headers.get('x-commentary') ?? '' };
+      this.afterword = { replay, asked: new TextDecoder().decode(body.subarray(0, n)) };
       this.health = { phase: 'commentary' };
       return Response.json({ id: 'runner-commentary' }, { status: 202 });
     }

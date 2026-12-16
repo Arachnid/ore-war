@@ -11,6 +11,10 @@ export type NoteKind = (typeof NOTE_KINDS)[number];
 /** seen: read straight from the record. inferred: follows from it. guess: the author's reading. */
 export const CONFIDENCES = ['seen', 'inferred', 'guess'] as const;
 export type Confidence = (typeof CONFIDENCES)[number];
+/** Whether a finding is news, set against what the arena's earlier films showed (scouting.ts): new to the arena, new
+ *  for this side though seen elsewhere, or familiar. Only a commentator that was told of earlier matches sets it. */
+export const NOVELTIES = ['new', 'new-for-side', 'familiar'] as const;
+export type Novelty = (typeof NOVELTIES)[number];
 
 export interface NotesFile {
   version: 1;
@@ -42,6 +46,7 @@ export interface Note {
   /** What the note rests on. */
   evidence?: string[];
   confidence?: Confidence;
+  novelty?: Novelty;
 }
 
 /** The bounds a notes file is held to. Lengths are in characters (code points); the rest are counts.
@@ -59,7 +64,7 @@ const isCount = (v: unknown): v is number => typeof v === 'number' && Number.isS
 const show = (v: unknown) => { const s = JSON.stringify(v) ?? String(v); return s.length > 40 ? s.slice(0, 40) + '…' : s; };
 
 const FILE_FIELDS = ['version', 'replay', 'author', 'summary', 'tagline', 'notes'];
-const NOTE_FIELDS = ['id', 'tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence'];
+const NOTE_FIELDS = ['id', 'tick', 'endTick', 'kind', 'title', 'text', 'factions', 'units', 'cells', 'evidence', 'confidence', 'novelty'];
 
 /**
  * Check something read from a notes file. Every fault gets a message of its own in `errors`, and one fault is
@@ -152,6 +157,10 @@ export function validateNotes(input: unknown): NotesResult {
       if (n.confidence !== undefined) {
         if (!CONFIDENCES.includes(n.confidence as Confidence)) errors.push(`${at}confidence must be one of ${CONFIDENCES.join(', ')} (it is ${show(n.confidence)})`);
         else note.confidence = n.confidence as Confidence;
+      }
+      if (n.novelty !== undefined) {
+        if (!NOVELTIES.includes(n.novelty as Novelty)) errors.push(`${at}novelty must be one of ${NOVELTIES.join(', ')} (it is ${show(n.novelty)})`);
+        else note.novelty = n.novelty as Novelty;
       }
       notes.push(note);
     });

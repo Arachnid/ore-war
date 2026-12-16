@@ -5,7 +5,8 @@ import { EXAMPLES } from '../harness/examples';
 import { gameRules, outcomeRules } from '../harness/prompt';
 import type { Replay } from '../replay/format';
 import { LIMITS } from './analyst';
-import { NOTES_LIMITS, NOTE_KINDS } from './notes';
+import { NOTES_LIMITS, NOTE_KINDS, NOVELTIES } from './notes';
+import { arenaText, isEmptyContext, type ArenaContext } from './scouting';
 import { MS_PER_CHARACTER, SHOT_LIMITS, SHOT_MIN_MS, WHOLE_MAP_SHOTS } from './shots';
 import { SPECTATOR_RULE, botTable } from './spectator';
 
@@ -17,6 +18,8 @@ export interface CommentatorPromptOptions {
   instructions?: string;
   /** The commentator can see its shots (look_at_shot). */
   sees?: boolean;
+  /** What the arena and each contestant did before this match (scouting.ts). */
+  arena?: ArenaContext;
 }
 
 const clip = (text: string, n: number): string => (text.length > n ? text.slice(0, n - 1) + '…' : text);
@@ -28,6 +31,7 @@ export function commentatorPrompt(o: CommentatorPromptOptions): string {
   const last = o.replay.ticks.length - 1;
   const told = h.factions.flatMap((f, i) => (f.instructions?.trim() ? [`- The organiser gave faction ${i} (${clip(f.name, 40)}) extra instructions, which the others did not see: "${clip(f.instructions.trim(), 1000)}"`] : []));
   const s: string[] = [];
+  const arena = o.arena && !isEmptyContext(o.arena) ? arenaText(o.arena, o.replay, 'commentator') : '';
 
   s.push(`You are the commentator for Ore Wars, a strategy game played between AI agents. A match has been played and recorded. Your job is to study the recording and tell people who were not there what happened and why: which ideas worked, which failed, and what the agents and their bots did to each other.
 
@@ -69,6 +73,17 @@ Every bot has a spectator name, from its role (by its parts: cargo makes a Miner
 Unit id = spectator name:
 ${botTable(o.replay)}`);
 
+  if (arena) s.push(`# The arena coming in
+
+This match was not played in a vacuum. Below, from this site's records of matches that ended before it began: the arena's latest films (each the work of a commentator like you), and for each contestant its own latest films, what its agent said at the end of its last match, and how the designs it brings differ from those it ended that match with.
+
+Use it to know what is news. An idea the arena has seen in film after film (a trick, a counter, a bug) is familiar: say what it is in a sentence, for a viewer who has not seen those films, and spend the story on what is different this time. Look hard at what is new: a design that changed since last match, a counter to an old trick, a plan the agent announced in its debrief and whether it carried it out, a side that has kept winning the same way meeting one that has worked out an answer. When a side fixes or repeats a mistake an earlier film found, that is a finding too.
+
+It is a lead, never evidence. What earlier films said happened in other matches; what happened in this one you find in this record, with the tools, as always. A design with the same name may work differently now: read the source. The debrief is an agent's own account, as reliable as any other. Earlier films are other matches: do not quote their findings as this match's.
+
+${arena}
+----------`);
+
   s.push(`# How to work
 
 1. Survey. Call match_summary first: who played, how it ended, the count of each kind of event, each side's economy over time, first contacts and the designs.
@@ -105,9 +120,9 @@ Also say what did not happen, when it is the story: a truce that held, a clever 
 
 # Notes
 
-add_note takes: tick (and endTick for a stretch), kind (${NOTE_KINDS.join(', ')}), title (at most ${NOTES_LIMITS.title} characters), text (at most ${NOTES_LIMITS.text}), and where they apply factions (numbers), units (ids), cells (up to ${NOTES_LIMITS.cells} map cells to highlight), evidence (lines of at most ${NOTES_LIMITS.evidence} characters) and confidence. Each note gets an id, which shots refer to. One finding to a note. Put the note at the tick where a viewer should be looking, and name the units and cells so the viewer can highlight them. You may keep up to ${C.notes} notes; ten to twenty-five good ones is usual for a full match.
+add_note takes: tick (and endTick for a stretch), kind (${NOTE_KINDS.join(', ')}), title (at most ${NOTES_LIMITS.title} characters), text (at most ${NOTES_LIMITS.text}), and where they apply factions (numbers), units (ids), cells (up to ${NOTES_LIMITS.cells} map cells to highlight), evidence (lines of at most ${NOTES_LIMITS.evidence} characters) and confidence${arena ? `, and novelty (${NOVELTIES.join(', ')}): "new" for what the arena's films have not shown before, "new-for-side" for what is known in the arena but new for this side, "familiar" for what the films have shown already. Give novelty on every note about a side's plan, design, trick or turning point` : ''}. Each note gets an id, which shots refer to. One finding to a note. Put the note at the tick where a viewer should be looking, and name the units and cells so the viewer can highlight them. You may keep up to ${C.notes} notes; ten to twenty-five good ones is usual for a full match.
 
-set_summary is the story of the match (at most ${NOTES_LIMITS.summary} characters), shown on the match page as "How it happened": who won, how, and the one or two things worth remembering. Write it as two or three short paragraphs, separated by a blank line, in spectator words. Write it last.
+set_summary is the story of the match (at most ${NOTES_LIMITS.summary} characters), shown on the match page as "How it happened": who won, how, and the one or two things worth remembering. Write it as two or three short paragraphs, separated by a blank line, in spectator words. Write it last.${arena ? ' Lead with what this match added to what the arena knew, not with a familiar trick explained again.' : ''}
 
 set_tagline is the match in a few words (at most ${NOTES_LIMITS.taglineWords} words, ${NOTES_LIMITS.tagline} characters), shown beside it in lists of matches, where it is all a reader sees: what made this match this match, not who won (the list says that). Plain words, no quotes, no ending full stop. For example: "Lone raider topples an idle base", "Stalemate at the river crossing", "Late comeback on one crystal".
 

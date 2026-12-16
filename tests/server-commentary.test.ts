@@ -353,6 +353,33 @@ describe('runner service: a commentary on a finished match', () => {
     expect((s.runner as any).secrets).toEqual([]);
   });
 
+  it('takes what is asked from the start of the body, arena and all, and gives it to the commentator', async () => {
+    const played = await service();
+    await call(`${played.url}/match`, 'POST', { ...match(), commentary: undefined });
+    await stream(played.url);
+    const replay = (await call(`${played.url}/replay`)).bytes;
+    /** POST /commentary with `asked` before the replay in the body; `n` is the length claimed for it. */
+    const inBody = (url: string, asked: string, n = Buffer.byteLength(asked)): Promise<Answer> => new Promise((ok, fail) => {
+      const req = http.request(`${url}/commentary`, { method: 'POST', headers: { 'x-commentary-bytes': String(n), 'content-type': 'application/octet-stream' } }, (res) => {
+        const chunks: Buffer[] = [];
+        res.on('data', (c) => chunks.push(c));
+        res.on('end', () => { const bytes = Buffer.concat(chunks), text = bytes.toString('utf8'); ok({ status: res.statusCode!, headers: res.headers, text, bytes, json: JSON.parse(text) }); });
+      });
+      req.on('error', fail);
+      req.end(Buffer.concat([Buffer.from(asked), Buffer.from(replay)]));
+    });
+    const arena = { digest: [{ id: 'old1', when: 1, sides: ['Red', 'Blue'], winner: 'Red', tagline: 'Boarders take an army' }], scouts: [] };
+    const model = new Scripted(shortCommentary('With the arena.'));
+    const s = await service({ commentatorFor: () => model });
+    expect((await inBody(s.url, '{}', -1)).json.error).toMatch(/x-commentary-bytes/);
+    expect((await inBody(s.url, 'not json')).json.error).toMatch(/start of the body/);
+    expect((await inBody(s.url, '{}', replay.length + 10)).json.error).toMatch(/shorter/);
+    expect((await inBody(s.url, JSON.stringify({ ...COMMENTARY, arena }))).status).toBe(202);
+    await stream(s.url);
+    expect(model.requests[0].system).toContain('# The arena coming in');
+    expect(model.requests[0].system).toContain('"Boarders take an army"');
+  });
+
   it('refuses a replay with no end, reads an old one without places, and says how it stands while it writes', async () => {
     const played = await service();
     await call(`${played.url}/match`, 'POST', { ...match(), commentary: undefined });
