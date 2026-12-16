@@ -79,7 +79,7 @@ const param = (p: string): string => { const m = /^(\w+):\s*([^=]+?)\s*=\s*.+$/.
 
 function functions(api: ApiFn[], sections: Record<string, [string, string?]>): string[] {
   const out: string[] = [];
-  for (const a of api) {
+  for (const a of api.filter((x) => !x.legacy)) {
     const sec = sections[a.name];
     if (sec) out.push('', `// ---- ${sec[0]} ----`, ...(sec[1] ? ['', jsdoc(sec[1]).replace(/^\/\*\*/, '/*')] : []));
     out.push('', jsdoc(a.doc), `declare function ${a.name}(${a.params.map(param).join(', ')}): ${a.ret};`);

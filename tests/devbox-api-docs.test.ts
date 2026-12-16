@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, describe, expect, it } from 'vitest';
 import { TEST_API } from '../src/bench/testbench';
-import { BOT_API, BOT_CONSTANTS, BOT_PRELUDE } from '../src/bot/prelude';
+import { BOT_API, BOT_CONSTANTS, BOT_PRELUDE, apiReference } from '../src/bot/prelude';
 import { apiPart, check, orewar } from '../src/devbox/orewar';
 import { BOT_SECTIONS, TEST_SECTIONS, TYPE_FILES, botDeclarations, testDeclarations, writeTypes } from '../src/devbox/types';
 import { DEFAULT_BUDGETS } from '../src/harness/match';
@@ -29,19 +29,24 @@ describe('the API declarations', () => {
   const bot = botDeclarations(), test = testDeclarations();
 
   it('declare every bot call, constant and helper, each with its documentation', () => {
-    for (const a of BOT_API) {
+    for (const a of BOT_API.filter((x) => !x.legacy)) {
       expect(bot).toContain(`declare function ${a.name}(`);
       const at = bot.indexOf(`declare function ${a.name}(`);
       expect(bot.slice(Math.max(0, at - 6), at)).toMatch(/\*\/\n$/); // a doc comment right above it
     }
     for (const [, name, value] of BOT_CONSTANTS.matchAll(/const (\w+): i32 = (\d+);/g)) expect(bot).toContain(`declare const ${name}: i32; // = ${value}`);
-    for (const [, name] of BOT_PRELUDE.matchAll(/ function ([a-z]\w*)\(/g)) expect(bot).toContain(`declare function ${name}(`);
+    for (const [, name] of BOT_PRELUDE.matchAll(/ function ([a-z]\w*)\(/g)) if (!BOT_API.find((x) => x.name === name)?.legacy) expect(bot).toContain(`declare function ${name}(`);
     expect(bot).toContain('declare function transmit(channel: i32, word: i32, power?: i32): i32;'); // a default becomes optional
     expect(bot).not.toContain('world(');
+    // A legacy call still compiles but does nothing, so agents are not shown it.
+    expect(BOT_API.find((a) => a.name === 'radioStrength')?.legacy).toBe(true);
+    expect(bot).not.toContain('radioStrength');
+    expect(apiReference()).not.toContain('radioStrength');
   });
 
   it('declare the test API apart, since a test program sees only it', () => {
-    for (const a of TEST_API) expect(test).toContain(`declare function ${a.name}(`);
+    for (const a of TEST_API.filter((x) => !x.legacy)) expect(test).toContain(`declare function ${a.name}(`);
+    expect(test).not.toContain('sentPower');
     expect(test).toContain('declare function sendTouch(');
     expect(test).not.toContain('declare function scan(');
   });
