@@ -170,8 +170,8 @@ describe('when the commentary goes wrong', () => {
     const made = await create({ commentary: COMMENTARY });
     await push(made.id, [...OPENING, ...MATCH_OVER]);
     await until(() => info(made.id), (m) => m.status === 'commentary', 'the commentary phase');
-    // The creator may stop it, as a match is stopped.
-    expect((await post(`/api/matches/${made.id}/stop`, {}, { authorization: `Bearer ${made.stopToken}` })).status).toBe(202);
+    // The admin may stop it, as a match is stopped.
+    expect((await post(`/api/admin/matches/${made.id}/stop`, {})).status).toBe(202);
     expect((await fake(made.id).look()).stopped).toBe(true);
     await runInDurableObject(roomOf(made.id), (room) => { (room as any).meta.stopRequested = Date.now() - 181_000; (room as any).save(); });
     await runDurableObjectAlarm(roomOf(made.id));

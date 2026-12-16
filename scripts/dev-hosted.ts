@@ -13,7 +13,7 @@
 // needs a stand-in box (`devBox`, an OpenCode server), as the end-to-end test gives it. A commentary needs an AI
 // Gateway in the environment (CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN, or AI_GATEWAY_URL): the runners inherit it.
 import { spawn, type ChildProcess } from 'node:child_process';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
@@ -93,7 +93,6 @@ class ChildRunner implements RunnerTarget {
 interface Kept { seq: number; type: Exclude<RunnerEvent['type'], 'activity'> | `activity:${number}`; line0: number; data: string }
 interface Match {
   info: MatchInfo;
-  stopToken: string;
   target: ChildRunner; client: HttpRunnerClient;
   /** What a late joiner is sent: every `lines` event (unless trimmed), the latest status, the errors. */
   events: Kept[];
@@ -287,7 +286,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       f.box = { url: o.devBox.url, token: o.devBox.token ?? randomBytes(18).toString('hex'), setup: starterSetup() };
     }
     if ([...matches.values()].filter((m) => !isOver(m)).length >= limits.maxConcurrent) return fail(res, 503, 'the server is running as many matches as it allows; try again in a while');
-    const id = randomBytes(8).toString('hex'), stopToken = randomBytes(32).toString('hex');
+    const id = randomBytes(8).toString('hex');
     const target = new ChildRunner(runnerEnv, log);
     const m: Match = {
       info: {
@@ -297,7 +296,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
         // Of the commentator only its model's name is kept, as of a faction.
         commentary: request.commentary ? { state: 'running', model: request.commentary.model, usd: null, error: null, notesUrl: null, shotsUrl: null } : null,
       },
-      stopToken, target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null, rateable: rateable(request.factions, isPublic), stopped: null,
+      target, client: new HttpRunnerClient(target), events: [], lastSeq: 0, lines: 0, trimmedSeq: 0, sockets: new Set(), purged: false, replayFile: null, rateable: rateable(request.factions, isPublic), stopped: null,
       told: null, files: { notes: null, shots: null },
     };
     matches.set(id, m);
@@ -313,7 +312,7 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     m.info.status = 'prep';
     log(`match ${id}: started on ${request.map}`);
     void pump(m);
-    json(res, 201, { id, watchUrl: watchPath(id), stopToken } satisfies CreateMatchResponse);
+    json(res, 201, { id, watchUrl: watchPath(id) } satisfies CreateMatchResponse);
   }
 
   /** `modelsOnly` (`?scripted=no`): only matches every faction of which a model played, as the Worker answers it;
@@ -348,10 +347,9 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     res.end(readFileSync(file));
   }
 
+  /** `POST /api/admin/matches/:id/stop`, open here as every admin address is (no Cloudflare Access). */
   async function stop(m: Match, req: http.IncomingMessage, res: http.ServerResponse): Promise<void> {
     req.resume();
-    const given = Buffer.from(/^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1] ?? ''), wanted = Buffer.from(m.stopToken);
-    if (given.length !== wanted.length || !timingSafeEqual(given, wanted)) return fail(res, 403, 'the stop token is wrong');
     if (isOver(m) || m.info.status === 'starting') return fail(res, 409, 'the match is not running');
     try { await m.client.stop(); } catch { return fail(res, 502, 'the runner did not take the stop'); }
     json(res, 202, { ok: true } satisfies StopReply);
@@ -422,6 +420,12 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
       if (method === 'POST') return createMatch(req, res, true);
       return fail(res, 405, 'method not allowed');
     }
+    const halt = /^\/api\/admin\/matches\/([^/]+)\/stop$/.exec(path);
+    if (halt) {
+      const m = MATCH_ID.test(halt[1]) ? matches.get(halt[1]) : undefined;
+      if (!m) return fail(res, 404, 'no such match');
+      return method === 'POST' ? stop(m, req, res) : fail(res, 405, 'method not allowed');
+    }
     if (path === '/api/matches') {
       if (method === 'POST') return createMatch(req, res, false);
       if (method === 'GET') return gallery(res, query.get('scripted') === 'no', query.get('commentary') === 'yes');
@@ -434,12 +438,12 @@ export async function startHosted(o: HostedOptions = {}): Promise<Hosted> {
     if (action === undefined && method === 'GET') return json(res, 200, m.info);
     if (action === '/replay' && method === 'GET') return replay(m, res);
     if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(m, action === '/notes' ? 'notes' : 'shots', res);
-    if (action === '/stop' && method === 'POST') return stop(m, req, res);
+    if (action === '/stop') return fail(res, 410, 'only the admin stops a match, at /api/admin/matches/<id>/stop');
     if (action === '/ratings' && method === 'GET') return json(res, 200, matchRatingsPage(ratings().rated, m.info.id));
     // No player repositories here: no side has commits to list.
     if (action === '/agents' && method === 'GET') return json(res, 200, { agents: [] } satisfies AgentsPage);
     if (action === '/live' && method === 'GET') return fail(res, 426, 'expected a WebSocket');
-    fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop'].includes(action) ? 405 : 404, 'not found');
+    fail(res, action === undefined || ['/live', '/replay', '/notes', '/shots'].includes(action) ? 405 : 404, 'not found');
   }
 
   /** `GET /api/matches/:id/live?from=`: what the match has from `from` on, then live events; as MatchRoom's catchUp. */

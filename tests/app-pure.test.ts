@@ -21,7 +21,6 @@ import type { Fixture } from '../src/server/api';
 import { commentaryComing, hasCommentary, wrappingUp, matchClock, whenNext, matchDate, matchOfTheDay, featureWeight, FEATURE_HALF_LIFE_HOURS, FEATURE_UNSCORED, ordinal, placeLabel, placeLabels, resultDetail, standingPlaces, resultWords, spendLabel, spendPerMatch, spendTotal, durationText, interestText, storyParagraphs, lengthLabel, mapLabel, tokensText } from '../viewer/src/app/format';
 import { FOREST, GROUND, ROCK, WATER, describeMap, mapFacts, mapPreview, type MapFile } from '../viewer/src/app/mapdata';
 import { KNOWN_MODELS, LIMITS, buildRequest, validate, type FactionForm, type MatchForm } from '../viewer/src/app/request';
-import { forgetStopToken, saveStopToken, stopTokenFor } from '../viewer/src/app/stop-token';
 import { mapsIndex, rootLinks, rulesFile } from '../viewer/vite.config';
 import { partTiles } from '../viewer/src/app/parts';
 import { highlight, highlightLines, highlightable } from '../viewer/src/app/highlight';
@@ -268,15 +267,15 @@ describe('the API client', () => {
   it('posts the request as the body and nowhere else', async () => {
     const req: MatchRequest = { map: 'faultline', factions: [{ name: 'red', adapter: 'devbox', model: 'lab/m' }, { name: 'blue', adapter: 'scripted' }] };
     let url = '', init: RequestInit = {};
-    const res = await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); });
-    expect(res).toEqual({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' });
+    const res = await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9' })); });
+    expect(res).toEqual({ id: 'm9', watchUrl: '/m/m9' });
     expect(url).toBe('/api/matches');
     expect(init.method).toBe('POST');
     expect(JSON.parse(init.body as string)).toEqual(req);
     expect(new Headers(init.headers).get('authorization')).toBeNull();
     await expect(createMatch(req, answer(200, {}))).rejects.toThrow(/could not read/);
     // A match that spends goes to the admin address, which Access guards; a redirect means the admin is not signed in.
-    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9', stopToken: 't' })); }, true);
+    await createMatch(req, async (u, i) => { url = u; init = i!; return new Response(JSON.stringify({ id: 'm9', watchUrl: '/m/m9' })); }, true);
     expect([url, init.redirect, init.credentials]).toEqual(['/api/admin/matches', 'manual', 'same-origin']);
     await expect(createMatch(req, async () => Response.redirect('https://team.cloudflareaccess.com/login', 302), true)).rejects.toThrow('Only the admin can do this. Sign in at /admin first, then try again.');
   });
@@ -287,31 +286,12 @@ describe('the API client', () => {
     await expect(createMatch(req, answer(503, { error: 7 }))).rejects.toThrow(/answered 503/);
     await expect(createMatch(req, async () => { throw new TypeError('fetch failed'); })).rejects.toThrow(/Could not reach the server/);
   });
-  it('stops with the token in the header', async () => {
+  it('stops a match at the admin address, as Access lets the admin through', async () => {
     let url = '', init: RequestInit = {};
-    await stopMatch('m 9', 'tok', async (u, i) => { url = u; init = i!; return new Response('{}'); });
-    expect(url).toBe('/api/matches/m%209/stop');
-    expect(init.headers).toMatchObject({ authorization: 'Bearer tok' });
-    expect(init.body).toBeUndefined();
-  });
-});
-
-describe('the stop token store', () => {
-  it('keeps, finds and forgets a token by match id', () => {
-    const data = new Map<string, string>();
-    const s = { getItem: (k: string) => data.get(k) ?? null, setItem: (k: string, v: string) => { data.set(k, v); }, removeItem: (k: string) => { data.delete(k); } };
-    saveStopToken('m1', 'tok', s);
-    expect([...data]).toEqual([['orewar.stop.m1', 'tok']]);
-    expect(stopTokenFor('m1', s)).toBe('tok');
-    expect(stopTokenFor('m2', s)).toBeNull();
-    forgetStopToken('m1', s);
-    expect(stopTokenFor('m1', s)).toBeNull();
-  });
-  it('does nothing without storage, or when storage refuses', () => {
-    expect(stopTokenFor('m1', null)).toBeNull();
-    const broken = { getItem: () => { throw new Error('blocked'); }, setItem: () => { throw new Error('full'); }, removeItem: () => { throw new Error('blocked'); } };
-    expect(() => { saveStopToken('m1', 't', broken); forgetStopToken('m1', broken); }).not.toThrow();
-    expect(stopTokenFor('m1', broken)).toBeNull();
+    await stopMatch('m 9', async (u, i) => { url = u; init = i!; return new Response('{}'); });
+    expect(url).toBe('/api/admin/matches/m%209/stop');
+    expect([init.method, init.redirect, init.credentials, init.headers, init.body]).toEqual(['POST', 'manual', 'same-origin', undefined, undefined]);
+    await expect(stopMatch('m1', async () => Response.redirect('https://team.cloudflareaccess.com/login', 302))).rejects.toThrow(/Only the admin can do this/);
   });
 });
 

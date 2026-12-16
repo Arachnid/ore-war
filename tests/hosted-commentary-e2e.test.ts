@@ -233,15 +233,15 @@ describe('a hosted match with a commentary, end to end on the local stand-in', (
     expect(await (await api(`/api/matches/${refused.id}/notes`)).json()).toEqual({ error: 'this match has no notes' });
     expect(((await (await api('/api/matches')).json()) as GalleryPage).matches.find((m) => m.id === refused.id)!.commentary!.shotsUrl).toBeNull();
 
-    // A commentary stopped by its creator while its first reply (two notes) is on its way: that reply is used,
+    // A commentary stopped by the admin while its first reply (two notes) is on its way: that reply is used,
     // and nothing more is asked of the model.
     let release!: () => void;
     const steps = shortCommentary();
     const model = await standIn([steps[1], steps[2], steps[3]], new Promise<void>((ok) => { release = ok; }));
     const made = await create(model);
     await expect.poll(async () => (await info(made.id)).status, { timeout: 90_000, interval: 250 }).toBe('commentary');
-    expect((await api(`/api/matches/${made.id}/stop`, { method: 'POST' })).status).toBe(403);
-    expect((await api(`/api/matches/${made.id}/stop`, { method: 'POST', headers: { authorization: `Bearer ${made.stopToken}` } })).status).toBe(202);
+    expect((await api(`/api/matches/${made.id}/stop`, { method: 'POST' })).status).toBe(410); // no stop tokens: only the admin stops
+    expect((await api(`/api/admin/matches/${made.id}/stop`, { method: 'POST' })).status).toBe(202);
     release();
     await settled(made.id);
     const stopped = await info(made.id);

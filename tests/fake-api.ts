@@ -219,8 +219,8 @@ export interface FakeApi {
   videoPosts: string[];
   /** Every request line received ("GET /path?query"), to check nothing secret reached an address. */
   requests: string[];
-  /** Stop tokens handed out, by match id; a stopped match is removed. */
-  tokens: Map<string, string>;
+  /** The matches the admin asked to stop (POST /api/admin/matches/:id/stop), in order. */
+  stops: string[];
   close(): Promise<void>;
 }
 
@@ -229,7 +229,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
   let next = 200;
   const api: FakeApi = {
     server: http.createServer((req, res) => { void handle(req, res); }), url: '',
-    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), tournaments: cannedTournaments(), earlier: [], tournamentPosts: [], tournamentActions: [], publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], tokens: new Map(),
+    matches: cannedMatches(), running: cannedRunning(), pageSize: 3, ratings: cannedRatings(), ratingsError: null, unranked: cannedUnranked(), tournaments: cannedTournaments(), earlier: [], tournamentPosts: [], tournamentActions: [], publicPlayers: cannedPublicPlayers(), playersError: null, modelSpend: {}, replay: null, fleets: {}, agents: null, code: {}, diffs: {}, fixtures: [], endpoints: [], players: cannedPlayers(), adminRefusal: null, listError: null, createError: null, posts: [], fixturePosts: [], endpointPatches: [], commentaryPosts: [], suggestions: cannedSuggestions(), gatewayCap: null, paths: [], signedOut: false, admin: false, videoPosts: [], requests: [], stops: [],
     close: () => new Promise((ok) => { api.server.close(() => ok()); api.server.closeAllConnections(); }),
   };
   const send = (res: http.ServerResponse, status: number, body: unknown) => {
@@ -348,13 +348,12 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       api.paths.push(path);
       if (api.createError) return send(res, 400, { error: api.createError });
       if (!body || typeof body.map !== 'string' || !Array.isArray(body.factions) || body.factions.length < 2) return send(res, 400, { error: 'a match needs a map and at least two factions' });
-      const id = fakeId(++next), stopToken = `stop-${id}-4f9c2e7a`;
-      api.tokens.set(id, stopToken);
+      const id = fakeId(++next);
       api.running.unshift({
         id, status: 'starting', created: Date.now(), finished: null, map: body.map, seed: body.seed ?? 1, ticks: 0, tickCap: body.rules?.tickCap ?? null, public: true, rated: false,
         factions: body.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null })), spend: null, replayUrl: null, error: null, commentary: null,
       });
-      const created: CreateMatchResponse = { id, watchUrl: `/m/${id}`, stopToken };
+      const created: CreateMatchResponse = { id, watchUrl: `/m/${id}` };
       return send(res, 201, created);
     }
     const code = /^\/api\/matches\/([^/]+)\/code\/(\d+)$/.exec(path);
@@ -369,7 +368,7 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
       const got = api.diffs[url.searchParams.get('commit') ?? ''];
       return got ? send(res, 200, got) : send(res, 404, { error: 'that is the commit the side started from' });
     }
-    const one = /^\/api\/matches\/([^/]+)(\/stop|\/replay|\/live|\/notes|\/ratings|\/agents|\/poster)?$/.exec(path);
+    const one = /^\/api\/matches\/([^/]+)(\/replay|\/live|\/notes|\/ratings|\/agents|\/poster)?$/.exec(path);
     if (one) {
       const id = decodeURIComponent(one[1]), match = [...api.running, ...api.matches].find((m) => m.id === id);
       if (!match) return send(res, 404, { error: 'no such match' });
@@ -381,13 +380,6 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
           match: id, finished: match.finished ?? 0, model: f.model!, factions: [f.name], place: f.place ?? 0, result: f.place ? 'lost' : 'won', opponents: [], before: 1000, after: 1000 + (i ? -18 : 24), mu: 25, sigma: 5,
         })) : [] };
         return send(res, 200, page);
-      }
-      if (one[2] === '/stop' && method === 'POST') {
-        const token = (req.headers.authorization ?? '').replace(/^Bearer /, '');
-        await read(req);
-        if (!token || api.tokens.get(id) !== token) return send(res, 403, { error: 'that stop token is not for this match' });
-        api.tokens.delete(id);
-        return send(res, 202, { ok: true });
       }
       if (one[2] === '/poster' && method === 'GET') {
         // Any picture will do: a grey pixel, for the poster and for the overview beside it.
@@ -436,6 +428,13 @@ export async function startFakeApi(dist: string, port = 0): Promise<FakeApi> {
     }
     const video = /^\/api\/admin\/matches\/([^/]+)\/video$/.exec(path);
     if (video && method === 'POST') { await read(req); api.videoPosts.push(video[1]); return send(res, 202, { ok: true }); }
+    const halt = /^\/api\/admin\/matches\/([^/]+)\/stop$/.exec(path);
+    if (halt && method === 'POST') {
+      await read(req);
+      if (!api.admin) { res.writeHead(302, { location: 'https://team.cloudflareaccess.com/cdn-cgi/access/login' }); return void res.end(); }
+      api.stops.push(decodeURIComponent(halt[1]));
+      return send(res, 202, { ok: true });
+    }
     if (path === '/api/admin/gateway-cap' && method === 'GET') return send(res, 200, { matchUsd: api.gatewayCap });
     if (path === '/api/admin/suggestions' && method === 'GET') {
       if (api.adminRefusal) return send(res, api.adminRefusal.status, { error: api.adminRefusal.error });

@@ -243,20 +243,17 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Asks the match to end at the next wake-up, or its commentary after the model call in hand. The replay stays
-   *  valid and is saved as usual, and so is what the commentator had written. */
+   *  valid and is saved as usual, and so is what the commentator had written. The stop is recorded even when the
+   *  runner does not take it (a stuck match): the alarm then ends the match hard once the stop grace has passed. */
   async stop(): Promise<StartResult> {
     const m = this.meta;
     if (!m) return { ok: false, status: 404, error: 'no such match' };
     if (m.state !== 'live') return { ok: false, status: 409, error: 'the match is not running' };
-    try {
-      await this.runner(m.id).stop();
-    } catch (e) {
-      return { ok: false, status: 502, error: `the runner did not take the stop: ${messageOf(e)}` };
-    }
     if (m.stopRequested === null) {
       m.stopRequested = Date.now();
       this.save();
     }
+    await this.runner(m.id).stop().catch((e: unknown) => console.error(`room ${m.id}: the runner did not take the stop, so it ends at the hard stop: ${messageOf(e)}`));
     await this.schedule();
     return { ok: true };
   }

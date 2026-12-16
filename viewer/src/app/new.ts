@@ -14,7 +14,6 @@ import { newSeed, type RandomPick } from './random-map';
 import type { MapAnswer, MapAsk } from './map-worker';
 import { dollars, estimate, estimateTotal, fittingCap, range, type Estimate } from '../../../src/harness/estimate';
 import { COMMENTARY_STOPS, COMMENTATOR_MODEL, KNOWN_MODELS, LIMITS, buildRequest, commentaryAt, sideName, validate, type FactionForm, type FieldError, type MatchForm } from './request';
-import { saveStopToken } from './stop-token';
 
 /** How many random maps are offered at once (Nick, 2026-12-15: several, with one button to roll them all again). */
 const MAP_CHOICES = 4;
@@ -313,14 +312,10 @@ function showErrors(errors: FieldError[]): void {
 
 function showStarted(res: CreateMatchResponse): void {
   // The address is made here from the id, not taken from the answer: the same path, and never somewhere else.
-  const href = ROUTES.watch(res.id), token = res.stopToken;
-  if (token) saveStopToken(res.id, token);
+  const href = ROUTES.watch(res.id);
   const link = $<HTMLAnchorElement>('watch-link');
   link.href = href; link.textContent = new URL(href, location.href).href;
   $<HTMLAnchorElement>('watch-go').href = href;
-  $('stop-token').textContent = token;
-  for (const el of [$('stop-token').closest('dd')!, $('stop-token').closest('dd')!.previousElementSibling as HTMLElement, $('keep-note')]) el.hidden = !token;
-  $('no-token-note').hidden = !!token;
   form.hidden = true;
   $('suggest').hidden = true;
   const done = $('done');
@@ -367,15 +362,6 @@ form.addEventListener('submit', (ev) => {
 
 for (const input of [whenNow, $<HTMLInputElement>('when-later')]) input.addEventListener('change', () => { syncWhen(); if (!whenNow.checked) whenAt.focus(); });
 syncWhen();
-
-$('copy-token').addEventListener('click', () => {
-  const said = $('copied');
-  const token = $('stop-token').textContent ?? '';
-  (navigator.clipboard ? navigator.clipboard.writeText(token) : Promise.reject(new Error('no clipboard'))).then(
-    () => { said.textContent = 'Copied.'; },
-    () => { said.textContent = 'Could not copy. Select the token and copy it by hand.'; },
-  );
-});
 
 for (const a of document.querySelectorAll<HTMLAnchorElement>('a[data-route="gallery"]')) a.href = ROUTES.gallery;
 document.body.append(h('datalist', { id: 'known-models' }, ...KNOWN_MODELS.map((m) => h('option', { value: m }))));

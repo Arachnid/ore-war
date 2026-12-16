@@ -1,5 +1,5 @@
 // The Worker: the API under /api (matches, their replays, and the notes and shots of those with a commentary), the watch page under /m/:id, and everything else from the static assets.
-import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
+import { ADMIN_GATEWAY_CAP_PATH, ADMIN_MATCHES_PATH, ADMIN_ME_PATH, adminStopPath, overviewPath, posterPath, replayPath, watchPath, type ApiError, type CreateMatchResponse, type GatewayCap, type GalleryPage, type MatchCommentary, type MatchFaction, type MatchInfo, type StopReply } from '../../src/server/api';
 import type { FactionSpend } from '../../src/server/protocol';
 import { HARNESS } from '../../src/config';
 import { RATE_SINGLE_MATCHES, matchRatingsPage, modelRatingPage, modelSpend, type ModelSpend, rateAll, rateable, ratingsPage, seriesMatches, seriesRatingsPage, standingsOf, tentativeCounts, type MatchRatingsPage, type ModelRatingPage, type RatedMatch, type Standings } from '../../src/server/ratings';
@@ -120,7 +120,7 @@ async function createMatch(request: Request, env: Env, admin: boolean): Promise<
 
 function started(s: Started): Response {
   if (!s.ok) return fail(s.status, s.error, s.status === 503 ? { 'retry-after': '60' } : {});
-  return json({ id: s.id, watchUrl: watchPath(s.id), stopToken: s.stopToken } satisfies CreateMatchResponse, 201);
+  return json({ id: s.id, watchUrl: watchPath(s.id) } satisfies CreateMatchResponse, 201);
 }
 
 /** Runs `then` for the admin, signed in through Cloudflare Access, and refuses everyone else (admin.ts). */
@@ -130,7 +130,7 @@ async function asAdmin(request: Request, env: Env, then: () => Promise<Response>
   return then();
 }
 
-type Started = { ok: true; id: string; stopToken: string } | { ok: false; status: number; error: string };
+type Started = { ok: true; id: string } | { ok: false; status: number; error: string };
 
 /** Takes a slot and starts the match in its room: what `POST /api/matches` does once the request and its sender
  *  are accepted, and what a due fixture does. 503 when every slot is taken. */
@@ -142,14 +142,13 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
   // high enough (cloud/src/interest.ts). Until then the match has none.
   const later = match.commentary?.minInterest ? match.commentary : undefined;
   if (later) delete match.commentary;
-  const stopToken = hex(crypto.getRandomValues(new Uint8Array(32)));
   await nameSides(env, match.factions);
   const factions: MatchFaction[] = match.factions.map((f) => ({ name: f.name, adapter: f.adapter, model: f.model ?? null, place: null }));
   const taken = await env.DB.prepare(
     `INSERT INTO matches (id, created, status, map, seed, ticks, tick_cap, factions, public, stop_token_hash, commentary, commentary_spend, rated)
      SELECT ?1, ?2, 'running', ?3, ?4, 0, ?5, ?6, ?7, ?8, ?11, ?12, ?13
      WHERE (SELECT COUNT(*) FROM matches WHERE status = 'running' AND created > ?9) < ?10`,
-  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, await sha256(stopToken), liveSince(limits, now), limits.maxConcurrent,
+  ).bind(id, now, match.map, match.seed, match.rules?.tickCap ?? null, JSON.stringify(factions), isPublic ? 1 : 0, '' /* stop_token_hash: no stop tokens any more, only the admin stops */, liveSince(limits, now), limits.maxConcurrent,
     // Of the commentator only its model's name is kept: never its key or its base URL.
     match.commentary ? 'running' : 'none', match.commentary ? JSON.stringify({ model: match.commentary.model, usd: null }) : null, canRate ? 1 : 0).run();
   if (taken.meta.changes !== 1) return { ok: false, status: 503, error: 'the server is running as many matches as it allows; try again in a while' };
@@ -176,7 +175,7 @@ async function startMatch(env: Env, limits: Limits, match: ReturnType<typeof val
     if (started.status === 400) await env.DB.prepare('DELETE FROM matches WHERE id = ?').bind(id).run(); // refused by the runner: it never existed
     return { ok: false, status: started.status, error: started.error };
   }
-  return { ok: true, id, stopToken };
+  return { ok: true, id };
 }
 
 /** Names each model's side by its player's label where the name typed for it said nothing more ("Claude Haiku 5-5"
@@ -397,17 +396,10 @@ async function fleet(env: Env, model: string): Promise<Response> {
   }
 }
 
-async function stopMatch(request: Request, env: Env, id: string): Promise<Response> {
+/** The admin ends a running match, whoever started it (stop tokens are gone: Nick, 2026-12-16). */
+async function stopMatch(env: Env, id: string): Promise<Response> {
   const row = await rowOf(env, id);
   if (!row) return fail(404, 'no such match');
-  let token = /^Bearer (\S+)$/.exec(request.headers.get('authorization') ?? '')?.[1];
-  if (!token) {
-    try {
-      const body = (await readLimitedJson(request, 1024)) as { stopToken?: unknown } | null;
-      if (body && typeof body.stopToken === 'string') token = body.stopToken;
-    } catch { /* no usable body: no token */ }
-  }
-  if (!token || token.length > 200 || !sameText(await sha256(token), row.stop_token_hash)) return fail(403, 'the stop token is wrong');
   if (row.status !== 'running') return fail(409, 'the match is not running');
   const stopped = await room(env, id).stop();
   return stopped.ok ? json({ ok: true } satisfies StopReply, 202) : fail(stopped.status, stopped.error);
@@ -642,6 +634,12 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
     if (method !== 'GET') return fail(405, 'method not allowed', { allow: 'GET' });
     return asAdmin(request, env, () => suggestions(env));
   }
+  const halt = /^\/api\/admin\/matches\/([^/]+)\/stop$/.exec(path);
+  if (halt) {
+    if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
+    if (!ID.test(halt[1])) return fail(404, 'no such match');
+    return asAdmin(request, env, () => stopMatch(env, halt[1]));
+  }
   const again = /^\/api\/admin\/matches\/([^/]+)\/video$/.exec(path);
   if (again) {
     if (method !== 'POST') return fail(405, 'method not allowed', { allow: 'POST' });
@@ -685,14 +683,14 @@ async function api(request: Request, env: Env, path: string): Promise<Response> 
   if (action === '/live' && method === 'GET') return live(request, env, id);
   if (action === '/replay' && method === 'GET') return replay(env, id);
   if ((action === '/notes' || action === '/shots') && method === 'GET') return commentaryFile(env, id, action === '/notes' ? 'notes' : 'shots');
-  if (action === '/stop' && method === 'POST') return stopMatch(request, env, id);
+  if (action === '/stop') return fail(410, `only the admin stops a match, at ${adminStopPath(id)} (behind a Cloudflare Access sign-in)`);
   // Link-preview fetchers ask some files with HEAD first (size and type): the poster and the video answer it.
   if (action === '/video' && (method === 'GET' || method === 'HEAD')) return headless(method, await video(request, env, id));
   if (action === '/subtitles' && method === 'GET') return subtitles(request, env, id);
   if (action === '/poster' && (method === 'GET' || method === 'HEAD')) return headless(method, await poster(request, env, id));
   if (action === '/ratings' && method === 'GET') return matchRatings(env, id);
   if (action === '/agents' && method === 'GET') return agents(env, id);
-  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/stop', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
+  if (action === undefined || ['/live', '/replay', '/notes', '/shots', '/ratings', '/video', '/subtitles', '/poster', '/agents'].includes(action)) return fail(405, 'method not allowed');
   return fail(404, 'not found');
 }
 
