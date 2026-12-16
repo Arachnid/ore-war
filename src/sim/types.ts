@@ -59,6 +59,8 @@ export interface Unit {
   flashTarget: number; flashCount: number; // the bot it is flashing and for how many ticks in a row
   cost: number;
   reflashUntil: number;
+  /** Ticks until this bot blows up (rules.blast), 0 when it is not armed. Absent in older states. */
+  arming?: number;
   linked: boolean;
   lastLinked: { tick: number; x: number; y: number } | null;
 }

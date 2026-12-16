@@ -18,7 +18,7 @@ const MEM = 65536;
 const SPAWN_CELLS: readonly (readonly [number, number])[] = [[0, -1], [1, 0], [0, 1], [-1, 0], [1, -1], [1, 1], [-1, 1], [-1, -1]];
 
 interface Acts {
-  move?: number; fire?: number; /** a shot at a forest cell: fire and fireAt share the one shot a tick */ fireAt?: [x: number, y: number]; mine?: number; tow?: number; release?: boolean; flash?: number;
+  move?: number; fire?: number; /** a shot at a forest cell: fire and fireAt share the one shot a tick */ fireAt?: [x: number, y: number]; mine?: number; tow?: number; release?: boolean; flash?: number; detonate?: boolean;
   transfer?: [number, number, number]; tx?: [number, number, number]; touch?: [number, Uint8Array];
   // A base program's orders. Slots are positions in its faction's blueprints; a firmware slot of -1 is "its own".
   build?: [slot: number, firmware: number, message: Uint8Array]; cancel?: number;
@@ -519,6 +519,29 @@ export class Match {
       (rec.chops ??= []).push([u.id, x, y, st.weaponDamage]);
       u.did |= 2;
     }
+    // Self-destruct: arming starts now; a bot already armed counts down, and at 0 blows up with the shots.
+    const blasts: Unit[] = [];
+    if (R.blast) {
+      for (const u of acting) if (act(u).detonate && u.kind === 'bot' && this.here(u) && !u.arming) { u.arming = R.blast.armTicks + 1; rec.ev.push({ type: 'arming', id: u.id, faction: u.faction, x: u.x, y: u.y }); }
+      for (const u of s.units) if (u.kind === 'bot' && u.arming && --u.arming === 0) blasts.push(u);
+    }
+    for (const u of blasts) {
+      const B = R.blast!, wt = u.energy / R.stepsPerWt, dmg = Math.floor(wt * B.dmgPerWt);
+      u.energy = 0; damage.set(u.id, (damage.get(u.id) ?? 0) + u.hp);
+      rec.ev.push({ type: 'blast', id: u.id, faction: u.faction, x: u.x, y: u.y });
+      for (const v of s.units) {
+        if (v === u || Math.max(Math.abs(v.x - u.x), Math.abs(v.y - u.y)) > B.radius) continue;
+        // At a base: baseFactor of the blast, and the siege's late bonus as for a shot.
+        const d = v.kind === 'base' ? Math.floor(dmg * B.baseFactor * siegePct(R, t) / 100) : dmg;
+        if (d <= 0) continue;
+        damage.set(v.id, (damage.get(v.id) ?? 0) + d);
+        if (v.faction !== u.faction) {
+          if (v.kind === 'base') s.factions[u.faction].baseDamage += d;
+          if (v.kind === 'bot' || v.hp > 0) { let f = hitBy.get(v.id); if (!f) hitBy.set(v.id, (f = new Set())); f.add(u.faction); }
+        }
+        rec.shots.push([u.id, v.id, d]);
+      }
+    }
     for (const u of acting) {
       const id = act(u).fire;
       if (id === undefined || !this.here(u)) continue;
@@ -667,7 +690,7 @@ export class Match {
         this.fresh.set(v.id, news); this.taken.delete(v.id);
       }
       // What was written is also what the bot will write in its turn.
-      v.programDesign = v.firmware = x.designId; v.reflashUntil = t + 1 + R.reflashTicks;
+      v.programDesign = v.firmware = x.designId; v.reflashUntil = t + 1 + R.reflashTicks; v.arming = 0;
       v.flashTarget = 0; v.flashCount = 0;
       this.instances.set(v.id, this.start(this.designs[x.designId], v));
       rec.ev.push({ type: 'flashed', id: v.id, faction: x.faction, from, designId: x.designId, x: v.x, y: v.y });
@@ -1287,6 +1310,19 @@ export class Match {
       transfer: (id, kind, amount) => (kind === ORE || kind === CRYSTAL ? once('transfer', [id, kind, amount]) : 0),
       tow: (id) => (isBot && this.statsOf(u).hitch ? once('tow', id) : 0),
       release: () => (isBot && u.towing ? once('release', true) : 0),
+      detonate: () => (isBot && R.blast && !u.arming ? once('detonate', true) : 0),
+      arming: () => u.arming ?? 0,
+      armedNear: () => {
+        // One call a tick instead of a check per seen bot: the nearest armed bot within 2 cells that this bot can see.
+        if (!R.blast) return -1;
+        let best = -1, bd = 99;
+        for (const v of this.state.units) {
+          if (v === u || v.kind !== 'bot' || !v.arming) continue;
+          const c = Math.max(Math.abs(v.x - u.x), Math.abs(v.y - u.y));
+          if (c <= 2 && c < bd && lineOfSight(this.notWall, u.x, u.y, v.x, v.y)) { bd = c; best = v.id; }
+        }
+        return best;
+      },
       flash: (id) => {
         const v = this.byId.get(id);
         if (!R.flashing || !isBot || !v || v === u || v.kind !== 'bot' || !this.adjacent(u, v) || !this.canPay(u, R.flashPower)) return -1;

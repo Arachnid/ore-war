@@ -1179,3 +1179,18 @@ quote search all have it with no new format. Because the match ends a tick later
 read it: the match record (debrief) says who conceded and what they said, the viewer keeps the parting bubble up at
 full strength to the last frame (where the base stood, as it is gone by then), and the analyst's `conceded` event
 carries the words for the commentator.
+
+## 2026-12-16: self-destruct blasts
+
+Nick asked whether bots should be able to self-destruct. A self-destruct that erases data or leaves no wreck was argued
+against: every agent would add it as free insurance and capture-reading, which Nick wants agents to learn from, would
+mostly end. He chose a blast instead (`RULES.blast`): `detonate()` arms a bot, which blows up `armTicks` (2) later in the
+shots phase, doing `dmgPerWt` (0.02) per watt-tick of its charge to every unit within `radius` (1, the 8 cells),
+friends included; bases take `baseFactor` (0.5) of it, times the siege like a shot (Nick). It leaves an ordinary wreck.
+A bot flashed while armed is disarmed. To keep per-tick checks cheap (Nick), bots learn of armed bots near them with one
+call, `armedNear()`, not a per-seen-bot call. Arena (equal ore, 8 games a pairing, 900 and 1800 ore; fighters, kiters,
+high-reserve shooters, boarders, heavies, three bombers, two mixes): at 0.02 no pure bomber army averaged above 0.59
+against the field, bombers took 18-33% of the equilibrium mixes, and the boarders / high-reserve / free-fire cycle held;
+shooters that step away from armed bombers cut bombers to 0.25-0.31. At 0.01 bombers were near useless (0.14-0.36).
+Bases: a full bomber does 30 to a base early (about 34 bombers, 2,500+ ore, for 1,000 hp), up to 120 at the cap.
+Old replays: `checkHeader` sets `blast: null`.
