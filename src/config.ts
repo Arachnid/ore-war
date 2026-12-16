@@ -64,6 +64,10 @@ export const RULES = {
   blast: { dmgPerWt: 0.02, armTicks: 2, radius: 1, baseFactor: 0.5 } as null | { dmgPerWt: number; armTicks: number; radius: number; baseFactor: number },
   txCostDivisor: 48, // cost units = ceil(power^2 / divisor), minimum 1; each is txEnergy watt-ticks
   pathDirCost: 60,
+  // Steps each of the query calls (seenNearest, seenBest, seenIndex, touchRead, terrainRect, baseId) charges, on top of
+  // the call itself (Nick, 2026-12-16): they replace loops of hundreds of steps, and a small charge keeps a premium on
+  // not asking at all.
+  queryCost: 15,
   pathDetour: 2, // extra steps pathDir will take to go round a unit beside the bot rather than wait for it
   reflashTicks: 10,
   // Flashing (2026-12-14, Nick: a bot closing to melee range should be an immediate threat, so that boarding is a real

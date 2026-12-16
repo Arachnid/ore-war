@@ -34,7 +34,9 @@ export const BOT_API: ApiFn[] = [
   // map
   f('mapW(): i32', 'Map width.'),
   f('mapH(): i32', 'Map height.'),
+  f('terrainRect(x: i32, y: i32, w: i32, h: i32, ptr: i32): i32', `What terrain() would say for every cell of the w by h block with its top-left corner at (x, y), one byte a cell, row by row, written into your memory at ptr. At most 4096 cells. Returns the bytes written (0 if the block is too big or does not fit). Costs ${RULES.queryCost} steps.`),
   f('terrain(x: i32, y: i32): i32', '0 open, 1 mountain, 2 outside the map, 3 water, 4 (UNKNOWN) a cell this bot has no knowledge of, 5 (FOREST) a tree, as last seen: one felled out of sight still reads 5 until the cell is seen again. A bot knows the cells it has seen itself and those its faction knew when it was last beside its base; a base knows what its faction knows.'),
+  f('baseId(): i32', `Own base id (what transfer() and touchSend() need), or -1 if it is gone. Costs ${RULES.queryCost} steps.`),
   f('baseX(): i32', 'Own base x, or -1 if it is gone.'),
   f('baseY(): i32', 'Own base y, or -1 if it is gone.'),
   f('pathDir(x: i32, y: i32): i32', `First step (N/E/S/W) of a shortest path to (x,y) around the mountains, forest, water, deposits and bases this bot knows of; cells it has no knowledge of count as open. Bots further off are ignored, but a unit in one of the four cells beside it is gone round if that adds at most ${RULES.pathDetour} steps; otherwise the step is the plain one, through that unit's cell, and the bot waits there (a friend coming the other way passes it). Of equally short routes, the most direct. -1 if already there, -2 if there is no way over the ground it knows. The target itself may be a cell no bot can enter (a base, a deposit, a mountain): the path then leads to a cell beside it (N/E/S/W), and from there the step points into the target and is not carried out, so stop when beside it. Costs ${RULES.pathDirCost} steps.`),
@@ -46,6 +48,9 @@ export const BOT_API: ApiFn[] = [
   f('seenX(i: i32): i32', 'x.'),
   f('seenY(i: i32): i32', 'y.'),
   f('seenHp(i: i32): i32', 'Hit points of a unit, amount left in a deposit, 0 for a wreck.'),
+  f('seenNearest(kinds: i32, who: i32, maxD2: i32): i32', `Index of the nearest thing in the last scan() that matches, or -1: one call instead of a loop. kinds: a mask of (1 << kind), e.g. (1 << BOT) | (1 << BASE), or 0 for any kind. who: 0 anyone's, 1 your own faction's, 2 another faction's (deposits belong to no one and match only 0). maxD2: only things with dx*dx + dy*dy at most this, e.g. weaponRange() * weaponRange(); 0 for no limit. Costs ${RULES.queryCost} steps.`),
+  f('seenBest(kinds: i32, who: i32, maxD2: i32, key: i32): i32', `Like seenNearest, but the match with the lowest value of key: 0 hit points (seenHp), 1 battery charge in percent (seenCharge; bots only). Ties go to the nearest. -1 if nothing matches. Costs ${RULES.queryCost} steps.`),
+  f('seenIndex(id: i32): i32', `Index of the unit or wreck with this id in the last scan(), or -1 if it is not in sight. Costs ${RULES.queryCost} steps.`),
   f('seenCharge(i: i32): i32', `How full a seen bot's battery is, as a percentage of what it can hold (0-100), as of now: ${RULES.flashMaxCharge < 100 ? `a bot at ${RULES.flashMaxCharge} or less can be flashed` : 'shows how much it has left to fire and move on'}. -1 for anything that is not a bot.`),
   // radio
   f('listen(channel: i32): void', 'Tune to a channel 0..7. Stays until changed. A base hears every channel; a bot hears only with an antenna.'),
@@ -61,6 +66,7 @@ export const BOT_API: ApiFn[] = [
   f('touchFaction(i: i32): i32', 'Sender faction of packet i, truthfully. Check it before obeying a packet.'),
   f('touchLen(i: i32): i32', 'Length of packet i.'),
   f('touchByte(i: i32, j: i32): i32', 'Byte j of packet i.'),
+  f('touchRead(i: i32, ptr: i32, max: i32): i32', `Copy up to max bytes of packet i into your memory at ptr (e.g. changetype<usize>(buf) for a StaticArray<u8>, or a memory.data block), all at once. Returns the bytes copied. Costs ${RULES.queryCost} steps, against about 15 a byte reading touchByte in a loop.`),
   f('touchSend(target: i32, ptr: i32, len: i32): i32', `Send up to ${RULES.touchBytes} bytes privately to a unit in one of the 8 surrounding cells; it arrives next tick. One per tick. Use touchSendBytes().`),
   // actions
   f('moved(): i32', '1 if the move this bot asked for on the last tick it acted was carried out, else 0 (the drive was not ready, too little in the battery, the cell was a wall, water or a deposit, or another unit held or won it, or that tick asked for no move). The last tick it acted is the last tick it made any request (a move, a shot, mining, a transmission and so on); a tick with none leaves the answer as it was.'),
