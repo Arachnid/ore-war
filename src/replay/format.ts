@@ -39,7 +39,9 @@ export interface CmdLine { k: 'cmd'; tick: number; commands: Command[] }
 export interface WakeLine {
   k: 'wake'; tick: number; faction: number;
   observation: { text: string; image?: string };
-  transcript: unknown[]; commands: Command[]; dms: { to: number; text: string }[]; notes: string; skipped?: string;
+  transcript: unknown[]; commands: Command[];
+  /** Direct messages sent at this wake-up; `parting`: the words a side sent with its concession. */
+  dms: { to: number; text: string; parting?: true }[]; notes: string; skipped?: string;
   /** Delivered enemy wrecks the agent read (memory, variables, program) at this wake-up: a spectator event, as a
    *  captured signing key or plan can come from one. Left out when none. */
   studied?: { id: number; from: number; design: string }[];

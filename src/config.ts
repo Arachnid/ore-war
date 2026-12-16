@@ -231,6 +231,8 @@ export const HARNESS = {
   contextWarnPct: 80,
   notesChars: 8_000,
   dmChars: 2_000,
+  /** A conceding side's parting words: short enough for a speech bubble and a quote card. */
+  concedeChars: 280,
   buildCountMax: 10,
   radioLogLines: 200,
   memReadBytes: 1_024,

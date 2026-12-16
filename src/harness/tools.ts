@@ -231,7 +231,8 @@ export class ToolExecutor {
   wakePlan: WakePlan = { every: RULES.wakeInterval };
   /** Commands accepted during the current wake-up, in order. */
   commands: Command[] = [];
-  dms: { to: number; text: string }[] = [];
+  /** `parting`: words sent with a concession. */
+  dms: { to: number; text: string; parting?: true }[] = [];
   /** Delivered wrecks the agent read during the current wake-up, once each, in the order first read. */
   studied: WreckStudy[] = [];
   log: { name: string; input: unknown; result: string; isError?: boolean }[] = [];
@@ -746,15 +747,21 @@ export class ToolExecutor {
       },
       {
         matchOnly: true,
-        def: { name: 'concede', description: 'Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede".', schema: obj({ confirm: STR }) },
+        def: { name: 'concede', description: `Resign the match: your base falls at the end of the next tick, as if destroyed, and you lose. It cannot be taken back. confirm must be "concede". message: optional parting words (at most ${HARNESS.concedeChars} characters) to every other faction's agent, as a direct message; spectators see them too.`,
+          schema: obj({ confirm: STR, message: STR }) },
         run: (a) => {
           // Not a required argument, so that a call without it gets this answer, which says what to pass.
           if (a.confirm !== 'concede') return err('not conceded: to resign, pass --confirm concede (in JSON, "confirm": "concede")');
-          const { faction } = this.link!;
+          if (a.message !== undefined && typeof a.message !== 'string') return err('not conceded: message must be text');
+          const { match, faction } = this.link!;
           const refused = this.send({ t: 'concede', faction });
           if (refused) return refused;
           this.ended = true;
-          return ok('you have conceded: your base falls at the end of the next tick. Your turn is over.');
+          // Parting words go as a direct message to every other side still in the match (Nick, 2026-12-16): the
+          // record, the viewer's bubbles and the commentary all read direct messages already.
+          const text = (a.message ?? '').trim().slice(0, HARNESS.concedeChars);
+          if (text) match.state.factions.forEach((f, to) => { if (to !== faction && f.alive) this.dms.push({ to, text, parting: true }); });
+          return ok(`you have conceded: your base falls at the end of the next tick.${text ? ' Your message goes to the other sides.' : ''} Your turn is over.`);
         },
       },
       {

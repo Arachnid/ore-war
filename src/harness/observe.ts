@@ -68,7 +68,7 @@ export class FactionView {
   readonly wrecks = new Map<number, RememberedWreck>();
   /** Deposits the side has seen mined out, and the tick it saw it, so that the report can say why none are left. */
   readonly minedOut = new Map<number, { x: number; y: number; tick: number }>();
-  inbox: { from: number; text: string; tick: number }[] = [];
+  inbox: { from: number; text: string; tick: number; parting?: true }[] = [];
   lastWake = 0;
   /** How many cells of the map were known at the last report. */
   knownAtWake = 0;
@@ -410,7 +410,7 @@ export function observe(m: Match, view: FactionView, lib: Library, opts: {
   }
   if (f.captures.length) put('captures', `Delivered wrecks you can study: ${f.captures.map((c) => c.id).join(', ')}`);
 
-  put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}: ${d.text}`).join('\n') : 'Direct messages: none');
+  put('dms', view.inbox.length ? 'Direct messages:\n' + view.inbox.map((d) => `from ${name(d.from)}${d.parting ? ' (on conceding)' : ''}: ${d.text}`).join('\n') : 'Direct messages: none');
   const notesWere = view.notesShown;
   if (opts.notesOnce && lib.notes && notesWere?.text === lib.notes) put('notes', `Your notes: unchanged since tick ${notesWere.tick} (shown in full in that wake-up, or written by you in it).`);
   else {

@@ -46,7 +46,7 @@ export const LIMITS = {
   rerun: 100, rerunMax: 300, removals: 16,
 } as const;
 
-export const EVENT_TYPES = ['built', 'died', 'eliminated', 'flashed', 'delivered', 'studied', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
+export const EVENT_TYPES = ['built', 'died', 'eliminated', 'conceded', 'flashed', 'delivered', 'studied', 'scrapped', 'shot', 'trap', 'log', 'command', 'wake', 'contact'] as const;
 
 type Args = Record<string, unknown>;
 /** A fault in the question: becomes an "error: " answer. */
@@ -361,6 +361,7 @@ export class Analyst {
           case 'built': text = `${f} built ${who} from ${this.design(e.designId ?? -1)}`; break;
           case 'died': { const by = shooters(e.id); for (const s of rec.shots) if (s[1] === e.id) factions.push(this.factionAt(t, s[0]) ?? -1); text = `${who} was destroyed${at}${by.length ? `, shot this tick by ${clip(by.join(', '), 120)}` : ''}`; break; }
           case 'eliminated': text = `${f}'s base #${e.id} was destroyed: ${f} is eliminated`; break;
+          case 'conceded': { const words = this.partingWords(e.faction ?? -1); text = `${f} conceded the match: its base falls at the end of the next tick${words ? `. Its parting message to the other sides: "${clip(oneLine(words), 300)}"` : ''}`; break; }
           case 'flashed': text = e.from !== undefined && e.from !== e.faction ? `${f} flashed ${this.fname(e.from)}'s #${e.id}${at}: it changed side and now runs ${this.design(e.designId ?? -1)}` : `${f} reflashed its own #${e.id} in the field${at} with ${this.design(e.designId ?? -1)}`; break;
           case 'delivered': text = `${f} hauled the wreck of ${who} into its base`; break;
           case 'scrapped': text = `${f} scrapped ${who} at its base`; break;
@@ -689,6 +690,12 @@ export class Analyst {
       head.push(`Transcript: ${plural(items.length, 'item')}.`);
       return this.page(head.join('\n'), items, a, '  nothing recorded', LIMITS.item);
     });
+  }
+
+  /** The words a faction sent with its concession, if any. */
+  private partingWords(f: number): string | undefined {
+    for (const w of this.replay.wakes) if (w.faction === f) for (const d of w.dms ?? []) if (d.parting) return d.text;
+    return undefined;
   }
 
   private dms(): { tick: number; from: number; to: number; text: string }[] {

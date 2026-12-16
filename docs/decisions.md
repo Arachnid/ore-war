@@ -1169,3 +1169,13 @@ as for a wreck. The tow breaks if another bot takes that cell in the same tick, 
 `release()` leaves it where it stands, and a tug lets go of a towed bot that dies (its wreck stays put). A towed bot
 runs its own program and can mine and fire, which is the point: its plant does not feed a drive. Old replays play
 with wrecks only (`checkHeader` sets `towBots: false` when the key is missing). Balance checks: see the PR.
+
+## Parting words on conceding (2026-12-16)
+
+Nick: when an agent concedes it should be able to say something to the other side. `concede` takes an optional
+`message` (at most 280 characters, `HARNESS.concedeChars`), sent as a direct message marked `parting` to every other
+side still in. It rides the direct-message path, so the replay, the agent panel, the commentary's message lists and
+quote search all have it with no new format. Because the match ends a tick later, the side it goes to never wakes to
+read it: the match record (debrief) says who conceded and what they said, the viewer keeps the parting bubble up at
+full strength to the last frame (where the base stood, as it is gone by then), and the analyst's `conceded` event
+carries the words for the commentator.

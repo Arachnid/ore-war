@@ -15,6 +15,8 @@ export const BUBBLE_MIN = 5 * TICKS_PER_SECOND;
 export const BUBBLE_MAX = 12 * TICKS_PER_SECOND;
 /** Ticks at each end over which a bubble fades in and out. */
 const FADE = 6;
+/** How long a concession's parting words stay up: past the end of the match they end, so to its last frame. */
+export const PARTING_TICKS = 5;
 /** Bubbles shown at once from one base; the newest win. */
 const PER_BASE = 2;
 
@@ -37,6 +39,15 @@ export function bubblesAt(dms: readonly Dm[], tick: number): Bubble[] {
     const dm = dms[i];
     if (dm.tick > tick) continue;
     const age = tick - dm.tick;
+    // A concession's parting words stay up, at full strength, to the end of the match, which is a tick away.
+    if (dm.parting) {
+      if (age > PARTING_TICKS) continue;
+      if (out.some((b) => b.dm.from === dm.from && b.dm.parting)) continue; // one bubble, whoever it went to
+      const slot = per.get(dm.from) ?? 0;
+      per.set(dm.from, slot + 1);
+      out.push({ dm, slot, opacity: 1 });
+      continue;
+    }
     if (age >= BUBBLE_MAX) break; // nothing older can be up
     const life = bubbleTicks(dm.text);
     if (age >= life) continue;
@@ -57,6 +68,7 @@ const STYLE = `
     font-size: 13px; line-height: 1.3; overflow-wrap: anywhere; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45); }
   #bubbles .bubble::after { content: ''; position: absolute; left: 50%; top: 100%; margin-left: -7px; border: 7px solid transparent; border-top-color: var(--c); }
   #bubbles .bubble.older { font-size: 12px; }
+  #bubbles .bubble.parting { font-size: 15px; max-width: 340px; }
   #bubbles .bubble .to { display: block; font-size: 10.5px; font-weight: 700; letter-spacing: 0.03em; text-transform: uppercase; color: #4b5563; }
   #bubbles .bubble .to b { color: var(--c2); }
   body.layout-small #bubbles, body.record #bubbles { display: none; }
@@ -84,14 +96,24 @@ export class Bubbles {
     return this.model.length ? bubblesAt(this.feed.dms, this.model.tickOf(this.ctl.state.tick)) : [];
   }
 
+  /** Where a faction's base last stood, in the few frames before this one. */
+  private lastBase(faction: number): { x: number; y: number } | undefined {
+    for (let i = this.ctl.state.tick, stop = Math.max(0, i - PARTING_TICKS - 2); i >= stop; i--) {
+      const b = this.model.units(i).find((u) => u.kind === 'base' && u.faction === faction);
+      if (b) return b;
+    }
+    return undefined;
+  }
+
   flush(): void {
     const list = this.list(), keep = new Set<string>();
     const bases = new Map<number, { x: number; y: number }>();
     if (list.length) for (const u of this.model.units(this.ctl.state.tick)) if (u.kind === 'base') bases.set(u.faction, u);
     const origin = this.root.getBoundingClientRect(), newest = new Map<number, HTMLElement>();
     for (const b of list) {
-      const base = bases.get(b.dm.from);
-      if (!base) continue; // a base that is gone says nothing more
+      // A base that is gone says nothing more, but for the words it conceded with, said where it stood.
+      const base = bases.get(b.dm.from) ?? (b.dm.parting ? this.lastBase(b.dm.from) : undefined);
+      if (!base) continue;
       const key = `${b.dm.tick}|${b.dm.from}|${b.dm.to}|${b.dm.text.length}|${b.dm.text.slice(0, 40)}`;
       keep.add(key);
       let e = this.shown.get(key);
@@ -103,8 +125,11 @@ export class Bubbles {
         e.style.setProperty('--c2', hex(to?.colour ?? 0x4b5563));
         const head = document.createElement('span'), name = document.createElement('b');
         head.className = 'to';
-        name.textContent = to?.name ?? `faction ${b.dm.to}`;
-        head.append(`${from?.name ?? 'unknown'} to `, name);
+        if (b.dm.parting) { e.classList.add('parting'); head.append(`${from?.name ?? 'unknown'} concedes`); }
+        else {
+          name.textContent = to?.name ?? `faction ${b.dm.to}`;
+          head.append(`${from?.name ?? 'unknown'} to `, name);
+        }
         e.append(head, clipText(b.dm.text));
         e.title = b.dm.text;
         this.root.append(e);
