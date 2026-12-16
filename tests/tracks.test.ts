@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { PALETTES } from '../viewer/src/biomes';
 import { TSUB } from '../viewer/src/terrain';
-import { CHECKPOINT, E, N, NE, NONE, NW, S, SE, SW, Tracks, W, cellMark, wear } from '../viewer/src/tracks';
+import { CHECKPOINT, E, N, NE, NONE, NW, S, SE, SW, Tracks, W, cellMark, cutMarks, wear } from '../viewer/src/tracks';
 
 /** Frames of one bot (id 1) at the cells given, and a base (id 0) that never moves. */
 function frames(path: [number, number][]) {
@@ -18,6 +18,8 @@ function cell(t: Tracks, x: number, y: number): Record<number, number> {
   }
   return out;
 }
+/** One cell's texels as rows of '#' (marked) and '.'. */
+const grid = (m: number[]) => Array.from({ length: TSUB }, (_, r) => Array.from({ length: TSUB }, (_, c) => (m.includes(r * TSUB + c) ? '#' : '.')).join(''));
 const once = (texels: number[]) => Object.fromEntries(texels.map((k) => [k, 1]));
 const total = (t: Tracks) => t.passes.reduce((a, b) => a + b, 0);
 
@@ -36,7 +38,6 @@ describe('wear', () => {
 });
 
 describe('cellMark', () => {
-  const grid = (m: number[]) => Array.from({ length: TSUB }, (_, r) => Array.from({ length: TSUB }, (_, c) => (m.includes(r * TSUB + c) ? '#' : '.')).join(''));
   it('draws straight ways, curved turns and diagonals half a cell wide', () => {
     expect(grid(cellMark(W, E, false))).toEqual(['....', '####', '####', '....']);
     expect(grid(cellMark(N, S, false))).toEqual(['.##.', '.##.', '.##.', '.##.']);
@@ -48,12 +49,13 @@ describe('cellMark', () => {
   it('draws treads at the sides instead', () => {
     expect(grid(cellMark(W, E, true))).toEqual(['####', '....', '....', '####']);
     expect(grid(cellMark(W, S, true))).toEqual(['##..', '..#.', '...#', '#..#']);
-    expect(grid(cellMark(W, S, true, true))).toEqual(['....', '#...', '.#..', '#.#.']);
+    // On a slant each tread is a staircase whose texels meet edge to edge, not a dotted line.
+    expect(grid(cellMark(W, S, true, true))).toEqual(['#...', '##..', '.##.', '#.##']);
   });
   it('draws diagonal steps from corner to corner, and bends between a side and a corner through the middle', () => {
     expect(grid(cellMark(SW, NE, false))).toEqual(['..##', '.###', '###.', '##..']);
     expect(grid(cellMark(NW, SE, false))).toEqual(['##..', '###.', '.###', '..##']);
-    expect(grid(cellMark(SW, NE, true))).toEqual(['..#.', '.#.#', '#.#.', '.#..']);
+    expect(grid(cellMark(SW, NE, true))).toEqual(['.##.', '##.#', '#.##', '.##.']);
     expect(grid(cellMark(W, NE, false))).toEqual(['..##', '####', '##..', '....']);
     expect(grid(cellMark(SW, NONE, false))).toEqual(['....', '.##.', '###.', '##..']);
     expect(cellMark(NE, SW, false)).toEqual(cellMark(SW, NE, false));
@@ -83,7 +85,14 @@ describe('Tracks', () => {
     expect(cell(t, 2, 3)).toEqual(once(cellMark(SW, NE, false)));
     expect(cell(t, 3, 2)).toEqual(once(cellMark(SW, N, false)));
     expect(cell(t, 3, 1)).toEqual(once(cellMark(S, NONE, false)));
-    expect(cell(t, 2, 4)).toEqual({}); // nothing on the cells the corner is shared with
+    // The band is wider than the point where the cells meet, so it crosses the corners of the cells cut past.
+    const [east, north] = cutMarks(NE, false);
+    expect([east[0], east[1], north[0], north[1]]).toEqual([1, 0, 0, -1]);
+    expect(cell(t, 2, 4)).toEqual(once(east[2]));
+    expect(cell(t, 1, 3)).toEqual(once(north[2]));
+    expect(grid(east[2])).toEqual(['#...', '....', '....', '....']);
+    expect(grid(cutMarks(NE, true)[1][2])).toEqual(['....', '....', '...#', '..##']); // treads join up from cell to cell
+    expect(cell(t, 0, 4)).toEqual({});
     t.to(0);
     expect(total(t)).toBe(cellMark(NONE, NONE, false).length);
   });
