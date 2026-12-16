@@ -164,6 +164,41 @@ describe('viewer', () => {
     expect(cam2.x).toBeGreaterThan(cam1.x);
   });
 
+  it('on a touch screen, two fingers pinch to zoom about the point between them, and one finger still pans', async () => {
+    const p = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+    try {
+      await p.goto(url);
+      await p.waitForFunction(() => (window as any).__arena?.ready === true);
+      const cam = () => p.evaluate(() => ({ ...(window as any).__arena.controller.state.camera }));
+      const cellAt = (x: number, y: number) => p.evaluate(([x, y]) => (window as any).__arena.scene.cellAt(x, y), [x, y]);
+      const cdp = await p.context().newCDPSession(p);
+      const touch = (type: string, points: { x: number; y: number }[]) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map((q, id) => ({ ...q, id })) } as any);
+      const box = (await p.locator('canvas#map').boundingBox())!;
+      const mid = { x: Math.round(box.x + box.width / 2), y: Math.round(box.y + box.height / 2) };
+      const z0 = (await cam()).zoom, under = await cellAt(mid.x, mid.y);
+      // Fingers 40 px either side of the middle, spread to 120 px: three times the gap.
+      await touch('touchStart', [{ x: mid.x - 20, y: mid.y }, { x: mid.x + 20, y: mid.y }]);
+      for (let i = 1; i <= 5; i++) await touch('touchMove', [{ x: mid.x - 20 - 8 * i, y: mid.y }, { x: mid.x + 20 + 8 * i, y: mid.y }]);
+      await touch('touchEnd', []);
+      const z1 = (await cam()).zoom;
+      expect(z1).toBeGreaterThan(z0 * 2);
+      const after = await cellAt(mid.x, mid.y);
+      expect(Math.hypot(after.x - under.x, after.y - under.y)).toBeLessThan(0.5); // the ground between the fingers stays put
+      expect(await p.evaluate(() => (window as any).__arena.controller.state.selected)).toBeNull(); // a pinch is not a tap
+      // One finger drags the map.
+      const x1 = (await cam()).x;
+      await touch('touchStart', [{ x: mid.x, y: mid.y }]);
+      for (let i = 1; i <= 4; i++) await touch('touchMove', [{ x: mid.x - 25 * i, y: mid.y }]);
+      await touch('touchEnd', []);
+      expect((await cam()).x).toBeGreaterThan(x1);
+      // Pinching in zooms out.
+      await touch('touchStart', [{ x: mid.x - 60, y: mid.y }, { x: mid.x + 60, y: mid.y }]);
+      for (let i = 1; i <= 5; i++) await touch('touchMove', [{ x: mid.x - 60 + 8 * i, y: mid.y }, { x: mid.x + 60 - 8 * i, y: mid.y }]);
+      await touch('touchEnd', []);
+      expect((await cam()).zoom).toBeLessThan(z1 * 0.6);
+    } finally { await p.close(); }
+  });
+
   it('a bigger or smaller view shows the same share of the map, not the same scale', async () => {
     const share = () => page.evaluate(() => { const a = (window as any).__arena; return { zoom: a.controller.state.camera.zoom as number, fit: a.scene.fitZoom() as number, x: a.controller.state.camera.x as number }; });
     const s0 = await share();
