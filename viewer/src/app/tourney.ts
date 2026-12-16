@@ -1,6 +1,6 @@
 // What the tournament pages share: the crown, times and dates in the reader's own time zone, a tournament's status tag,
 // and a game's card. The format itself is src/server/tournament.ts.
-import { ROUTES, type Slot, type TournamentGame, type TournamentSummary } from './api';
+import { ROUTES, type Slot, type StandingRow, type TournamentGame, type TournamentPlace, type TournamentSummary } from './api';
 import { h } from './dom';
 import { ordinal } from './format';
 
@@ -100,4 +100,14 @@ export function winsByModel(ts: readonly TournamentSummary[]): Map<string, Tourn
     out.set(t.winner!, [...(out.get(t.winner!) ?? []), t]);
   }
   return out;
+}
+
+/** The table's order: by Swiss standing while it runs; once places are known (the playoffs decide the top), by place,
+ *  so the winner is never listed below a model it beat in the playoffs. */
+export function tableOrder(t: { standings: StandingRow[]; places: TournamentPlace[] }): { row: StandingRow; place: number | null }[] {
+  const placeOf = new Map(t.places.map((p) => [p.model, p.place]));
+  const rows = t.standings.map((row) => ({ row, place: row.withdrawn ? null : placeOf.get(row.model) ?? null }));
+  if (!rows.some((r) => r.place !== null)) return rows;
+  const swiss = new Map(t.standings.map((r, i) => [r.model, i]));
+  return rows.sort((x, y) => (x.place ?? Infinity) - (y.place ?? Infinity) || swiss.get(x.row.model)! - swiss.get(y.row.model)!);
 }
