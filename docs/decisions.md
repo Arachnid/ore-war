@@ -1160,7 +1160,8 @@ match's rules. Prep without a box (tests, the built-in tool) keeps the ration.
 
 Nick asked for drive 0 and for bots that tow other friendly bots, with towing costing extra energy so that one
 "locomotive" cannot pull an unlimited train of stationary bots. `PARTS.drive.min` is 0 (a drive 0 bot never moves by
-itself; drive 1 already cost no ore, so drive 0 saves only the drive's draw, which a bot standing still never paid).
+itself and saves the 10 ore of drive 1; in an open-field arena, bots holding a position with drive 0 and with drive 1
+fought exactly alike, so the saving is the only difference, about 5% of a fighter).
 `tow(id)` now also takes a bot of the tug's own faction in one of the 8 cells around it (`RULES.towBots`), as long as
 neither is towing or in tow: one tug pulls one bot, and there are no chains. When the tug steps, the towed bot follows
 into the cell it left; the step costs `RULES.towBotEnergy` (100 Wt) on top of `moveEnergy`, and `towSlowdown` applies
